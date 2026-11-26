@@ -637,6 +637,32 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' && bad "targetSdk 36 stays silent" || ok "targetSdk 36 stays silent"
 rm -rf "$D"
 
+# 57b The Android Gradle plugin also takes the target as a method call, targetSdkVersion(35). Unread, it left the
+# check with no number to judge, and a build below the floor passed with no finding.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
+printf '<manifest package="t"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }\n' > "$D/android/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 35,' && ok "targetSdkVersion(35) in the Kotlin DSL fires the API 36 floor" || bad "targetSdkVersion(35) in the Kotlin DSL fires the API 36 floor"
+rm -f "$D/android/app/build.gradle.kts"
+printf 'android {\n  defaultConfig {\n    targetSdkVersion ( 34 )\n  }\n  buildTypes { release { minifyEnabled true } }\n}\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 34,' && ok "targetSdkVersion ( 34 ) in Groovy, spaced, fires the API 36 floor" || bad "targetSdkVersion ( 34 ) in Groovy, spaced, fires the API 36 floor"
+# compileSdkVersion(35) and minSdkVersion(24) are other settings. Only the target is read, and 36 meets the floor.
+printf 'android { compileSdkVersion(35)\n defaultConfig { minSdkVersion(24)\n targetSdkVersion(36) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' && bad "targetSdkVersion(36) beside compileSdkVersion(35) stays silent" || ok "targetSdkVersion(36) beside compileSdkVersion(35) stays silent"
+# The API 37 checks read the same number, so the method call opens them too.
+mkdir -p "$D/android/app/src/main/java/t"
+printf 'val p = "android.permission.READ_CONTACTS"\n' > "$D/android/app/src/main/java/t/Src.kt"
+printf 'android { defaultConfig { targetSdkVersion(37) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' && ok "targetSdkVersion(37) opens the API 37 contact-picker finding" || bad "targetSdkVersion(37) opens the API 37 contact-picker finding"
+printf 'android { defaultConfig { targetSdkVersion(36) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' && bad "targetSdkVersion(36) keeps the API 37 contact-picker finding silent" || ok "targetSdkVersion(36) keeps the API 37 contact-picker finding silent"
+rm -rf "$D"
+
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main/java/t"
 printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"

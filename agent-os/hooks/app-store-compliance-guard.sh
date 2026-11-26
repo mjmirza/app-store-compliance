@@ -1353,7 +1353,9 @@ if [ "$IS_AND" -eq 1 ]; then
   fi
   # Every build.gradle in the source list. A bare ** glob without globstar only saw one directory level, so
   # android/app/build.gradle was never read. Play rejects new apps and updates below API 36 since 31 August 2026.
-  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)"
+  # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
+  # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
+  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+|targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+' 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'
   fi
