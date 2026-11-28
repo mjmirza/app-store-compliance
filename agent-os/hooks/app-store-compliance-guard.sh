@@ -1379,6 +1379,31 @@ WORDS_ONLY = rx("~s*<?[A-Za-z_@][A-Za-z0-9_]*~s+>>*")
 SIG_TAIL = rx("<?:|->|throws~b|rethrows~b|async~b>>")
 NOT_TYPE = set("await return try throw yield defer go new delete".split())
 TESTPATH = rx("<?^|/>><?Tests?|tests?|__tests__|specs?|UITests|androidTest>>/|[._-]<?test|spec>>~.[A-Za-z]+$|Tests?~.<?swift|kt|java|m>>$")
+# A use is reached in Release only through a type something references, back to an app entry point.
+TYPEDECL2 = rx("~b<?class|struct|enum|actor|object|extension>>~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+JSCOMP = rx(
+    "^~s*<?export~s+>>?<?default~s+>>?<?<?async~s+>>?function~s+|<?const|let|var>>~s+>>" + LP + "[A-Z][A-Za-z0-9_]*" + RP
+)
+ENTRYBASE = rx(
+    "<?:|extends>>~s*[^" + LB + "=]*~b<?App|UIApplicationDelegate|UIWindowSceneDelegate|NSApplicationDelegate"
+    + "|Application|ComponentActivity|AppCompatActivity|FragmentActivity|Activity|Fragment|Service"
+    + "|BroadcastReceiver|FlutterActivity>>~b"
+)
+ENTRYNAMES = set("AppDelegate SceneDelegate App MainActivity MainApplication".split())
+MAINATTR = rx("@<?main|UIApplicationMain|NSApplicationMain>>~b")
+DEVIF = rx("~bif~s*~" + LP + "~s*<?__DEV__|kDebugMode>>~s*~" + RP)
+DEVAND = rx("~b<?__DEV__|kDebugMode>>~s*&&")
+SIM = "targetEnvironment" + LP + "simulator" + RP
+
+
+def dbg_cond(cond):
+    # 1 for a debug or simulator only branch, -1 for its negation, 0 otherwise.
+    c = cond.replace(" ", "")
+    if "||" in c:
+        return 0
+    if "!DEBUG" in c or "!" + SIM in c:
+        return -1
+    return 1 if rx("~bDEBUG~b").search(c) or SIM in c else 0
 LABEL = rx(LS + LP + "," + RS + "~s*" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + ":" + LP + "?!:" + RP)
 
 
@@ -1980,6 +2005,97 @@ def main():
     if not anchored:
         print("UNSURE")
         return
+    dbg_memo, reach_memo = {}, {}
+
+    def debug_lines(p):
+        # Lines a Release build never runs. Debug and simulator conditions, previews, dev only branches.
+        if p in dbg_memo:
+            return dbg_memo[p]
+        out, stack, lines = set(), [], nocom[p]
+        for j, raw in enumerate(lines):
+            t = raw.strip()
+            if t.startswith("#if"):
+                k = dbg_cond(t[3:])
+                stack.append([k, k])
+            elif t.startswith("#elseif") and stack:
+                stack[-1][1] = dbg_cond(t[7:])
+            elif t.startswith("#else") and stack:
+                stack[-1][1] = 1 if stack[-1][0] == -1 else 0
+            elif t.startswith("#endif") and stack:
+                stack.pop()
+            elif any(f[1] == 1 for f in stack):
+                out.add(j)
+            heads = []
+            if t.startswith("#Preview"):
+                heads.append(raw.find("#Preview"))
+            m = TYPEDECL2.search(scrub(raw))
+            if m and "PreviewProvider" in raw:
+                heads.append(m.start())
+            m = DEVIF.search(scrub(raw))
+            if m:
+                heads.append(m.start())
+            if DEVAND.search(scrub(raw)):
+                out.add(j)
+            if t.startswith("@Preview"):
+                for q in range(j, min(len(lines), j + 4)):
+                    if "fun " in lines[q]:
+                        out.update(block(lines, q, lines[q].find("fun "))[0])
+                        break
+            for col in heads:
+                out.update(block(lines, j, col)[0])
+        dbg_memo[p] = out
+        return out
+
+    def enclosing(p, i):
+        # The innermost type, component or widget whose body holds line i, or None at the top level.
+        lines, js = nocom[p], p.endswith(JS_EXT)
+        for j in range(i, max(-1, i - 4000), -1):
+            c = scrub(lines[j])
+            ms = list(TYPEDECL2.finditer(c)) + (list(JSCOMP.finditer(c)) if js else [])
+            for m in sorted(ms, key=lambda x: -x.start()):
+                region, ok = block(lines, j, m.start())
+                if i in region and (len(region) > 1 or j == i):
+                    return m.group(1), j, set(region), ok
+        return None
+
+    def reach(p, name, j, region, trail):
+        # A type counts when a chain of references leads to an app entry point or to top level code.
+        key = (p, name, j)
+        if key in reach_memo:
+            return reach_memo[key]
+        if key in trail or len(trail) > 8:
+            return False
+        head = " ".join(src[p][max(0, j - 3) : j + 1])
+        if name in ENTRYNAMES or MAINATTR.search(head) or ENTRYBASE.search(scrub(src[p][j])):
+            reach_memo[key] = True
+            return True
+        pat, got = rx("~b" + re.escape(name) + "~b"), False
+        for q, k in where.get(name, []):
+            if TESTPATH.search(q) or (q == p and k in region) or k in debug_lines(q):
+                continue
+            c = scrub(nocom[q][k])
+            if not pat.search(c) or any(m.group(1) == name for m in TYPEDECL2.finditer(c)):
+                continue
+            enc = enclosing(q, k)
+            if enc is None:
+                got = True
+            elif enc[3]:
+                got = reach(q, enc[0], enc[1], enc[2], trail | {key})
+            if got:
+                break
+        if not trail:
+            reach_memo[key] = got
+        return got
+
+    def release_use(p, i):
+        # A use counts only when a Release build can reach it. Unclear reachability never counts.
+        if i in debug_lines(p):
+            return False
+        enc = enclosing(p, i)
+        if enc is None:
+            return True
+        return enc[3] and reach(p, enc[0], enc[1], enc[2], frozenset())
+
     # The entry point must be used somewhere, as a call or an action handed to a control. A dead one proves nothing.
     # Every file holding a use, or the deletion itself, is read in full, so no branch around the use is skipped.
     used, full = False, set(own)
@@ -1993,6 +2109,8 @@ def main():
                 if decl_ref(cc, m, cc[: m.start()]):
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
+                    continue
+                if not release_use(p, i):
                     continue
                 used = True
                 full.add(p)

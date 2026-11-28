@@ -797,7 +797,8 @@ fl_case "ev-14 an unclosed callee is unsure" "UNSURE" \
   App/W.swift 'func wipe() {\n  api.delete("/users/me")\n'
 fl_case "ev-15 a React hook call needs no definition" "CLEAN" \
   App/a.ts 'export const deleteAccount = async () => {\n  const nav = useNavigation();\n  await api.delete("/users/me");\n  nav.goBack();\n};\n' \
-  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n'
+  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n' \
+  App/App.tsx 'export default function App() {\n  return <DeleteButton />;\n}\n'
 fl_case "ev-16 constructing an app view after a real deletion is unsure" "UNSURE" \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  let s = ContactSheet()\n}\n' \
   App/C.swift 'struct ContactSheet {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
@@ -881,7 +882,8 @@ dw_case "ad-14 a string holding a comment opener does not hide the deletion" qui
 dw_case "ad-15 a fetch with method DELETE on the current user clears a support link" quiet \
   App/a.ts 'export async function deleteAccount() {\n  await fetch(`${API}/users/me`, { method: "DELETE" });\n}\n' \
   App/c.ts 'export const C = "mailto:help@x.io";\n' \
-  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n'
+  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n' \
+  App/App.tsx 'export default function App() {\n  return <DeleteButton />;\n}\n'
 fl_case "ad-16 a keychain delete is not a real deletion" "UNSURE" \
   App/S.swift 'func deleteAccount() {\n  keychain.delete("authToken")\n}\n'
 fl_case "ad-17 a block commented deletion is not a real deletion" "UNSURE" \
@@ -997,7 +999,70 @@ dw_case "wf-1 a Swift switch default next to the deletion case is flagged" fire 
   App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
 fl_case "wf-9 a used deletion in a settings screen with nothing weak reachable is clean" "CLEAN" \
   App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete account") { Task { try? await deleteAccount() } }\n  }\n}\n' \
-  App/Acct.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n'
+  App/Acct.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { Settings() } }\n}\n'
+# A use counts only when a Release build can reach it. Debug, simulator and preview code, and a type
+# nothing reaches from an app entry point, never make the deletion clean.
+RR_ACC='enum AccountService {\n  static func deleteAccount() async throws {\n    var req = URLRequest(url: URL(string: "https://api.example.com/v1/users/me")!)\n    req.httpMethod = "DELETE"\n    _ = try await URLSession.shared.data(for: req)\n  }\n}\n'
+RR_SET='struct SettingsView: View {\n  var body: some View {\n    List {\n      Link("Email us to close your profile", destination: Support.mailURL)\n    }\n  }\n}\n'
+RR_SUP='enum Support { static let mailURL = URL(string: "mailto:help@example.com")! }\n'
+RR_BTN='    Button("Delete my data") { Task { try? await AccountService.deleteAccount() } }\n'
+RR_DBG="struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG\n$RR_BTN    #endif\n  }\n}\n"
+RR_DEL="struct DeleteAccountView: View {\n  @State private var busy = false\n  var body: some View {\n$RR_BTN  }\n}\n"
+RR_ROOT='@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { RootView() } }\n}\n'
+RR_TS_ACC='export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n'
+RR_TS_SUP='export const MAIL = "mailto:help@x.io";\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=UNSURE; else want=fire; fi
+  ${k}_case "rr-1 a deletion called only from a DEBUG block of an unused view is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DebugMenu.swift "$RR_DBG" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-2 a deletion called only from a view nothing presents is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DeleteAccountView.swift "$RR_DEL" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-3 a deletion inside a DEBUG block of a presented view is not clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu() } }\n}\n' \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DebugMenu.swift "$RR_DBG" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-5 a deletion called only from a preview is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" \
+    App/Preview.swift "#Preview {\n$RR_BTN}\n"
+  ${k}_case "rr-6 a deletion called only from a PreviewProvider is not clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DeleteAccountView_Previews.previews } }\n}\n' \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" \
+    App/Preview.swift "struct DeleteAccountView_Previews: PreviewProvider {\n  static var previews: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rr-7 a deletion inside a JS __DEV__ block is not clean" "$want" \
+    App/index.js 'AppRegistry.registerComponent("x", () => App);\n' \
+    App/App.tsx 'export default function App() {\n  if (__DEV__) {\n    return <Button onPress={() => deleteAccount()} />;\n  }\n  return <Home />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+  ${k}_case "rr-8 a deletion called only from a React component nothing renders is not clean" "$want" \
+    App/App.tsx 'export default function App() {\n  return <Home />;\n}\n' \
+    App/DeleteScreen.tsx 'export function DeleteScreen() {\n  return <Button onPress={() => deleteAccount()} />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+  ${k}_case "rr-9 a deletion called only from a Flutter widget nothing builds is not clean" "$want" \
+    App/main.dart 'void main() => runApp(HomeApp());\nclass HomeApp extends StatelessWidget {\n  Widget build(BuildContext c) {\n    return Text("Home");\n  }\n}\n' \
+    App/delete.dart 'class DeleteScreen extends StatelessWidget {\n  Widget build(BuildContext c) {\n    return TextButton(onPressed: () => deleteAccount(), child: Text("Delete"));\n  }\n}\n' \
+    App/acct.dart 'Future<void> deleteAccount() async {\n  await api.delete("/users/me");\n}\n' \
+    App/mail.dart 'const mail = "mailto:help@x.io";\n'
+done
+RR_HELP='struct HelpView: View {\n  var body: some View { Link("Email us", destination: Support.mailURL) }\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "rp-1 a deletion called from a settings view the root view presents is clean" "$want" \
+    App/Root.swift "$RR_ROOT" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/RootView.swift 'struct RootView: View {\n  var body: some View { TabView { SettingsView(); HelpView() } }\n}\n' \
+    App/SettingsView.swift "struct SettingsView: View {\n  var body: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rp-2 a deletion called from a NavigationLink destination view is clean" "$want" \
+    App/Root.swift "$RR_ROOT" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/RootView.swift 'struct RootView: View {\n  var body: some View { NavigationStack { SettingsView(); HelpView() } }\n}\n' \
+    App/SettingsView.swift 'struct SettingsView: View {\n  var body: some View {\n    NavigationLink("Delete account", destination: DeleteAccountView())\n  }\n}\n' \
+    App/DeleteAccountView.swift "$RR_DEL"
+  ${k}_case "rp-3 a deletion in the release branch of a DEBUG check is clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu(); HelpView() } }\n}\n' \
+    App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/DebugMenu.swift "struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG\n    Text(\"debug\")\n    #else\n$RR_BTN    #endif\n  }\n}\n"
+  ${k}_case "rp-4 a deletion called from a React component the app renders is clean" "$want" \
+    App/App.tsx 'export default function App() {\n  return <DeleteScreen />;\n}\n' \
+    App/DeleteScreen.tsx 'export function DeleteScreen() {\n  return <Button onPress={() => deleteAccount()} />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+done
 
 # 52 A cross-platform app selling digital goods through a store plugin, and physical goods through a
 # payment SDK, is not an external-payment violation. Without the plugin it still is.
