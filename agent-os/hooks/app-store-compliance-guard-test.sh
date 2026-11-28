@@ -4070,6 +4070,9 @@ module.exports = p;"
   js_at "js-90 a double-quoted devServer proxy in vue.config.js stays silent" 0 vue.config.js 'module.exports = { devServer: { proxy: "http://localhost:3000" } };'
   js_at "js-91 a Next rewrites destination on localhost still fires" next.config.js:1 next.config.js "module.exports = { async rewrites() { return [{ source: '/api/:p*', destination: 'http://localhost:3000/:p*' }]; } };"
   js_at "js-92 a Vite server.proxy target stays silent" 0 vite.config.ts "export default { server: { proxy: { '/api': { target: 'http://localhost:8080' } } } };"
+  js_at "js-127 a Vite server.host localhost stays silent" 0 vite.config.ts "export default defineConfig({ server: { host: 'localhost', origin: 'http://localhost:5173', hmr: { host: 'localhost' } }, preview: { host: 'localhost' } });"
+  js_at "js-128 a vitest jsdom url localhost in a vite config stays silent" 0 vite.config.ts "export default defineConfig({ test: { environment: 'jsdom', environmentOptions: { jsdom: { url: 'http://localhost' } } } });"
+  js_at "js-129 a Vite define staging host still fires beside a skipped server block" vite.config.ts:1 vite.config.ts "export default defineConfig({ server: { host: 'localhost' }, define: { server: JSON.stringify('https://staging.acme.io') } });"
   js_at "js-93 a single-quoted host in a jest.config.js inside app source stays silent" 0 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-94 a single-quoted host in a root jest.config.js stays silent" 0 jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-95 a single-quoted host in an msw handler under src/mocks stays silent" 0 src/mocks/handlers.ts "export const h = rest.get('http://localhost:3000/user', r);"
@@ -4158,8 +4161,17 @@ export const b = \"http://localhost:3000\";")"
   OUT="$(PATH="$NONODE" bash "$GUARD" "$D" 2>&1)"
   sh_at 'src/api.ts:2' && ok "js-15 without node the double-quoted grep still runs" || bad "js-15 without node the double-quoted grep still runs"
   rm -rf "$D" "$NONODE"
+  # #2423 review. The double-quoted fallback says so in one report line, with no change to the exit code.
+  JS_NOTE='Note. Single-quoted and template strings in JS and TS files were not checked'
+  NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
+  D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"; RC1=$?
+  ! rr_has "$JS_NOTE" && ok "js-126 with a trusted parser the fallback note is absent" || bad "js-126 with a trusted parser the fallback note is absent"
+  OUT="$(BABEL_PARSER_DIR="" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"; RC2=$?
+  rr_has "$JS_NOTE" && rr_has 'BABEL_PARSER_DIR or run npm i -g @babel/parser' && [ "$RC1" = "$RC2" ] && ok "js-125 with no parser the report notes the double-quoted fallback, exit code unchanged" || bad "js-125 with no parser the report notes the double-quoted fallback, exit code unchanged"
+  rm -rf "$D" "$NOGLOBAL"
 else
-  echo "SKIP  js-1 to js-124 (no node or no @babel/parser at $BABEL_PARSER_DIR)"
+  echo "SKIP  js-1 to js-129 (no node or no @babel/parser at $BABEL_PARSER_DIR)"
 fi
 
 D="$(mk_ship 'let api = "https://api.acme.io"')"; mkdir -p "$D/.github/workflows"

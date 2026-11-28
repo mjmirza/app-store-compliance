@@ -594,7 +594,7 @@ JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(
 JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|local))[.][cm]?[jt]s$'
 # A jest, vitest, karma or wdio config is a test tool wherever it lives.
 JS_TESTCFG_RE='^((jest|vitest|karma|wdio)[.]conf(ig)?)[.][cm]?[jt]s$'
-# Build configs can put values in the bundle, so they are read in full except devServer and proxy settings.
+# Build configs can put values in the bundle, so they are read in full except devServer, proxy and Vite dev settings.
 JS_BUILDCFG_RE='^(next|vue|nuxt|svelte|astro|vite|webpack|rollup|babel|metro)[.]config[.][cm]?[jt]s$'
 js_root_cfg() {  # $1 file, $2 name regex. True when the name matches and it sits at the scan root or a package root
   local b="${1##*/}" d="${1%/*}"
@@ -629,6 +629,9 @@ const re = new RegExp(pattern);
 // Build configs at a package root. A string under their devServer or proxy settings never ships.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
 const DEV_KEYS = new Set(["devServer", "proxy"]);
+// In a vite config the top-level server, preview and test settings never ship either. define and the rest are read.
+const VITE_KEYS = new Set(["server", "preview", "test"]);
+const VITE_CFG = /(^|\/)vite[.]config[.][cm]?[jt]s$/;
 const keyName = (k) => !k ? null : k.type === "Identifier" ? k.name : k.type === "StringLiteral" ? k.value : null;
 // A localhost that is no backend. a dev-only branch or a hostname check holding only a localhost,
 // or a Capacitor or Ionic app origin with nothing else that matches.
@@ -640,7 +643,7 @@ const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostn
 const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => !t ? 0 : (t.type === "Identifier" && t.name === "__DEV__") ? 1 : (t.type === "UnaryExpression" && t.operator === "!") ? -devTest(t.argument) : (t.type === "BinaryExpression" && /^={2,3}$/.test(t.operator) && ((envMember(t.left) && plainText(t.right) === "development") || (envMember(t.right) && plainText(t.left) === "development"))) ? 1 : 0;
-const DEVSRV = 1, LOCALOK = 2;
+const DEVSRV = 1, LOCALOK = 2, NESTED = 4;
 const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock)$/;
 const FLOW_TYPE = new Set(["TypeAlias", "OpaqueType", "InterfaceDeclaration", "TypeAnnotation", "TypeParameterDeclaration", "TypeParameterInstantiation", "DeclareModule", "DeclareModuleExports", "DeclareVariable", "DeclareFunction", "DeclareClass", "DeclareTypeAlias", "DeclareOpaqueType", "DeclareInterface", "DeclareExportDeclaration", "DeclareExportAllDeclaration"]);
 const SKIP_KEYS = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
@@ -684,7 +687,7 @@ const pathKeys = (n, amd, cont) => n.type === "BinaryExpression" ? (n.operator =
 // Keys whose values continue a file path already seen, so their own first piece need not start with . or /.
 const contKey = (n, k) => k === "arguments" || ((n.type === "TemplateLiteral" || n.type === "BinaryExpression") && k !== "quasis");
 const typeOnly = (n) => (n.type.startsWith("TS") && !TS_CODE.test(n.type)) || FLOW_TYPE.has(n.type) || n.declare === true || n.importKind === "type" || n.exportKind === "type" || (n.type === "TSModuleDeclaration" && n.declare);
-function firstHits(ast, isCfg) {
+function firstHits(ast, isCfg, isVite) {
   let best = null, dq = null;
   const stack = [ast.program];
   // Bits a node passes to its children. DEVSRV under a devServer or proxy key, LOCALOK in a dev-only branch.
@@ -704,7 +707,10 @@ function firstHits(ast, isCfg) {
     if (n.type === "StringLiteral") text = n.value;
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
     // The value of a devServer or proxy key in a build config, and both sides of a hostname check.
-    if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed && DEV_KEYS.has(keyName(n.key))) extra = (v) => v === n.key ? 0 : DEVSRV;
+    if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed) {
+      const k = keyName(n.key), dev = DEV_KEYS.has(k) || (isVite && !(nb & NESTED) && VITE_KEYS.has(k));
+      extra = (v) => v === n.key ? 0 : (NESTED | (dev ? DEVSRV : 0));
+    }
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { mark(n.left, LOCALOK); mark(n.right, LOCALOK); }
     if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object)) mark(n.arguments[0], LOCALOK);
     if (n.type === "ConditionalExpression" || n.type === "IfStatement") { const d = devTest(n.test); if (d) mark(d > 0 ? n.consequent : n.alternate, LOCALOK); }
@@ -744,7 +750,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
-  const [hit, dq] = firstHits(ast, CFG.has(f));
+  const [hit, dq] = firstHits(ast, CFG.has(f), CFG.has(f) && VITE_CFG.test(f));
   out.push(f + "\t" + (hit ? hit.loc.start.line : "-") + "\t" + (dq ? dq.loc.start.line : "-"));
 }
 process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
@@ -777,10 +783,13 @@ js_parser() {  # prints the path of a trusted @babel/parser, or nothing
 }
 js_strings() {  # $1 regex. Writes $FILELIST.js and returns 0 when Node and @babel/parser read the shipped JS and TS files
   : > "$FILELIST.js" 2>/dev/null || return 1
-  command -v node >/dev/null 2>&1 || return 1
-  local parser
-  parser="$(js_parser)"
-  [ -n "$parser" ] || return 1
+  local parser=""
+  command -v node >/dev/null 2>&1 && parser="$(js_parser)"
+  if [ -z "$parser" ]; then
+    # Say so in the report when JS or TS files were read for double quotes only. Not a finding.
+    grep -Eq "$JS_STR_EXT_RE" "${SHIPLIST:-$FILELIST}" 2>/dev/null && JS_STR_NOPARSER=1
+    return 1
+  fi
   local f
   : > "$FILELIST.jscfg" 2>/dev/null || return 1
   while IFS= read -r f; do js_root_cfg "$f" "$JS_BUILDCFG_RE" && printf '%s\n' "$f"; done < <(grep -E "$JS_STR_EXT_RE" "${SHIPLIST:-$FILELIST}") > "$FILELIST.jscfg"
@@ -2453,6 +2462,9 @@ print_deadlines
 
 # ===== summary and exit =====
 echo ""
+if [ "${JS_STR_NOPARSER:-0}" = 1 ]; then
+  echo "Note. Single-quoted and template strings in JS and TS files were not checked for localhost or staging hosts, because node or @babel/parser was not found. Set BABEL_PARSER_DIR or run npm i -g @babel/parser to check them."
+fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
 COV_WHY=""
