@@ -3461,6 +3461,26 @@ for c in 'Analytics.log("view terms")' 'Button(action: { termsAccepted = true })
 $c")"
   gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 done
+# A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard, like SubscriptionStoreView.
+D="$(gs_ios Paywall.swift 'import RevenueCatUI
+let period = product.subscriptionPeriod
+PaywallView(displayCloseButton: true)')"
+gs_check "subt-117 a RevenueCatUI PaywallView stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'import RevenueCatUI
+let period = product.subscriptionPeriod
+var body: some View { Home().presentPaywallIfNeeded(requiredEntitlementIdentifier: "pro") }')"
+gs_check "subt-118 a RevenueCatUI presentPaywallIfNeeded stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-119 a React Native RevenueCatUI paywall stays silent" "$(subt_rn 'import RevenueCatUI from "react-native-purchases-ui";
+await RevenueCatUI.presentPaywall();')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-120 a Flutter RevenueCatUI paywall stays silent" "$(subt_flutter "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';
+await RevenueCatUI.presentPaywall();")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'import RevenueCat
+let period = product.subscriptionPeriod
+let result = try await Purchases.shared.purchase(package: pkg)')"
+gs_check "subt-121 RevenueCat used for purchases only is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscriptionPeriod
+PaywallView(displayCloseButton: true)')"
+gs_check "subt-122 an own PaywallView without RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

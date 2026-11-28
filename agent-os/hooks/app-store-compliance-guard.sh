@@ -1089,6 +1089,9 @@ subscription_hit() {
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
   if impl_has 'SubscriptionStoreView' && ! impl_has 'storeButton\([[:space:]]*\.hidden[[:space:]]*,[[:space:]]*for:[^)]*\.policies'; then return 0; fi
+  # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. Counted only when the app imports RevenueCatUI.
+  if impl_has 'import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|react-native-purchases-ui|purchases_ui_flutter' \
+    && impl_has '(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'; then return 0; fi
   command -v python3 >/dev/null 2>&1 || return 0
   terms_inputs 2>/dev/null | python3 -c "$TERMS_PY" terms 2>/dev/null
 }
