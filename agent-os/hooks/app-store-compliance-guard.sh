@@ -1160,6 +1160,7 @@ def gated_many(code, stops):
 def imports_ip(text):
     # import ImagePlayground in any form, with attributes, an access level or a declaration kind.
     how = ""
+    text = text.lstrip(chr(0xFEFF))
     # One line can hold several imports, as in import SwiftUI; import ImagePlayground.
     for line in (seg for row in text.split(chr(10)) for seg in row.split(";")):
         words = [w for w in line.split() if not w.startswith("@") and w not in ("public", "internal", "package", "private", "fileprivate")]
