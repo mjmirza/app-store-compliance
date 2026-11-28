@@ -4068,6 +4068,38 @@ D="$(gs_ios ok.swift 'let a = 1')"; mkdir -p "$D/App.xcodeproj"
 printf "{\n A1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n PRODUCT_BUNDLE_IDENTIFIER = com.a;\n IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n // \"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]\" = 12.0;\n };\n name = Release;\n };\n}\n" > "$D/App.xcodeproj/project.pbxproj"
 gs_check "ios13-quoted-9 a commented-out quoted key stays silent" "$D" 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' 0
 
+# ===== Issue 2431. Build output, tool caches and lockfiles never ship, so they are not app source. =====
+# Each case failed on the guard before the prune list covered these names: a vendored plugin bundle and a
+# generated cache carried a shipped-looking finding, and a lockfile's dependency metadata did too.
+for VD in grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+  mkdir -p "$D/$VD/deep"; printf 'document.cookie = "a=1";\n' > "$D/$VD/deep/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && bad "2431-1 a cookie write under $VD is not app source" || ok "2431-1 a cookie write under $VD is not app source"
+  rm -rf "$D"
+done
+# The control: the same cookie write in the app's own source still fires.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && ok "2431-2 the same cookie write in app source still fires" || bad "2431-2 the same cookie write in app source still fires"
+rm -rf "$D"
+# A lockfile's funding field is dependency metadata, not an in-app donation link.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && bad "2431-3 a lockfile funding field is not an in-app donation link" || ok "2431-3 a lockfile funding field is not an in-app donation link"
+rm -rf "$D"
+# The control: a donation URL in the app's own code still fires, and package.json still counts as a manifest.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && ok "2431-4 the same donation URL in app source still fires" || bad "2431-4 the same donation URL in app source still fires"
+rm -rf "$D"
+
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

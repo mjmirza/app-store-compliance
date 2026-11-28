@@ -741,8 +741,9 @@ find "$DIR" -mindepth 1 \
     -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
     -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
     -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
+    -o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o -name dist-dev \
     ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-  -o -type f \( \
+  -o -type f ! -name 'package-lock.json' ! -name 'npm-shrinkwrap.json' ! -name 'pnpm-lock.yaml' \( \
   -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' \
   -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts' \
   -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
