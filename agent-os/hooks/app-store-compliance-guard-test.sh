@@ -3481,6 +3481,28 @@ gs_check "subt-121 RevenueCat used for purchases only is flagged" "$D" 'APPLE-3.
 D="$(gs_ios Paywall.swift 'let period = product.subscriptionPeriod
 PaywallView(displayCloseButton: true)')"
 gs_check "subt-122 an own PaywallView without RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The RevenueCatUI import and the paywall must share a file. An @_exported import covers the whole module.
+D="$(gs_ios Store.swift 'import RevenueCatUI
+let ready = true')"
+printf '%s\n' 'let period = product.subscriptionPeriod' 'struct PaywallView: View { var body: some View { Text("Upgrade") } }' > "$D/App/Paywall.swift"
+gs_check "subt-123 an own PaywallView in a file without the RevenueCatUI import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Exports.swift '@_exported import RevenueCatUI')"
+printf '%s\n' 'let period = product.subscriptionPeriod' 'PaywallView(displayCloseButton: true)' > "$D/App/Paywall.swift"
+gs_check "subt-124 an @_exported RevenueCatUI import covers a PaywallView in another file" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+subt_cap() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App/App" "$d/src"
+  printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"}}' > "$d/package.json"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/ios/App/App/Info.plist"
+  printf "const policy = 'https://realbackend.io/privacy-policy';\nconst subs = await getSubscriptions({skus});\n%s\n" "$1" > "$d/src/paywall.ts"
+  echo "$d"
+}
+gs_check "subt-125 a Capacitor RevenueCatUI presentPaywall stays silent" "$(subt_cap "import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+await RevenueCatUI.presentPaywall();")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-125b a Capacitor subscription with no paywall is flagged" "$(subt_cap 'const termsAccepted = false;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.m '@import RevenueCatUI;
+RCPaywallViewController *vc = [[RCPaywallViewController alloc] initWithOffering:nil displayCloseButton:YES shouldBlockTouchEvents:NO dismissRequestedHandler:nil];')"
+printf '%s\n' 'let period = product.subscriptionPeriod' > "$D/App/Store.swift"
+gs_check "subt-126 an Objective-C RCPaywallViewController stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
