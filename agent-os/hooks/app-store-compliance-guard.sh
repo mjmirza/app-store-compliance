@@ -2812,20 +2812,76 @@ ENTRYBASE = rx(
     + "|BroadcastReceiver|FlutterActivity>>~b"
 )
 ENTRYNAMES = set("AppDelegate SceneDelegate App MainActivity MainApplication".split())
+# Every named function is a unit that needs a chain of references back to an entry point, like a type.
+FUNCKW = rx("~b<?func|fun|function|def|fn|sub>>~s+~*?~s*" + GEN + REC + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP)
+GOFUNC = rx("~bfunc~s*~" + LP + "[^" + RP + "]*~" + RP + "~s*" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+JSFN = rx(
+    "~b<?const|let|var>>~s+" + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP + "~s*<?:[^=]*>>?=~s*<?async~s*>>?"
+    + "<?function~b|~" + LP + "[^=;]*=>|[A-Za-z_$][A-Za-z0-9_$]*~s*=>|<?React~.>>?<?useCallback|useMemo>>~s*~" + LP + "|~" + LP + "~s*$>>"
+)
+METHODHEAD = rx("^~s*" + LP + MODS + RP + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP + "~s*" + GEN + "~" + LP)
+ARROWHEAD = rx("^~s*" + LP + MODS + RP + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "~s*" + GEN + "~" + LP + "[^;]*~" + RP + "[^;=]*=>")
+SWIFTVAR = rx("~bvar~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "~s*:[^=" + LB + "]*~" + LB)
+# Members the framework itself calls once their type is reached. Anything else must be referenced.
+LIFE_SWIFT = set(
+    """body viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear loadView
+awakeFromNib application scene sceneDidBecomeActive sceneWillEnterForeground""".split()
+)
+LIFE_JS = set("render constructor componentDidMount componentDidUpdate componentWillUnmount".split())
+OVERRIDE = rx("~boverride~b|@Override~b|@override~b")
+EXPORTREF = rx("^~s*<?export~s+default~s+[A-Za-z_$][A-Za-z0-9_$]*~s*;?~s*$|module~.exports~b|exports~.[A-Za-z_$][A-Za-z0-9_$]*~s*=>>")
+WORK_MAX = 20000
+
+
+class Budget(Exception):
+    pass
+
+
 MAINATTR = rx("@<?main|UIApplicationMain|NSApplicationMain>>~b")
 DEVIF = rx("~bif~s*~" + LP + "~s*<?__DEV__|kDebugMode>>~s*~" + RP)
 DEVAND = rx("~b<?__DEV__|kDebugMode>>~s*&&")
 SIM = "targetEnvironment" + LP + "simulator" + RP
 
 
-def dbg_cond(cond):
-    # 1 for a debug or simulator only branch, -1 for its negation, 0 otherwise.
+def dbg_mentions(cond):
+    # Any condition naming DEBUG or the simulator, in any combination, is a debug only branch.
     c = cond.replace(" ", "")
-    if "||" in c:
-        return 0
-    if "!DEBUG" in c or "!" + SIM in c:
-        return -1
-    return 1 if rx("~bDEBUG~b").search(c) or SIM in c else 0
+    return "DEBUG" in c or SIM in c
+
+
+def dbg_exact(cond):
+    # Only a bare DEBUG or simulator check has an else branch a Release build surely runs.
+    return cond.replace(" ", "") in ("DEBUG", SIM)
+
+
+# A JS, Dart or Android debug flag. Any statement or expression naming one never counts.
+DEVFLAG = rx("~b<?__DEV__|kDebugMode|kReleaseMode|kProfileMode|NODE_ENV>>~b|~bBuildConfig~s*~.~s*DEBUG~b|~bimport~.meta~.env~.DEV~b")
+BARE_IF = rx("^~s*<?~" + RB + "~s*>>?<?else~s+>>?if~s*~" + LP)
+DEV_CONT = ("=", "+", ",", LP, "?", ":", "&&", "||", "=>")
+
+
+def dev_extent(cl, j):
+    # Line j and the lines its expression or block runs on to, plus the statement a braceless if guards.
+    out, depth, q = [], 0, j
+    while q < len(cl) and q < j + 600:
+        out.append(q)
+        for ch in cl[q]:
+            if ch in LP + LS + LB:
+                depth += 1
+            elif ch in RP + RS + RB:
+                depth -= 1
+        s = cl[q].rstrip()
+        if depth <= 0 and s.strip() and not s.endswith(DEV_CONT):
+            break
+        q += 1
+    last = cl[out[-1]].rstrip()
+    if len(out) == 1 and BARE_IF.match(cl[j]) and last.endswith(RP):
+        nq = next_code(cl, j)
+        if nq is not None:
+            out.extend(dev_extent(cl, nq))
+    return out
+
+
 LABEL = rx(LS + LP + "," + RS + "~s*" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + ":" + LP + "?!:" + RP)
 
 
@@ -3427,36 +3483,53 @@ def main():
     if not anchored:
         print("UNSURE")
         return
-    dbg_memo, reach_memo = {}, {}
+    dbg_memo, reach_memo, enc_memo, units_memo, scl_memo, work = {}, {}, {}, {}, {}, [0]
+
+    def spend():
+        # A global work budget. Past it nothing is vouched for, so the verdict is UNSURE.
+        work[0] += 1
+        if work[0] > WORK_MAX:
+            raise Budget()
+
+    def scl(p):
+        if p not in scl_memo:
+            scl_memo[p] = [scrub(x) for x in nocom[p]]
+        return scl_memo[p]
 
     def debug_lines(p):
-        # Lines a Release build never runs. Debug and simulator conditions, previews, dev only branches.
+        # Lines a Release build may never run. Debug and simulator conditions, previews, dev only branches.
         if p in dbg_memo:
             return dbg_memo[p]
-        out, stack, lines = set(), [], nocom[p]
+        out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
             t = raw.strip()
+            # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
-                k = dbg_cond(t[3:])
-                stack.append([k, k])
+                cond = t[3:]
+                hit = dbg_mentions(cond)
+                stack.append([hit, not hit or dbg_exact(cond)])
             elif t.startswith("#elseif") and stack:
-                stack[-1][1] = dbg_cond(t[7:])
+                cond, f = t[7:], stack[-1]
+                f[0] = dbg_mentions(cond) or not f[1]
+                f[1] = f[1] and (not dbg_mentions(cond) or dbg_exact(cond))
             elif t.startswith("#else") and stack:
-                stack[-1][1] = 1 if stack[-1][0] == -1 else 0
+                stack[-1][0] = not stack[-1][1]
             elif t.startswith("#endif") and stack:
                 stack.pop()
-            elif any(f[1] == 1 for f in stack):
+            elif any(f[0] for f in stack):
                 out.add(j)
+            if DEVFLAG.search(cl[j]):
+                out.update(dev_extent(cl, j))
             heads = []
             if t.startswith("#Preview"):
                 heads.append(raw.find("#Preview"))
-            m = TYPEDECL2.search(scrub(raw))
+            m = TYPEDECL2.search(cl[j])
             if m and "PreviewProvider" in raw:
                 heads.append(m.start())
-            m = DEVIF.search(scrub(raw))
+            m = DEVIF.search(cl[j])
             if m:
                 heads.append(m.start())
-            if DEVAND.search(scrub(raw)):
+            if DEVAND.search(cl[j]):
                 out.add(j)
             if t.startswith("@Preview"):
                 for q in range(j, min(len(lines), j + 4)):
@@ -3468,45 +3541,140 @@ def main():
         dbg_memo[p] = out
         return out
 
-    def enclosing(p, i):
-        # The innermost type, component or widget whose body holds line i, or None at the top level.
-        lines, js = nocom[p], p.endswith(JS_EXT)
-        for j in range(i, max(-1, i - 4000), -1):
-            c = scrub(lines[j])
-            ms = list(TYPEDECL2.finditer(c)) + (list(JSCOMP.finditer(c)) if js else [])
-            for m in sorted(ms, key=lambda x: -x.start()):
-                region, ok = block(lines, j, m.start())
-                if i in region and (len(region) > 1 or j == i):
-                    return m.group(1), j, set(region), ok
-        return None
+    def span(p, j, col):
+        # The lines a declaration opened at column col of line j covers, and whether its end was found.
+        region, ok = block(nocom[p], j, col)
+        if len(region) == 1 and scl(p)[j].rstrip().endswith(("=", "=>", LP)):
+            more = cont(scl(p), j)
+            region, ok = (more, ok) if more is not None else ([j], False)
+        return set(region), ok
 
-    def reach(p, name, j, region, trail):
-        # A type counts when a chain of references leads to an app entry point or to top level code.
-        key = (p, name, j)
-        if key in reach_memo:
-            return reach_memo[key]
-        if key in trail or len(trail) > 8:
-            return False
-        head = " ".join(src[p][max(0, j - 3) : j + 1])
-        if name in ENTRYNAMES or MAINATTR.search(head) or ENTRYBASE.search(scrub(src[p][j])):
-            reach_memo[key] = True
+    def units_on(p, j):
+        # Every type, component, function or computed property declared on line j.
+        if (p, j) in units_memo:
+            return units_memo[(p, j)]
+        c, js, out = scl(p)[j], p.endswith(JS_EXT), []
+        pats = [(TYPEDECL2, "type"), (FUNCKW, "func"), (GOFUNC, "func")]
+        if js:
+            pats += [(JSCOMP, "type"), (JSFN, "func")]
+        if p.endswith(".swift"):
+            pats.append((SWIFTVAR, "var"))
+        for pat, kind in pats:
+            for m in pat.finditer(c):
+                region, ok = span(p, j, m.start())
+                out.append((m.group(1), j, m.start(), kind, region, ok))
+        m = METHODHEAD.match(c)
+        words = set(m.group(1).split()) if m else set()
+        if m and m.group(2) not in CTRL and not words & (CTRL | NOT_TYPE):
+            d = body_def(nocom[p], scl(p), j, METHODHEAD, js)
+            if d:
+                region, ok = block(nocom[p], d[0], d[1])
+                out.append((m.group(2), j, m.start(2), "func", set(range(j, d[0])) | set(region), ok))
+            elif words:
+                a = ARROWHEAD.match(c)
+                if a:
+                    region = cont(scl(p), j)
+                    out.append((a.group(2), j, a.start(2), "func", set(region or [j]), region is not None))
+        # One unit per name, so a head two patterns both match is never its own parent.
+        uniq = []
+        for u in out:
+            if all(x[0] != u[0] for x in uniq):
+                uniq.append(u)
+        units_memo[(p, j)] = uniq
+        return uniq
+
+    def enclosing(p, i, start=None, maxcol=None):
+        # The innermost unit whose body holds line i, or None at the top level.
+        key = (p, i, start, maxcol)
+        if key in enc_memo:
+            return enc_memo[key]
+        spend()
+        res, top = None, i if start is None else start
+        for j in range(top, max(-1, top - 4000), -1):
+            for u in sorted(units_on(p, j), key=lambda x: -x[2]):
+                if j == top and maxcol is not None and u[2] >= maxcol:
+                    continue
+                if i in u[4] and (len(u[4]) > 1 or j == i):
+                    res = u
+                    break
+            if res:
+                break
+        enc_memo[key] = res
+        return res
+
+    def is_entry(p, u):
+        name, j, col, kind = u[0], u[1], u[2], u[3]
+        if name in ENTRYNAMES:
             return True
-        pat, got = rx("~b" + re.escape(name) + "~b"), False
+        if kind == "type":
+            head = " ".join(src[p][max(0, j - 3) : j + 1])
+            return bool(MAINATTR.search(head) or ENTRYBASE.search(scrub(src[p][j])))
+        return kind == "func" and name == "main" and enclosing(p, j, j, col) is None
+
+    def overrides(p, j):
+        if OVERRIDE.search(scl(p)[j]):
+            return True
+        k = j - 1
+        while k >= 0 and k > j - 4 and nocom[p][k].strip().startswith("@"):
+            if OVERRIDE.search(scl(p)[k]):
+                return True
+            k -= 1
+        return False
+
+    def preds(p, u):
+        # What makes unit u run. Each reference outside it, and for a framework called member, its type.
+        name, j, col, kind, region = u[:5]
+        out = []
+        if kind in ("func", "var"):
+            par = enclosing(p, j, j, col)
+            life = LIFE_SWIFT if p.endswith(".swift") else LIFE_JS if p.endswith(JS_EXT) else set()
+            if par and par[3] == "type" and (name in life or overrides(p, j)):
+                out.append((p, par))
+        pat = rx("~b" + re.escape(name) + "~b")
         for q, k in where.get(name, []):
+            spend()
             if TESTPATH.search(q) or (q == p and k in region) or k in debug_lines(q):
                 continue
-            c = scrub(nocom[q][k])
-            if not pat.search(c) or any(m.group(1) == name for m in TYPEDECL2.finditer(c)):
+            c = scl(q)[k]
+            if not pat.search(c) or IMPORTISH.search(c) or EXPORTREF.search(c):
                 continue
-            enc = enclosing(q, k)
-            if enc is None:
+            if any(x[0] == name for x in units_on(q, k)):
+                continue
+            out.append((q, enclosing(q, k)))
+        return out
+
+    def reach(p, u):
+        # A unit counts when a chain of references leads to an app entry point or to top level code.
+        # Searched once over the reference graph. A unit found unreachable stays unreachable for the run.
+        k0 = (p, u[1], u[2])
+        if k0 in reach_memo:
+            return reach_memo[k0]
+        todo, met, got = [(p, u)], {k0}, False
+        while todo and not got:
+            q, v = todo.pop()
+            spend()
+            if not v[5]:
+                continue
+            if is_entry(q, v):
                 got = True
-            elif enc[3]:
-                got = reach(q, enc[0], enc[1], enc[2], trail | {key})
-            if got:
                 break
-        if not trail:
-            reach_memo[key] = got
+            for r, w in preds(q, v):
+                if w is None:
+                    got = True
+                    break
+                kw = (r, w[1], w[2])
+                if reach_memo.get(kw) is True:
+                    got = True
+                    break
+                if kw in met or kw in reach_memo:
+                    continue
+                met.add(kw)
+                todo.append((r, w))
+        if got:
+            reach_memo[k0] = True
+        else:
+            for kw in met:
+                reach_memo[kw] = False
         return got
 
     def release_use(p, i):
@@ -3516,7 +3684,7 @@ def main():
         enc = enclosing(p, i)
         if enc is None:
             return True
-        return enc[3] and reach(p, enc[0], enc[1], enc[2], frozenset())
+        return reach(p, enc)
 
     # The entry point must be used somewhere, as a call or an action handed to a control. A dead one proves nothing.
     # Every file holding a use, or the deletion itself, is read in full, so no branch around the use is skipped.
@@ -3532,7 +3700,14 @@ def main():
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
-                if not release_use(p, i):
+                # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
+                full.add(p)
+                try:
+                    live = release_use(p, i)
+                except Budget:
+                    print("UNSURE")
+                    return
+                if not live:
                     continue
                 used = True
                 full.add(p)

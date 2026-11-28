@@ -1064,6 +1064,75 @@ for k in fl dw; do
     App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
 done
 
+# Round 8. Every named function is a unit that needs a chain back to an entry point, like a type.
+# Any debug condition, in any combination, and any statement naming a dev flag never counts.
+RR_KT_API='interface Api {\n  @DELETE("users/me")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n'
+RR_KT_ACC='object AccountService {\n  suspend fun deleteAccount() {\n    api.deleteUser("me")\n  }\n}\n'
+RR_KT_DEL='@Composable\nfun DeleteScreen() {\n  Button(onClick = { AccountService.deleteAccount() }) { Text("x") }\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=UNSURE; else want=fire; fi
+  ${k}_case "rr-10 a deletion called only from a Swift function nothing calls is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n  }\n}\n' \
+    App/D.swift 'func legacyWipe() {\n  Task { try? await AccountService.deleteAccount() }\n}\n'
+  ${k}_case "rr-11 a deletion called only from a Compose screen nothing shows is not clean" "$want" \
+    App/Api.kt "$RR_KT_API" App/Acc.kt "$RR_KT_ACC" App/Mail.kt 'val SUPPORT_MAIL = "mailto:help@x.io"\n' \
+    App/Main.kt 'class MainActivity : ComponentActivity() {\n  override fun onCreate(b: Bundle?) {\n    setContent { Home() }\n  }\n}\n' \
+    App/Home.kt '@Composable\nfun Home() {\n  Text("hi")\n}\n' App/Del.kt "$RR_KT_DEL"
+  ${k}_case "rr-12 a deletion called only from an exported function nothing imports is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  return <Home />;\n}\n' \
+    App/wipe.ts 'import { deleteAccount } from "./account";\nexport function legacyWipe() {\n  deleteAccount();\n}\n'
+  ${k}_case "rr-13 a deletion under a compound DEBUG condition is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n    #if DEBUG && !targetEnvironment(simulator)\n    EraseSheet()\n    #endif\n  }\n}\n' \
+    App/D.swift "struct EraseSheet: View {\n  var body: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rr-14 a deletion in a JS __DEV__ ternary is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  return (\n    <View>\n      {__DEV__ ? <Button onPress={() => deleteAccount()} /> : null}\n    </View>\n  );\n}\n'
+  ${k}_case "rr-15 a deletion behind a braceless JS __DEV__ if is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  if (__DEV__)\n    return <Button onPress={() => deleteAccount()} />;\n  return <Home />;\n}\n'
+  ${k}_case "rr-16 a deletion in the else of a compound DEBUG condition is not clean" "$want" \
+    App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu(); HelpView() } }\n}\n' \
+    App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/DebugMenu.swift "struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG || BETA\n    Text(\"debug\")\n    #else\n$RR_BTN    #endif\n  }\n}\n"
+  ${k}_case "rr-17 a deletion in an unused method of a presented view is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n  }\n  func legacyWipe() {\n    Task { try? await AccountService.deleteAccount() }\n  }\n}\n'
+done
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "rp-5 a deletion in the body of the @main App is clean" "$want" \
+    App/A.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/H.swift "$RR_HELP" \
+    App/R.swift "@main\nstruct DemoApp: App {\n  var body: some Scene {\n    WindowGroup {\n$RR_BTN    }\n  }\n}\n"
+  ${k}_case "rp-6 a Compose screen MainActivity sets as content is clean" "$want" \
+    App/Api.kt "$RR_KT_API" App/Acc.kt "$RR_KT_ACC" App/Mail.kt 'val SUPPORT_MAIL = "mailto:help@x.io"\n' \
+    App/Main.kt 'class MainActivity : ComponentActivity() {\n  override fun onCreate(b: Bundle?) {\n    setContent { DeleteScreen() }\n  }\n}\n' \
+    App/Del.kt "$RR_KT_DEL"
+  ${k}_case "rp-7 a Swift function the root view calls is clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n    Button("Delete") { legacyWipe() }\n  }\n}\n' \
+    App/D.swift 'func legacyWipe() {\n  Task { try? await AccountService.deleteAccount() }\n}\n'
+done
+# A dense dead cluster of views is searched once, quickly, and gives no clearance.
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '%b' "$RR_ACC" > "$D/App/A.swift"; printf '%b' "$RR_SUP" > "$D/App/Support.swift"
+python3 -c '
+import sys
+d = sys.argv[1]
+for i in range(20):
+    refs = "".join("    T%d()\n" % ((i + k) % 20) for k in range(1, 8))
+    use = "    Button(" + chr(34) + "x" + chr(34) + ") { Task { try? await AccountService.deleteAccount() } }\n" if i == 0 else ""
+    open("%s/App/T%d.swift" % (d, i), "w").write("struct T%d: View {\n  var body: some View {\n%s%s  }\n}\n" % (i, refs, use))
+' "$D"
+find "$D" -type f > "$D.list"
+t0="$(now)"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+t1="$(now)"
+[ "$got" = UNSURE ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 3 else 1)" && ok "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds" || bad "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds (got: $got)"
+rm -rf "$D" "$D.list"
+
 # 52 A cross-platform app selling digital goods through a store plugin, and physical goods through a
 # payment SDK, is not an external-payment violation. Without the plugin it still is.
 mk_flutter_pay() {
