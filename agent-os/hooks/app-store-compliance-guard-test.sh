@@ -4070,7 +4070,7 @@ module.exports = p;"
   js_at "js-90 a double-quoted devServer proxy in vue.config.js stays silent" 0 vue.config.js 'module.exports = { devServer: { proxy: "http://localhost:3000" } };'
   js_at "js-91 a Next rewrites destination on localhost still fires" next.config.js:1 next.config.js "module.exports = { async rewrites() { return [{ source: '/api/:p*', destination: 'http://localhost:3000/:p*' }]; } };"
   js_at "js-92 a Vite server.proxy target stays silent" 0 vite.config.ts "export default { server: { proxy: { '/api': { target: 'http://localhost:8080' } } } };"
-  js_at "js-93 a jest.config.js inside app source is scanned in full" src/config/jest.config.js:1 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
+  js_at "js-93 a single-quoted host in a jest.config.js inside app source stays silent" 0 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-94 a single-quoted host in a root jest.config.js stays silent" 0 jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-95 a single-quoted host in an msw handler under src/mocks stays silent" 0 src/mocks/handlers.ts "export const h = rest.get('http://localhost:3000/user', r);"
   js_at "js-96 a single-quoted host in setupJest.ts stays silent" 0 src/setupJest.ts "global.API = 'http://localhost:3000';"
@@ -4086,6 +4086,37 @@ if (process.env.NODE_ENV === 'development') { api = \"http://localhost:3000\"; }
   js_case "js-104 a localhost in the false branch of __DEV__ fires" src/a.js:1 a.js "export const api = __DEV__ ? 'https://api.acme.io' : 'http://localhost:3000';"
   js_case "js-105 a staging host in the true branch of __DEV__ still fires" src/a.js:1 a.js "export const api = __DEV__ ? 'https://staging.acme.io' : 'https://api.acme.io';"
   js_case "js-106 a capacitor origin with a staging path still fires" src/a.js:1 a.js "export const u = 'capacitor://localhost/https://staging.acme.io';"
+  # #2423 round 3. More dev-only files read only for double quotes, as on main, and bare hosts that main fires on.
+  for cfg in wdio.conf.js karma.conf.js proxy.conf.js webpack.dev.js webpack.local.js config/jest.config.js; do
+    js_at "js-110 a single-quoted host in $cfg stays silent" 0 "$cfg" "module.exports = { url: 'http://localhost:4723' };"
+    js_at "js-111 a double-quoted host in $cfg still fires, as on main" "$cfg:1" "$cfg" 'module.exports = { url: "http://localhost:4723" };'
+  done
+  js_at "js-112 a single-quoted target in src/setupProxy.js stays silent" 0 src/setupProxy.js "module.exports = (app) => app.use(proxy({ target: 'http://localhost:5000' }));"
+  js_at "js-113 a double-quoted target in src/setupProxy.js still fires, as on main" src/setupProxy.js:1 src/setupProxy.js 'module.exports = (app) => app.use(proxy({ target: "http://localhost:5000" }));'
+  js_at "js-114 a setupProxy.js outside src is read in full" lib/setupProxy.js:1 lib/setupProxy.js "module.exports = { target: 'http://localhost:5000' };"
+  js_at "js-115 a proxy.conf.js inside app source is read in full" src/net/proxy.conf.js:1 src/net/proxy.conf.js "module.exports = { target: 'http://localhost:3000' };"
+  for env in development dev local; do
+    js_at "js-116 a single-quoted host in environment.$env.ts stays silent" 0 "src/environments/environment.$env.ts" "export const environment = { api: 'http://localhost:3000' };"
+  done
+  for env in prod production staging; do
+    js_at "js-117 a single-quoted staging host in environment.$env.ts fires" "src/environments/environment.$env.ts:1" "src/environments/environment.$env.ts" "export const environment = { api: 'https://staging.acme.io' };"
+  done
+  NG_ENV="export const environment = { api: 'http://localhost:3000' };"
+  D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/src/environments"
+  printf '%s\n' "$NG_ENV" > "$D/src/environments/environment.ts"
+  printf '{"projects":{"a":{"architect":{"build":{"configurations":{"production":{"fileReplacements":[{"replace":"src/environments/environment.ts","with":"src/environments/environment.prod.ts"}]}}}}}}}\n' > "$D/angular.json"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  ! rr_has 'APPLE-2.1-STAGING-BACKEND' && ok "js-118 environment.ts stays silent when production swaps it for environment.prod.ts" || bad "js-118 environment.ts stays silent when production swaps it for environment.prod.ts"
+  printf '{"projects":{"a":{"architect":{"build":{"configurations":{"development":{"fileReplacements":[{"replace":"src/environments/environment.ts","with":"src/environments/environment.development.ts"}]}}}}}}}\n' > "$D/angular.json"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  sh_at 'src/environments/environment.ts:1' && ok "js-119 environment.ts fires when it is the production base" || bad "js-119 environment.ts fires when it is the production base"
+  rm -f "$D/angular.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  sh_at 'src/environments/environment.ts:1' && ok "js-120 environment.ts fires with no Angular config to say it is dev-only" || bad "js-120 environment.ts fires with no Angular config to say it is dev-only"
+  rm -rf "$D"
+  js_case "js-121 a bare single-quoted localhost host fires, as double quotes do on main" src/host.js:1 host.js "export const host = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';"
+  js_case "js-122 a bare double-quoted localhost host fires, as on main" src/host.js:1 host.js 'export const host = Platform.OS === "android" ? "10.0.2.2" : "localhost";'
+  js_case "js-123 a single-quoted Reactotron localhost host fires, as double quotes do on main" src/ReactotronConfig.js:1 ReactotronConfig.js "Reactotron.configure({ host: 'localhost' }).connect();"
+  js_case "js-124 a double-quoted Reactotron localhost host fires, as on main" src/ReactotronConfig.js:1 ReactotronConfig.js 'Reactotron.configure({ host: "localhost" }).connect();'
   # The global parser lookup leaves no node-compile-cache behind (npm turns the cache on).
   CC_PFX="$(mktemp -d)"; mkdir -p "$CC_PFX/lib/node_modules/@babel"; ln -s "$BABEL_PARSER_DIR" "$CC_PFX/lib/node_modules/@babel/parser"
   CC_TMP="$(mktemp -d)"; D="$(mk_js api.ts "export const api = 'https://staging.acme.io';")"
@@ -4128,7 +4159,7 @@ export const b = \"http://localhost:3000\";")"
   sh_at 'src/api.ts:2' && ok "js-15 without node the double-quoted grep still runs" || bad "js-15 without node the double-quoted grep still runs"
   rm -rf "$D" "$NONODE"
 else
-  echo "SKIP  js-1 to js-109 (no node or no @babel/parser at $BABEL_PARSER_DIR)"
+  echo "SKIP  js-1 to js-124 (no node or no @babel/parser at $BABEL_PARSER_DIR)"
 fi
 
 D="$(mk_ship 'let api = "https://api.acme.io"')"; mkdir -p "$D/.github/workflows"

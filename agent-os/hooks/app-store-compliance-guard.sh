@@ -591,13 +591,35 @@ JS_STR_EXT_RE='\.(js|jsx|ts|tsx|mjs|cjs)$'
 # them, so only today's double-quoted strings can fire there, as before (#2402).
 JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook)/|(^|/)src/mocks/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
 # Test, lint and style tool configs never ship either, but only at the scan root or a package root (#2423).
-JS_TOOLCFG_RE='^(playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config[.][cm]?[jt]s$'
+JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|local))[.][cm]?[jt]s$'
+# A jest, vitest, karma or wdio config is a test tool wherever it lives.
+JS_TESTCFG_RE='^((jest|vitest|karma|wdio)[.]conf(ig)?)[.][cm]?[jt]s$'
 # Build configs can put values in the bundle, so they are read in full except devServer and proxy settings.
 JS_BUILDCFG_RE='^(next|vue|nuxt|svelte|astro|vite|webpack|rollup|babel|metro)[.]config[.][cm]?[jt]s$'
 js_root_cfg() {  # $1 file, $2 name regex. True when the name matches and it sits at the scan root or a package root
   local b="${1##*/}" d="${1%/*}"
   [[ "$b" =~ $2 ]] || return 1
   [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ]
+}
+js_dev_only() {  # $1 file. Test configs anywhere, CRA src/setupProxy and dev-only Angular environments
+  local b="${1##*/}" d="${1%/*}"
+  [[ "$b" =~ $JS_TESTCFG_RE ]] && return 0
+  if [[ "$b" =~ ^setupProxy[.][cm]?[jt]s$ ]] && [ "${d##*/}" = src ]; then
+    d="${d%/*}"; [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ]; return
+  fi
+  [ "${d##*/}" = environments ] || return 1
+  [[ "$b" =~ ^environment[.](development|dev|local)[.][cm]?[jt]s$ ]] && return 0
+  # The base environment.ts is dev-only when a build config swaps it for environment.prod.ts in production.
+  [[ "$b" =~ ^environment[.][cm]?[jt]s$ ]] && ng_env_base_dev
+}
+ng_env_base_dev() {  # true when an angular.json or project.json replaces environment.ts with environment.prod.ts
+  if [ -z "${NG_ENV_BASE_DEV:-}" ]; then
+    NG_ENV_BASE_DEV=0
+    # Test the output, not the exit code, since xargs fails a batch with no match under pipefail.
+    if [ -n "$(find "$DIR" -maxdepth 5 \( -type d \( -name node_modules -o -name Pods -o -name .git \) -prune \) -o \( -name angular.json -o -name project.json \) -print 2>/dev/null \
+      | tr '\n' '\0' | xargs -0 grep -El -e 'environment[.]prod(uction)?[.]ts' 2>/dev/null | head -n 1)" ]; then NG_ENV_BASE_DEV=1; fi
+  fi
+  [ "$NG_ENV_BASE_DEV" = 1 ]
 }
 # shellcheck disable=SC2016
 JS_STRINGS_JS='const fs = require("fs");
@@ -773,7 +795,7 @@ release_string_has() {
   while IFS= read -r f; do
     # A JS or TS file Babel read is decided by its strings alone. One it could not parse takes the path below.
     if [ "$js" -eq 1 ] && [[ "$f" =~ $JS_STR_EXT_RE ]]; then
-      if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE"; then r=3; else r=2; fi
+      if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE" || js_dev_only "$f"; then r=3; else r=2; fi
       # The path goes through ENVIRON, since awk -v would turn a backslash in a file name into an escape.
       r="$(ASCG_F="$f" awk -v c="$r" 'BEGIN { f = ENVIRON["ASCG_F"] "\t"; n = length(f) } substr($0, 1, n) == f { split(substr($0, n + 1), a, "\t"); print (a[1] == "?") ? "?" : a[c - 1]; exit }' "$FILELIST.js" 2>/dev/null)"
       # A file with no row was never read by Babel, so it takes the double-quoted grep below.
