@@ -4068,9 +4068,8 @@ D="$(gs_ios ok.swift 'let a = 1')"; mkdir -p "$D/App.xcodeproj"
 printf "{\n A1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n PRODUCT_BUNDLE_IDENTIFIER = com.a;\n IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n // \"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]\" = 12.0;\n };\n name = Release;\n };\n}\n" > "$D/App.xcodeproj/project.pbxproj"
 gs_check "ios13-quoted-9 a commented-out quoted key stays silent" "$D" 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' 0
 
-# ===== Issue 2431. Build output, tool caches and lockfiles never ship, so they are not app source. =====
-# Each case failed on the guard before the prune list covered these names: a vendored plugin bundle and a
-# generated cache carried a shipped-looking finding, and a lockfile's dependency metadata did too.
+# ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
+# Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
 for VD in grafana-data graphify-out .superpowers .next dist-dev; do
   D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
   mkdir -p "$D/$VD/deep"; printf 'document.cookie = "a=1";\n' > "$D/$VD/deep/plugin.js"
@@ -4078,12 +4077,12 @@ for VD in grafana-data graphify-out .superpowers .next dist-dev; do
   echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && bad "2431-1 a cookie write under $VD is not app source" || ok "2431-1 a cookie write under $VD is not app source"
   rm -rf "$D"
 done
-# The control: the same cookie write in the app's own source still fires.
+# The control: the same cookie write in app source still fires.
 D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && ok "2431-2 the same cookie write in app source still fires" || bad "2431-2 the same cookie write in app source still fires"
 rm -rf "$D"
-# A lockfile's funding field is dependency metadata, not an in-app donation link.
+# A funding field in a lockfile is dependency metadata, not an in-app donation link.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
 printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
@@ -4091,13 +4090,38 @@ printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && bad "2431-3 a lockfile funding field is not an in-app donation link" || ok "2431-3 a lockfile funding field is not an in-app donation link"
 rm -rf "$D"
-# The control: a donation URL in the app's own code still fires, and package.json still counts as a manifest.
+# The control: a donation URL in app code still fires, and package.json still counts as a manifest.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
 printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
 printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && ok "2431-4 the same donation URL in app source still fires" || bad "2431-4 the same donation URL in app source still fires"
+rm -rf "$D"
+# With a lockfile funding field next to it, the finding names the app file, never the lockfile.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
+printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] Donate[.]kt' && ok "2431-5 the donation finding names the app file, not the lockfile" || bad "2431-5 the donation finding names the app file, not the lockfile"
+rm -rf "$D"
+# A tracker named in lockfile metadata is not a tracker the web app loads. The same name in app code still fires.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/x":{"resolved":"https://r/google-analytics"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-6 a tracker in a lockfile is not a loaded tracker" || ok "2431-6 a tracker in a lockfile is not a loaded tracker"
+printf 'gtag("config", "G-1");\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && ok "2431-7 the same tracker in app source still fires" || bad "2431-7 the same tracker in app source still fires"
+rm -rf "$D"
+# Lockfiles stay readable for the native module check. An Expo app often names expo-file-system only there.
+D="$(mktemp -d)"; printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/expo":{"dependencies":{"expo-file-system":"17.0.0"}}}}\n' > "$D/package-lock.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'CRITICAL[]] RN-PRIVACY-MANIFEST-MISSING' <<< "$OUT" && ok "2431-8 a module named only in the lockfile still needs a privacy manifest" || bad "2431-8 a module named only in the lockfile still needs a privacy manifest"
 rm -rf "$D"
 
 echo ""

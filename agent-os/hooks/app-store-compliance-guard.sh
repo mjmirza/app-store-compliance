@@ -490,6 +490,14 @@ permission_at() {
   done <<< "$hits"
 }
 
+# Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
+# The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
+LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
+nolock_has() {  # grep_has over the source list without lockfiles. Tests the output, never the pipeline exit status
+  grep_has "$1" || return 1
+  [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
+}
+
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
 apple_has() {  # 0 if regex found in a Swift or Objective-C source. Compose, Flutter and JS share names like Image( and Button
   [ -s "$FILELIST" ] || return 1
@@ -618,7 +626,7 @@ release_string_has() {
   return 1
 }
 
-# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, manifest or apple.
+# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, nolock, manifest or apple.
 # ship reads SHIPLIST, so a check that leaves test files out never names one (issue #2397).
 hit_file() {
   [ -s "$FILELIST" ] || return 0
@@ -627,6 +635,8 @@ hit_file() {
     f="$(grep '/AndroidManifest[.]xml$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "ship" ]; then
     f="$(tr '\n' '\0' < "${SHIPLIST:-$FILELIST}" | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
+  elif [ "$1" = "nolock" ]; then
+    f="$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "apple" ]; then
     f="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   else
@@ -743,7 +753,7 @@ find "$DIR" -mindepth 1 \
     -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
     -o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o -name dist-dev \
     ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-  -o -type f ! -name 'package-lock.json' ! -name 'npm-shrinkwrap.json' ! -name 'pnpm-lock.yaml' \( \
+  -o -type f \( \
   -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' \
   -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts' \
   -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
@@ -1327,8 +1337,8 @@ if [ "$IS_AND" -eq 1 ]; then
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.
-  if grep_has 'opencollective\.com|ko-fi\.com|patreon\.com|buymeacoffee\.com|github\.com/sponsors|liberapay\.com|paypal\.com/donate'; then
-    finding high "GOOGLE-PAYMENTS-DONATION-LINK" "In-app donation link to a payment page outside Play billing" "Remove the donation entry point from the Play build or sell it through Play billing. Only a tax-exempt charity (501(c)(3)-class) may bypass Play billing, Google rejects 501(c)(6) and unincorporated projects (Payments policy)." src 'opencollective\.com|ko-fi\.com|patreon\.com|buymeacoffee\.com|github\.com/sponsors|liberapay\.com|paypal\.com/donate'
+  if nolock_has 'opencollective\.com|ko-fi\.com|patreon\.com|buymeacoffee\.com|github\.com/sponsors|liberapay\.com|paypal\.com/donate'; then
+    finding high "GOOGLE-PAYMENTS-DONATION-LINK" "In-app donation link to a payment page outside Play billing" "Remove the donation entry point from the Play build or sell it through Play billing. Only a tax-exempt charity (501(c)(3)-class) may bypass Play billing, Google rejects 501(c)(6) and unincorporated projects (Payments policy)." nolock 'opencollective\.com|ko-fi\.com|patreon\.com|buymeacoffee\.com|github\.com/sponsors|liberapay\.com|paypal\.com/donate'
   fi
   # Since 3 August 2026 the developer bears chargeback costs. An app on Play billing that never
   # handles the refund-review notification loses every fraudulent dispute by default.
@@ -1667,9 +1677,9 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding high "WEB-INDEXEDDB" "Structured personal data stored in IndexedDB without security controls" "Use encrypted IndexedDB wrappers for structured sensitive records, check user consent, and clear databases upon logout." src 'indexedDB\.open|indexedDB|createObjectStore'
     fi
   fi
-  if grep_has 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'; then
+  if nolock_has 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'; then
     if ! grep_has 'consentTracking|disableTracking|optOutTracking|trackingPreferences'; then
-      finding high "WEB-TRACKING-TECHNOLOGIES" "Third-party tracking technologies loaded without consent" "Load third-party tracking scripts and pixels conditionally only after receiving explicit user cookie consent." src 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'
+      finding high "WEB-TRACKING-TECHNOLOGIES" "Third-party tracking technologies loaded without consent" "Load third-party tracking scripts and pixels conditionally only after receiving explicit user cookie consent." nolock 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'
     fi
   fi
 fi
