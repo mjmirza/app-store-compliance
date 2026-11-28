@@ -490,6 +490,40 @@
       "fix": "Show the actual amount the user will be charged at least as prominently as any per month figure. Source. truongduy2611 misleading_pricing rule."
     },
     {
+      "id": "APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS",
+      "platform": "apple",
+      "guideline": "3.1.2(c) and Apple Developer Program License Agreement Schedule 2 section 3.8(b)",
+      "title": "Auto-renewable subscription without a Terms of Use link in the app",
+      "severity": "medium",
+      "detection": "Best-effort, and it leans toward silence. The iOS app (native, Flutter or React Native) sells an auto-renewable subscription and no Terms of Use or EULA evidence appears in its code or strings files. Any plausible terms evidence clears it. A RevenueCatUI paywall clears it too when the same file imports RevenueCatUI, react-native-purchases-ui, purchases_ui_flutter or @revenuecat/purchases-capacitor-ui (an @_exported import of RevenueCatUI covers the whole module), because it shows the terms links set in the RevenueCat dashboard, just as SubscriptionStoreView shows the ones Apple configures. RevenueCat used only to make purchases, with no RevenueCatUI paywall, does not count, and neither does an own PaywallView in a file that does not import RevenueCatUI. That is a whole string literal that is a terms label (Terms, Terms and Privacy, T&C, Subscription Terms, Legal Info, ToS, AGB, or a localized word such as Regulamin, Villkor, Ketentuan, Condiciones or Voorwaarden), a terms word of any case inside a UI label (a Link, Button, Text, Label or href argument, a .text or .title assignment, setTitle, or JSX text, also across lines), where a lowercase word counts in a label of up to four words, a URL whose host or path segment holds terms or legal, whose host is tos, or whose path segment is tou, tos, eula, agb, cgu or cgv, an identifier named for the terms (termsURL, Strings.termsOfUse, Config.eulaURL) passed to a UI, link or URL call, a markdown link to the terms, a string with a terms phrase that the code shows through a UI call or a .text or .title property, or a strings-file value that is a terms label, holds a terms phrase or a markdown terms link, or has a terms word under a key that names the terms. Because any of these clears it, the check can miss an app whose only terms-like text is unrelated, such as a strings-file terms key, a broad path segment, a lone capitalized word or an API path that holds terms or legal. A terms phrase in a print, log or analytics call, a comment, an identifier outside a UI or link call, /terms-of-sale, an image or font file, and a lowercase terms word in a longer sentence such as Your search terms returned nothing do not count, and a subscription API named only in a comment or a string does not trigger the check. Guideline 3.1.2(c) points to Schedule 2 of the Apple Developer Program License Agreement, whose section 3.8(b) says links to the Privacy Policy and the Terms of Use must be accessible within the app.",
+      "signals": [
+        "subscriptionPeriod",
+        ".autoRenewable",
+        "getSubscriptions(",
+        "requestSubscription("
+      ],
+      "counterSignals": [
+        "SubscriptionStoreView, unless storeButton(.hidden, for: .policies)",
+        "a RevenueCatUI paywall (PaywallView, PaywallFooterView, presentPaywall, presentPaywallIfNeeded or paywallFooter, the Objective-C RCPaywallViewController and RCPaywallFooterViewController, or RevenueCatUI.presentPaywall and the Paywall component on React Native, Flutter and Capacitor) in a file that imports RevenueCatUI, react-native-purchases-ui, purchases_ui_flutter or @revenuecat/purchases-capacitor-ui, or anywhere when one file has @_exported import RevenueCatUI",
+        "Terms of Use",
+        "Terms of Service",
+        "Terms and Conditions",
+        "EULA",
+        "End User License",
+        "stdeula",
+        "Nutzungsbedingungen",
+        "a URL path segment that holds terms or is tou, tos, eula, legal, agb, cgu, cgv or user-agreement, including a .pdf or .html document",
+        "a whole string literal such as Terms, Terms and Privacy, Subscription Terms, License Agreement, Legal Info, ToS or AGB",
+        "T&C or T&Cs",
+        "a lowercase terms word in a short UI label, such as view terms, read our terms or see legal",
+        "a localized terms word such as Regulamin, Warunki, Villkor, Ketentuan, Syarat, Condiciones, Condizioni or Voorwaarden",
+        "a URL host that holds terms or legal, or is tos",
+        "an identifier named for the terms, such as termsURL or Config.eulaURL, passed to a UI, link or URL call"
+      ],
+      "fix": "Link the Terms of Use, your own or Apple's standard EULA at https://www.apple.com/legal/internet-services/itunes/dev/stdeula/, and the Privacy Policy from inside the app, for example on the subscription screen.",
+      "added": "2026-11-25"
+    },
+    {
       "id": "APPLE-4.0-SIWA-UX",
       "platform": "apple",
       "guideline": "4.0",
@@ -1033,6 +1067,7 @@
       ],
       "counterSignals": [
         "apple-app-site-association",
+        "applinks: in the associated domains entitlement that the Release build of the iOS app target owning the scheme Info.plist signs with",
         "assetlinks.json"
       ],
       "fix": "Use Universal Links (iOS) and App Links (Android) for secure domain-validated link routing, and sanitize all deep link parameters."
@@ -1634,6 +1669,20 @@
       ],
       "fix": "Migrate tagged resources to the Background Assets framework before the iOS 27 family becomes the submission floor.",
       "added": "2026-09-05"
+    },
+    {
+      "id": "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED",
+      "platform": "apple",
+      "guideline": "ImageCreator discontinuation (Apple Developer news dz9wvq0r, 11 June 2026)",
+      "title": "ImageCreator call will stop working on iOS 27",
+      "severity": "high",
+      "detection": "Apple is discontinuing the ImageCreator class. It will no longer work in iOS 27, iPadOS 27, macOS 27, and visionOS 27 or later (Apple Developer news, 11 June 2026, https://developer.apple.com/news/?id=dz9wvq0r). Apple included the class so an app could generate images programmatically with the on-device image generation model. On a beta OS the code still compiles and Xcode warns, TestFlight builds do not function, and the call causes a runtime error. On a public OS the code does not compile, and features that use ImageCreator do not work. The class page marks ImageCreator Deprecated on iOS 18.4-27.0, iPadOS 18.4-27.0, Mac Catalyst 18.4-27.0, macOS 15.4-27.0, and visionOS 2.4-27.0, and says to use ImagePlaygroundViewController or imagePlaygroundSheet (https://developer.apple.com/documentation/imageplayground/imagecreator). Apple also says to present the Image Playground sheet, or to integrate another image generation service. ImageCreator is a Swift-only API, so the guard reports ImageCreator( and ImageCreator. only in a Swift file that imports ImagePlayground, or in any Swift file when the app re-exports it with @_exported. A comment, a string, only the sheet, an app type of the same name, or code that only runs below version 27 (under #unavailable(iOS 27) or in the else of #available(iOS 27)) does not match. Code after if #available(iOS 27) { return } counts as running below 27 too. A file that uses both the call and the sheet still matches.",
+      "signals": [
+        "ImageCreator(",
+        "ImageCreator."
+      ],
+      "fix": "Before the public release of iOS 27, iPadOS 27, macOS 27, and visionOS 27, stop calling ImageCreator. Present the Image Playground sheet with ImagePlaygroundViewController or imagePlaygroundSheet, or integrate another image generation service.",
+      "added": "2026-11-26"
     },
     {
       "id": "APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED",
