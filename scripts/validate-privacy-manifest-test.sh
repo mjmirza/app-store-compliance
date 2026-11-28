@@ -103,6 +103,54 @@ else
   echo "$OUT"
 fi
 
+# 14 blank domain string with tracking true must fail both value check and ITMS-91064
+write_manifest "$T/n.xcprivacy" true '<array><string>   </string></array>' '<array/>'
+OUT="$($V "$T/n.xcprivacy" 2>&1)"
+if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+    && grep -q 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' <<<"$OUT"; then
+  ok "blank tracking domain flags bad value and tracking/no-domains"
+else
+  bad "blank tracking domain"
+fi
+
+# 15 accessed API with blank or non-string reason must fail both value check and no-reason
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>   </string><integer>1</integer></array></dict></array></dict></plist>' > "$T/o.xcprivacy"
+OUT="$($V "$T/o.xcprivacy" 2>&1)"
+if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+    && grep -q 'APPLE-MANIFEST-API-NO-REASON' <<<"$OUT"; then
+  ok "blank or non-string accessed API reason flags bad value and no-reason"
+else
+  bad "blank or non-string accessed API reason"
+fi
+
+# 16 string "false" for NSPrivacyCollectedDataTypeTracking flags bad value without false tracking contradiction
+TYPES_STR_BOOL='<array><dict>
+<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+<key>NSPrivacyCollectedDataTypeLinked</key><false/>
+<key>NSPrivacyCollectedDataTypeTracking</key><string>false</string>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+write_manifest "$T/p.xcprivacy" false '<array/>' "$TYPES_STR_BOOL"
+OUT="$($V "$T/p.xcprivacy" 2>&1)"
+if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+    && ! grep -q 'APPLE-MANIFEST-TRACKING-CONTRADICTION' <<<"$OUT"; then
+  ok "non-boolean collected-type tracking flags bad value without false contradiction"
+else
+  bad "non-boolean collected-type tracking"
+fi
+
+# 17 empty NSPrivacyCollectedDataType string flags bad value
+TYPES_EMPTY_DTYPE='<array><dict>
+<key>NSPrivacyCollectedDataType</key><string>  </string>
+<key>NSPrivacyCollectedDataTypeLinked</key><false/>
+<key>NSPrivacyCollectedDataTypeTracking</key><false/>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+write_manifest "$T/q.xcprivacy" false '<array/>' "$TYPES_EMPTY_DTYPE"
+OUT="$($V "$T/q.xcprivacy" 2>&1)"
+grep -q 'APPLE-MANIFEST-BAD-VALUE.*NSPrivacyCollectedDataType must be a non-empty string' <<<"$OUT" \
+  && ok "blank collected data type flags bad value" || bad "blank collected data type"
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
