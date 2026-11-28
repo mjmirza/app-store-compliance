@@ -958,6 +958,46 @@ fl_case "rs-3 a users id path reached only with a friend id is unsure" "UNSURE" 
 fl_case "rs-4 a delete on the signed in user under an api version prefix is a real deletion" "CLEAN" \
   App/S.swift 'func deleteAccount() {\n  api.delete("https://x.io/api/v1/users/me")\n  api.delete("/users/" + userId)\n}\n' \
   "$BTN" "$BTNC"
+# A use site file, and the file defining the deletion, are read in full. A weak path anywhere in them is followed.
+fl_case "wf-1 a Swift switch default next to the deletion case is weak" "WEAK App/Mail.swift 2" \
+  App/V.swift 'func onPick(i: Int) {\n  switch i {\n  case 0: Task { try? await Acct.deleteAccount() }\n  default: openMail()\n  }\n}\n' \
+  App/Acct.swift 'enum Acct {\n  static func deleteAccount() async throws {\n    try await api.delete("/users/me")\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-2 a braceless Kotlin when else arm is weak" "WEAK App/Mail.kt 2" \
+  App/V.kt 'fun onPick(region: Region) {\n  when (region) {\n    Region.EU -> viewModelScope.launch { api.deleteAccount() }\n    else -> openMail(ctx)\n  }\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/me")\n  suspend fun deleteAccount()\n}\n' \
+  App/Mail.kt 'fun openMail(ctx: Context) {\n  ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mailto:help@x.io")))\n}\n'
+fl_case "wf-3 a Dart switch default next to the deletion case is weak" "WEAK App/mail.dart 2" \
+  App/v.dart 'void onPick(Region region) {\n  switch (region) {\n    case Region.eu: deleteAccount(); break;\n    default: openMail();\n  }\n}\n' \
+  App/acct.dart 'Future<void> deleteAccount() async {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.dart 'void openMail() {\n  launchUrl(Uri.parse("mailto:help@x.io"));\n}\n'
+fl_case "wf-4 a multi line ternary whose other side opens a mailto is weak" "WEAK App/mail.ts 2" \
+  App/V.tsx 'export const V = () => (\n  <Button\n    onPress={isPremium\n      ? deleteAccount\n      : openMail}\n  />\n);\n' \
+  App/acct.ts 'export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.ts 'export function openMail() {\n  Linking.openURL("mailto:help@x.io");\n}\n'
+fl_case "wf-5 a JS guard clause that opens a mailto and returns is weak" "WEAK App/mail.ts 2" \
+  App/V.ts 'export function onDelete() {\n  if (!canDelete) { openMail(); return; }\n  deleteAccount();\n}\n' \
+  App/acct.ts 'export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.ts 'export function openMail() {\n  Linking.openURL("mailto:help@x.io");\n}\n'
+fl_case "wf-6 a Swift guard else that opens a mailto is weak" "WEAK App/Mail.swift 2" \
+  App/V.swift 'func onDelete() {\n  guard canDelete else { openMail(); return }\n  deleteAccount()\n}\n' \
+  App/Acct.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-7 a failure fallback after a real deletion that opens a mailto is weak" "WEAK App/Mail.kt 2" \
+  App/Acct.kt 'suspend fun deleteAccount() = runCatching {\n  api.delete("/users/me")\n}.onFailure {\n  openMail(ctx)\n}\n' \
+  App/Mail.kt 'fun openMail(ctx: Context) {\n  ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mailto:help@x.io")))\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "wf-8 a Swift catch after a real deletion that opens a mailto is weak" "WEAK App/Mail.swift 2" \
+  App/Acct.swift 'func deleteAccount() async {\n  do {\n    try await api.delete("/users/me")\n  } catch {\n    openMail()\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n' \
+  App/DeleteButton.swift 'struct DeleteButton: View {\n  var body: some View { Button("Delete") { Task { await deleteAccount() } } }\n}\n'
+dw_case "wf-1 a Swift switch default next to the deletion case is flagged" fire \
+  App/V.swift 'func onPick(i: Int) {\n  switch i {\n  case 0: Task { try? await Acct.deleteAccount() }\n  default: openMail()\n  }\n}\n' \
+  App/Acct.swift 'enum Acct {\n  static func deleteAccount() async throws {\n    try await api.delete("/users/me")\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-9 a used deletion in a settings screen with nothing weak reachable is clean" "CLEAN" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete account") { Task { try? await deleteAccount() } }\n  }\n}\n' \
+  App/Acct.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n'
 
 # 52 A cross-platform app selling digital goods through a store plugin, and physical goods through a
 # payment SDK, is not an external-payment violation. Without the plugin it still is.

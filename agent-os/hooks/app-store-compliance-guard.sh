@@ -1372,10 +1372,6 @@ ID_ALIAS = set("me current self".split())
 DEL_WORDS = set("deleteaccount deleteuser deleteme deleteprofile accountdelete userdelete".split())
 NEST_EXT = (".swift", ".kt", ".kts", ".rs", ".scala")
 GETTER = rx("^~s*get~s*<?~" + LP + "~s*~" + RP + ">>?~s*" + LS + "=~" + LB + RS)
-ELSE = rx("~s*else~b")
-BRANCH = rx("~b<?if|else>>~b")
-ARM = rx("->~s*$")
-TERNARY = rx("~s~?~s|~belse~b")
 ENUMCASE = rx("~bcase~s+<?[A-Za-z_][A-Za-z0-9_]*~s*,~s*>>*$")
 IMPORTISH = rx("^~s*<?import~b|export~s*~" + LB + "|from~b>>|~b<?const|let|var|val>>~s*" + LS + "~" + LB + "~" + LS + LP + RS)
 OBJC_DEF = rx("^~s*[-+]~s*~" + LP)
@@ -1874,107 +1870,6 @@ def getter_lines(cl, i):
     return cont(cl, q)
 
 
-def opener(cc, i, col):
-    # The brace that encloses column col of line i.
-    depth = 0
-    for j in range(i, max(-1, i - 400), -1):
-        t = cc[j][:col] if j == i else cc[j]
-        for x in range(len(t) - 1, -1, -1):
-            if t[x] == RB:
-                depth += 1
-            elif t[x] == LB:
-                if depth == 0:
-                    return j, x
-                depth -= 1
-    return None
-
-
-def closer(cc, i, col):
-    # The brace that closes the one opened at column col of line i.
-    depth = 0
-    for j in range(i, min(len(cc), i + 600)):
-        t = cc[j]
-        for x in range(col if j == i else 0, len(t)):
-            if t[x] == LB:
-                depth += 1
-            elif t[x] == RB:
-                depth -= 1
-                if depth == 0:
-                    return j, x
-    return None
-
-
-def head_of(cc, j, x):
-    # The text before a brace, or the line above when the brace opens its own line.
-    h = cc[j][:x]
-    if not h.strip() and j > 0:
-        h = cc[j - 1]
-    return h
-
-
-def chain(cc, j, x):
-    # Every line of the if and else chain whose branch opens at column x of line j. None when unclosed.
-    while True:
-        h = cc[j][:x].rstrip()
-        k = h.rfind(RB)
-        if k < 0 and not h.strip() and j > 0 and cc[j - 1].strip().startswith(RB + " else"):
-            j, h = j - 1, cc[j - 1].rstrip()
-            k = h.find(RB)
-        if k < 0 or not ELSE.match(h[k + 1 :] + " "):
-            break
-        o = opener(cc, j, k)
-        if not o:
-            return None
-        j, x = o
-    start, lines = j, []
-    while True:
-        e = closer(cc, j, x)
-        if not e:
-            return None
-        lines = list(range(start, e[0] + 1))
-        tail, q, col = cc[e[0]][e[1] + 1 :], e[0], e[1] + 1
-        if not tail.strip():
-            q = next_code(cc, e[0])
-            if q is None:
-                break
-            tail, col = cc[q], 0
-        if not ELSE.match(tail.strip() + " "):
-            break
-        nb = cc[q].find(LB, col)
-        if nb < 0:
-            q2 = next_code(cc, q)
-            if q2 is None or not cc[q2].strip().startswith(LB):
-                return None
-            q, nb = q2, cc[q2].find(LB)
-        j, x = q, nb
-    return lines
-
-
-def branch_lines(cc, i, col):
-    # The if, else and when chains around column col of line i, so a weak sibling branch is followed too.
-    out, cur = set(), (i, col)
-    for _ in range(8):
-        o = opener(cc, *cur)
-        if not o:
-            break
-        h = head_of(cc, *o)
-        if ARM.search(h):
-            p = opener(cc, *o)
-            e = closer(cc, *p) if p else None
-            if not e:
-                return None
-            out.update(range(p[0], e[0] + 1))
-            cur = p
-            continue
-        if BRANCH.search(h):
-            lines = chain(cc, *o)
-            if lines is None:
-                return None
-            out.update(lines)
-        cur = o
-    return out
-
-
 def decl_ref(c, m, before):
     # An occurrence that declares the entry point rather than using it.
     if ENUMCASE.search(before) or is_label(c) or IMPORTISH.search(c):
@@ -2086,7 +1981,8 @@ def main():
         print("UNSURE")
         return
     # The entry point must be used somewhere, as a call or an action handed to a control. A dead one proves nothing.
-    used, early = False, []
+    # Every file holding a use, or the deletion itself, is read in full, so no branch around the use is skipped.
+    used, full = False, set(own)
     for name in sorted(entry):
         pat = rx("~b" + re.escape(name) + "~b")
         for p, i in where.get(name, []):
@@ -2099,18 +1995,14 @@ def main():
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
                 used = True
-                # A use inside an if, else or when branch, or a ternary, follows the sibling branches too.
-                lines = {i} if TERNARY.search(cc) else set()
-                br = branch_lines([scrub(x) for x in nocom[p]], i, m.start())
-                if br is None:
-                    state["unsure"] = True
-                else:
-                    lines.update(br)
-                if lines:
-                    region = sorted(lines)
-                    early.extend((p, j) for j in region)
-                    harvest(p, region, False)
+                full.add(p)
                 break
+    early = []
+    for p in sorted(full):
+        # Scoped, so a name declared in the file resolves to the file itself, which is read anyway.
+        region = [0] + list(range(len(src[p])))
+        early.extend((p, j) for j in region)
+        harvest(p, region, True)
     # Nothing weak reached is still reported, but a deletion nothing uses is never called clean.
     state["unsure"] = state["unsure"] or not used
     for hop in range(MAX_HOPS):
