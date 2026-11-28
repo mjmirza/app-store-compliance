@@ -1451,7 +1451,7 @@ for path in sys.stdin.read().split(chr(10)):
         continue
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
+            text = fh.read().lstrip(chr(0xFEFF))
     except OSError:
         continue
     NEST = path.endswith(".swift")

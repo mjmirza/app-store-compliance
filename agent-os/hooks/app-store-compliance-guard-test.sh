@@ -4501,6 +4501,20 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 ic_has && ic_at 'App/A.swift:4' && ok "a typealias back to ImagePlayground.ImageCreator does not silence calls" || bad "a typealias back to ImagePlayground.ImageCreator does not silence calls"
 rm -rf "$D"
 D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); open(sys.argv[1], "w", encoding="utf-8").write(chr(0xFEFF) + t)' "$D/App/A.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a UTF-8 BOM before import ImagePlayground still fires" || bad "a UTF-8 BOM before import ImagePlayground still fires"
+rm -rf "$D"
+D="$(ic_app A.swift '#if DEBUG
+import ImagePlayground
+let c = try ImageCreator()
+#endif')"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); open(sys.argv[1], "w", encoding="utf-8").write(chr(0xFEFF) + t)' "$D/App/A.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a UTF-8 BOM before #if DEBUG still keeps the body out of Release" || bad "a UTF-8 BOM before #if DEBUG still keeps the body out of Release"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
 typealias ImageCreator = MyRenderer
 let c = ImageCreator()')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
