@@ -725,10 +725,15 @@ PHRASE = (
     r"|условия\s+(использования|пользования|обслуживания)|пользовательское\s+соглашение"
 )
 PHRASE_RE = re.compile(PHRASE, re.I)
+# Localized terms words, escaped so this heredoc stays ASCII.
+LOCAL = (
+    r"regulamin|warunki|anv\u00e4ndarvillkor|villkor|ketentuan|syarat|conditions|t\u00e9rminos|condiciones"
+    r"|termini|condizioni|voorwaarden|\u6761\u6b3e|\u0634\u0631\u0648\u0637|\u0443\u0441\u043b\u043e\u0432\u0438\u044f"
+)
 ITEM = (
     PHRASE
     + r"|subscription\s+terms|usage\s+terms|licen[cs]e\s+agreement|legal\s+(info|information|notice|notices)"
-    r"|legal|terms|tos|agb|rechtliches"
+    r"|legal|terms|tos|agb|rechtliches|t\s*(&|&amp;)\s*cs?|" + LOCAL
 )
 PRIV = r"privacy(\s+(policy|notice))?|datenschutz\S*|cookie\s+policy"
 SEP = r"(\s*(&amp;|&|·|•|\||/|,|\+|(?<![a-z])(and|und|et|y)(?![a-z]))\s*|\s+)"
@@ -744,7 +749,10 @@ UI_RE = re.compile(
     r"((?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab)\s*\(\s*([A-Za-z_]+\s*[:=]\s*)?"
     r"|(?<![A-Za-z0-9_])href\s*[=:]\s*\{?\s*)$"
 )
-BARE_RE = re.compile(r"(?<![A-Za-z])(Terms|TERMS|Legal|LEGAL|EULA|ToS|TOS|AGB|Rechtliches)(?![A-Za-z])")
+BARE_RE = re.compile(r"(?<![A-Za-z])(Terms|TERMS|Legal|LEGAL|EULA|ToS|TOS|AGB|Rechtliches|T\s*(&|&amp;)\s*Cs?)(?![A-Za-z])")
+WORD_RE = re.compile(
+    r"(?<![a-z])(terms|legal|eula|tos|tou|agb|rechtliches|t\s*(&|&amp;)\s*cs?|" + LOCAL + r")(?![a-z])", re.I
+)
 PAREN = BS + chr(40)
 PROP_RE = re.compile(
     r"(\.(text|title|attributedText|placeholder)\s*=\s*|(?<![A-Za-z0-9_])set(Title|Text)\s*" + PAREN + r"\s*)$"
@@ -753,6 +761,13 @@ ASSIGN_RE = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*(:\s*[A-Za
 UI_CALL = (
     r"(?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab)\s*" + PAREN + r"\s*([A-Za-z_]+\s*[:=]\s*)?"
 )
+# An identifier argument named for the terms, passed to a UI, link or URL call.
+ARG_CALL_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab|openURL|openUrl|open|launchUrl"
+    r"|launchURL|launch|URL|NSURL|WebView|SFSafariViewController|SafariView|parse)\s*" + PAREN + r"([^()]{0,240})"
+)
+ARG_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*\s*:\s*)?([A-Za-z_][A-Za-z0-9_.]*)[!]?\s*$")
+ARG_TOKENS = ("terms", "tos", "tou", "eula", "legal", "agb", "license", "licence")
 TRIGGER_RE = re.compile(
     r"subscriptionPeriod|\.autoRenewable|getSubscriptions\(|requestSubscription\("
 )
@@ -774,10 +789,18 @@ def seg_terms(seg):
     return bool(SEG_RE.search(seg)) and not SALE_RE.search(seg)
 
 
+def host_terms(s):
+    m = re.match(r"^https?://([^/#:]+)", s, re.I)
+    labels = re.split(r"[.-]", m.group(1).lower()) if m else []
+    return any("terms" in g or "legal" in g or g == "tos" for g in labels)
+
+
 def is_url_terms(s):
     s = s.strip()
     if not re.match(r"^(https?://\S+|/\S*)$", s):
         return False
+    if host_terms(s):
+        return True
     path = re.split("[?#]", re.sub(r"^https?://[^/]+", "", s), maxsplit=1)[0]
     return any(seg_terms(g) for g in path.split("/") if g)
 
@@ -797,7 +820,7 @@ def md_links(body):
 
 def md_hit(body):
     for label, url in md_links(body):
-        if PHRASE_RE.search(label) or is_label(label) or BARE_RE.search(label) or is_url_terms(url):
+        if PHRASE_RE.search(label) or is_label(label) or BARE_RE.search(label) or ui_word(label) or is_url_terms(url):
             return True
     return False
 
@@ -811,6 +834,20 @@ def shown_var(code, name):
         r">\s*\{\s*" + n + r"\s*\}",
     )
     return any(re.search(x, code) for x in pats)
+
+
+def ui_word(s):
+    s = norm(s)
+    return bool(WORD_RE.search(s)) and len(s.split()) <= 4
+
+
+def arg_hit(code):
+    for m in ARG_CALL_RE.finditer(code):
+        for a in m.group(2).split(","):
+            g = ARG_RE.match(a)
+            if g and any(t in ARG_TOKENS for t in key_tokens(g.group(2))):
+                return True
+    return False
 
 
 def is_label(s):
@@ -898,7 +935,7 @@ def source_hit(path):
             if PHRASE_RE.search(t) or is_label(t):
                 return True
         for t in re.findall(r"<a\s[^>]*>([^<>]+)</a>", text, re.I):
-            if BARE_RE.search(t):
+            if BARE_RE.search(t) or ui_word(t):
                 return True
         for u in re.findall(
             r"href\s*=\s*[" + Q2 + Q1 + r"]([^" + Q2 + Q1 + r"]+)", text, re.I
@@ -912,18 +949,19 @@ def source_hit(path):
         if is_label(body) or is_url_terms(body) or md_hit(body):
             return True
         before = code[max(0, pos - 80) : pos]
-        if UI_RE.search(before) and (PHRASE_RE.search(body) or BARE_RE.search(body)):
+        shown = PHRASE_RE.search(body) or BARE_RE.search(body) or ui_word(body)
+        if (UI_RE.search(before) or PROP_RE.search(before)) and shown:
             return True
         if not PHRASE_RE.search(body):
             continue
-        if PROP_RE.search(before):
-            return True
         m = ASSIGN_RE.search(before)
         if m and shown_var(code, m.group(1)):
             return True
+    if arg_hit(code):
+        return True
     if ext in JSX_EXT:
         for t in jsx_texts(code, lits):
-            if PHRASE_RE.search(t) or is_label(t) or BARE_RE.search(t):
+            if PHRASE_RE.search(t) or is_label(t) or BARE_RE.search(t) or ui_word(t):
                 return True
     return False
 

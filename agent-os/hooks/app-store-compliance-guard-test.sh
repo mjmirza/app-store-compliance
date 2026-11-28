@@ -3441,6 +3441,26 @@ print(m)' 'Text("Your search terms returned nothing")' 'let u = "https://realbac
 $c")"
   gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 done
+# Best-effort, leaning silent. A T and C label, a short lowercase terms label, a localized terms word,
+# a terms host and a terms-named identifier passed to a UI or link call all count (round 5).
+n=85
+for c in 'Text("T&C")' 'Text("T&Cs")' 'Text("T & C")' 'Button("view terms") { }' 'Text("read our terms")' 'Text("see legal")' 'label.text = "view terms"' 'Text("Regulamin")' 'Text("Warunki")' 'Text("Användarvillkor")' 'Text("Villkor")' 'Text("Ketentuan")' 'Text("Syarat")' 'Text("Conditions")' 'Text("Términos")' 'Text("Condiciones")' 'Text("Termini")' 'Text("Condizioni")' 'Text("Voorwaarden")' 'Text("条款")' 'Text("شروط")' 'Text("Условия")' 'let u = "https://terms.x.io/"' 'Link("Read", destination: Constants.termsURL)' 'openURL(termsURL)' 'Text(Strings.termsOfUse)' 'UIApplication.shared.open(Config.eulaURL)'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n a terms link stays silent. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+done
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("footer")')"
+printf '"footer" = "Regulamin";\n' > "$D/App/Localizable.strings"
+gs_check "subt-113 a localized terms word in Localizable.strings stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-114 lowercase JSX text read our terms stays silent" "$(subt_rn 'return <Text onPress={open}>read our terms</Text>;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A log call and a non-terms identifier are still flagged.
+n=114
+for c in 'Analytics.log("view terms")' 'Button(action: { termsAccepted = true }) { }'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+done
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
