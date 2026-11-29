@@ -6233,6 +6233,28 @@ mkdir -p "$D/native/Legacy/.next"; printf '<manifest package="c.d"/>\n' > "$D/na
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-40 a cached Android manifest does not keep a separate iOS app pooled" || bad "2431-40 a cached Android manifest does not keep a separate iOS app pooled"
 rm -rf "$D"
+# The app's own Podfile and C files are still read, in a normal app and when src/dist-dev is the scanned folder.
+for sub in "" "src/dist-dev"; do
+  D="$(mktemp -d)"; A="$D/$sub"; mkdir -p "$A/ios/App.xcodeproj" "$A/native"
+  printf '{\n}\n' > "$A/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$A/package.json"; printf 'export const ok = 1;\n' > "$A/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$A/ios/Podfile"
+  printf 'int f(void) { return inet_addr("1.2.3.4"); }\n' > "$A/native/a.c"
+  OUT="$(cd "$D" && bash "$GUARD" "${sub:-.}" 2>&1)"
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-41 the app's own Podfile is still read (${sub:-root})" || bad "2431-41 the app's own Podfile is still read (${sub:-root})"
+  grep -q 'APPLE-2.5.5-IPV4-ONLY-NETWORKING' <<< "$OUT" && ok "2431-42 the app's own C file is still read (${sub:-root})" || bad "2431-42 the app's own C file is still read (${sub:-root})"
+  rm -rf "$D"
+done
+# No lockfile name counts as an import of package.json.
+for lock in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+  printf '{"homepage":"https://example.com","dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+  printf '{"packages":{"node_modules/package":{"version":"1.0.0"}}}\n' > "$D/$lock"
+  printf 'export const ok = 1;\n' > "$D/App.tsx"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-43 $lock does not ship package.json" || ok "2431-43 $lock does not ship package.json"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
