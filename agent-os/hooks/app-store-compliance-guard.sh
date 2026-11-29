@@ -2141,9 +2141,9 @@ RESOLVE_EXT = [
 MAX = 2_000_000
 ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
-RE_AFTER_P = set("(,=:[!&|?{};+-*%>~^")
+RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
 # A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
-TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|extends[^A-Za-z0-9_$])")
+TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|=[^=>]|extends[^A-Za-z0-9_$])|<[ 	]*const[ 	]")
 RE_AFTER_KW = {
     "return",
     "typeof",
@@ -2183,12 +2183,27 @@ def skip_quote(s, i, q):
     return j + 1, "".join(buf)
 
 
-def skip_js_quote(s, i, q):
-    # A JS quote string cannot cross a line, so an apostrophe in JSX text ends at the newline.
+def skip_template(s, i):
+    # s[i] is a backtick. Returns the index after its closing backtick.
     n, j = len(s), i + 1
-    while j < n and s[j] != q and s[j] != "\n":
-        j += 2 if s[j] == "\\" else 1
-    return j + 1
+    while j < n:
+        if s[j] == "\\":
+            j += 2
+        elif s[j] == "`":
+            return j + 1
+        elif s.startswith("${", j):
+            depth, j = 1, j + 2
+            while j < n and depth:
+                if s[j] in "'\"":
+                    j = skip_quote(s, j, s[j])[0]
+                elif s[j] == "`":
+                    j = skip_template(s, j)
+                else:
+                    depth += 1 if s[j] == "{" else -1 if s[j] == "}" else 0
+                    j += 1
+        else:
+            j += 1
+    return n
 
 
 def jsx_start(toks):
@@ -2253,29 +2268,12 @@ def js_tokens(s, jsx=False):
         start = nl
         nl = False
         if c in "'\"":
-            j = skip_js_quote(s, i, c)
-            toks.append(("str", s[i + 1 : j - 1], start))
-            i = j
+            i, v = skip_quote(s, i, c)
+            toks.append(("str", v, start))
             continue
         if c == "`":
-            j, depth = i + 1, 0
-            while j < n:
-                if s[j] == "\\":
-                    j += 2
-                    continue
-                if depth == 0 and s[j] == "`":
-                    break
-                if s.startswith("${", j):
-                    depth += 1
-                    j += 2
-                    continue
-                if depth and s[j] == "}":
-                    depth -= 1
-                elif depth and s[j] == "{":
-                    depth += 1
-                j += 1
             toks.append(("tpl", None, start))
-            i = j + 1
+            i = skip_template(s, i)
             continue
         intag = bool(jx) and jx[-1][0] == "tag" and jx[-1][1] == 0
         if c == "/" and intag:
@@ -2336,7 +2334,9 @@ def js_tokens(s, jsx=False):
         elif jsx and c == "<" and not intag and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_$>") and jsx_start(toks) and not TS_GENERIC.match(s, i):
             jx.append(["tag", 0, False])
         if c == "(":
-            parens.append(bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with"))
+            ctl = bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with")
+            ctl = ctl or (len(toks) > 1 and toks[-1][:2] == ("id", "await") and toks[-2][:2] == ("id", "for"))
+            parens.append(ctl)
         elif c == ")" and parens and parens.pop():
             ctrl.add(len(toks))
         toks.append(("p", c, start))
@@ -2681,29 +2681,26 @@ def js_covered(f):
     toks = toks_of(f)
     if toks is None:
         return False
-    binds, ranges, own = {}, [], {}
+    binds, own = {}, {}
     dirn = os.path.dirname(f)
     for spec, kind, imp, loc, rng in parse_imports(toks):
-        ranges.append(rng)
         res = resolve_js(dirn, spec)
         if not res or any(os.path.realpath(r) == os.path.realpath(f) for r in res):
             continue
         prov = common([provides_of(r) for r in res])
         if kind == "ns":
-            if prov:
-                binds[loc], own[loc] = ("ns", prov), rng
+            binds[loc], own[loc] = ("ns", prov), rng
         elif imp in prov:
             binds[loc], own[loc] = prov[imp], rng
-    inside = lambda k: any(a <= k < e for a, e in ranges)
-    # A bound name used other than as name.member, or bound again by another import or require, may be
-    # a parameter, a local or a value: no clearance.
+    # A bound name used other than as name.member, including in another import or require, may be a
+    # parameter, a local or a value: no clearance.
     for k, t in enumerate(toks):
         if t[0] != "id" or t[1] not in binds or is_(at(toks, k - 1), "p", "."):
             continue
         a, e = own[t[1]]
         if a <= k < e:
             continue
-        if inside(k) or not is_(at(toks, k + 1), "p", "."):
+        if not is_(at(toks, k + 1), "p", "."):
             binds.pop(t[1])
     if not binds:
         return False
@@ -2711,7 +2708,6 @@ def js_covered(f):
         if (
             t[0] != "id"
             or t[1] not in binds
-            or inside(k)
             or is_(at(toks, k - 1), "p", ".")
         ):
             continue
@@ -2872,7 +2868,7 @@ def dart_directives(toks):
                 names.add(nm)
             nxt = toks[k + 1] if k + 1 < n else None
             typed = prev is not None and (prev in (("p", ">"), ("p", "?")) or (prev[0] == "id" and prev[1] not in DART_KW))
-            if nxt in (("p", "="), ("p", ";"), ("p", ","), ("p", ")")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
+            if nxt in (("p", "="), ("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
                 if not (nxt == ("p", "=") and k + 2 < n and toks[k + 2] == ("p", "=")):
                     names.add(t[1])
         k += 1
@@ -2960,6 +2956,8 @@ def dart_covered(f, dart_files):
                 allowed &= show
             if prefix is None:
                 allowed -= shadow
+            elif prefix in shadow:
+                continue
             if allowed and dart_used(ftoks, prefix, allowed):
                 return True
     return False

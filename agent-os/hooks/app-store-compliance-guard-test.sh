@@ -3993,6 +3993,49 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 export const open = <T,>(RevenueCatUI: T) => { RevenueCatUI.presentPaywall(); };")"
 mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_check "subt-186 a generic arrow in a tsx file is not JSX, so its parameter still shadows" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import RCUI from './iap';
+export const P = () => <RCUI.Paywall />;")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.native.ts"
+gs_check "subt-187 a React Native .native barrel is read" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const prefix = 'prefix}';
+const text = \`\${prefix.replace('}', '') + \`}\`} R.presentPaywall() \`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-188 a nested template inside an interpolation stays text" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export const open = <T = any>(R: any) => { R.presentPaywall(); };")"
+mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-189 a generic with a default in a tsx file is not JSX, so its parameter shadows" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export const open = <T = any>(arg: T) => R.presentPaywall();")"
+mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-190 a real paywall call after a generic arrow in a tsx file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export const open = <const T>(R: T) => { R.presentPaywall(); };")"
+mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-191 a const generic in a tsx file is not JSX, so its parameter shadows" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export async function inspect(lines) {
+  for await (const line of lines)
+    /R.presentPaywall()/.test(line);
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-192 a regex after a for await condition is not code" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class Mock { void presentPaywall() {} }
+void open({required Mock RevenueCatUI}) { RevenueCatUI.presentPaywall(); }")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-193 a Dart named parameter called RevenueCatUI shadows the import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class PreviewUi { Object PaywallView() => Object(); }
+void open() { final ui = PreviewUi(); ui.PaywallView(); }")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as ui;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-194 a Dart local named like the import prefix shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const prefix = 'prefix}';
+const text = \`\${prefix.replace('}', '') + \`R.presentPaywall()\`}\`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-195 a quoted brace inside an interpolation does not end it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
