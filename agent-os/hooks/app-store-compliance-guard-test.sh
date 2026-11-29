@@ -6559,6 +6559,15 @@ printf '{"packages":{"node_modules/a":{"funding":{"url":"https://example.com/fun
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-84 a lockfile stays out of an Expo Router project named app" || ok "2431-84 a lockfile stays out of an Expo Router project named app"
 rm -rf "$P"
+# A cache name in the scan root's own path does not hide a linked app below it.
+P="$(mktemp -d)"; D="$P/.next/workspace"; X="$(mktemp -d)"; mkdir -p "$D/apps/web" "$X/ios/App.xcodeproj"
+printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/package.json"; printf '<html></html>\n' > "$D/apps/web/index.html"; printf '{"name":"web"}\n' > "$D/apps/web/package.json"
+printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'export const ok = 1;\n' > "$X/App.tsx"; printf "platform :ios, '9.0'\n" > "$X/ios/Podfile"
+ln -s "$X" "$D/apps/mobile"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-85 a cache name above the scan root does not hide a linked app" || bad "2431-85 a cache name above the scan root does not hide a linked app"
+rm -rf "$P" "$X"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
