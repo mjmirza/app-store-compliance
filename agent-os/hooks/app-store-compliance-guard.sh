@@ -3428,9 +3428,11 @@ def blank(s, kts):
         close = "/$" if kind == "$/" else kind
         if s.startswith(close, i):
             j = i + len(close)
-            # Kotlin ends a raw string at the last quote of a run, Groovy at the first three.
-            while kts and len(close) == 3 and j < n and s[j] == close[0]:
+            while len(close) == 3 and j < n and s[j] == close[0]:
                 j += 1
+            # Kotlin ends a raw string at the last quote of a run, Groovy too for a run of four or five.
+            if not kts and len(close) == 3 and j - i not in (4, 5):
+                j = i + 3
             stack.pop()
             # The closing quote reads as a name, so a member dot before a quoted name never reaches past it.
             out.append(" " * (j - i - 1) + "x")

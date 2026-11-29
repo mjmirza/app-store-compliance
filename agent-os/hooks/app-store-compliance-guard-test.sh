@@ -1559,6 +1559,21 @@ android {
 targetSdkVersion(37)
 """
 }' 35
+tsdk_case "a Groovy raw string ending in four quotes keeps one as content" 'android { defaultConfig { def label = """release""""; targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a Groovy raw string ending in five quotes keeps two as content" 'android { defaultConfig { def label = """release"""""; targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a Groovy single raw string ending in four quotes keeps one as content" "android { defaultConfig { def label = '''release''''; targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a Groovy string close keeps the line break after it" 'android {
+    defaultConfig {
+        def label = "x"
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Kotlin raw string ending in six quotes keeps three as content" 'android {
+    defaultConfig {
+        val label = """release""""""
+        targetSdkVersion(35)
+    }
+}' 35
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
