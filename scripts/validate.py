@@ -234,6 +234,7 @@ def main():
             errors.append(f"Failed to parse regulatory-deadlines.json: {e}")
 
     check_versions()
+    check_skill_docs()
     return finish(
         len(patterns),
         len(recipes) if "recipes" in locals() else 0,
@@ -258,6 +259,17 @@ def check_versions():
             continue
         if got != want:
             errors.append(f"data/{name} says version {got}, VERSION says {want}")
+    for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+        try:
+            with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                got = json.load(f).get("version")
+        except OSError:
+            continue
+        except ValueError:
+            errors.append(f"{name} is not valid JSON")
+            continue
+        if got != want:
+            errors.append(f"{name} says version {got}, VERSION says {want}")
     try:
         with open(os.path.join(ROOT, "CITATION.cff"), encoding="utf-8") as f:
             cff = f.read()
@@ -266,6 +278,28 @@ def check_versions():
     m = re.search(r"^version:\s*['\"]?([^'\"\s]+)", cff, re.M)
     if not m or m.group(1) != want:
         errors.append(f"CITATION.cff says version {m.group(1) if m else 'nothing'}, VERSION says {want}")
+
+
+def check_skill_docs():
+    """The classic skill and the plugin skill must point at the same docs."""
+    pairs = (
+        ("agent-os/skill/SKILL.md", "skills/app-store-compliance/SKILL.md"),
+        ("agent-os/commands/app-store-audit.md", "skills/app-store-audit/SKILL.md"),
+    )
+    for a, b in pairs:
+        texts = []
+        for name in (a, b):
+            try:
+                with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                    texts.append(f.read())
+            except OSError:
+                break
+        if len(texts) != 2:
+            continue
+        docs = [set(re.findall(r"docs/[A-Z0-9][A-Z0-9-]*\.md", t)) for t in texts]
+        for missing, have, other in ((docs[0] - docs[1], a, b), (docs[1] - docs[0], b, a)):
+            if missing:
+                errors.append(f"{have} names {', '.join(sorted(missing))} and {other} does not")
 
 
 def finish(npat=0, nrec=0, ndead=0):

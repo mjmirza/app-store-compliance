@@ -34,7 +34,7 @@ bash ~/.claude/hooks/app-store-compliance-guard.sh <project-path>
 
 4. Produce a ranked findings table. The pattern id, the platform, the cited guideline, the severity, the concrete fix, and the file or setting to change. Order by severity. Mark every critical as a release blocker.
 
-5. If the app was already rejected, find the matching pattern in `~/.claude/skills/app-store-compliance/data/rejection-patterns.json`, apply the fix, then follow the appeal playbook in the docs. Never resubmit an unchanged build.
+5. If the app was already rejected, find the matching pattern in `~/.claude/skills/app-store-compliance/data/rejection-patterns.json`, apply the fix, then follow the appeal playbook in `~/.claude/skills/app-store-compliance/docs/MISTAKE-PATTERNS.md`. Never resubmit an unchanged build.
 
 6. Give a clear verdict. Clear to submit, or blocked with a numbered fix list. Never report clear while a critical finding stands.
 
