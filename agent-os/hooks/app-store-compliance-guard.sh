@@ -3354,10 +3354,14 @@ def blank(s, kts):
             continue
         close = "/$" if kind == "$/" else kind
         if s.startswith(close, i):
+            j = i + len(close)
+            # A triple-quoted string ends at the last quote of the run, so extra quotes are its content.
+            while len(close) == 3 and j < n and s[j] == close[0]:
+                j += 1
             stack.pop()
-            out.append(" " * len(close))
-            i += len(close)
-            last = "s"
+            out.append(" " * (j - i))
+            i = j
+            last, word = "s", ""
             continue
         if kind in ('"', "'") and c == "\n":
             stack.pop()

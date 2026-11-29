@@ -941,6 +941,21 @@ tsdk_case "a single-quoted Groovy string inside the android block does not expos
     defaultConfig { targetSdkVersion(35) }
     def migrationExample = '"'"'{ targetSdkVersion(37) }'"'"'
 }' 35 build.gradle
+tsdk_case "a raw string ending in extra quotes does not expose a commented call" 'val releaseApi = 36
+android {
+    defaultConfig {
+        buildConfigField("String", "ENV", """"production"""") /* Legacy:
+        targetSdkVersion(33)
+        */
+        targetSdkVersion(releaseApi)
+    }
+}' ''
+tsdk_case "a slashy string after a plus does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = "Header: " + /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
