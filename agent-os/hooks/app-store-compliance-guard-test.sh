@@ -1068,6 +1068,74 @@ got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-
 t1="$(python3 -c 'import time; print(time.time())')"
 [ "$got" = CLEAN ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 4 else 1)" && ok "rs-18 a file of 6000 declarations is followed in under 4 seconds" || bad "rs-18 a file of 6000 declarations is followed in under 4 seconds (got: $got)"
 rm -rf "$D" "$D.list"
+JSAPP='export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-19 a function stored by a ternary nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/me")\n}\n' \
+  App/H.swift 'let callback = enabled ? deleteAccount : nil\n'
+fl_case "rs-20 a callee called only under #if DEBUG gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  erase()\n#endif\n}\n' \
+  App/E.swift 'func erase() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-20b a callee called only from a function nothing calls gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("soon")\n}\nfunc neverCalled() {\n  erase()\n}\n' \
+  App/E.swift 'func erase() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-21 a delete call quoted in a string is not a deletion" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const example = "Example: api.delete(\047/me\047)";\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-21b a user delete inside a template literal is not a deletion" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const example = `user.delete()`;\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-22 an admin delete whose first argument is another user is not proof" "UNSURE" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(otherId, currentUser != null);\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-22b a multi line admin delete of the signed in user is a real deletion" "CLEAN" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(\n    user.id\n  );\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-23 a DELETE request is not sent by a send of another request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  URLSession.shared.dataTask(with: pingURL).resume()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-23b a DELETE request sent with bytes(for:) is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.bytes(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-24 a built admin delete command nobody sends is not proof" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const command = new AdminDeleteUserCommand({ Username: userId });\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-25 a users id path with a friend id beside a mention of the user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let id = friend.id\n  api.delete("/users/" + id); print(userId)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-25b a users id path with a local set to the user id is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  let id = currentUserId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26 the user id forwarded into another argument is not the deleted id" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(id: otherId, actorId: actorId)\n}\nfunc erase(id: String, actorId: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26c the deleted id is read at its own position, not the first" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(actorId: actorId, id: otherId)\n}\nfunc erase(actorId: String, id: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26b the user id forwarded into the deleted id is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(id: actorId, actorId: actorId)\n}\nfunc erase(id: String, actorId: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-27 a Retrofit HTTP annotation with method DELETE is a real deletion" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.removeMe()\n}\n' \
+  App/Api.kt 'interface Api {\n  @HTTP(method = "DELETE", path = "users/me", hasBody = true)\n  suspend fun removeMe()\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-28 a friend id beside the user id in a two argument delete is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friendId, auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String, @Header("X-Actor") actor: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+D="$(mktemp -d)"; mkdir -p "$D/App"
+python3 -c '
+import sys
+d = sys.argv[1]
+q = chr(34)
+open(d + "/App/account.ts", "w").write("export function deleteAccount() { api.delete(" + q + "/users/me" + q + "); }\n")
+open(d + "/App/App.tsx", "w").write("export default function App() {\n" + "if (__DEV__)\n" * 1000 + "deleteAccount();\nreturn null;\n}\n")
+' "$D"
+find "$D" -type f > "$D.list"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+[ "$got" = UNSURE ] && ok "rs-29 a thousand nested dev conditions give a verdict, not a crash" || bad "rs-29 a thousand nested dev conditions give a verdict, not a crash (got: $got)"
+rm -rf "$D" "$D.list"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
