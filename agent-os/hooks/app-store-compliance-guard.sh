@@ -3514,11 +3514,17 @@ def blank(t):
     while k < len(t):
         ch = t[k]
         if q:
+            if ch == NL and q != BQ:
+                # Only a template literal runs on past the end of a line.
+                q = None
+                out.append(ch)
+                k += 1
+                continue
             if ch == BS and k + 1 < len(t):
-                out.append("  ")
+                out.append("  " if t[k + 1] != NL else " " + NL)
                 k += 2
                 continue
-            out.append(ch if ch == q else " ")
+            out.append(ch if ch in (q, NL) else " ")
             if ch == q:
                 q = None
         else:
@@ -3536,48 +3542,80 @@ def first_arg(text, k):
     return a[m.end() :].strip() if m else a
 
 
-def real_delete(line, before=(), send_lines=(), nxt=""):
+def self_expr(a):
+    # The whole expression is the id of the signed in user, at most with a fallback to an empty string or a bang.
+    a = TAILFALL.sub("", a.strip()).rstrip("!").strip()
+    m = SELFREF.match(a)
+    return bool(m) and m.end() == len(a)
+
+
+def blank_all(lines):
+    # Every line with string bodies turned to spaces, quote state carried across lines for templates.
+    out = blank(NL.join(lines)).split(NL)
+    return out if len(out) == len(lines) else [blank(x) for x in lines]
+
+
+def real_delete(t, b, before=(), send_lines=(), nxt="", lead=""):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
-    t = code(line)
-    b = blank(t)
+    # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
     whole = t + NL + nxt
     if SDK[0].search(b):
-        return "strong"
+        return "strong", False
     for r in SDK[1:]:
         m = r.search(b)
         if not m:
             continue
         # An admin delete names the user it deletes first. A command built from an options object never qualifies.
         a = first_arg(whole, m.end()) if t[m.end() - 1 : m.end()] == LP else whole[m.end() :]
-        if SELFREF.match(a):
-            return "strong"
+        if self_expr(a):
+            return "strong", False
     best = ""
     for m in ARGCALL.finditer(b):
         verb = m.group(1)
         post = verb.lower().endswith("post")
         best = better(best, hit(args(t, m.end()), post, not verb.startswith("@")))
+    if best:
+        return best, False
     for pat, post in ((METHOD_DEL, False), (METHOD_POST, True)):
         m = next((x for x in pat.finditer(t) if b[x.start()] == t[x.start()]), None)
         if not m:
             continue
-        # A method set on a request variable needs a send of that variable. A Retrofit HTTP annotation sends itself.
-        v = REQVAR.search(b[: m.end()])
+        # The request is sent by a send call already open at the method, or by a send naming its variable.
+        # A Retrofit HTTP annotation sends itself. Anything else proves nothing.
+        ctx = lead + NL + b[: m.start()]
+        v = REQVAR.search(b[: m.end()]) or DECLVAR.search(ctx)
         if b.lstrip().startswith("@HTTP"):
+            ok = True
+        elif open_send(ctx):
             ok = True
         elif v:
             vr = rx("~b" + re.escape(v.group(1)) + "~b")
             ok = any(vr.search(x) for x in send_lines)
         else:
-            ok = bool(send_lines)
+            ok = False
         if ok:
             for x in (t,) + tuple(before):
                 best = better(best, hit(x, post, True))
-    return best
+    return best, True
+
+
+def open_send(text):
+    # A send call whose argument list is still open at the end of text.
+    for m in reversed(list(SEND.finditer(text))):
+        rest = text[m.end() :]
+        if rest.count(LP) - rest.count(RP) + (1 if m.group(0).rstrip().endswith(LP) else 0) > 0:
+            return True
+    return False
 
 
 def real_lines(lines, region):
-    # Each line of the region with its kind, so a users id path can be checked against its own call.
-    send_lines = [blank(code(lines[j])) for j in region if SEND.search(blank(code(lines[j])))]
+    # Each line of the region with its kind and the lines its path came from.
+    bl = blank_all(lines)
+    sends = []
+    for j in region:
+        if SEND.search(bl[j]):
+            # A send spans its argument list, which may run on to the next lines.
+            sends.append(NL.join(bl[j : j + 4]))
     out = []
     for n, j in enumerate(region):
         before = []
@@ -3585,11 +3623,17 @@ def real_lines(lines, region):
             if VERB.search(code(lines[k])):
                 break
             before.append(k)
+        t = code(lines[j])
         nxt = NL.join(code(lines[q]) for q in range(j + 1, min(len(lines), j + 4)))
-        kind = real_delete(lines[j], [code(lines[k]) for k in before], send_lines, nxt)
+        lead = NL.join(bl[k] for k in reversed(before))
+        kind, wide = real_delete(t, bl[j][: len(t)], [code(lines[k]) for k in before], sends, nxt, lead)
         if kind:
-            out.append((j, kind, [j] + before))
+            out.append((j, kind, [j] + before if wide else [j]))
     return out
+
+
+TAILFALL = rx("~s*~?~?~s*" + LP + DQ + DQ + "|" + SQ + SQ + RP + "~s*$")
+DECLVAR = rx("~b<?const|let|var|val>>~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "[^=" + NL + "]*=" + LP + "?!=" + RP + "[^" + NL + "]*$")
 
 
 # A Swift label or a Kotlin named argument in front of an argument value, and the request a method is set on.
@@ -3628,14 +3672,14 @@ ANNOT = rx("@[A-Za-z_][A-Za-z0-9_.]*<?~s*~" + LP + "[^" + RP + "]*~" + RP + ">>?
 
 
 def opener(text):
-    # The bracket still open at the end of text, or an empty string.
+    # The bracket still open at the end of text and its column, or an empty string.
     stack = []
-    for ch in text:
+    for k, ch in enumerate(text):
         if ch in LP + LB + LS:
-            stack.append(ch)
+            stack.append((ch, k))
         elif ch in RP + RB + RS and stack:
             stack.pop()
-    return stack[-1] if stack else ""
+    return stack[-1] if stack else ("", -1)
 
 
 def handed(cc, m, ctx=""):
@@ -3645,12 +3689,13 @@ def handed(cc, m, ctx=""):
         return True
     # Inside an argument list, or a JSX attribute brace, possibly opened on an earlier line.
     before = ctx + NL + cc[: m.start()]
-    o = opener(before)
+    o, k = opener(before)
+    lead = before[:k].rstrip()
     if o == LP:
-        return True
+        # A call or a constructor, not a grouping parenthesis.
+        return bool(lead) and (lead[-1].isalnum() or lead[-1] in "_" + RP + RS + ">?!")
     if o == LB:
-        k = before.rfind(LB)
-        return before[:k].rstrip().endswith("=")
+        return lead.endswith("=")
     return False
 
 
@@ -4360,7 +4405,7 @@ def main():
                     continue
                 if k not in block(src[q], kk, m.start())[0]:
                     continue
-                t = clean[q][kk]
+                t = NL.join(clean[q][kk : kk + 8])
                 op = t.find(LP, m.end(1))
                 return m.group(1), params_of(t, op) if op >= 0 else [], kk
         return None
@@ -4369,12 +4414,17 @@ def main():
         # A local of function f, set before line k to the id of the signed in user and to nothing else.
         if not f:
             return False
-        pat = rx("~b<?let|var|val|const>>~s+" + re.escape(arg) + "~b[^=]*=" + LP + "?!=" + RP + "~s*" + LP + ".*" + RP + "$")
+        pat = rx("~b" + re.escape(arg) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP + "~s*" + LP + ".*" + RP + "$")
+        dbg, seen_one = debug_lines(q), False
         for kk in range(f[2], k + 1):
             m = pat.search(scrub(nocom[q][kk]))
-            if m and SELFREF.match(m.group(1).strip()):
-                return True
-        return False
+            if not m:
+                continue
+            # A declaration under a debug branch, or any value that is not the user id, means the id is unclear.
+            if kk in dbg or not self_expr(m.group(1)):
+                return False
+            seen_one = True
+        return seen_one
 
     def self_flow(name, idx, depth, seen):
         # Some Release call of name passes the id of the signed in user as argument idx,
@@ -4396,7 +4446,7 @@ def main():
                 a = al[idx].strip()
                 lm = LABELED.match(a)
                 a = a[lm.end() :].strip() if lm else a
-                if SELFREF.match(a):
+                if self_expr(a):
                     return True
                 if not IDENT.fullmatch(a):
                     continue
@@ -4412,7 +4462,9 @@ def main():
         slots = []
         for k in near:
             for x in path_strings(code(nocom[p][k])):
-                slots.extend(re.findall(LB + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + RB, x))
+                ss = segs(x)
+                if acct_kind(ss) or del_kind(ss):
+                    slots.extend(re.findall(LB + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + RB, x))
         if not slots:
             return False
         f = enclosing_fn(p, j, len(clean[p][j]))
@@ -4435,7 +4487,7 @@ def main():
                 continue
             head = None
             if who[0] is not None:
-                t = clean[p][who[1][0]]
+                t = NL.join(clean[p][who[1][0] : who[1][0] + 8])
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
             skip = debug_lines(p) | nested(p, region)

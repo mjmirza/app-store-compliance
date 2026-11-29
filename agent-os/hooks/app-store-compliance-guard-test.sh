@@ -1136,6 +1136,38 @@ find "$D" -type f > "$D.list"
 got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
 [ "$got" = UNSURE ] && ok "rs-29 a thousand nested dev conditions give a verdict, not a crash" || bad "rs-29 a thousand nested dev conditions give a verdict, not a crash (got: $got)"
 rm -rf "$D" "$D.list"
+fl_case "rs-30 a user id set only under #if DEBUG is not the Release id" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  let id = userId\n#else\n  let id = friendId\n#endif\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-30b a user id later reassigned to a friend is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var id = user.id\n  id = friendId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-31 the user id in an unrelated path does not prove the deleted id" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const id = friend.id;\n  const actor = user.id;\n  const audit = "/audit/" + actor;\n  await axios.delete("/users/" + id);\n}\ndeleteAccount();\n'
+fl_case "rs-32 an admin delete of a field of the current user is not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(currentUser.managerId);\n}\ndeleteAccount();\n'
+fl_case "rs-32b an admin delete of a value built from the user id is not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(user.id + "_archived");\n}\ndeleteAccount();\n'
+fl_case "rs-33 a DELETE Request built across lines is not sent by fetching another URL" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", {\n    method: "DELETE"\n  });\n  await fetch("https://api.x.io/health");\n}\ndeleteAccount();\n'
+fl_case "rs-33b a one line DELETE Request is not sent by fetching another URL" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch("https://api.x.io/health");\n}\ndeleteAccount();\n'
+fl_case "rs-33c a DELETE Request that is fetched is a real deletion" "CLEAN" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch(req);\n}\ndeleteAccount();\n'
+fl_case "rs-34 a function in grouping parentheses is not handed to a call" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await axios.delete("/users/me");\n}\nconst unused = (deleteAccount);\n'
+fl_case "rs-35 a delete inside a multi line template literal is not a deletion" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
+fl_case "rs-36 a request sent by a send call spread over lines is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for:\n    req\n  )\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-37 a Retrofit method with its parameters on later lines is followed" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.remove(userId)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun remove(\n    @Path("id") id: String\n  )\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-38 a local that only falls back to the user id is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let id = friend.id ?? userId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
