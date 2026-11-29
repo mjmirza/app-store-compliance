@@ -3217,18 +3217,27 @@ if [ "$IS_AND" -eq 1 ]; then
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
   # The method call is read only as a whole call, targetSdkVersion(35), at the start of a line or after { or ;
-  # and outside // and /* */ comments, so a comment, text, mytargetSdkVersion(30) or (34 + 2) is not a target.
+  # and outside comments and strings of every Kotlin and Groovy kind, so text, mytargetSdkVersion(30) or (34 + 2) is not a target.
   TSDK="$( { grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null
-      grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk 'FNR == 1 { inb = 0 }
-        { out = ""; n = length($0); i = 1; q = ""
+      grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { inb = 0; tq = "" }
+        { out = ""; n = length($0); i = 1; q = ""; gd = 0; lc = ""
           while (i <= n) {
-            c = substr($0, i, 1); c2 = substr($0, i, 2)
+            c = substr($0, i, 1); c2 = substr($0, i, 2); c3 = substr($0, i, 3)
             if (inb) { if (c2 == "*/") { inb--; i += 2 } else if (c2 == "/*") { inb++; i += 2 } else i++; continue }
-            if (q != "") { if (c == "\\") { i += 2; continue }; if (c == q) { q = ""; out = out c }; i++; continue }
+            if (tq != "") { if (c3 == tq) { tq = ""; out = out " "; lc = "s"; i += 3 } else i++; continue }
+            if (q != "") {
+              if (c == "\\") { i += 2; continue }
+              if (q != SQ && c2 == "${") { gd++; i += 2; continue }
+              if (gd > 0) { if (c == "{") gd++; else if (c == "}") gd--; i++; continue }
+              if (c == q) { q = ""; out = out " "; lc = "s" }
+              i++; continue
+            }
             if (c2 == "//") break
             if (c2 == "/*") { inb = 1; out = out " "; i += 2; continue }
-            if (c == "\"" || c == "'\''") { q = c; out = out c; i++; continue }
-            out = out c; i++
+            if (c3 == "\"\"\"" || c3 == SQ SQ SQ) { tq = c3; out = out " "; i += 3; continue }
+            if (c == "\"" || c == SQ) { q = c; out = out " "; i++; continue }
+            if (c == "/" && (lc == "" || lc == "[" || lc ~ /[=(,:]/)) { q = "/"; out = out " "; i++; continue }
+            out = out c; if (c !~ /[[:space:]]/) lc = c; i++
           }
           print out }' 2>/dev/null \
         | grep -oE '(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]'; } \

@@ -164,6 +164,8 @@ How to detect.
 grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
 ```
 
+A hit inside a comment or a string is not a target. The guard strips those before reading; this grep does not, so check each hit by eye.
+
 ## GOOGLE-ORG-REGISTRATION-REQUIRED
 
 - Title. Regulated-category app published from a personal developer account

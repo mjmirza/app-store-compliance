@@ -703,6 +703,19 @@ tsdk_case "a call inside a nested GString quote does not hide targetSdk = 35" 'a
 def text = "prefix ${String.valueOf("please targetSdkVersion(37)")} suffix"' 35
 tsdk_case "a call inside a nested block comment does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
 /* outer /* inner */ targetSdkVersion(37) */' 35
+tsdk_case "a call alone on a raw string line does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+val text = """
+targetSdkVersion(37)
+"""' 35
+tsdk_case "a Groovy triple-single-quoted call does not hide targetSdk = 35" "android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = '''
+targetSdkVersion(37)
+'''" 35
+tsdk_case "a braced call in a slashy string does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = /{ targetSdkVersion(37) }/' 35
+tsdk_case "a semicolon call inside a GString expression does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = "prefix ${String.valueOf("; targetSdkVersion(37)")} suffix"' 35
+tsdk_case "division before a real call keeps the call" 'android { defaultConfig { def half = 10 / 2; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
