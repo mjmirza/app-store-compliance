@@ -1219,6 +1219,24 @@ fl_case "rs-49 a deletion inside #if false is compiled out" "UNSURE" \
 fl_case "rs-49b a deletion in the #else of #if false is compiled in" "CLEAN" \
   App/S.swift 'func deleteAccount() {\n#if false\n  print("x")\n#else\n  api.delete("/users/me")\n#endif\n}\n' \
   "$BTN" "$BTNC"
+HELPF=App/Help.swift; HELPC='let help = "mailto:help@example.com"\n'
+fl_case "rs-50 a method change under a compound #if false or true still runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n#if false || true\n  request.httpMethod = "GET"\n#endif\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-51 an #if false inside a multi line string is text" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  let text = """\n#if false\n"""\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-52 setting the request url supplies its path" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  request.url = URL(string: "https://api.x.io/account")!\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-53 a field of another object named request is not the request" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var cache: (request: URLRequest?, flag: Bool) = (nil, false)\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  cache.request = nil\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-54 an if false after a live button on its line does not hide the button" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    Button("Delete") { Task { try? await deleteAccount() } }; if false { Text("x") }\n  }\n}\n' \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { V() } }\n}\n' \
+  "$HELPF" "$HELPC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \

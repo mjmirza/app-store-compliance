@@ -3605,14 +3605,14 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
             redo = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*[A-Za-z]*[Mm]ethod~s*=" + LP + "?!=" + RP)
             # Sent after the method is set, with no later method change in between.
             sent = [k for k, x in send_lines if k > j and vr.search(x)]
-            fresh = rx("~b" + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
+            fresh = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
             ok = bool(sent) and not any(j < k < sent[0] for k, x in later if redo.search(x) or fresh.search(x))
         else:
             ok = False
         if ok:
             # Only the request construction counts, never another url literal nearby.
             if v:
-                own = rx("~b" + re.escape(v.group(1)) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP)
+                own = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "<?~s*~.~s*<?url|URL>>>>?~s*<?:[^=]*>>?=" + LP + "?!=" + RP)
                 srcs = [t] + [x for x in before if own.search(x)]
             else:
                 srcs = [t]
@@ -3622,7 +3622,7 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
 
 
 DEADIF = rx("~bif~s*~" + LP + "?~s*<?false|0|NO>>~s*~" + RP + "?~s*<?~" + LB + "|$>>")
-DEADPP = rx("^#if~s+<?0|false>>~b")
+DEADPP = rx("^#if~s+<?0|false>>~s*$")
 # A library call that sends the request it is handed. An app helper may drop the method.
 LIBSEND = rx("~bfetch~s*~" + LP + "|~baxios<?~.[a-z]+>>?~s*~" + LP + "|~bAF~.request~s*~" + LP + "|~bAlamofire~.request~s*~" + LP + "|~bky<?~.[a-z]+>>?~s*~" + LP + "|~bdio~.<?request|delete>>~s*~" + LP + "|~$~.ajax~s*~" + LP)
 
@@ -4526,10 +4526,15 @@ def main():
         # Lines inside an if false branch or an #if 0 / #if false span. They never run in any build.
         if p in dead_memo:
             return dead_memo[p]
-        out, stack = set(), []
+        out, stack, part, inside = set(), [], {}, False
         for j, raw in enumerate(nocom[p]):
             t = raw.strip()
-            if t.startswith("#if"):
+            was = inside
+            if raw.count(DQ * 3) % 2:
+                inside = not inside
+            if was:
+                pass
+            elif t.startswith("#if"):
                 stack.append(bool(DEADPP.match(t)))
             elif t.startswith("#else") and stack:
                 stack[-1] = not stack[-1] if stack[-1] else stack[-1]
@@ -4539,12 +4544,21 @@ def main():
                 out.add(j)
             m = DEADIF.search(clean[p][j])
             if m:
-                out.update(block(src[p], j, m.start())[0])
-        dead_memo[p] = out
-        return out
+                rows = block(src[p], j, m.start())[0]
+                out.update(q for q in rows if q != j)
+                if clean[p][j][: m.start()].strip():
+                    part[j] = m.start()
+                else:
+                    out.add(j)
+        dead_memo[p] = (out, part)
+        return dead_memo[p]
+
+    def dead_at(p, i, col):
+        full, part = dead_file(p)
+        return i in full or (i in part and col >= part[i])
 
     def dead_lines(p, region):
-        return dead_file(p) & set(region)
+        return dead_file(p)[0] & set(region)
 
     def proven():
         # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
@@ -4569,7 +4583,7 @@ def main():
 
     def release_use(p, i, col):
         # A use counts only when a Release build can reach it. Unclear reachability never counts.
-        if i in debug_lines(p) or i in dead_file(p):
+        if i in debug_lines(p) or dead_at(p, i, col):
             return False
         enc = enclosing(p, i, col)
         if enc is OPAQUE:
