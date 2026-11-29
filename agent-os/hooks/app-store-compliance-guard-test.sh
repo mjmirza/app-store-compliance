@@ -6592,6 +6592,32 @@ D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'const analyt
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-88 analytics_js is not a tracker" || ok "2431-88 analytics_js is not a tracker"
 rm -rf "$D"
+# Every file type the embedded-host probe reads can carry the React marker on its own.
+for K in swift m mm kt java kts; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"
+  case "$K" in
+    swift) printf 'import React_RCTAppDelegate\nclass AppDelegate: RCTAppDelegate {}\n' > "$D/Native/Host.swift" ;;
+    m) printf '#import <React/RCTRootView.h>\n' > "$D/Native/Host.m" ;;
+    mm) printf '#import <React/RCTRootView.h>\n' > "$D/Native/Host.mm" ;;
+    kt) printf 'class MainActivity : ReactActivity()\n' > "$D/Native/MainActivity.kt" ;;
+    java) printf 'public class MainActivity extends ReactActivity {}\n' > "$D/Native/MainActivity.java" ;;
+    kts) printf 'dependencies { implementation("com.facebook.react:react-native:+") }\n' > "$D/Native/extra.gradle.kts" ;;
+  esac
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-90 a React marker in a $K file keeps the host with the root" || ok "2431-90 a React marker in a $K file keeps the host with the root"
+  rm -rf "$D"
+done
+# Only a dist-dev directly under a src folder is source.
+for F in src/tools/dist-dev mysrc/dist-dev; do
+  D="$(mktemp -d)"; mkdir -p "$D/$F"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/$F/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-91 $F is output, not source" || ok "2431-91 $F is output, not source"
+  rm -rf "$D"
+done
+D="$(mktemp -d)"; mkdir -p "$D/src/dist-dev/tools/dist-dev"; printf '<html></html>' > "$D/src/index.html"; printf 'document.cookie = "a=1";\n' > "$D/src/dist-dev/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-92 scanning src skips a dist-dev nested in its dist-dev" || ok "2431-92 scanning src skips a dist-dev nested in its dist-dev"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
