@@ -716,6 +716,20 @@ def text = /{ targetSdkVersion(37) }/' 35
 tsdk_case "a semicolon call inside a GString expression does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
 def text = "prefix ${String.valueOf("; targetSdkVersion(37)")} suffix"' 35
 tsdk_case "division before a real call keeps the call" 'android { defaultConfig { def half = 10 / 2; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a call in a multi-line slashy string does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = /hello
+targetSdkVersion(37)
+world/' 35
+tsdk_case "a call after a quoted brace in a template does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+val text = "${"}"}; targetSdkVersion(37)"' 35
+tsdk_case "a call after an escaped triple quote does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = """hello \"""; targetSdkVersion(37); goodbye"""' 35
+tsdk_case "a call in a pattern-operator slashy string does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def regex = ~/; targetSdkVersion(37)/' 35
+tsdk_case "a call continued onto the next line of a string does not hide targetSdk = 35" "android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def t = 'abc \\
+targetSdkVersion(37)'" 35
+tsdk_case "a real call with no targetSdk = form is still read" 'android { defaultConfig { minSdk = 24; targetSdkVersion(34) } buildTypes { release { isMinifyEnabled = true } } }' 34
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

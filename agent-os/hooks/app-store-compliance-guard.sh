@@ -3216,10 +3216,11 @@ if [ "$IS_AND" -eq 1 ]; then
   # android/app/build.gradle was never read. Play rejects new apps and updates below API 36 since 31 August 2026.
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
-  # The method call is read only as a whole call, targetSdkVersion(35), at the start of a line or after { or ;
-  # and outside comments and strings of every Kotlin and Groovy kind, so text, mytargetSdkVersion(30) or (34 + 2) is not a target.
-  TSDK="$( { grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null
-      grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { inb = 0; tq = "" }
+  # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one. It must be a
+  # whole call at a line start or after { or ;, outside comments and strings, so text or (34 + 2) is not read.
+  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
+    | grep -oE '[0-9]+' | sort -n | tail -1)"
+  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { inb = 0; tq = "" }
         { out = ""; n = length($0); i = 1; q = ""; gd = 0; lc = ""
           while (i <= n) {
             c = substr($0, i, 1); c2 = substr($0, i, 2); c3 = substr($0, i, 3)
@@ -3240,7 +3241,7 @@ if [ "$IS_AND" -eq 1 ]; then
             out = out c; if (c !~ /[[:space:]]/) lc = c; i++
           }
           print out }' 2>/dev/null \
-        | grep -oE '(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]'; } \
+        | grep -oE '(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'
