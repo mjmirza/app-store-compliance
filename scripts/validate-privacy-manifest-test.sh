@@ -376,6 +376,19 @@ blank_case "a string Tracking flag beside Linked true" "$T/lt.xcprivacy" APPLE-M
 full_manifest "$T/tl.xcprivacy" true "$G_DT" '<string>true</string>' '<true/>' "$G_API" "$G_R"
 blank_case "a string Linked flag beside Tracking true" "$T/tl.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeLinked must be a Boolean'
 
+# 36 a Unicode space (no-break, ideographic) as the only blank
+for U in '&#160;' '&#12288;'; do
+  US="<string>$U</string>"
+  write_manifest "$T/u-d.xcprivacy" true "<array><string>a.example.com</string>$US</array>" '<array/>'
+  blank_case "a $U tracking domain" "$T/u-d.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+  full_manifest "$T/u-t.xcprivacy" false "$US" '<false/>' '<false/>' "$G_API" "$G_R"
+  blank_case "a $U collected data type" "$T/u-t.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+  full_manifest "$T/u-a.xcprivacy" false "$G_DT" '<false/>' '<false/>' "$US" "$G_R"
+  blank_case "a $U API category" "$T/u-a.xcprivacy" APPLE-MANIFEST-API-TYPE-MISSING NSPrivacyAccessedAPIType
+  full_manifest "$T/u-r.xcprivacy" false "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R$US"
+  blank_case "a $U reason beside a valid one" "$T/u-r.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+done
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
