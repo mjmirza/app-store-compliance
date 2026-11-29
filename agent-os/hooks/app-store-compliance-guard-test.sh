@@ -676,8 +676,10 @@ tsdk_case() {  # $1 label, $2 build file content, $3 expected read (empty means 
     grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "$1" || ok "$1"
   fi
 }
-tsdk_case "a commented targetSdkVersion(36) does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-// targetSdkVersion(36)' 35
+tsdk_case "a commented targetSdkVersion(36) does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+// targetSdkVersion(36)
+}' 35
 tsdk_case "a block-commented targetSdkVersion(30) is not read" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
 /*
 targetSdkVersion(30)
@@ -689,96 +691,140 @@ fun x() = mytargetSdkVersion(30)' ''
 tsdk_case "targetSdkVersion(34 + 2) is an expression, not read as 34" 'android { defaultConfig { targetSdkVersion(34 + 2) } buildTypes { release { isMinifyEnabled = true } } }' ''
 tsdk_case "targetSdkVersion(3_6) is not read as 3" 'android { defaultConfig { targetSdkVersion(3_6) } buildTypes { release { isMinifyEnabled = true } } }' ''
 tsdk_case "a tab-spaced targetSdkVersion(35) is read" "android { defaultConfig { targetSdkVersion	(	35	) } buildTypes { release { isMinifyEnabled = true } } }" 35
-tsdk_case "a quoted targetSdkVersion(37) does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-val message = "please targetSdkVersion(37)"' 35
+tsdk_case "a quoted targetSdkVersion(37) does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val message = "please targetSdkVersion(37)"
+}' 35
 tsdk_case "a URL string before a real call on the same line keeps the call" 'android { defaultConfig { val url = "https://example.com"; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 tsdk_case "a /* inside a string does not hide a later call" 'val glob = "src/*"
 android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
-tsdk_case "a call on a line inside a raw string does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+tsdk_case "a call on a line inside a raw string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 val text = """
 please targetSdkVersion(37)
-"""' 35
-tsdk_case "a call inside a slashy string does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def text = /please targetSdkVersion(37)/' 35 build.gradle
-tsdk_case "a call inside a nested GString quote does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def text = "prefix ${String.valueOf("please targetSdkVersion(37)")} suffix"' 35 build.gradle
-tsdk_case "a call inside a nested block comment does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-/* outer /* inner */ targetSdkVersion(37) */' 35
-tsdk_case "a call alone on a raw string line does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+"""
+}' 35
+tsdk_case "a call inside a slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = /please targetSdkVersion(37)/
+}' 35 build.gradle
+tsdk_case "a call inside a nested GString quote does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = "prefix ${String.valueOf("please targetSdkVersion(37)")} suffix"
+}' 35 build.gradle
+tsdk_case "a call inside a nested block comment does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+/* outer /* inner */ targetSdkVersion(37) */
+}' 35
+tsdk_case "a call alone on a raw string line does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 val text = """
 targetSdkVersion(37)
-"""' 35
+"""
+}' 35
 tsdk_case "a Groovy triple-single-quoted call does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
 def text = '''
 targetSdkVersion(37)
 '''" 35 build.gradle
-tsdk_case "a braced call in a slashy string does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def text = /{ targetSdkVersion(37) }/' 35 build.gradle
-tsdk_case "a semicolon call inside a GString expression does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def text = "prefix ${String.valueOf("; targetSdkVersion(37)")} suffix"' 35 build.gradle
+tsdk_case "a braced call in a slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = /{ targetSdkVersion(37) }/
+}' 35 build.gradle
+tsdk_case "a semicolon call inside a GString expression does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = "prefix ${String.valueOf("; targetSdkVersion(37)")} suffix"
+}' 35 build.gradle
 tsdk_case "division before a real call keeps the call" 'android { defaultConfig { def half = 10 / 2; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35 build.gradle
-tsdk_case "a call in a multi-line slashy string does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+tsdk_case "a call in a multi-line slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 def text = /hello
 targetSdkVersion(37)
-world/' 35 build.gradle
-tsdk_case "a call after a quoted brace in a template does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-val text = "${"}"}; targetSdkVersion(37)"' 35
-tsdk_case "a call after an escaped triple quote does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def text = """hello \"""; targetSdkVersion(37); goodbye"""' 35 build.gradle
-tsdk_case "a call in a pattern-operator slashy string does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-def regex = ~/; targetSdkVersion(37)/' 35 build.gradle
+world/
+}' 35 build.gradle
+tsdk_case "a call after a quoted brace in a template does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val text = "${"}"}; targetSdkVersion(37)"
+}' 35
+tsdk_case "a call after an escaped triple quote does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = """hello \"""; targetSdkVersion(37); goodbye"""
+}' 35 build.gradle
+tsdk_case "a call in a pattern-operator slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def regex = ~/; targetSdkVersion(37)/
+}' 35 build.gradle
 tsdk_case "a call continued onto the next line of a string does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
 def t = 'abc \\
 targetSdkVersion(37)'" 35 build.gradle
 tsdk_case "a real call with no targetSdk = form is still read" 'android { defaultConfig { minSdk = 24; targetSdkVersion(34) } buildTypes { release { isMinifyEnabled = true } } }' 34
-tsdk_case "a dollar-slashy call does not hide targetSdkVersion(35)" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+tsdk_case "a dollar-slashy call does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 def t = $/
 {targetSdkVersion(37)}
-/$' 35 build.gradle
+/$
+}' 35 build.gradle
 tsdk_case "a decoy call alone in a string is never read as the target" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
 val t = "${"}"}; targetSdkVersion(30)"' ''
-tsdk_case "a targetSdk = form wins over a method call" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
-android { defaultConfig { targetSdkVersion(37) } }' 35
+tsdk_case "a targetSdk = form wins over a method call" 'android {
+    defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } }
+android { defaultConfig { targetSdkVersion(37) } }
+}' 35
 tsdk_case "a Kotlin not-null division before a real call keeps the call" 'val seed: Int? = 10; val half = seed!! / 2
 android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 tsdk_case "a Kotlin raw string ending in a backslash keeps a later call" 'val path = """C:\builds\"""
 android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 tsdk_case "a Groovy comment holding /** keeps a later call" '/* Generated sources use generated/** globs. */
 android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }' 35 build.gradle
-tsdk_case "an escaped dollar-slashy delimiter does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+tsdk_case "an escaped dollar-slashy delimiter does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
 def example = $/
 $/$$
 targetSdkVersion(37)
-/$' 35 build.gradle
-tsdk_case "a slashy string after return does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+/$
+}' 35 build.gradle
+tsdk_case "a slashy string after return does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
 def example = { -> return /Upgrade example:
 targetSdkVersion(37)
-/ }' 35 build.gradle
-tsdk_case "a multi-line Kotlin template does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+/ }
+}' 35 build.gradle
+tsdk_case "a multi-line Kotlin template does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 val example = "${
     "sample"
-}; targetSdkVersion(37)"' 35
+}; targetSdkVersion(37)"
+}' 35
 tsdk_case "a call outside the android block is not read" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
 targetSdkVersion(37)' 35
-tsdk_case "a slashy string opened on the next line does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+tsdk_case "a slashy string opened on the next line does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
 def example =
     /Upgrade example:
 targetSdkVersion(37)
-/' 35 build.gradle
-tsdk_case "a slashy string ending in an escaped slash does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+/
+}' 35 build.gradle
+tsdk_case "a slashy string ending in an escaped slash does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
 def example = /Windows path \\/
 targetSdkVersion(37)
-/' 35 build.gradle
-tsdk_case "a raw string nested in a template does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+/
+}' 35 build.gradle
+tsdk_case "a raw string nested in a template does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 val example = """${"""
 targetSdkVersion(37)
-"""}"""' 35
-tsdk_case "dollar-slashy interpolation does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+"""}"""
+}' 35
+tsdk_case "dollar-slashy interpolation does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
 def example = $/${'"'"'/$'"'"'}
 targetSdkVersion(37)
-/$' 35 build.gradle
-tsdk_case "a comment in a template expression does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
-val example = "${ /* } */ "x; targetSdkVersion(37)" }"' 35
+/$
+}' 35 build.gradle
+tsdk_case "a comment in a template expression does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val example = "${ /* } */ "x; targetSdkVersion(37)" }"
+}' 35
 tsdk_case "a raw string nested in a template inside the android block does not expose a fake call" 'android {
     defaultConfig { targetSdkVersion(35) }
     val sampleBuild = """
@@ -810,6 +856,16 @@ targetSdkVersion(37)
 /
     buildTypes { release { minifyEnabled true } }
 }' 35 build.gradle
+tsdk_case "a closure result divided by a number is not a slashy string" 'android {
+    def libsKb = fileTree("libs").files.sum { it.length() } / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+    buildTypes { release { minifyEnabled true } }
+}' '' build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
