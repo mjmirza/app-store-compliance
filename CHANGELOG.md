@@ -2,6 +2,12 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## Unreleased
+
+### Added
+
+- Agent-skills plugin marketplace packaging. `.agents/plugins/marketplace.json` lists the `app-store-compliance` plugin at the repo root. `.codex-plugin/plugin.json` and `.claude-plugin/plugin.json` (plus `.claude-plugin/marketplace.json`) carry the same name, version `2.5.4`, and listing metadata. `skills/app-store-compliance/` and `skills/app-store-audit/` are real skills that point at this checkout's `data/`, `references/`, `docs/`, `scripts/`, and `agent-os/hooks/app-store-compliance-guard.sh`. The classic `agent-os/skill/` and `scripts/install.sh` paths stay in place. Logo at `assets/plugin-logo.jpg` (maintainer avatar).
+
 ## 2.5.4 (2026-11-28)
 
 A patch release. It adds checks for a subscription with no Terms of Use link and for the discontinued ImageCreator class, and records Google Play's agentic purchase clarification and the October 2026 crypto licensing update. `install.sh --tool kiro` wires the guard into Kiro. Fixes cut false findings on Universal Links, removed manifest permissions, comments in the staging backend check, and a byte order mark, and find non-Latin duplicate keywords. It is a patch version.

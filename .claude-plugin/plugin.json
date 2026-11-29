@@ -1,0 +1,39 @@
+{
+  "name": "app-store-compliance",
+  "version": "2.5.4",
+  "description": "Pre-submission App Store and Google Play compliance audit: runs the guard, walks the checklist, and produces a severity-ranked fix plan before you upload.",
+  "author": {
+    "name": "Mirza Iqbal",
+    "url": "https://github.com/mjmirza"
+  },
+  "homepage": "https://github.com/mjmirza/app-store-compliance",
+  "repository": "https://github.com/mjmirza/app-store-compliance",
+  "license": "LicenseRef-OpenRoots-ORA-2.3",
+  "keywords": [
+    "app-store",
+    "google-play",
+    "compliance",
+    "mobile",
+    "ios",
+    "android",
+    "rejection",
+    "pre-submission",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "commands": "./agent-os/commands/",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/agent-os/hooks/app-store-compliance-guard.sh\"",
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}
