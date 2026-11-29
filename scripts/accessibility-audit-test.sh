@@ -1369,6 +1369,50 @@ else
   bad "a real Reduce Motion read was not counted. Output:"; echo "$OUT"
 fi
 
+mkdir -p "$CODEVIEW_DIR/interp"
+cat << 'EOF' > "$CODEVIEW_DIR/interp/V.swift"
+let s = "\(withAnimation { })"
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/interp" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "an animation inside a Swift string interpolation is still code"
+else
+  bad "an animation inside a Swift string interpolation is still code. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/regex"
+cat << 'EOF' > "$CODEVIEW_DIR/regex/V.swift"
+let r = /"/; withAnimation { }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/regex" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a quote in a bare regex literal does not hide the animation after it"
+else
+  bad "a quote in a bare regex literal does not hide the animation after it. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-char"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-char/V.m"
+char q = '"'; id hint = @"withAnimation";
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-char" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "an Objective-C character literal holding a quote does not open a string"
+else
+  bad "an Objective-C character literal holding a quote does not open a string. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-comment"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-comment/V.m"
+/* /* */ [animator withAnimation]; // */
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-comment" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "Objective-C comments do not nest, so code after the first close is read"
+else
+  bad "Objective-C comments do not nest, so code after the first close is read. Output:"; echo "$OUT"
+fi
+
 rm -rf "$CODEVIEW_DIR"
 
 echo ""

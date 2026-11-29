@@ -279,6 +279,118 @@ def swift_code_only(content):
             i += 1
     return "".join(out)
 
+_REGEX_AFTER = set("(,=:[{;!&|?^~+-*%<>")
+
+
+def motion_code(content, objc=False):
+    """Blank comments and string contents but keep Swift interpolations, so only code is read.
+    Objective-C comments do not nest, and a character literal never opens a string."""
+    out = list(content)
+    n = len(content)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+
+    def line_end(j):
+        k = content.find("\n", j)
+        return n if k == -1 else k
+
+    # ["c", depth] is code (depth None at top level), ["s", close, esc, multi] a string body.
+    stack = [["c", None]]
+    i = 0
+    while i < n:
+        top = stack[-1]
+        c = content[i]
+        if top[0] == "s":
+            _, close, esc, multi = top
+            if content.startswith(esc, i):
+                k = i + len(esc)
+                if not objc and k < n and content[k] == "(":
+                    blank(i, k + 1)
+                    stack.append(["c", 1])
+                    i = k + 1
+                else:
+                    blank(i, min(n, k + 1))
+                    i = k + 1
+            elif not multi and c == "\n":
+                stack.pop()
+                i += 1
+            elif content.startswith(close, i):
+                stack.pop()
+                i += len(close)
+            else:
+                blank(i, i + 1)
+                i += 1
+            continue
+        if content.startswith("//", i):
+            j = line_end(i)
+            blank(i, j)
+            i = j
+        elif content.startswith("/*", i):
+            if objc:
+                j = content.find("*/", i + 2)
+                j = n if j == -1 else j + 2
+            else:
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if content.startswith("/*", j):
+                        depth, j = depth + 1, j + 2
+                    elif content.startswith("*/", j):
+                        depth, j = depth - 1, j + 2
+                    else:
+                        j += 1
+            blank(i, j)
+            i = j
+        elif objc and c == "'":
+            j, e = i + 1, line_end(i)
+            while j < e and content[j] != "'":
+                j += 2 if content[j] == "\\" else 1
+            if j < e:
+                blank(i + 1, j)
+                i = j + 1
+            else:
+                i += 1
+        elif c == '"' or (not objc and c == "#"):
+            hashes = 0
+            while not objc and i + hashes < n and content[i + hashes] == "#":
+                hashes += 1
+            q = i + hashes
+            if hashes and q < n and content[q] == "/":
+                end = _regex_close(content, q + 1, hashes)
+                blank(q + 1, end)
+                i = min(n, end + 1 + hashes)
+            elif q < n and content[q] == '"':
+                multi = content.startswith('"""', q)
+                close = ('"""' if multi else '"') + "#" * hashes
+                stack.append(["s", close, "\\" + "#" * hashes, multi])
+                i = q + (3 if multi else 1)
+            else:
+                i += max(hashes, 1)
+        elif not objc and c == "/" and i + 1 < n and content[i + 1] not in " \t\n/*":
+            p = i - 1
+            while p >= 0 and content[p] in " \t":
+                p -= 1
+            j, e = i + 1, line_end(i)
+            while j < e and content[j] != "/":
+                j += 2 if content[j] == "\\" else 1
+            if (p < 0 or content[p] == "\n" or content[p] in _REGEX_AFTER) and j < e:
+                blank(i + 1, j)
+                i = j + 1
+            else:
+                i += 1
+        elif top[1] is not None and c == "(":
+            top[1] += 1
+            i += 1
+        elif top[1] is not None and c == ")":
+            top[1] -= 1
+            if top[1] == 0:
+                stack.pop()
+            i += 1
+        else:
+            i += 1
+    return "".join(out)
 
 def _bracket_pairs(code):
     """Map each opening bracket to the offset just past its match, per bracket type, in one pass."""
@@ -592,7 +704,7 @@ def run_rule_scan(rule_id, ios_files, android_files):
             except Exception:
                 continue
 
-            code = swift_code_only(content)
+            code = motion_code(content, objc=f.endswith(".m"))
             if "withAnimation" in code or "UIView.animate" in code:
                 if "isReduceMotionEnabled" not in code and "accessibilityReduceMotion" not in code:
                     findings.append({
