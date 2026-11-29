@@ -1680,10 +1680,12 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 # that itself sits under a folder named build or test is still detected. Same SIGPIPE-safe grep as the source scan.
 # Build output and tool caches never ship, so app discovery and the source list both skip them (#2431).
 # dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
+DIR_NAME="$(cd "$DIR" 2>/dev/null && pwd -P)"; DIR_NAME="${DIR_NAME##*/}"
 OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \))
+[ "$DIR_NAME" = src ] && OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' -not -path "${DIR%/}/dist-dev" \))
 output_path() {  # 0 if any folder in a path from find is a pruned build or cache folder, a symlink to one included
   local rest="${1#"$DIR"}" part prev
-  prev="${DIR%/}"; prev="${prev##*/}"
+  prev="$DIR_NAME"
   while [ -n "$rest" ]; do
     rest="${rest#/}"; part="${rest%%/*}"; [ "$part" = "$rest" ] && rest="" || rest="${rest#*/}"
     case "$part" in grafana-data|graphify-out|.superpowers|.next) return 0 ;; dist-dev) [ "$prev" = src ] || return 0 ;; esac
@@ -1701,8 +1703,8 @@ find_app() {  # find_app <maxdepth> <find name expression...>
 }
 NESTED_PRUNE=()
 find_tree() {  # find "$DIR" <expr>, the whole tree as before, minus the nested app roots when the root is itself an app
-  if [ "${#NESTED_PRUNE[@]}" -eq 0 ]; then find "$DIR" "$@" 2>/dev/null
-  else find "$DIR" \( -type d \( -name '' "${NESTED_PRUNE[@]}" \) -prune \) -o "$@" 2>/dev/null; fi
+  if [ "${#NESTED_PRUNE[@]}" -eq 0 ]; then find "$DIR" \( -type d \( -name '' "${OUTPUT_PRUNE[@]}" \) -prune \) -o "$@" 2>/dev/null
+  else find "$DIR" \( -type d \( -name '' "${OUTPUT_PRUNE[@]}" "${NESTED_PRUNE[@]}" \) -prune \) -o "$@" 2>/dev/null; fi
 }
 # A hook lets an unchecked submit through by default. APP_STORE_GUARD_BLOCK_UNCHECKED=1 stops it instead.
 block_unchecked() {
@@ -2211,7 +2213,7 @@ grep '/package[.]json$' "$FILELIST" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -
 NOSHIP_RE='(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines)[.]ya?ml$'
 # package.json ships only when code imports or requires it. Any path naming package.json counts, an
 # extensionless one through a relative or alias path. Vue, Svelte, Astro and .mjs files are not in the source list, so they are found here too.
-{ grep -v '/package[.]json$' "$FILELIST" 2>/dev/null
+{ grep -v '/package[.]json$' "$FILELIST" 2>/dev/null | grep -Ev "$LOCK_RE"
   find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name build -o -name dist -o -name DerivedData -o -name vendor "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o -type f \( -name '*.vue' -o -name '*.svelte' -o -name '*.astro' -o -name '*.mjs' -o -name '*.cjs' \) -print 2>/dev/null; } \
   | tr '\n' '\0' | xargs -0 grep -IlE "['\"\`]([^'\"\`]*package[.]json|[^'\"\`]*/package)([?][^'\"\`]*)?['\"\`]" 2>/dev/null | grep . >/dev/null \
@@ -2508,7 +2510,7 @@ SIWAPY
   fi
   # A Podfile has no extension, so it is outside the source list. Read it directly.
   podfile_below_ios13() {
-    find "$DIR" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules \) -prune \) -o -name Podfile -type f -print 2>/dev/null \
+    find "$DIR" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules "${OUTPUT_PRUNE[@]}" \) -prune \) -o -name Podfile -type f -print 2>/dev/null \
       | awk 'NR <= 5' | while IFS= read -r pf; do if grep -Eq "^[[:space:]]*platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)([.][0-9]+)*." "$pf"; then echo hit; fi; done | grep_q hit
   }
   # App Store Connect refuses uploads that target below iOS 13 (Upcoming Requirements page).
@@ -2616,7 +2618,7 @@ PBXPY
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.
   # C, C++ and Objective-C++ sit outside the shared source list, so read the app's own ones here.
   native_ipv4_only() {
-    find "$DIR" -maxdepth 8 \( -type d \( -name Pods -o -name node_modules -o -name vendor -o -name Vendor -o -name ThirdParty -o -name third_party -o -name external -o -name External -o -name Carthage -o -name build -o -name .git \) -prune \) \
+    find "$DIR" -maxdepth 8 \( -type d \( -name Pods -o -name node_modules -o -name vendor -o -name Vendor -o -name ThirdParty -o -name third_party -o -name external -o -name External -o -name Carthage -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" \) -prune \) \
       -o -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.mm' \) -print 2>/dev/null | awk 'NR <= 2000' \
       | tr '\n' '\0' | xargs -0 grep -EIls -e '(^|[^A-Za-z0-9_])(inet_addr|inet_aton|gethostbyname)[[:space:]]*\(' 2>/dev/null | grep . >/dev/null
   }
@@ -3616,7 +3618,8 @@ bare_native_apart() {  # $1 candidate dir below $DIR
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   grep -rlsE 'RCTBridge|RCTRootView|RCTSurfaceHostingProxyRootView|RCTSurfaceHostingView|RCTReactNativeFactory|RCTAppDelegate|import React$|import React_|ReactActivity|ReactNativeHost|ReactApplication|ReactInstanceManager|DefaultReactNativeHost|RCTDefaultReactNativeFactoryDelegate|ReactNativeDelegate|ExpoAppDelegate|ExpoReactNativeFactory|React-Core|react-native|CodePush|ExpoModulesCore|EXAppDelegate|FlutterEngine|FlutterViewController|Flutter/Flutter\.h|<React/|import Capacitor|Capacitor/Capacitor\.h|CAPBridgeViewController|Cordova/|import Cordova|CDVViewController|CDVPlugin|CDVAppDelegate|import Flutter' "$1" \
     --include='*.swift' --include='*.m' --include='*.mm' --include='*.h' --include='*.kt' --include='*.java' --include='*.gradle' --include='*.kts' --include='Podfile' --include='*.pbxproj' \
-    --exclude-dir=Pods --exclude-dir=node_modules --exclude-dir=build 2>/dev/null | grep . >/dev/null && return 1
+    --exclude-dir=Pods --exclude-dir=node_modules --exclude-dir=build --exclude-dir=grafana-data --exclude-dir=graphify-out \
+    --exclude-dir=.superpowers --exclude-dir=.next 2>/dev/null | grep . >/dev/null && return 1
   # The root keeps the scan for a platform it has no folder of, or its checks for that platform would vanish.
   native_dir_has_project "$DIR/ios" || ! find "$1" -maxdepth 4 -name 'Info.plist' -not -path '*/Pods/*' 2>/dev/null | grep . >/dev/null || return 1
   native_dir_has_project "$DIR/android" || ! find "$1" -maxdepth 4 -name 'AndroidManifest.xml' -not -path '*/build/*' 2>/dev/null | grep . >/dev/null || return 1
