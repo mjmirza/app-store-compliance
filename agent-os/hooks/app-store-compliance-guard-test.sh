@@ -3762,6 +3762,25 @@ mv "$D/lib/paywall.dart" "$D/lib/a.dart"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'data.dart';\n" > "$D/lib/main.dart"
 printf "part of 'main.dart';\n" > "$D/lib/data.dart"
 gs_check "subt-133 a part directive for data.dart does not cover a file named a.dart" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { helper } from './helpers';
+export const PaywallView = () => helper;")"
+printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/helpers.ts"
+gs_check "subt-134 a helper that imports the UI package without re-exporting it is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+printf "export {\n  presentPaywall,\n  PaywallFooterView,\n} from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-135 a multi-line named re-export of the UI package stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'b.dart';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/lib/a"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/a/a.dart"
+printf "part 'paywall.dart';\n" > "$D/lib/b.dart"
+gs_check "subt-136 a part directive in another folder does not cover a same-named file" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'app_lib';
+await RevenueCatUI.presentPaywall();")"
+{ printf "library app_lib;\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n"
+  i=0; while [ "$i" -lt 6000 ]; do printf 'final v%s = "padding padding padding padding";\n' "$i"; i=$((i+1)); done; } > "$D/lib/main.dart"
+gs_check "subt-137 a large library file with the part directive still covers its part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

@@ -2093,38 +2093,56 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
-# One level of indirection also covers it (issue #2434): a TypeScript barrel that re-exports the RevenueCat UI
-# package covers a file importing that barrel, and a Dart part file shares its library's imports.
+# One level away also counts (issue #2434). A JS barrel must re-export the UI package; a Dart part shares its library's imports.
+RC_UI_REEXPORT_RE="export[[:space:]]*([*]([[:space:]]*as[[:space:]]+[A-Za-z_\$][A-Za-z0-9_\$]*)?|[{][^}]*[}])[[:space:]]*from[[:space:]]*['\"](react-native-purchases-ui|@revenuecat/purchases-capacitor-ui)['\"]"
+RC_DART_LIBS_READ=0
+RC_DART_LIBS=""
+rc_dart_libs() {  # the .dart files that import purchases_ui_flutter, read once per run
+  [ "$RC_DART_LIBS_READ" = 1 ] && return 0
+  RC_DART_LIBS_READ=1
+  local m ms
+  while IFS= read -r m; do
+    ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$m" 2>/dev/null)" || ms="$(cat "$m" 2>/dev/null)"
+    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && RC_DART_LIBS="$RC_DART_LIBS$m
+"
+  done < <(grep -E '[.]dart$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -l -E -e "$RC_UI_IMPORT_RE" 2>/dev/null)
+  return 0
+}
 rc_indirect_import_covers() {  # $1 the paywall file, $2 its comment-stripped content
-  local f="$1" s="$2" dir base rel cand m ms
+  local f="$1" s="$2" dir rel cand m ms
   dir="${f%/*}"; [ "$dir" = "$f" ] && dir="."
-  base="${f##*/}"
   case "$f" in
     *.dart)
-      # part of 'lib.dart'; the library file carries the import.
+      rc_dart_libs
+      [ -n "$RC_DART_LIBS" ] || return 1
+      # part of 'lib.dart' names the library, resolved from this file's folder.
       while IFS= read -r rel; do
         cand="$dir/${rel#./}"
         [ -f "$cand" ] || continue
-        ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$cand" 2>/dev/null)" || ms="$(cat "$cand" 2>/dev/null)"
-        grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && return 0
+        while IFS= read -r m; do
+          [ -n "$m" ] && [ "$cand" -ef "$m" ] && return 0
+        done <<< "$RC_DART_LIBS"
       done < <(printf '%s\n' "$s" | sed -n "s/^[[:space:]]*part[[:space:]]*of[[:space:]]*['\"]\\([^'\"]*\\)['\"][[:space:]]*;.*/\\1/p")
-      # or the library lists part '<...>/basename' and carries the import itself
+      # Or a library with the import lists this exact file in a part directive, resolved from its own folder.
       while IFS= read -r m; do
-        [ "$m" = "$f" ] && continue
+        [ -n "$m" ] || continue
+        [ "$m" -ef "$f" ] && continue
         ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$m" 2>/dev/null)" || ms="$(cat "$m" 2>/dev/null)"
-        grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" || continue
-        printf '%s\n' "$ms" | grep -Eq "part[[:space:]]*['\"]([^'\"]*/)?${base//./\\.}['\"]" && return 0
-      done < <(grep -E '[.]dart$' "$FILELIST")
+        while IFS= read -r rel; do
+          [ "${m%/*}/${rel#./}" -ef "$f" ] && return 0
+        done < <(printf '%s\n' "$ms" | sed -n "s/^[[:space:]]*part[[:space:]]*['\"]\\([^'\"]*\\)['\"][[:space:]]*;.*/\\1/p")
+      done <<< "$RC_DART_LIBS"
       ;;
     *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts)
-      # A barrel exactly one level away: this file's relative imports may re-export the package.
+      # A barrel exactly one level away, imported by relative path, that re-exports the UI package.
       while IFS= read -r rel; do
         for cand in "$dir/${rel#./}" "$dir/${rel#./}.ts" "$dir/${rel#./}.tsx" "$dir/${rel#./}.js" "$dir/${rel#./}.jsx" \
                     "$dir/${rel#./}.mjs" "$dir/${rel#./}.cjs" "$dir/${rel#./}.mts" "$dir/${rel#./}.cts" \
                     "$dir/${rel#./}/index.ts" "$dir/${rel#./}/index.tsx" "$dir/${rel#./}/index.js" "$dir/${rel#./}/index.jsx"; do
           [ -f "$cand" ] || continue
           ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$cand" 2>/dev/null)" || ms="$(cat "$cand" 2>/dev/null)"
-          grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && return 0
+          ms="$(tr '\n' ' ' <<< "$ms")"
+          grep -Eq -e "$RC_UI_REEXPORT_RE" <<< "$ms" && return 0
         done
       done < <(printf '%s\n' "$s" | sed -n "s/.*[[:space:]]from[[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p; s/.*require([[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p")
       ;;
