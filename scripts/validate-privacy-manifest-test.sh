@@ -238,6 +238,41 @@ OUT="$($V "$T/i26.xcprivacy" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-API-TYPE-MISSING' <<<"$OUT" \
   && ok "a whitespace-only accessed API category is a critical missing type" || bad "a whitespace-only accessed API category"
 
+# 27 a table of blank values in every string field, each one a critical blocker. The blanks are
+# the empty string, spaces, and tab plus newline, placed before and after a valid entry.
+blank_case() {  # name file expected_id field_regex
+  OUT="$($V "$2" 2>&1)"; RC=$?
+  if [ "$RC" -eq 1 ] && grep -q "^critical${TAB}$3${TAB}.*$4" <<<"$OUT"; then ok "$1"; else bad "$1 (rc=$RC)"; fi
+}
+TAB=$'\t'
+api_manifest() {  # file type_xml reasons_xml
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key>%s<key>NSPrivacyAccessedAPITypeReasons</key><array>%s</array></dict></array></dict></plist>' "$2" "$3" > "$1"
+}
+i=0
+for blank in '' '   ' $'\t\n'; do
+  i=$((i+1)); X="<string>$blank</string>"
+  write_manifest "$T/b$i-d1.xcprivacy" true "<array>$X<string>att.attr.appsflyersdk.com</string></array>" '<array/>'
+  blank_case "blank $i tracking domain before a valid one" "$T/b$i-d1.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+  write_manifest "$T/b$i-d2.xcprivacy" true "<array><string>att.attr.appsflyersdk.com</string>$X$X</array>" '<array/>'
+  blank_case "blank $i twice after a valid tracking domain" "$T/b$i-d2.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+  write_manifest "$T/b$i-t.xcprivacy" false '<array/>' "<array><dict><key>NSPrivacyCollectedDataType</key>$X<key>NSPrivacyCollectedDataTypeLinked</key><false/><key>NSPrivacyCollectedDataTypeTracking</key><false/><key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict></array>"
+  blank_case "blank $i collected data type" "$T/b$i-t.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+  api_manifest "$T/b$i-a.xcprivacy" "$X" '<string>CA92.1</string>'
+  blank_case "blank $i accessed API category" "$T/b$i-a.xcprivacy" APPLE-MANIFEST-API-TYPE-MISSING ''
+  api_manifest "$T/b$i-r.xcprivacy" '<string>NSPrivacyAccessedAPICategoryUserDefaults</string>' "$X<string>CA92.1</string>"
+  blank_case "blank $i reason before a valid one" "$T/b$i-r.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+done
+
+# 28 a single string where Apple requires an array of domains is a critical bad value
+write_manifest "$T/sd.xcprivacy" true '<string>att.attr.appsflyersdk.com</string>' '<array/>'
+blank_case "a tracking domains string instead of an array" "$T/sd.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyTrackingDomains must be an array'
+
+# 29 an integer or a dictionary where a domain string belongs is a critical bad value
+write_manifest "$T/id.xcprivacy" true '<array><integer>5</integer></array>' '<array/>'
+blank_case "an integer tracking domain" "$T/id.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+write_manifest "$T/dd.xcprivacy" true '<dict><key>att.attr.appsflyersdk.com</key><string>x</string></dict>' '<array/>'
+blank_case "a tracking domains dictionary instead of an array" "$T/dd.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyTrackingDomains must be an array'
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
