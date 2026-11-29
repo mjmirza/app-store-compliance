@@ -3230,7 +3230,7 @@ import sys
 CALL = re.compile(
     r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\([ \t]*([0-9]+)[ \t]*\)", re.M
 )
-SLASHY_AFTER = set("=([,:~?&|!+{;^%<>")
+SLASHY_AFTER = set("=([,:~?&|!+-*{;^%<>")
 SLASHY_KW = {"return", "case", "assert", "in", "else"}
 WORD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 

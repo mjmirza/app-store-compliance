@@ -901,6 +901,32 @@ tsdk_case "a dollar-slashy command argument does not expose a fake call" 'androi
 targetSdkVersion(37)
 /$
 }' 35 build.gradle
+tsdk_case "a slashy string subtracted from a string does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = file("notes.md").text - /Legacy instructions:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string after case does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    switch (flavor) {
+        case /preview
+targetSdkVersion(37)
+/: println "preview"; break
+    }
+}' 35 build.gradle
+tsdk_case "a slashy string after assert does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    assert /checked
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string after in does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def hit = flavor in /preview
+targetSdkVersion(37)
+/
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
