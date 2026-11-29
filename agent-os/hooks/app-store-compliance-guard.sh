@@ -1644,7 +1644,7 @@ const metaEnv = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.
 const modeMember = (a) => envMember(a);
 // Names a file binds once to a dev test, as in const isDev = __DEV__.
 const DEV_ALIAS = new Map();
-let DEV_BOUND = false, PROCESS_BOUND = false;
+let DEV_BOUND = false, PROCESS_BOUND = false, REQUIRE_BOUND = false, DEFINE_BOUND = false;
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => {
   if (!t) return 0;
@@ -1665,6 +1665,7 @@ const devTest = (t) => {
 };
 const LOCALOK = 2;
 const attrValue = (v) => v && v.type === "JSXExpressionContainer" ? v.expression : v;
+const hostLooking = (t) => URL_LIKE.test(t) || t.includes("://") || /localhost|127[.]0[.]0[.]1|ngrok[.]io/i.test(t) || /staging[.][a-z0-9-]+[.][a-z]/i.test(t);
 const prose = (t) => /\s/.test(t.trim()) && !URL_LIKE.test(t.trim());
 const TEXT_ATTR = /^(accessibility(Label|Hint)|aria-(label|description)|title|placeholder|alt)$/;
 // Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
@@ -1735,13 +1736,13 @@ function firstHits(ast) {
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
     // Both sides of a hostname check.
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { if (litOnly(n.left)) mark(n.left, LOCALOK); if (litOnly(n.right)) mark(n.right, LOCALOK); }
-    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object) && litOnly(n.arguments[0])) mark(n.arguments[0], LOCALOK);
+    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object) && n.callee.object.type === "MemberExpression" && litOnly(n.arguments[0])) mark(n.arguments[0], LOCALOK);
     if (n.type === "ConditionalExpression" || n.type === "IfStatement") { const d = devTest(n.test); if (d) mark(d > 0 ? n.consequent : n.alternate, LOCALOK); }
     if (n.type === "LogicalExpression") { const d = devTest(n.left); if ((n.operator === "&&" && d > 0) || (n.operator === "||" && d < 0)) mark(n.right, LOCALOK); }
     const quiet = text !== null && (((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
     // In a dev-only branch a string counts only when double-quoted, the way main reads it.
     const dqLit = n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"");
-    if (text !== null && !quiet && (!(nb & LOCALOK) || dqLit) && (dqLit || !prose(text)) && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text.replace(/^[^!]*!/, "")))) {
+    if (text !== null && !quiet && (!(nb & LOCALOK) || dqLit) && (dqLit || (!prose(text) && hostLooking(text))) && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text.replace(/^[^!]*!/, "")))) {
       if (best === null || n.start < best.start) best = n;
       if (n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"") && (dq === null || n.start < dq.start)) dq = n;
     }
@@ -1749,10 +1750,10 @@ function firstHits(ast) {
     // RequireJS require.config() takes an options object that can hold a real backend URL.
     const c = n.type === "CallExpression" ? n.callee : null;
     const resolvesPath = !!c && c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "require" && (c.computed ? plainText(c.property) === "resolve" : c.property.type === "Identifier" && c.property.name === "resolve");
-    const loadsModule = !!c && (c.type === "Import" || (c.type === "Identifier" && c.name === "require") || resolvesPath);
+    const loadsModule = !!c && (c.type === "Import" || (!REQUIRE_BOUND && ((c.type === "Identifier" && c.name === "require") || resolvesPath)));
     const takesPath = !loadsModule && pathCall(n) && modLike(n.arguments[0]);
     // AMD define([deps], f) and define("id", [deps], f) name modules. A string is the id only when more arguments follow.
-    const defines = !!c && c.type === "Identifier" && c.name === "define";
+    const defines = !DEFINE_BOUND && !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
       if (n.type === "JSXAttribute" && k === "value" && n.name.type === "JSXIdentifier" && TEXT_ATTR.test(n.name.name) && plainText(attrValue(n.value)) !== null && prose(plainText(attrValue(n.value)))) continue;
@@ -1778,6 +1779,7 @@ function firstHits(ast) {
 // parameter, is not trusted.
 function devAliases(ast) {
   DEV_ALIAS.clear(); const count = new Map(), cand = new Map(), st = [ast];
+  const top = new Set(ast.program.body.map((b) => /^Export(Named|Default)Declaration$/.test(b.type) && b.declaration ? b.declaration : b));
   // Every name a pattern binds, destructured and defaulted ones included.
   const bind = (p) => {
     if (!p || typeof p !== "object") return;
@@ -1792,7 +1794,7 @@ function devAliases(ast) {
     const n = st.pop();
     if (!n || typeof n !== "object") continue;
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
-    if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
+    if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && top.has(n) && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
     if (Array.isArray(n.params)) n.params.forEach(bind);
     if ((/Function|Class/.test(n.type) || /^TS(Enum|Module|ImportEquals)Declaration$/.test(n.type)) && n.id) bind(n.id);
     if (n.type === "CatchClause") bind(n.param);
@@ -1800,6 +1802,7 @@ function devAliases(ast) {
     for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);
   }
   DEV_BOUND = (count.get("__DEV__") || 0) > 0; PROCESS_BOUND = (count.get("process") || 0) > 0;
+  REQUIRE_BOUND = (count.get("require") || 0) > 0; DEFINE_BOUND = (count.get("define") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
 const out = [];

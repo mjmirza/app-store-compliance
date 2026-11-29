@@ -4753,6 +4753,22 @@ export const App = () => <Request>{"staging.acme.io"}</Request>;'
 export function showHelp() { Alert.alert('Local setup', 'Open http://localhost:3000 in your browser'); }"
   js_case "js-246 double-quoted help text that quotes a host fires, as on main" src/Help.ts:1 Help.ts 'export function showHelp() { Alert.alert("Local setup", "Open http://localhost:3000 in your browser"); }'
   js_case "js-247 a single-quoted host with a stray space still fires" src/a.ts:1 a.ts "export const api = ' staging.acme.io ';"
+  js_case "js-248 a dev alias declared inside a function is not the file's flag" src/api.js:3 api.js 'function unused() { const isDev = __DEV__; return isDev; }
+globalThis.isDev = true;
+if (isDev) fetch("http://localhost:3000");'
+  js_case "js-249 an exported top-level dev alias still counts" 0 api.js 'export const isDev = __DEV__;
+export const api = isDev ? "http://localhost:3000" : "https://api.acme.io";'
+  js_case "js-250 a require the file declares is not a module loader" src/api.js:2 api.js 'function require(host) { return fetch("https://" + host); }
+require("staging.acme.io");'
+  js_case "js-251 a define the file declares is not AMD" src/api.js:2 api.js 'const define = (h) => fetch(h);
+define("staging.acme.io", []);'
+  js_case "js-252 includes on a value named hostname is not a hostname check" src/api.js:2 api.js 'const hostname = { includes: (url) => fetch(url) };
+hostname.includes("http://localhost:3000/api");'
+  js_case "js-253 includes on location.hostname stays silent" 0 api.js 'export const local = window.location.hostname.includes("localhost");'
+  js_case "js-254 a single-quoted staging storage key stays silent" 0 api.js "import AsyncStorage from '@react-native-async-storage/async-storage';
+export async function loadDraft() { return AsyncStorage.getItem('staging.draft'); }"
+  js_case "js-255 a single-quoted bare staging host fires" src/api.js:1 api.js "export const host = 'staging.acme.io';"
+  js_case "js-256 a single-quoted ngrok host fires" src/api.js:1 api.js "export const host = 'abc.ngrok.io';"
   js_case "js-230 a proxy.conf in src stays silent" 0 proxy.conf.js "module.exports = { '/api': { target: 'http://localhost:3000', secure: false } };"
   D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/web"
   printf "module.exports = { '/api': { target: 'http://localhost:3000' } };\n" > "$D/web/proxy.conf.js"
