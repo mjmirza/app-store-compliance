@@ -184,13 +184,13 @@ After an install, the slash command `/app-store-audit` runs the same audit in Cl
 
 This repository is also an agent-skills marketplace. The primary entry is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). It lists one plugin, `app-store-compliance`, whose skills live under [`skills/`](skills/) and reuse the existing guard, data, references, and checklist.
 
-Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills. On Windows the hook covers PowerShell as well as Bash, as `scripts/install.sh` does.
+Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills. The hook watches both the Bash and the PowerShell tool, so a submit run through PowerShell on Windows is checked too.
 
 ```bash
 /plugin install app-store-compliance --marketplace mjmirza/app-store-compliance
 ```
 
-Codex adds the marketplace, then the plugin. Codex gets the two skills. It does not get the guard hook, so run `scripts/install.sh --tool codex` as well if you want the hook.
+Codex adds the marketplace, then the plugin. Codex gets the two skills but not the guard hook. If you want the hook in Codex, use `bash scripts/install.sh --tool codex` instead of the plugin. It installs the skill and the hook, and running both would load the skill twice.
 
 ```bash
 codex plugin marketplace add mjmirza/app-store-compliance
