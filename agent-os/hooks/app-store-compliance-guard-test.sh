@@ -6415,6 +6415,20 @@ printf 'document.cookie = "a=1";\n' > "$D/src/pkg/src/dist-dev/app.js"; rm "$D/s
 OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-65 scanning src reads a dist-dev directly under a nested src" || bad "2431-65 scanning src reads a dist-dev directly under a nested src"
 rm -rf "$D"
+# A file whose name only ends in a lockfile name is app source and is read.
+for LK in my-package-lock.json my-npm-shrinkwrap.json my-pnpm-lock.yaml; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/$LK"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-66 $LK is not a lockfile and is read" || bad "2431-66 $LK is not a lockfile and is read"
+  rm -rf "$D"
+done
+# Each consent word in app source clears the cookie check.
+for W in cookieBanner cookieConsentBanner acceptCookies cookiePreferences; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n%s();\n' "$W" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-67 $W in app source clears the cookie check" || ok "2431-67 $W in app source clears the cookie check"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
