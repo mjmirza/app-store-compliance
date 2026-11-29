@@ -4036,6 +4036,59 @@ const prefix = 'prefix}';
 const text = \`\${prefix.replace('}', '') + \`R.presentPaywall()\`}\`;")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_check "subt-195 a quoted brace inside an interpolation does not end it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const help = \`\${value.replace(/[}\`]/g, '')} R.presentPaywall() \`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-196 a file the lexer cannot read cleanly gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+const help = <div title=\"C:\\\" >\" R.presentPaywall() </div>;")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-197 a JSX attribute string takes no backslash escape" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();")"
+printf "import { customPaywall as UI } from './custom';\nexport { UI as RevenueCatUI };\nexport function loadSdk() {\n  const { RevenueCatUI: UI } =\n    require('@revenuecat/purchases-capacitor-ui');\n  return UI;\n}\n" > "$D/src/iap.ts"
+printf "export const customPaywall = { presentPaywall() {} };\n" > "$D/src/custom.ts"
+gs_check "subt-198 a re-exported name bound twice in the barrel does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+R.presentPaywall();")"
+printf "import UI from 'react-native-purchases-ui';\nimport CustomUI from './custom';\nexport default UI\n  && CustomUI;\n" > "$D/src/iap.ts"
+printf "export default { presentPaywall() {} };\n" > "$D/src/custom.ts"
+gs_check "subt-199 a default export that continues on the next line does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class PreviewUi { Object PaywallView() => Object(); }
+void open(List<PreviewUi> previews) { for (final ui in previews) { ui.PaywallView(); } }")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as ui;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-200 a Dart for-in variable named like the prefix shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class PreviewUi { Object PaywallView() => Object(); }
+void open() { final PreviewUi other = PreviewUi(), ui = PreviewUi(); ui.PaywallView(); }")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as ui;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-201 a later Dart declarator named like the prefix shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { RevenueCatUI } from './iap';
+RevenueCatUI.presentPaywall();")"
+printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ios.ts"; printf "export const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap.js"
+gs_check "subt-202 React Native barrels in two extensions must agree" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();")"
+printf "import { settings } from './settings';\n%s\nexport const { RevenueCatUI: options } = settings;\n" "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-203 a destructuring key in an export is not a declared name" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RC } from './iap';
+RC.presentPaywall();")"
+printf "import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';\nexport { RevenueCatUI as RC };\n" > "$D/src/iap.ts"
+gs_check "subt-204 a local re-export of the imported RevenueCatUI stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export const helper = 1; // ; %s\n" "$CAPUI" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
+gs_check "subt-205 a re-export inside a barrel line comment is not a re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();
+const help = \`\${value.replace(/[}\`]/g, '')}\`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-206 a real call in a file the lexer cannot follow is still flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "let { RevenueCatUI: UI } = require('@revenuecat/purchases-capacitor-ui');\nUI = mock;\nexport { UI as RevenueCatUI };\n" > "$D/src/iap.ts"
+gs_check "subt-207 a barrel binding reassigned before its re-export does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

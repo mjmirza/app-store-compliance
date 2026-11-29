@@ -2120,25 +2120,12 @@ DART_OBJ_MEMBERS = {"presentPaywall", "presentPaywallIfNeeded"}
 DART_WIDGETS = {"PaywallView", "PaywallFooterView", "OriginalTemplatePaywallFooterView"}
 DART_KW = {"return", "await", "new", "const", "else", "case", "yield", "throw", "in", "is", "as", "show", "hide", "import", "export", "part", "of", "if", "while", "for", "switch", "assert", "final", "var", "late"}
 JS_EXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
-RESOLVE_EXT = [
-    ".ios.ts",
-    ".ios.tsx",
-    ".native.ts",
-    ".native.tsx",
-    ".ts",
-    ".tsx",
-    ".ios.js",
-    ".ios.jsx",
-    ".native.js",
-    ".native.jsx",
-    ".js",
-    ".jsx",
-    ".mjs",
-    ".cjs",
-    ".mts",
-    ".cts",
-]
+STMT_START = {"import", "export", "const", "let", "var", "function", "class", "async", "if", "for", "while", "return", "type", "interface", "enum", "declare"}
+JS_SRC_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+PLATFORM_PRE = [".ios", ".native", ""]
 MAX = 2_000_000
+# Marks a file the lexer could not read cleanly. Such a file never clears the finding.
+BAD = ("bad", None, False)
 ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
 RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
@@ -2203,7 +2190,7 @@ def skip_template(s, i):
                     j += 1
         else:
             j += 1
-    return n
+    return n + 1
 
 
 def jsx_start(toks):
@@ -2222,7 +2209,7 @@ def js_tokens(s, jsx=False):
     toks, i, n, nl = [], 0, len(s), True
     parens, ctrl = [], set()
     # JSX stack: ["tag", braces, closing], ["kids"] (text, skipped) or ["expr", braces].
-    jx = []
+    jx, depth = [], 0
     while i < n:
         if jx and jx[-1][0] == "kids":
             j = i
@@ -2236,6 +2223,7 @@ def js_tokens(s, jsx=False):
             if s[i] == "{":
                 jx.append(["expr", 0])
                 toks.append(("p", "{", start))
+                depth += 1
                 i += 1
             elif s.startswith("</", i):
                 jx.append(["tag", 0, True])
@@ -2261,19 +2249,27 @@ def js_tokens(s, jsx=False):
         if s.startswith("/*", i):
             j = s.find("*/", i + 2)
             if j < 0:
-                return toks
+                return toks + [BAD]
             nl = nl or "\n" in s[i:j]
             i = j + 2
             continue
         start = nl
         nl = False
         if c in "'\"":
-            i, v = skip_quote(s, i, c)
+            if jx and jx[-1][0] == "tag" and jx[-1][1] == 0:
+                j = s.find(c, i + 1)
+                i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
+            else:
+                i, v = skip_quote(s, i, c)
+            if i > n:
+                return toks + [BAD]
             toks.append(("str", v, start))
             continue
         if c == "`":
             toks.append(("tpl", None, start))
             i = skip_template(s, i)
+            if i > n:
+                return toks + [BAD]
             continue
         intag = bool(jx) and jx[-1][0] == "tag" and jx[-1][1] == 0
         if c == "/" and intag:
@@ -2300,6 +2296,8 @@ def js_tokens(s, jsx=False):
                     elif s[j] == "/" and not cls:
                         break
                     j += 1
+                if j >= n or s[j] != "/":
+                    return toks + [BAD]
                 i = j + 1
                 while i < n and s[i].isalpha():
                     i += 1
@@ -2333,6 +2331,12 @@ def js_tokens(s, jsx=False):
                 jx.append(["kids"])
         elif jsx and c == "<" and not intag and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_$>") and jsx_start(toks) and not TS_GENERIC.match(s, i):
             jx.append(["tag", 0, False])
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0:
+                return toks + [BAD]
         if c == "(":
             ctl = bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with")
             ctl = ctl or (len(toks) > 1 and toks[-1][:2] == ("id", "await") and toks[-2][:2] == ("id", "for"))
@@ -2341,7 +2345,7 @@ def js_tokens(s, jsx=False):
             ctrl.add(len(toks))
         toks.append(("p", c, start))
         i += 1
-    return toks
+    return toks + [BAD] if jx or depth else toks
 
 
 def is_(t, kind, val=None):
@@ -2488,8 +2492,14 @@ def parse_imports(toks):
 
 def barrel_provides(toks):
     # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
-    imports = {}
-    for spec, kind, imp, loc, _ in parse_imports(toks):
+    imports, own, seen = {}, {}, {}
+    entries = parse_imports(toks)
+    for _, _, _, loc, _ in entries:
+        seen[loc] = seen.get(loc, 0) + 1
+    for spec, kind, imp, loc, rng in entries:
+        own[loc] = rng
+        if seen[loc] > 1:
+            continue
         if spec in JS_UI:
             if kind == "ns":
                 imports[loc] = ("ns", {JS_UI[spec]: "obj"})
@@ -2497,6 +2507,26 @@ def barrel_provides(toks):
                 kind == "named" and imp == JS_UI[spec]
             ):
                 imports[loc] = "obj"
+    exlist = set()
+    for k, t in enumerate(toks):
+        if is_(t, "id", "export") and stmt_start(toks, k):
+            if is_(at(toks, k + 1), "p", "{"):
+                e = k + 2
+                while at(toks, e) and not is_(at(toks, e), "p", "}"):
+                    exlist.add(e)
+                    e += 1
+            elif is_(at(toks, k + 1), "id", "default"):
+                exlist.add(k + 2)
+
+    def clean(o):
+        # Bound once, and used only in its import, an export list, or as o.member.
+        a, e = own.get(o, (0, 0))
+        for k, t in enumerate(toks):
+            if t[0] == "id" and t[1] == o and not (a <= k < e) and k not in exlist and not is_(at(toks, k - 1), "p", "."):
+                if not is_(at(toks, k + 1), "p", "."):
+                    return False
+        return True
+
     star, explicit, provides = set(), set(), {}
     for k, t in enumerate(toks):
         if not is_(t, "id", "export") or not stmt_start(toks, k):
@@ -2539,19 +2569,17 @@ def barrel_provides(toks):
                 if spec is not None:
                     if spec in JS_UI and o == JS_UI[spec]:
                         provides[alias] = "obj"
-                elif o in imports:
+                elif o in imports and clean(o):
                     provides[alias] = imports[o]
             continue
         if is_(at(toks, j), "id", "default"):
             explicit.add("default")
+            nx = at(toks, j + 2)
             if (
                 is_(at(toks, j + 1), "id")
                 and at(toks, j + 1)[1] in imports
-                and (
-                    is_(at(toks, j + 2), "p", ";")
-                    or at(toks, j + 2) is None
-                    or at(toks, j + 2)[2]
-                )
+                and clean(at(toks, j + 1)[1])
+                and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id" and nx[1] in STMT_START))
             ):
                 provides["default"] = imports[at(toks, j + 1)[1]]
             continue
@@ -2589,7 +2617,7 @@ def barrel_provides(toks):
                             d2 += 1
                         elif at(toks, x)[0] == "p" and at(toks, x)[1] in "}]":
                             d2 -= 1
-                        elif at(toks, x)[0] == "id":
+                        elif at(toks, x)[0] == "id" and not is_(at(toks, x + 1), "p", ":"):
                             explicit.add(at(toks, x)[1])
                         x += 1
                     head = False
@@ -2627,13 +2655,21 @@ def resolve_js(dirn, spec):
     for jsx in (".js", ".jsx", ".mjs", ".cjs"):
         if b.endswith(jsx):
             bases.append(b[: -len(jsx)])
+    mode = os.environ.get("RC_JS_PLATFORM", "")
     for group in (bases, [os.path.join(b, "index")]):
-        plat = next((x + e for x in group for e in RESOLVE_EXT if "." in e[1:] and os.path.isfile(x + e)), None)
-        plain = next((x + e for x in group for e in RESOLVE_EXT if "." not in e[1:] and os.path.isfile(x + e)), None)
-        mode = os.environ.get("RC_JS_PLATFORM", "")
-        found = [x for x in ((plat or plain,) if mode == "rn" else (plain,) if mode == "web" else (plat, plain)) if x]
-        if found:
-            return found
+        picks = []
+        for ext in JS_SRC_EXT:
+            files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
+            if not files:
+                continue
+            if mode == "rn":
+                picks.append(files[0])
+            elif mode == "web":
+                picks += [f for f in files if not f[: -len(ext)].endswith((".ios", ".native"))]
+            else:
+                picks += files
+        if picks:
+            return picks
     return []
 
 
@@ -2644,7 +2680,8 @@ def toks_of(path):
     real = os.path.realpath(path)
     if real not in TOK_CACHE:
         src = read(path)
-        TOK_CACHE[real] = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+        t = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+        TOK_CACHE[real] = None if t is None or (t and t[-1] is BAD) else t
     return TOK_CACHE[real]
 
 
@@ -2868,9 +2905,11 @@ def dart_directives(toks):
                 names.add(nm)
             nxt = toks[k + 1] if k + 1 < n else None
             typed = prev is not None and (prev in (("p", ">"), ("p", "?")) or (prev[0] == "id" and prev[1] not in DART_KW))
-            if nxt in (("p", "="), ("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
-                if not (nxt == ("p", "=") and k + 2 < n and toks[k + 2] == ("p", "=")):
-                    names.add(t[1])
+            nn = toks[k + 2] if k + 2 < n else None
+            if nxt == ("p", "=") and nn not in (("p", "="), ("p", ">")):
+                names.add(t[1])
+            elif nxt in (("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]"), ("id", "in")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
+                names.add(t[1])
         k += 1
     return imports, parts, part_of, names
 
