@@ -3735,7 +3735,7 @@ printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
 gs_check "subt-127 a Capacitor paywall behind a one-level barrel re-export stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { presentPaywall } from './iap';
 await presentPaywall();")"
-printf "export { presentPaywall } from '@revenuecat/purchases-capacitor';\n" > "$D/src/iap.ts"
+printf "export { presentPaywall } from '@revenuecat/purchases-capacitor';\n" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
 gs_check "subt-128 a barrel that re-exports only the purchases package is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { presentPaywall } from './iap';
 await presentPaywall();")"
@@ -3789,9 +3789,9 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
   printf "const example = \`export * from '@revenuecat/purchases-capacitor-ui'\`;\nexport const RevenueCatUI = { show: () => example };\n" > "$D/src/iap.ts"
 gs_check "subt-139 re-export text inside a template string is not a re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { presentPaywall } from './iap';
-await presentPaywall();")"
-  printf "export const presentPaywall = () => 1;\n" > "$D/src/iap.ts"
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf "export const RevenueCatUI = { presentPaywall: () => 1 };\n" > "$D/src/iap.ts"
   mkdir -p "$D/src/iap"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/index.ts"
 gs_check "subt-140 the file module resolution picks wins over a folder index that re-exports" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import * as iap from './iap';
@@ -3824,7 +3824,8 @@ await RevenueCatUI.presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\nconst Local = {};\nexport { Local as RevenueCatUI };\n" > "$D/src/iap.ts"
 gs_check "subt-146 a local value re-exported under the RevenueCat name shadows the star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
-const PaywallView = 1;")"
+const presentPaywall = 1;
+RevenueCatUI.configure(presentPaywall);")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
 gs_check "subt-147 an imported RevenueCatUI that is never called is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
@@ -3848,6 +3849,98 @@ D="$(subt_flutter "part of 'main.dart';
 await RevenueCatUI.presentPaywall();")"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\nfinal s = '''\npart 'paywall.dart';\n''';\n" > "$D/lib/main.dart"
 gs_check "subt-152 a part directive inside a Dart string does not make a part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+CAPUI="export * from '@revenuecat/purchases-capacitor-ui';"
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+export const Upgrade = () => <IonText>Don't miss Pro</IonText>;
+export const open = () => RevenueCatUI.presentPaywall();")"
+mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-153 an apostrophe in JSX text does not hide a later paywall call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+export const B = () => <IonButton><IonText>Pro</IonText><IonIcon onClick={() => RevenueCatUI.presentPaywall()} /></IonButton>;")"
+mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-154 a JSX closing tag does not hide a paywall call on the same line" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+export function open(RevenueCatUI) { return RevenueCatUI.presentPaywall(); }")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-155 a parameter named like the import shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+export function open() { const RevenueCatUI = mock; return RevenueCatUI.presentPaywall(); }")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-156 a local named like the import shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "%s\nconst Local = {};\nexport const helper = 1, RevenueCatUI = Local;\n" "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-157 a later declarator in an exported const shadows the star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+PaywallView();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\npart 'models.dart';\n" > "$D/lib/main.dart"
+printf "part of 'main.dart';\nclass PaywallView {}\n" > "$D/lib/models.dart"
+gs_check "subt-158 a class a sibling part declares shadows the RevenueCat widget" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+if (typeof RevenueCatUI.presentPaywall === 'function') { ready = true; }")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-159 a paywall member that is only referenced, not called, is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+if (ready) /RevenueCatUI.presentPaywall()/g.test(value);")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-160 a regex after an if condition is not code" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import RCUI from './iap';
+export const P = () => <RCUI.Paywall />;")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-161 an aliased default import rendered as JSX through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export const helper = base\n/*\n%s\n*/\n" "$CAPUI" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
+gs_check "subt-162 a re-export inside a barrel comment is not a re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nclass RevenueCatUI {}\n" > "$D/lib/main.dart"
+gs_check "subt-163 a class the library declares shadows RevenueCatUI in its part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export * from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-164 a star re-export of the RN package does not carry its default RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-165 the RN default re-exported under a name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'main.dart';
+RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' hide RevenueCatUI;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-166 a name the Dart import hides does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+PaywallView();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' show RevenueCatUI;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-167 a widget the Dart import does not show does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+final presentPaywall = 1;
+RevenueCatUI.configure(presentPaywall);")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-168 a Dart RevenueCatUI member that shows no paywall does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import type { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-169 a type-only import does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { type RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-170 an inline type import does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import * as iap from './iap';
+await iap.RevenueCatUI.presentPaywall();")"
+printf "export const helper = 1;\n" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
+gs_check "subt-171 a namespace import of a barrel that re-exports nothing is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const s = \`RevenueCatUI.presentPaywall()\`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-172 a paywall call inside template text is not code" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const r = /RevenueCatUI.presentPaywall()/;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-173 a paywall call inside a regex literal is not code" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nfinal RevenueCatUI = Mock();\n" > "$D/lib/main.dart"
+gs_check "subt-174 a Dart top-level variable named RevenueCatUI shadows the import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

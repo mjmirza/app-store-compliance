@@ -2090,6 +2090,8 @@ subscription_hit() {
   printf '%s' "${h#"${DIR%/}"/}"
 }
 RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|react-native-purchases-ui|purchases_ui_flutter|@revenuecat/purchases-capacitor-ui'
+# A paywall member on any name, for a file that reaches RevenueCatUI through an aliased barrel import.
+RC_INDIRECT_RE='[.](presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_.])(PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)[[:space:]]*[(]'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
@@ -2138,7 +2140,7 @@ RESOLVE_EXT = [
 MAX = 2_000_000
 ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
-RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
+RE_AFTER_P = set("(,=:[!&|?{};+-*%>~^")
 RE_AFTER_KW = {
     "return",
     "typeof",
@@ -2178,8 +2180,17 @@ def skip_quote(s, i, q):
     return j + 1, "".join(buf)
 
 
+def skip_js_quote(s, i, q):
+    # A JS quote string cannot cross a line, so an apostrophe in JSX text ends at the newline.
+    n, j = len(s), i + 1
+    while j < n and s[j] != q and s[j] != "\n":
+        j += 2 if s[j] == "\\" else 1
+    return j + 1
+
+
 def js_tokens(s):
     toks, i, n, nl = [], 0, len(s), True
+    parens, ctrl = [], set()
     while i < n:
         c = s[i]
         if c == "\n":
@@ -2203,8 +2214,9 @@ def js_tokens(s):
         start = nl
         nl = False
         if c in "'\"":
-            i, v = skip_quote(s, i, c)
-            toks.append(("str", v, start))
+            j = skip_js_quote(s, i, c)
+            toks.append(("str", s[i + 1 : j - 1], start))
+            i = j
             continue
         if c == "`":
             j, depth = i + 1, 0
@@ -2232,6 +2244,7 @@ def js_tokens(s):
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
                 or (p[0] == "id" and p[1] in RE_AFTER_KW)
+                or (p == ("p", ")", p[2]) and len(toks) - 1 in ctrl)
             ):
                 j, cls = i + 1, False
                 while j < n and s[j] != "\n":
@@ -2260,6 +2273,10 @@ def js_tokens(s):
             toks.append(("num", m.group(), start))
             i = m.end()
             continue
+        if c == "(":
+            parens.append(bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with"))
+        elif c == ")" and parens and parens.pop():
+            ctrl.add(len(toks))
         toks.append(("p", c, start))
         i += 1
     return toks
@@ -2492,7 +2509,22 @@ def barrel_provides(toks):
             e += 1
         if is_(at(toks, e), "p", "*"):
             e += 1
-        if e > j and is_(at(toks, e), "id"):
+        if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
+            # Every name in an exported declaration, all declarators included, shadows a star export.
+            depth, x = 0, e
+            while at(toks, x):
+                t2 = at(toks, x)
+                cont = is_(at(toks, x - 1), "p", ",") or is_(at(toks, x - 1), "p", "=")
+                if x > e and depth == 0 and (is_(t2, "p", ";") or (t2[2] and not cont)):
+                    break
+                if t2[0] == "p" and t2[1] in "([{":
+                    depth += 1
+                elif t2[0] == "p" and t2[1] in ")]}":
+                    depth -= 1
+                elif t2[0] == "id":
+                    explicit.add(t2[1])
+                x += 1
+        elif e > j and is_(at(toks, e), "id"):
             explicit.add(at(toks, e)[1])
         elif e > j and (is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
             close = "}" if at(toks, e)[1] == "{" else "]"
@@ -2524,12 +2556,13 @@ def resolve_js(dirn, spec):
     return None
 
 
-def obj_used(toks, k):
-    # toks[k] is the binding name: it must reach a paywall member, not sit inside its own import.
+def obj_used(toks, k, k0):
+    # toks[k] ends the binding path that starts at k0: a paywall member called, or opened as JSX.
     return (
         is_(at(toks, k + 1), "p", ".")
         and is_(at(toks, k + 2), "id")
         and at(toks, k + 2)[1] in JS_MEMBERS
+        and (is_(at(toks, k + 3), "p", "(") or is_(at(toks, k0 - 1), "p", "<"))
     )
 
 
@@ -2554,9 +2587,14 @@ def js_covered(f):
                 binds[loc] = ("ns", prov)
         elif imp in prov:
             binds[loc] = prov[imp]
+    inside = lambda k: any(a <= k < e for a, e in ranges)
+    # A bound name used other than as name.member may be a parameter, a local or a value: no clearance.
+    for k, t in enumerate(toks):
+        if t[0] == "id" and t[1] in binds and not inside(k) and not is_(at(toks, k - 1), "p", "."):
+            if not is_(at(toks, k + 1), "p", "."):
+                binds.pop(t[1])
     if not binds:
         return False
-    inside = lambda k: any(a <= k < e for a, e in ranges)
     for k, t in enumerate(toks):
         if (
             t[0] != "id"
@@ -2567,7 +2605,7 @@ def js_covered(f):
             continue
         v = binds[t[1]]
         if v == "obj":
-            if obj_used(toks, k):
+            if obj_used(toks, k, k):
                 return True
             continue
         m = k
@@ -2578,7 +2616,7 @@ def js_covered(f):
         ):
             v = v[1].get(at(toks, m + 2)[1])
             m += 2
-        if v == "obj" and obj_used(toks, m):
+        if v == "obj" and obj_used(toks, m, k):
             return True
     return False
 
@@ -2720,6 +2758,8 @@ def dart_directives(toks):
                     else toks[k + 1][1]
                 )
                 names.add(nm)
+            if prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late")) and k + 1 < n and toks[k + 1] in (("p", "="), ("p", ";"), ("p", ",")):
+                names.add(t[1])
         k += 1
     return imports, parts, part_of, names
 
@@ -2745,11 +2785,23 @@ def dart_used(toks, prefix, allowed):
                 is_(at(toks, k + 1), "p", ".")
                 and is_(at(toks, k + 2), "id")
                 and at(toks, k + 2)[1] in DART_OBJ_MEMBERS
+                and is_(at(toks, k + 3), "p", "(")
             ):
                 return True
-        elif is_(at(toks, k + 1), "p", "(") or is_(at(toks, k + 1), "p", "."):
+        elif is_(at(toks, k + 1), "p", "("):
             return True
     return False
+
+
+DART_CACHE = {}
+
+
+def dart_info(p):
+    # Directives of one Dart file, read and tokenized once per run.
+    if p not in DART_CACHE:
+        src = read(p)
+        DART_CACHE[p] = None if src is None else dart_directives(dart_tokens(src))
+    return DART_CACHE[p]
 
 
 def dart_covered(f, dart_files):
@@ -2757,19 +2809,20 @@ def dart_covered(f, dart_files):
     if s is None:
         return False
     ftoks = dart_tokens(s)
-    _, _, part_of, fnames = dart_directives(ftoks)
+    part_of = dart_directives(ftoks)[2]
     if part_of is None:
         return False
     real = os.path.realpath(f)
     for lib in dart_files:
         if os.path.realpath(lib) == real:
             continue
-        ls = read(lib)
-        if ls is None or "part" not in ls:
+        info = dart_info(lib)
+        if info is None or not info[1]:
             continue
-        imports, parts, _, lnames = dart_directives(dart_tokens(ls))
+        imports, parts, _, lnames = info
         ldir = os.path.dirname(lib)
-        if not any(os.path.realpath(os.path.join(ldir, p)) == real for p in parts):
+        part_paths = [os.path.join(ldir, p) for p in parts]
+        if not any(os.path.realpath(p) == real for p in part_paths):
             continue
         if (
             part_of
@@ -2778,6 +2831,12 @@ def dart_covered(f, dart_files):
             != os.path.realpath(lib)
         ):
             continue
+        # Every part shares the library scope, so a name any of them declares shadows the import.
+        shadow = set(lnames)
+        for pp in part_paths:
+            pi = dart_info(pp) if os.path.isfile(pp) else None
+            if pi is not None:
+                shadow |= pi[3]
         for uri, prefix, show, hide in imports:
             if not uri.startswith(DART_UI):
                 continue
@@ -2785,7 +2844,7 @@ def dart_covered(f, dart_files):
             if show is not None:
                 allowed &= show
             if prefix is None:
-                allowed -= lnames | fnames
+                allowed -= shadow
             if allowed and dart_used(ftoks, prefix, allowed):
                 return True
     return False
@@ -2820,13 +2879,16 @@ def main():
 sys.exit(main())
 RCPY
 revenuecat_paywall_present() {
-  impl_has "$RC_UI_IMPORT_RE" && impl_has "$RC_PAYWALL_RE" || return 1
-  impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
+  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s cands=""
   while IFS= read -r f; do
     s="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" || s="$(cat "$f" 2>/dev/null)"
-    grep -Eq -e "$RC_PAYWALL_RE" <<< "$s" || continue
-    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && return 0
+    if grep -Eq -e "$RC_PAYWALL_RE" <<< "$s"; then
+      grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && return 0
+    else
+      grep -Eq -e "$RC_INDIRECT_RE" <<< "$s" || continue
+    fi
     cands="$cands$f
 "
   done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
