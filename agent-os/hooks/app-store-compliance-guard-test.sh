@@ -6441,6 +6441,28 @@ for W in consentTracking disableTracking optOutTracking trackingPreferences; do
   grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-69 $W in app source clears the tracking check" || ok "2431-69 $W in app source clears the tracking check"
   rm -rf "$D"
 done
+# Every donation host in app source fires on its own.
+for U in opencollective.com/me ko-fi.com/me patreon.com/me buymeacoffee.com/me github.com/sponsors/me liberapay.com/me paypal.com/donate; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  printf 'val url = "https://%s"\n' "$U" > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-70 a $U link fires and names the file" || bad "2431-70 a $U link fires and names the file"
+  rm -rf "$D"
+done
+# Every cookie API in app source fires on its own.
+for C in 'document.cookie = "a=1";' 'setCookie("a", "1");' 'cookieStore.set("a", "1");' 'import Cookies from "js-cookie";' 'const cookieConsent = load();'; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$C" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-COOKIE-CONSENT' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-71 a cookie write ($C) fires and names the file" || bad "2431-71 a cookie write ($C) fires and names the file"
+  rm -rf "$D"
+done
+# Every tracker in app source fires on its own.
+for K in 'gtag("config", "G-1");' 'fbq("init", "1");' 'load("https://www.google-analytics.com/a");' 'trackingPixel();' 'load("/analytics.js");' 'hotjar.init(1);'; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$K" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-72 a tracker ($K) fires and names the file" || bad "2431-72 a tracker ($K) fires and names the file"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
