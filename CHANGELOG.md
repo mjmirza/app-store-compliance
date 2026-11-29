@@ -11,6 +11,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `APPLE-ACCOUNT-DELETION-WEAK` no longer fires because the app has a support `mailto:` link or a `deactivate` call that the account deletion never reaches. The guard follows the deleting code across files, through the functions and constants it calls, and clears the finding only when that code is reached from an app entry point in a Release build, makes a real account deletion call (an HTTP `DELETE` on the signed-in user's own account, Firebase `user.delete()`, Supabase `auth.admin.deleteUser`, or a `POST` to an account delete path), and reaches no `mailto:` or `deactivate`. A use under `#if DEBUG`, in a preview or behind `__DEV__`, a call into Objective-C, C, C++ or a native bridge, and anything the guard cannot follow give no clearance, so the finding is reported as before, now naming the line it found. Contributed by @satanyakiv (#2406).
+- `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a collected data type or required reason that is not a string, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
 
 ## 2.5.4 (2026-11-28)
 
