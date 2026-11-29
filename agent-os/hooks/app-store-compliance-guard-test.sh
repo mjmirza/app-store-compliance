@@ -3766,10 +3766,10 @@ D="$(subt_cap "import { helper } from './helpers';
 export const PaywallView = () => helper;")"
 printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/helpers.ts"
 gs_check "subt-134 a helper that imports the UI package without re-exporting it is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { presentPaywall } from './iap';
-await presentPaywall();")"
-printf "export {\n  presentPaywall,\n  PaywallFooterView,\n} from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-135 a multi-line named re-export of the UI package stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf "export {\n  RevenueCatUI,\n} from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-135 a multi-line named re-export of RevenueCatUI used through that name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'b.dart';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/lib/a"
@@ -3781,6 +3781,40 @@ await RevenueCatUI.presentPaywall();")"
 { printf "library app_lib;\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n"
   i=0; while [ "$i" -lt 6000 ]; do printf 'final v%s = "padding padding padding padding";\n' "$i"; i=$((i+1)); done; } > "$D/lib/main.dart"
 gs_check "subt-137 a large library file with the part directive still covers its part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { helper } from './iap';
+export const PaywallView = () => helper;")"
+  printf "export * from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/iap.ts"
+gs_check "subt-138 importing only an unrelated helper from a re-exporting barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf "const example = \`export * from '@revenuecat/purchases-capacitor-ui'\`;\nexport const RevenueCatUI = { show: () => example };\n" > "$D/src/iap.ts"
+gs_check "subt-139 re-export text inside a template string is not a re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+  printf "export const presentPaywall = () => 1;\n" > "$D/src/iap.ts"
+  mkdir -p "$D/src/iap"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/index.ts"
+gs_check "subt-140 the file module resolution picks wins over a folder index that re-exports" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import * as iap from './iap';
+await iap.presentPaywall();")"
+  printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-141 a namespace import that calls a paywall member through a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf "export * from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = {};\n" > "$D/src/iap.ts"
+gs_check "subt-142 a name the barrel declares itself shadows its star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "const { presentPaywall } = require('./iap');
+await presentPaywall();")"
+  printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-143 a require of a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(mktemp -d)"
+  for rc_app in one two; do
+    mkdir -p "$D/$rc_app/ios/Runner" "$D/$rc_app/lib"
+    printf 'name: %s\ndependencies:\n  in_app_purchase: ^3.2.0\n' "$rc_app" > "$D/$rc_app/pubspec.yaml"
+    printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/$rc_app/ios/Runner/Info.plist"
+    printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/$rc_app/lib/main.dart"
+    printf "part of 'main.dart';\nconst policy = 'https://realbackend.io/privacy-policy';\nfinal p = details.subscriptionPeriod;\nawait RevenueCatUI.presentPaywall();\n" > "$D/$rc_app/lib/paywall.dart"
+  done
+gs_check "subt-144 two Flutter apps scanned in one run each see their own library import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

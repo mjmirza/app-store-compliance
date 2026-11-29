@@ -2093,14 +2093,20 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
-# One level away also counts (issue #2434). A JS barrel must re-export the UI package; a Dart part shares its library's imports.
-RC_UI_REEXPORT_RE="export[[:space:]]*([*]([[:space:]]*as[[:space:]]+[A-Za-z_\$][A-Za-z0-9_\$]*)?|[{][^}]*[}])[[:space:]]*from[[:space:]]*['\"](react-native-purchases-ui|@revenuecat/purchases-capacitor-ui)['\"]"
-RC_DART_LIBS_READ=0
+# One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
+# a Dart part file shares the imports of the library that names it.
+RC_NL=$'\001'
+RC_ANCHOR="(^|[;}${RC_NL}])[[:space:]${RC_NL}]*"
+RC_ID='[A-Za-z_$][A-Za-z0-9_$]*'
+RC_PAY_NAMES='PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter|RevenueCatUI|Paywall'
+RC_UI_PKG="['\"](react-native-purchases-ui|@revenuecat/purchases-capacitor-ui)['\"]"
+RC_DART_LIBS_KEY=""
 RC_DART_LIBS=""
-rc_dart_libs() {  # the .dart files that import purchases_ui_flutter, read once per run
-  [ "$RC_DART_LIBS_READ" = 1 ] && return 0
-  RC_DART_LIBS_READ=1
-  local m ms
+rc_dart_libs() {  # the .dart files that import purchases_ui_flutter, read once per file list
+  local key m ms
+  key="$(cksum < "$FILELIST" 2>/dev/null)"
+  [ -n "$key" ] && [ "$key" = "$RC_DART_LIBS_KEY" ] && return 0
+  RC_DART_LIBS_KEY="$key"; RC_DART_LIBS=""
   while IFS= read -r m; do
     ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$m" 2>/dev/null)" || ms="$(cat "$m" 2>/dev/null)"
     grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && RC_DART_LIBS="$RC_DART_LIBS$m
@@ -2108,8 +2114,66 @@ rc_dart_libs() {  # the .dart files that import purchases_ui_flutter, read once 
   done < <(grep -E '[.]dart$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -l -E -e "$RC_UI_IMPORT_RE" 2>/dev/null)
   return 0
 }
+rc_js_flat() {  # text on one line (newlines kept as \001), template literal contents blanked
+  printf '%s' "$1" | tr '\n' '\001' | LC_ALL=C sed -E 's/`[^`]*`/``/g'
+}
+rc_js_resolve() {  # $1 folder, $2 relative specifier. The first file module resolution would pick.
+  local b="$1/${2#./}" c
+  for c in "$b" "$b.ts" "$b.tsx" "$b.mts" "$b.cts" "$b.js" "$b.jsx" "$b.mjs" "$b.cjs" "${b%.js}.ts" "${b%.js}.tsx" \
+           "$b/index.ts" "$b/index.tsx" "$b/index.js" "$b/index.jsx"; do
+    [ -f "$c" ] && { printf '%s' "$c"; return 0; }
+  done
+  return 1
+}
+rc_js_member_used() {  # $1 caller text, $2 namespace, $3 allowed member names (alternation)
+  LC_ALL=C grep -Eq "(^|[^A-Za-z0-9_\$.])$2[.]($3)([^A-Za-z0-9_\$]|\$)" <<< "$1"
+}
+rc_js_binding_covers() {  # $1 import or require statement, $2 resolved barrel, $3 caller text
+  local st="$1" bar star nsx ex allowed ns inner item o l
+  bar="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$2" 2>/dev/null)" || bar="$(cat "$2" 2>/dev/null)"
+  bar="$(rc_js_flat "$bar")"
+  star=0
+  LC_ALL=C grep -Eq "${RC_ANCHOR}export[[:space:]${RC_NL}]*[*][[:space:]${RC_NL}]*from[[:space:]${RC_NL}]*${RC_UI_PKG}" <<< "$bar" && star=1
+  nsx="$(LC_ALL=C grep -oE "${RC_ANCHOR}export[[:space:]${RC_NL}]*[*][[:space:]${RC_NL}]*as[[:space:]${RC_NL}]+${RC_ID}[[:space:]${RC_NL}]*from[[:space:]${RC_NL}]*${RC_UI_PKG}" <<< "$bar" \
+    | LC_ALL=C sed -E "s/.*[*][[:space:]${RC_NL}]*as[[:space:]${RC_NL}]+(${RC_ID}).*/\\1/" | tr '\n' '|')"
+  ex="$(LC_ALL=C grep -oE "${RC_ANCHOR}export[[:space:]${RC_NL}]*[{][^}]*[}][[:space:]${RC_NL}]*from[[:space:]${RC_NL}]*${RC_UI_PKG}" <<< "$bar" \
+    | LC_ALL=C sed -E 's/[^{]*[{]([^}]*)[}].*/\1/' | tr ",${RC_NL}" '\n ' \
+    | LC_ALL=C sed -E 's/^.*[[:space:]]as[[:space:]]+//; s/^[[:space:]]*(type[[:space:]]+)?//; s/[[:space:]]*$//' \
+    | LC_ALL=C grep -xE "${RC_PAY_NAMES}" | tr '\n' '|')"
+  nsx="${nsx%|}"; ex="${ex%|}"
+  [ "$star" = 1 ] || [ -n "$nsx" ] || [ -n "$ex" ] || return 1
+  allowed="$ex"; [ "$star" = 1 ] && allowed="${RC_PAY_NAMES}"
+  # import * as ns, or const ns = require(...): a paywall member of ns must be used
+  ns="$(LC_ALL=C sed -nE "s/^.*import[^{*]*[*][[:space:]${RC_NL}]*as[[:space:]${RC_NL}]+(${RC_ID}).*/\\1/p; s/^.*(const|let|var)[[:space:]${RC_NL}]+(${RC_ID})[[:space:]${RC_NL}]*=[[:space:]${RC_NL}]*require.*/\\2/p" <<< "$st")"
+  if [ -n "${ns}" ]; then
+    [ -n "$allowed" ] && rc_js_member_used "$3" "${ns}" "$allowed" && return 0
+    if [ -n "$nsx" ]; then
+      for o in ${nsx//|/ }; do rc_js_member_used "$3" "${ns}[.]$o" "${RC_PAY_NAMES}" && return 0; done
+    fi
+    return 1
+  fi
+  # import { a, b as c } or const { a, b: c } = require(...): an imported name the barrel provides
+  inner="$(LC_ALL=C sed -E 's/^[^{]*[{]([^}]*)[}].*/\1/' <<< "$st" | tr ",${RC_NL}" '\n ')"
+  while IFS= read -r item; do
+    item="$(LC_ALL=C sed -E 's/^[[:space:]]*(type[[:space:]]+)?//; s/[[:space:]]*$//' <<< "$item")"
+    [ -n "$item" ] || continue
+    o="$(LC_ALL=C sed -E 's/[[:space:]]+as[[:space:]]+.*//; s/[[:space:]]*:.*//' <<< "$item")"
+    l="$(LC_ALL=C sed -E 's/.*[[:space:]]as[[:space:]]+//; s/.*:[[:space:]]*//' <<< "$item")"
+    if [ -n "$allowed" ] && LC_ALL=C grep -qxE "$allowed" <<< "$o"; then
+      # a name the barrel declares itself shadows the star re-export
+      if [ -z "$ex" ] || ! LC_ALL=C grep -qxE "$ex" <<< "$o"; then
+        LC_ALL=C grep -Eq "${RC_ANCHOR}export[[:space:]${RC_NL}]+(default[[:space:]${RC_NL}]+)?(async[[:space:]${RC_NL}]+)?(function[*]?|class|const|let|var)[[:space:]${RC_NL}]+$o([^A-Za-z0-9_\$]|\$)" <<< "$bar" && continue
+      fi
+      return 0
+    fi
+    if [ -n "$nsx" ] && LC_ALL=C grep -qxE "$nsx" <<< "$o"; then
+      rc_js_member_used "$3" "$l" "${RC_PAY_NAMES}" && return 0
+    fi
+  done <<< "$inner"
+  return 1
+}
 rc_indirect_import_covers() {  # $1 the paywall file, $2 its comment-stripped content
-  local f="$1" s="$2" dir rel cand m ms
+  local f="$1" s="$2" dir rel cand m ms flat st spec res
   dir="${f%/*}"; [ "$dir" = "$f" ] && dir="."
   case "$f" in
     *.dart)
@@ -2134,17 +2198,17 @@ rc_indirect_import_covers() {  # $1 the paywall file, $2 its comment-stripped co
       done <<< "$RC_DART_LIBS"
       ;;
     *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts)
-      # A barrel exactly one level away, imported by relative path, that re-exports the UI package.
-      while IFS= read -r rel; do
-        for cand in "$dir/${rel#./}" "$dir/${rel#./}.ts" "$dir/${rel#./}.tsx" "$dir/${rel#./}.js" "$dir/${rel#./}.jsx" \
-                    "$dir/${rel#./}.mjs" "$dir/${rel#./}.cjs" "$dir/${rel#./}.mts" "$dir/${rel#./}.cts" \
-                    "$dir/${rel#./}/index.ts" "$dir/${rel#./}/index.tsx" "$dir/${rel#./}/index.js" "$dir/${rel#./}/index.jsx"; do
-          [ -f "$cand" ] || continue
-          ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$cand" 2>/dev/null)" || ms="$(cat "$cand" 2>/dev/null)"
-          ms="$(tr '\n' ' ' <<< "$ms")"
-          grep -Eq -e "$RC_UI_REEXPORT_RE" <<< "$ms" && return 0
-        done
-      done < <(printf '%s\n' "$s" | sed -n "s/.*[[:space:]]from[[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p; s/.*require([[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p")
+      # A barrel exactly one level away, the file module resolution picks, re-exporting the bound name.
+      flat="$(rc_js_flat "$s")"
+      while IFS= read -r st; do
+        [ -n "$st" ] || continue
+        spec="$(LC_ALL=C sed -E "s/.*['\"]([.][^'\"]*)['\"].*/\\1/" <<< "$st")"
+        res="$(rc_js_resolve "$dir" "$spec")" || continue
+        rc_js_binding_covers "$st" "$res" "$flat" && return 0
+      done < <(
+        LC_ALL=C grep -oE "${RC_ANCHOR}import[[:space:]${RC_NL}]+(${RC_ID}[[:space:]${RC_NL}]*,[[:space:]${RC_NL}]*)?([*][[:space:]${RC_NL}]*as[[:space:]${RC_NL}]+${RC_ID}|[{][^}]*[}])[[:space:]${RC_NL}]*from[[:space:]${RC_NL}]*['\"][.][^'\"]*['\"]" <<< "$flat"
+        LC_ALL=C grep -oE "(const|let|var)[[:space:]${RC_NL}]+([{][^}]*[}]|${RC_ID})[[:space:]${RC_NL}]*=[[:space:]${RC_NL}]*require[(][[:space:]${RC_NL}]*['\"][.][^'\"]*['\"][[:space:]${RC_NL}]*[)]" <<< "$flat"
+      )
       ;;
   esac
   return 1
