@@ -4176,6 +4176,64 @@ D="$(subt_rn "export const keep = 1;")"
 printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
 printf "import { R } from './iap';\nexport const Screen = () => <R.Paywall />;\n" > "$D/src/Screen.jsx"
 gs_check "subt-224 a .jsx file rendering the paywall counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+DLIB="import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n"
+D="$(subt_flutter "part of 'main.dart';
+PaywallView() => const SizedBox();
+Widget buildUpgrade() => PaywallView();")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-225 an untyped Dart function named like the widget shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class FakeUI { Future<void> presentPaywall() async {} }
+Future<void> showUpgrade() async {
+  final (RevenueCatUI, count) = (FakeUI(), 1);
+  await RevenueCatUI.presentPaywall();
+}")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-226 a Dart record pattern variable shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+void g(RevenueCatUI) async { await RevenueCatUI.presentPaywall(); }")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-227 an untyped Dart parameter shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+final open = (ui) => ui.PaywallView();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as ui;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-228 a Dart closure parameter named like the prefix shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+void open() { try { run(); } catch (PaywallView) { PaywallView(); } }")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-229 a Dart catch parameter shadows the widget" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall &&= async () => {};
+await R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-230 a compound assignment to the paywall member does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export function open(\\u0052) {
+  return R.presentPaywall();
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-232 an escaped identifier makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "import UI from 'react-native-purchases-ui';\nexport default UI\nconsole.log('loaded');\n" > "$D/src/iap.ts"
+gs_check "subt-233 a default export that ends at a new line statement counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { R } from './iap';
+R.RevenueCatUI.presentPaywall();")"
+printf "export * as R from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-234 a namespace re-export of the package counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export default /R.presentPaywall()/;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-235 a regex after export default is not a call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+<!-- R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-236 an HTML-like comment makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+[R.presentPaywall] = [async () => {}];
+await R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-237 a destructuring assignment to the paywall member does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

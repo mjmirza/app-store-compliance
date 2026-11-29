@@ -2132,6 +2132,7 @@ RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
 # A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
 TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|=[^=>]|extends[^A-Za-z0-9_$])|<[ 	]*const[ 	]")
 RE_AFTER_KW = {
+    "default",
     "continue",
     "break",
     "debugger",
@@ -2159,6 +2160,14 @@ def read(p):
     except OSError:
         return None
     return None if len(b) > MAX else b.decode("utf-8", "replace")
+
+
+def prev_nonspace(s, i):
+    # The two characters before s[i], ignoring whitespace in between.
+    j = i - 1
+    while j >= 0 and s[j] in " \t\r\n":
+        j -= 1
+    return s[max(0, j - 1) : j + 1]
 
 
 def skip_quote(s, i, q):
@@ -2304,7 +2313,7 @@ def js_tokens(s, jsx=False):
                 and p[1] in "+-"
                 and toks[-2][:2] == p[:2]
                 and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
-                and s[: i].rstrip().endswith(p[1] * 2)
+                and prev_nonspace(s, i) == p[1] * 2
             )
             if not postfix and (
                 p is None
@@ -2371,6 +2380,8 @@ def js_tokens(s, jsx=False):
             parens.append(ctl)
         elif c == ")" and parens and parens.pop():
             ctrl.add(len(toks))
+        if c == "\\" or s.startswith("<!--", i):
+            return toks + [BAD]
         toks.append(("p", c, start))
         i += 1
     return toks + [BAD] if jx or depth else toks
@@ -2551,7 +2562,7 @@ def barrel_provides(toks):
         a, e = own.get(o, (0, 0))
         for k, t in enumerate(toks):
             if t[0] == "id" and t[1] == o and not (a <= k < e) and k not in exlist and not is_(at(toks, k - 1), "p", "."):
-                if not is_(at(toks, k + 1), "p", "."):
+                if not is_(at(toks, k + 1), "p", ".") or not member_use(toks, k):
                     return False
         return True
 
@@ -2607,7 +2618,7 @@ def barrel_provides(toks):
                 is_(at(toks, j + 1), "id")
                 and at(toks, j + 1)[1] in imports
                 and clean(at(toks, j + 1)[1])
-                and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id" and nx[1] in STMT_START))
+                and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id" and nx[1] not in ("in", "instanceof", "as", "satisfies", "of")))
             ):
                 provides["default"] = imports[at(toks, j + 1)[1]]
             continue
@@ -2733,6 +2744,18 @@ def common(provs):
     return out
 
 
+def member_use(toks, k):
+    # toks[k] starts name.member...; True when the path is called or is a JSX tag name.
+    m = k + 1
+    while is_(at(toks, m), "p", ".") and is_(at(toks, m + 1), "id"):
+        m += 2
+    if is_(at(toks, m), "p", "("):
+        return True
+    if is_(at(toks, k - 1), "p", "<") and jsx_start(toks[max(0, k - 3) : k - 1]):
+        return True
+    return is_(at(toks, k - 1), "p", "/") and is_(at(toks, k - 2), "p", "<")
+
+
 def obj_used(toks, k, k0):
     # toks[k] ends the binding path that starts at k0: a paywall member called, or opened as JSX.
     return (
@@ -2766,13 +2789,7 @@ def js_covered(f):
         a, e = own[t[1]]
         if a <= k < e:
             continue
-        if not is_(at(toks, k + 1), "p", "."):
-            binds.pop(t[1])
-            continue
-        m = k + 1
-        while is_(at(toks, m), "p", ".") and is_(at(toks, m + 1), "id"):
-            m += 2
-        if is_(at(toks, m), "p", "[") or (is_(at(toks, m), "p", "=") and not is_(at(toks, m + 1), "p", "=")):
+        if not is_(at(toks, k + 1), "p", ".") or not member_use(toks, k):
             binds.pop(t[1])
     if not binds:
         return False
@@ -2913,6 +2930,21 @@ def dart_directives(toks):
     # imports [(uri, prefix, show, hide)], parts [uri], part_of (uri or None), declared names.
     imports, parts, part_of, names = [], [], None, set()
     k, n = 0, len(toks)
+    match, stack = {}, []
+    for q, w in enumerate(toks):
+        if w[0] == "p" and w[1] in "([{":
+            stack.append(q)
+        elif w[0] == "p" and w[1] in ")]}" and stack:
+            match[stack.pop()] = q
+    for q, r in match.items():
+        # A parameter list, of a function, a closure or a catch clause, declares its names.
+        if toks[q] != ("p", "(") or (q and toks[q - 1][:2] in (("id", "if"), ("id", "while"), ("id", "for"), ("id", "switch"))):
+            continue
+        after = toks[r + 1 : r + 3]
+        if after[:1] == [("p", "{")] or after == [("p", "="), ("p", ">")] or after[:1] == [("id", "async")]:
+            for x in range(q + 1, r):
+                if toks[x][0] == "id" and toks[x - 1] != ("p", ".") and toks[x + 1] in (("p", ","), ("p", ")"), ("p", "="), ("p", "]"), ("p", "}"), ("p", ":")):
+                    names.add(toks[x][1])
     while k < n:
         t = toks[k]
         prev = toks[k - 1] if k else None
@@ -2973,6 +3005,14 @@ def dart_directives(toks):
                 )
                 names.add(nm)
             nxt = toks[k + 1] if k + 1 < n else None
+            if t[1] in ("final", "var") and nxt is not None and nxt[0] == "p" and nxt[1] in "([{" and k + 1 in match:
+                for w in toks[k + 2 : match[k + 1]]:
+                    if w[0] == "id":
+                        names.add(w[1])
+            if nxt == ("p", "(") and k + 1 in match and t[1] not in DART_KW:
+                after = toks[match[k + 1] + 1 : match[k + 1] + 3]
+                if after[:1] == [("p", "{")] or after == [("p", "="), ("p", ">")] or after[:1] == [("id", "async")]:
+                    names.add(t[1])
             typed = prev is not None and (prev in (("p", ">"), ("p", "?"), ("p", ")")) or (prev[0] == "id" and prev[1] not in DART_KW))
             nn = toks[k + 2] if k + 2 < n else None
             arrow = prev == ("p", ">") and k > 1 and toks[k - 2] == ("p", "=")
