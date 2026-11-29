@@ -1680,12 +1680,17 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 # that itself sits under a folder named build or test is still detected. Same SIGPIPE-safe grep as the source scan.
 # Build output and tool caches never ship, so app discovery and the source list both skip them (#2431).
 # dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
-DIR_NAME="$(cd "$DIR" 2>/dev/null && pwd -P)"; DIR_NAME="${DIR_NAME##*/}"
-# The scanned folder itself is always read, even when it is named like a cache.
-OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \) \) \
-  -not -path "${DIR%/}" -not -path "${DIR%/}/" \))
-[ "$DIR_NAME" = src ] && OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next \
-  -o \( -name dist-dev -not -path '*/src/dist-dev' -not -path "${DIR%/}/dist-dev" \) \) -not -path "${DIR%/}" -not -path "${DIR%/}/" \))
+set_output_prune() {  # rebuilt whenever DIR changes. The scanned folder itself is always read, even when named like a cache
+  local e
+  DIR_NAME="$(cd "$DIR" 2>/dev/null && pwd -P)"; DIR_NAME="${DIR_NAME##*/}"
+  e="$(printf '%s' "${DIR%/}" | sed 's/[][*?\\]/\\&/g')"
+  OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \) \) \
+    -not -path "$e" -not -path "$e/" \))
+  [ "$DIR_NAME" = src ] && OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next \
+    -o \( -name dist-dev -not -path '*/src/dist-dev' -not -path "$e/dist-dev" \) \) -not -path "$e" -not -path "$e/" \))
+  return 0
+}
+set_output_prune
 output_path() {  # 0 if any folder in a path from find is a pruned build or cache folder, a symlink to one included
   local rest="${1#"$DIR"}" part prev
   prev="$DIR_NAME"
@@ -4065,6 +4070,7 @@ EOF2
     fi
     DIR="$ROOT"
     [ -L "${DIR%/}" ] && DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"   # a linked app (issue #657) is walked through its target
+    set_output_prune
     echo "App. $ROOT"
     scan_tree
     flush_findings

@@ -6255,6 +6255,30 @@ for lock in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
   grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-43 $lock does not ship package.json" || ok "2431-43 $lock does not ship package.json"
   rm -rf "$D"
 done
+# The scanned folder is read even when it is named like a cache, by any path form, and with glob characters in the path.
+mk_cache_named_app() {  # $1 dir to fill
+  mkdir -p "$1/ios/App.xcodeproj"; printf '{\n}\n' > "$1/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$1/package.json"; printf 'export const ok = 1;\n' > "$1/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$1/ios/Podfile"
+}
+P="$(mktemp -d)"; mkdir -p "$P/project[1]/.next"; mk_cache_named_app "$P/project[1]/.next"
+for form in abs rel dot; do
+  case "$form" in
+    abs) OUT="$(bash "$GUARD" "$P/project[1]/.next" 2>&1)" ;;
+    rel) OUT="$(cd "$P" && bash "$GUARD" "project[1]/.next" 2>&1)" ;;
+    dot) OUT="$(cd "$P/project[1]/.next" && bash "$GUARD" . 2>&1)" ;;
+  esac
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-44 a scanned folder named .next is read ($form)" || bad "2431-44 a scanned folder named .next is read ($form)"
+done
+rm -rf "$P"
+# A linked app whose target folder is named dist-dev is read in full.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mkdir -p "$X/dist-dev"; mk_cache_named_app "$X/dist-dev"
+mkdir -p "$D/apps/web" "$D/apps/other"; printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/package.json"
+printf '<html></html>\n' > "$D/apps/web/index.html"; printf '{"name":"web"}\n' > "$D/apps/web/package.json"
+ln -s "$X/dist-dev" "$D/apps/mobile"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-45 a linked app whose target is named dist-dev is read in full" || bad "2431-45 a linked app whose target is named dist-dev is read in full"
+rm -rf "$D" "$X"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
