@@ -2184,7 +2184,13 @@ def skip_template(s, i):
         elif s.startswith("${", j):
             depth, j = 1, j + 2
             while j < n and depth:
-                if s[j] in "'\"":
+                if s.startswith("//", j):
+                    k = s.find("\n", j)
+                    j = n if k < 0 else k
+                elif s.startswith("/*", j):
+                    k = s.find("*/", j + 2)
+                    j = n + 1 if k < 0 else k + 2
+                elif s[j] in "'\"":
                     j = skip_quote(s, j, s[j])[0]
                 elif s[j] == "`":
                     j = skip_template(s, j)
@@ -2292,7 +2298,15 @@ def js_tokens(s, jsx=False):
             continue
         if c == "/":
             p = toks[-1] if toks else None
-            if (
+            postfix = (
+                len(toks) > 2
+                and p[0] == "p"
+                and p[1] in "+-"
+                and toks[-2][:2] == p[:2]
+                and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
+                and s[: i].rstrip().endswith(p[1] * 2)
+            )
+            if not postfix and (
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
                 or (p[0] == "id" and p[1] in RE_AFTER_KW)
@@ -2725,7 +2739,7 @@ def obj_used(toks, k, k0):
         is_(at(toks, k + 1), "p", ".")
         and is_(at(toks, k + 2), "id")
         and at(toks, k + 2)[1] in JS_MEMBERS
-        and (is_(at(toks, k + 3), "p", "(") or is_(at(toks, k0 - 1), "p", "<"))
+        and (is_(at(toks, k + 3), "p", "(") or (is_(at(toks, k0 - 1), "p", "<") and jsx_start(toks[max(0, k0 - 3) : k0 - 1])))
     )
 
 
@@ -2753,6 +2767,12 @@ def js_covered(f):
         if a <= k < e:
             continue
         if not is_(at(toks, k + 1), "p", "."):
+            binds.pop(t[1])
+            continue
+        m = k + 1
+        while is_(at(toks, m), "p", ".") and is_(at(toks, m + 1), "id"):
+            m += 2
+        if is_(at(toks, m), "p", "[") or (is_(at(toks, m), "p", "=") and not is_(at(toks, m + 1), "p", "=")):
             binds.pop(t[1])
     if not binds:
         return False
@@ -2906,6 +2926,8 @@ def dart_directives(toks):
                 uri, j, prefix, show, hide = toks[k + 1][1], k + 2, None, None, set()
                 while j < n and toks[j] != ("p", ";"):
                     w = toks[j]
+                    if w == ("id", "if"):
+                        uri = ""
                     if w == ("id", "as") and j + 1 < n and toks[j + 1][0] == "id":
                         prefix = toks[j + 1][1]
                         j += 2
@@ -2951,7 +2973,7 @@ def dart_directives(toks):
                 )
                 names.add(nm)
             nxt = toks[k + 1] if k + 1 < n else None
-            typed = prev is not None and (prev in (("p", ">"), ("p", "?")) or (prev[0] == "id" and prev[1] not in DART_KW))
+            typed = prev is not None and (prev in (("p", ">"), ("p", "?"), ("p", ")")) or (prev[0] == "id" and prev[1] not in DART_KW))
             nn = toks[k + 2] if k + 2 < n else None
             arrow = prev == ("p", ">") and k > 1 and toks[k - 2] == ("p", "=")
             if nxt in (("p", "("), ("p", "="), ("p", "{")) and not arrow and prev is not None and (
@@ -3021,10 +3043,15 @@ def dart_libs(dart_files):
             part_paths = [os.path.join(ldir, q) for q in parts]
             # Every part shares the library scope, so a name any of them declares shadows the import.
             shadow = set(lnames)
+            unknown = False
             for pp in part_paths:
                 pi = dart_info(pp) if os.path.isfile(pp) else None
                 if pi is not None:
                     shadow |= pi[3]
+                elif os.path.isfile(pp):
+                    unknown = True
+            if unknown:
+                continue
             for pp in part_paths:
                 index.setdefault(os.path.realpath(pp), []).append((lib, imports, shadow))
         LIB_CACHE[key] = index

@@ -4134,6 +4134,48 @@ Widget build() => PaywallView();
 final broken = (;")"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
 gs_check "subt-216 a Dart part the parser cannot read gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+void open(Object Function() PaywallView) {
+  PaywallView();
+}")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-217 a Dart function-type parameter shadows the widget" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+void open() => RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart'\n    if (dart.library.io) 'custom.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+printf "class RevenueCatUI {\n  static void presentPaywall() {}\n}\n" > "$D/lib/custom.dart"
+gs_check "subt-218 a conditional Dart import does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Object build() => PaywallView();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\npart 'views.g.dart';\n" > "$D/lib/main.dart"
+python3 -c "import sys; open(sys.argv[1],'w').write(\"part of 'main.dart';\n/*\" + 'x' * 2000001 + \"*/\nclass PaywallView {}\n\")" "$D/lib/views.g.dart"
+gs_check "subt-219 a Dart part too large to read leaves its shadows unknown" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const text = \`\${ /* } */ \`R.presentPaywall()\` }\`;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-220 a comment inside a template interpolation does not end it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+const before = 'Home' < R.Paywall.name;")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-221 a comparison before a paywall member is not JSX" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+R.presentPaywall = async () => {};
+await R.presentPaywall();")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-222 a replaced paywall member does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+let completed = 0;
+const total = 10;
+const progress = completed++ / total;
+export async function show() {
+  await R.presentPaywall();
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-223 a division after a postfix increment still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_rn "export const keep = 1;")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+printf "import { R } from './iap';\nexport const Screen = () => <R.Paywall />;\n" > "$D/src/Screen.jsx"
+gs_check "subt-224 a .jsx file rendering the paywall counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
