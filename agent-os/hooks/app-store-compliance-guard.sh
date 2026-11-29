@@ -3428,8 +3428,8 @@ def blank(s, kts):
         close = "/$" if kind == "$/" else kind
         if s.startswith(close, i):
             j = i + len(close)
-            # A triple-quoted string ends at the last quote of the run, so extra quotes are its content.
-            while len(close) == 3 and j < n and s[j] == close[0]:
+            # Kotlin ends a raw string at the last quote of a run, Groovy at the first three.
+            while kts and len(close) == 3 and j < n and s[j] == close[0]:
                 j += 1
             stack.pop()
             # The closing quote reads as a name, so a member dot before a quoted name never reaches past it.
@@ -3444,12 +3444,12 @@ def blank(s, kts):
     return "".join(out)
 
 
-def before(s, i):
-    """The last non-space character before i, so a member dot on the line before still counts."""
+def member(s, i):
+    """True after a member dot, a Groovy .& method pointer or .@ field, even on the line before."""
     j = i - 1
     while j >= 0 and s[j].isspace():
         j -= 1
-    return s[j] if j >= 0 else ""
+    return j >= 0 and (s[j] == "." or (s[j] in "&@" and j > 0 and s[j - 1] == "."))
 
 
 def android_only(s):
@@ -3460,7 +3460,7 @@ def android_only(s):
         c = s[i]
         if (
             s.startswith("android", i)
-            and (i == 0 or not (name_part(s[i - 1]) or before(s, i) == "."))
+            and (i == 0 or not (name_part(s[i - 1]) or member(s, i)))
             and not (i + 7 < n and name_part(s[i + 7]))
         ):
             pending = True
@@ -3498,7 +3498,7 @@ for path in sys.argv[1:]:
             v = m.group(1)
             # A call after a member dot on the line before is a call on that object, and more than
             # six significant digits is no API level.
-            if before(code, m.start()) == "." or len(v.lstrip("0")) > 6:
+            if member(code, m.start()) or len(v.lstrip("0")) > 6:
                 continue
             # Groovy reads a leading zero as octal, and Kotlin rejects it, so it is skipped there.
             if len(v) > 1 and v[0] == "0":

@@ -1526,6 +1526,39 @@ tsdk_case "a dollar before a template is plain text" 'android {
     val s = "$${x}"
     defaultConfig { targetSdkVersion(35) }
 }' 35
+tsdk_case "a Groovy raw string closes at the first three quotes of a run" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    logger."""lifecycle""""""Example:
+targetSdkVersion(37)
+"""
+}' 35 build.gradle
+tsdk_case "a Groovy method pointer call is not the target" 'class Preview {
+    int targetSdkVersion(int n) { n }
+}
+android {
+    defaultConfig { targetSdkVersion(35) }
+    def preview = new Preview()
+    preview.&
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "a Groovy field access call is not the target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    preview.@
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "a bitwise and on the line before still reads the call" 'android {
+    defaultConfig {
+        def mask = 1 &
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a backtick name holding quotes is read whole inside a template" 'val `"""` = "label"
+android {
+    defaultConfig { targetSdkVersion(35) }
+    val preview = """$$`"""`
+targetSdkVersion(37)
+"""
+}' 35
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
