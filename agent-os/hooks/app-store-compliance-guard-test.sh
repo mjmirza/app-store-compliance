@@ -1011,6 +1011,63 @@ fl_case "rs-11 a stored function reference nothing calls is unsure" "UNSURE" \
 fl_case "rs-11b a function handed to a control is a use" "CLEAN" \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/H.swift 'let deleteButton = Button("Delete", action: deleteAccount)\n'
+fl_case "rs-13 an unused deleteAccount variant gives no proof for a reachable stub" "UNSURE" \
+  App/Account.swift 'func deleteAccount() {\n  print("Account deletion unavailable")\n}\n' \
+  App/Legacy.swift 'func deleteAccountLegacy() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-14 a stored reference does not make an uncalled helper reachable" "UNSURE" \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { RootView() } }\n}\n' \
+  App/Root.swift 'struct RootView: View {\n  var body: some View {\n    let unused = legacyWipe\n    Text("Home")\n  }\n}\n' \
+  App/Wipe.swift 'func legacyWipe() {\n  deleteAccount()\n}\n' \
+  App/Account.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n'
+fl_case "rs-15 a send word in a log string does not send the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  print("URLSession")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15b a data task that is never resumed does not send the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = URLSession.shared.dataTask(with: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15c a resumed data task sends the request" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  URLSession.shared.dataTask(with: req).resume()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15d a built JS Request nobody fetches does not send" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const request = new Request("https://api.x.io/users/me", { method: "DELETE" });\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-16 the signed in id beside another id is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id, auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String, @Header("X-Actor") actor: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16b a signed in id passed only in a function nothing calls is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id)\n}\nsuspend fun oldWipe() {\n  api.deleteUser(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16c the signed in id elsewhere on the line is not the argument" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id); println(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16d the signed in id elsewhere on the line does not stand in for the argument" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val target = friend.id\n  api.deleteUser(target); println(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-17 a Supabase admin delete of another user is not proof" "UNSURE" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(friend.id);\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-17b a Supabase admin delete of the signed in user is a real deletion" "CLEAN" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(user.id);\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+D="$(mktemp -d)"; mkdir -p "$D/App"
+python3 -c '
+import sys
+d = sys.argv[1]
+body = "func deleteAccount() {\n  api.delete(" + chr(34) + "/users/me" + chr(34) + ")\n}\n" + "".join("let c%d = %d\n" % (i, i) for i in range(6000))
+open(d + "/App/A.swift", "w").write(body)
+open(d + "/App/B.swift", "w").write("let deleteButton = Button(" + chr(34) + "Delete" + chr(34) + ") { deleteAccount() }\n")
+' "$D"
+find "$D" -type f > "$D.list"
+t0="$(python3 -c 'import time; print(time.time())')"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+t1="$(python3 -c 'import time; print(time.time())')"
+[ "$got" = CLEAN ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 4 else 1)" && ok "rs-18 a file of 6000 declarations is followed in under 4 seconds" || bad "rs-18 a file of 6000 declarations is followed in under 4 seconds (got: $got)"
+rm -rf "$D" "$D.list"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \

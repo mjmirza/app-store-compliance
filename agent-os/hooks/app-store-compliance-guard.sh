@@ -3187,7 +3187,7 @@ SDK = [
     rx("~b<?auth0|cognito|cognitoUser|management~s*~.~s*users>>[A-Za-z]*~s*~.~s*<?deleteUser|delete>>~s*~" + LP),
 ]
 # A call that sends a request. A method option alone on a request nobody sends deletes nothing.
-SEND = rx("URLSession|~.data~s*~" + LP + "~s*for|dataTask|~.upload~s*~" + LP + "|~b<?fetch|axios|send|execute|enqueue|perform|request>>~s*~" + LP + "|~.resume~s*~" + LP + "|~bAF~.|Alamofire|HttpClient|OkHttp")
+SEND = rx("~.<?data|upload|download>>~s*~" + LP + "~s*<?for|with>>?|~b<?fetch|send|execute|enqueue|perform|request>>~s*~" + LP + "|~.resume~s*~" + LP + "|~bAF~.request|~baxios~s*~" + LP)
 # A verb call that takes the path as an argument, and a method option that names the verb.
 ARGCALL = rx(LP + "@DELETE|@POST|~.~s*delete|~.~s*post" + RP + "~s*~" + LP)
 METHOD_DEL = rx("[Mm]ethod~s*[:=]~s*<?" + Q + "DELETE" + Q + "|<?HTTPMethod>>?~.delete~b>>")
@@ -3506,8 +3506,12 @@ def hit(text, post, slash):
 def real_delete(line, before=(), sends=False):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     t = code(line)
-    if any(r.search(scrub(t)) for r in SDK):
+    if SDK[0].search(scrub(t)):
         return "strong"
+    for r in SDK[1:]:
+        m = r.search(scrub(t))
+        if m and SELFREF.search(args(t, m.end()) if t[m.end() - 1 : m.end()] == LP else t[m.end() :]):
+            return "strong"
     best = ""
     for m in ARGCALL.finditer(t):
         verb = m.group(1)
@@ -3515,8 +3519,8 @@ def real_delete(line, before=(), sends=False):
         best = better(best, hit(args(t, m.end()), post, not verb.startswith("@")))
     for pat, post in ((METHOD_DEL, False), (METHOD_POST, True)):
         m = pat.search(t)
-        # A method set on a request counts only when the request is handed to a call or sent nearby.
-        if m and (sends or pdepth(t, m.start()) > 0):
+        # A method set on a request counts only when the region sends a request.
+        if m and sends:
             for x in (t,) + tuple(before):
                 best = better(best, hit(x, post, True))
     return best
@@ -3524,7 +3528,7 @@ def real_delete(line, before=(), sends=False):
 
 def real_lines(lines, region):
     # Each line of the region with its kind, so a users id path can be checked against its own call.
-    sends = any(SEND.search(code(lines[j])) for j in region)
+    sends = any(SEND.search(scrub(code(lines[j]))) for j in region)
     out = []
     for n, j in enumerate(region):
         before = []
@@ -3536,6 +3540,33 @@ def real_lines(lines, region):
         if kind:
             out.append((j, kind, [j] + before))
     return out
+
+
+# An argument that names some id. With the signed in user id, another id makes the target unclear.
+IDISH = rx("~b<?id|uid|Id>>~b|[a-z]<?Id|ID|Uid>>~b")
+
+
+def top_args(a):
+    # The arguments of a call, split at its own commas.
+    out, depth, cur = [], 0, ""
+    for ch in a:
+        if ch in LP + "[" + LB:
+            depth += 1
+        elif ch in RP + "]" + RB:
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+def handed(cc, m):
+    # A name that is called, handed to a call, or rendered as a JSX tag. A bare stored reference runs nothing.
+    tail, head = cc[m.end() :].lstrip(), cc[: m.start()].rstrip()
+    return (tail[:1] == LP or tail[:2] in ("?" + LP, "!" + LP) or pdepth(cc, m.start()) > 0
+            or head.endswith(("::", "=" + LB, "?", ":", "&&", "||", ",", "<")))
 
 
 def pdepth(c, k):
@@ -3872,9 +3903,12 @@ def main():
             for j in region[1:]:
                 for m in LOCAL.finditer(clean[p][j]):
                     own.setdefault(m.group(1), j)
+            first = {}
+            for j in region[1:]:
+                for t in IDENT.findall(clean[p][j]):
+                    first.setdefault(t, j)
             for t, d in list(own.items()):
-                pat = rx("~b" + re.escape(t) + "~b")
-                if any(pat.search(clean[p][j]) for j in region[1:] if j < d):
+                if first.get(t, d) < d:
                     del own[t]
         for j in region:
             c = clean[p][j]
@@ -3906,15 +3940,17 @@ def main():
             if fn:
                 entry.update(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t)
             anchored = anchored or fn
+            names = set(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t) if fn else set()
             for t in IDENT.findall(clean[p][i]):
                 if "deleteAccount" in t and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
                     anchored = fn = True
                     entry.add(t)
+                    names.add(t)
             region, ok = block(lines, i, 0)
             if fn:
                 own.setdefault(p, set()).update(region)
             state["unsure"] = state["unsure"] or not ok
-            evidence(p, region)
+            evidence(p, region, (None, names))
             harvest(p, region, fn)
     if not anchored:
         print("UNSURE")
@@ -4138,6 +4174,8 @@ def main():
                     continue
                 if any(x[0] == name and x[2] <= m.start() and DECLGAP.fullmatch(c[x[2] : m.start()]) for x in units_on(q, k)):
                     continue
+                if kind == "func" and not handed(c, m):
+                    continue
                 out.append((q, enclosing(q, k, m.start())))
         return out
 
@@ -4254,8 +4292,11 @@ def main():
                 continue
             for m in pat.finditer(c):
                 a = args(c, m.end())
-                if SELFREF.search(a):
+                live = release_use(q, k, m.start())
+                if live and SELFREF.search(a) and not any(IDISH.search(x) for x in top_args(a) if not SELFREF.search(x)):
                     return True
+                if not live:
+                    continue
                 f = enclosing_fn(q, k, m.start())
                 if f and set(IDENT.findall(a)) & f[1] and self_flow(f[0], depth + 1, seen):
                     return True
@@ -4264,15 +4305,18 @@ def main():
     def proven():
         # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
         for p, region, who in ev:
-            if who is not None and not callee_ok(who[0], p, who[1], region):
+            # An anchor counts only for a deleting function some Release code uses. Any other anchor proves nothing.
+            if who[0] is None and not (who[1] & live_entry):
+                continue
+            if who[0] is not None and not callee_ok(who[0], p, who[1], region):
                 continue
             skip = debug_lines(p) | nested(p, region)
             for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip]):
                 if kind == "strong":
                     return True
-                if who is None and any(SELFREF.search(scrub(nocom[p][k])) for k in near):
+                if who[0] is None and any(SELFREF.search(scrub(nocom[p][k])) for k in near):
                     return True
-                if who is not None and self_flow(who[0], 0, set()):
+                if who[0] is not None and self_flow(who[0], 0, set()):
                     return True
         return False
 
@@ -4291,6 +4335,7 @@ def main():
     # The entry point must be used somewhere, as a call or an action handed to a control. A dead one proves nothing.
     # Every file holding a use, or the deletion itself, is read in full, so no branch around the use is skipped.
     used, full = False, set(own)
+    live_entry = set()
     for name in sorted(entry):
         pat = rx("~b" + re.escape(name) + "~b")
         for p, i in where.get(name, []):
@@ -4302,10 +4347,7 @@ def main():
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
-                # A bare reference such as let h = deleteAccount is no use. A call, or a value handed to a call, is.
-                tail, head = cc[m.end() :].lstrip(), cc[: m.start()].rstrip()
-                if not (tail[:1] == LP or tail[:2] in ("?" + LP, "!" + LP) or pdepth(cc, m.start()) > 0
-                        or head.endswith(("::", "=" + LB, "?", ":", "&&", "||", ","))):
+                if not handed(cc, m):
                     continue
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
@@ -4317,6 +4359,7 @@ def main():
                 if not live:
                     continue
                 used = True
+                live_entry.add(name)
                 full.add(p)
                 break
     early = []
