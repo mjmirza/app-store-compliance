@@ -1180,6 +1180,138 @@ tsdk_case "an earlier closed block inside android keeps it open" 'android {
     buildFeatures { buildConfig = true }
     defaultConfig { targetSdkVersion(35) }
 }' 35
+tsdk_case "a longer name that starts with android is not the android block" 'def androidtargetSdkVersion = { int ignored -> }
+android {
+    defaultConfig {
+        targetSdkVersion(35)
+        androidtargetSdkVersion(37)
+    }
+}' 35 build.gradle
+tsdk_case "a name that starts like android is not the android block" 'def androiX = { Closure ignored -> }
+androiX { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a slashy string that starts a new statement is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def releaseNotes = {
+        logger.lifecycle("Preparing release notes")
+        /Upgrade instructions:
+targetSdkVersion(37)
+/
+    }
+}' 35 build.gradle
+tsdk_case "a division continued inside parentheses is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def kb = (count
+        / 1024)
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a line after an increment is a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def i = 1
+    i++
+    /Upgrade notes:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a Unicode name is one word" 'android {
+    def αin = 4096
+    def kb = αin / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a name starting with a dollar sign is one word" 'android {
+    def $in = 4096
+    def kb = $in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a Kotlin backtick name holding an apostrophe is a name" 'android {
+    defaultConfig { val `owner'"'"'s tag` = 1; targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin backtick name holding a brace is a name" 'val `}` = 1
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin backtick name holding quotes is a name" 'val `"` = 1
+val `'"'''"'` = 2
+val `'"'"'${` = 3
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Groovy octal target is read as octal" 'android {
+    defaultConfig { targetSdkVersion(043) }
+}' 35 build.gradle
+tsdk_case "a leading-zero number with 8 or 9 is not an octal target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(039) }
+}' 35 build.gradle
+tsdk_case "a leading-zero target is not read in Kotlin" 'android {
+    defaultConfig { targetSdkVersion(035) }
+}' ''
+tsdk_case "a division continued inside brackets is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def sizes = [count
+        / 1024]
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a slashy string after a closed list starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def flavors = ["free", "paid"]
+    /Upgrade notes:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a word that starts a line ends the new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def half = 4
+    half / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a closing parenthesis that starts a line is an operand" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def kb = (count
+    ) / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a string closed after a template across lines is an operand" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def p = """${
+        buildDir
+    }""" / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a non-ASCII letter inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def maßin = 4096
+    def kb = maßin / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a non-ASCII digit inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x٣in = 4096
+    def kb = x٣in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

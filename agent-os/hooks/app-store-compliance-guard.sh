@@ -3232,18 +3232,18 @@ CALL = re.compile(
 )
 SLASHY_AFTER = set("=([,:~?&|!+-*{;^%<>")
 SLASHY_KW = {"return", "case", "assert", "in", "else"}
-WORD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+WORD = re.compile(r"(?:[^\W\d]|\$)[\w$]*")
 
 
 def blank(s, kts):
     out = []
     n = len(s)
     i = 0
-    stack = [
-        ["code", 0]
-    ]  # code frames carry template brace depth, string frames carry their kind
+    # Code frames carry template brace depth and paren depth, string frames carry their kind.
+    stack = [["code", 0, 0]]
     last = ""  # last significant code character, across lines
     word = ""  # the code word that ended at last, so a slashy opener never rescans the text
+    nl = False  # a newline since last, which ends a Groovy statement outside parentheses
 
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
@@ -3279,6 +3279,14 @@ def blank(s, kts):
                 last, word = "i", ""
                 i += 2
                 continue
+            if kts and c == "`":
+                j = s.find("`", i + 1)
+                e = s.find("\n", i + 1)
+                j = n if j < 0 else j
+                j = e if 0 <= e < j else j
+                out.append(" " * (min(j + 1, n) - i))
+                i = j + 1
+                continue
             kind = None
             if s.startswith('"""', i):
                 kind, w = '"""', 3
@@ -3293,6 +3301,7 @@ def blank(s, kts):
                 and c == "/"
                 and (
                     not last
+                    or (nl and top[2] == 0)
                     or last in SLASHY_AFTER
                     or word in SLASHY_KW
                 )
@@ -3303,6 +3312,10 @@ def blank(s, kts):
                 out.append(" " * w)
                 i += w
                 continue
+            if c in "([":
+                top[2] += 1
+            elif c in ")]":
+                top[2] = max(0, top[2] - 1)
             if c == "{":
                 top[1] += 1
             elif c == "}":
@@ -3319,11 +3332,14 @@ def blank(s, kts):
                     put(ch, not inside)
                 after_dot = last == "."
                 last, word = m.group()[-1], ("" if after_dot else m.group())
+                nl = False
                 i = m.end()
                 continue
             put(c, not inside)
-            if not c.isspace():
-                last, word = c, ""
+            if c == "\n":
+                nl = True
+            elif not c.isspace():
+                last, word, nl = c, "", False
             i += 1
             continue
         kind = top[0]
@@ -3348,7 +3364,7 @@ def blank(s, kts):
             i += 2
             continue
         if interp and kind != "'" and s.startswith("${", i):
-            stack.append(["code", 0])
+            stack.append(["code", 0, 0])
             out.append("  ")
             i += 2
             continue
@@ -3361,7 +3377,7 @@ def blank(s, kts):
             stack.pop()
             out.append(" " * (j - i))
             i = j
-            last, word = "s", ""
+            last, word, nl = "s", "", False
             continue
         if kind in ('"', "'") and c == "\n":
             stack.pop()
@@ -3379,6 +3395,7 @@ def android_only(s):
         if (
             s.startswith("android", i)
             and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_.$"))
+            and not (i + 7 < n and s[i + 7].isalnum())
         ):
             pending = True
             out.append(" " * 7)
@@ -3408,10 +3425,17 @@ for path in sys.argv[1:]:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             text = fh.read(4_000_000)
-        found = [
-            int(m.group(1))
-            for m in CALL.finditer(android_only(blank(text, path.endswith(".kts"))))
-        ]
+        kts = path.endswith(".kts")
+        found = []
+        for m in CALL.finditer(android_only(blank(text, kts))):
+            v = m.group(1)
+            # Groovy reads a leading zero as octal, and Kotlin rejects it, so it is skipped there.
+            if len(v) > 1 and v[0] == "0":
+                if kts or not set(v) <= set("01234567"):
+                    continue
+                found.append(int(v, 8))
+            else:
+                found.append(int(v))
     except Exception:
         continue
     if found:
