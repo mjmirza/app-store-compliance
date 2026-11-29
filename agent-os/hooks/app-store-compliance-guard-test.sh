@@ -1469,6 +1469,32 @@ tsdk_case "a decimal number before a division is not a slashy opener" 'android {
     targetSdkVersion(37)
     */
 }' 35 build.gradle
+tsdk_case "a call after a member dot on the line before is not the target" 'android {
+    defaultConfig {
+        val preview = object {
+            fun targetSdkVersion(n: Int) = n
+        }
+        preview.
+            targetSdkVersion(37)
+        targetSdkVersion(35)
+    }
+}' 35
+tsdk_case "a slashy string after a null-safe attribute access is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def optional = null
+    def sample = optional?.@/legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "an octal target with many leading zeros is read" 'android { defaultConfig { targetSdkVersion(00000043) } }' 35 build.gradle
+tsdk_case "a six-digit value is read as a target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(100000) }
+}' '' build.gradle
+tsdk_case "a seven-digit value is not an API level" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(1000000) }
+}' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
