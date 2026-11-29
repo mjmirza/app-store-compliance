@@ -1682,7 +1682,8 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 # dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
 OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \))
 output_path() {  # 0 if any folder in a path from find is a pruned build or cache folder, a symlink to one included
-  local rest="${1#"$DIR"}" part prev=""
+  local rest="${1#"$DIR"}" part prev
+  prev="${DIR%/}"; prev="${prev##*/}"
   while [ -n "$rest" ]; do
     rest="${rest#/}"; part="${rest%%/*}"; [ "$part" = "$rest" ] && rest="" || rest="${rest#*/}"
     case "$part" in grafana-data|graphify-out|.superpowers|.next) return 0 ;; dist-dev) [ "$prev" = src ] || return 0 ;; esac
@@ -3565,7 +3566,7 @@ rn_dependency() {  # $1 package.json. react-native or expo under "dependencies",
   tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | grep -E '"(react-native|expo)"[[:space:]]*:' >/dev/null
 }
 native_dir_has_project() {  # $1 an ios or android folder. 0 when a project marker sits within four levels
-  find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build \) -prune \) \
+  find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o \( -name 'Info.plist' -o -name '*.xcodeproj' -o -name 'AndroidManifest.xml' -o -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
     | grep . >/dev/null
 }
@@ -3605,12 +3606,12 @@ bare_native_apart() {  # $1 candidate dir below $DIR
   case "$rel" in ios|ios/*|android|android/*) return 1 ;; esac
   # A folder named exactly demo, example, sample, or playground (or plural) holds a repo demo, so it stays in the root scan.
   printf '%s' "$rel" | tr '[:upper:]' '[:lower:]' | tr '/' '\n' | grep -xE 'demos?|examples?|samples?|playgrounds?' >/dev/null && return 1
-  find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build \) -prune \) \
+  find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | grep . >/dev/null || return 1
   # Only a shippable app splits off. a library module or a local native module stays with the app that uses it.
-  find "$1" -maxdepth 5 \( -type d \( -name Pods -o -name node_modules -o -name build \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
+  find "$1" -maxdepth 5 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
     | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | grep . >/dev/null \
-    || find "$1" -maxdepth 4 \( -type d \( -name node_modules -o -name build \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
+    || find "$1" -maxdepth 4 \( -type d \( -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
       | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | grep . >/dev/null || return 1
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   grep -rlsE 'RCTBridge|RCTRootView|RCTSurfaceHostingProxyRootView|RCTSurfaceHostingView|RCTReactNativeFactory|RCTAppDelegate|import React$|import React_|ReactActivity|ReactNativeHost|ReactApplication|ReactInstanceManager|DefaultReactNativeHost|RCTDefaultReactNativeFactoryDelegate|ReactNativeDelegate|ExpoAppDelegate|ExpoReactNativeFactory|React-Core|react-native|CodePush|ExpoModulesCore|EXAppDelegate|FlutterEngine|FlutterViewController|Flutter/Flutter\.h|<React/|import Capacitor|Capacitor/Capacitor\.h|CAPBridgeViewController|Cordova/|import Cordova|CDVViewController|CDVPlugin|CDVAppDelegate|import Flutter' "$1" \
