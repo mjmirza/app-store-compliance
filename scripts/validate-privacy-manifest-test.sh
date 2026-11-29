@@ -105,8 +105,8 @@ fi
 
 # 14 blank domain string with tracking true must fail both value check and ITMS-91064
 write_manifest "$T/n.xcprivacy" true '<array><string>   </string></array>' '<array/>'
-OUT="$($V "$T/n.xcprivacy" 2>&1)"
-if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+OUT="$($V "$T/n.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
     && grep -q 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' <<<"$OUT"; then
   ok "blank tracking domain flags bad value and tracking/no-domains"
 else
@@ -115,8 +115,8 @@ fi
 
 # 15 accessed API with blank or non-string reason must fail both value check and no-reason
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>   </string><integer>1</integer></array></dict></array></dict></plist>' > "$T/o.xcprivacy"
-OUT="$($V "$T/o.xcprivacy" 2>&1)"
-if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+OUT="$($V "$T/o.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
     && grep -q 'APPLE-MANIFEST-API-NO-REASON' <<<"$OUT"; then
   ok "blank or non-string accessed API reason flags bad value and no-reason"
 else
@@ -131,8 +131,8 @@ TYPES_STR_BOOL='<array><dict>
 <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
 </dict></array>'
 write_manifest "$T/p.xcprivacy" false '<array/>' "$TYPES_STR_BOOL"
-OUT="$($V "$T/p.xcprivacy" 2>&1)"
-if grep -q 'APPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
+OUT="$($V "$T/p.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE' <<<"$OUT" \
     && ! grep -q 'APPLE-MANIFEST-TRACKING-CONTRADICTION' <<<"$OUT"; then
   ok "non-boolean collected-type tracking flags bad value without false contradiction"
 else
@@ -147,9 +147,41 @@ TYPES_EMPTY_DTYPE='<array><dict>
 <key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
 </dict></array>'
 write_manifest "$T/q.xcprivacy" false '<array/>' "$TYPES_EMPTY_DTYPE"
-OUT="$($V "$T/q.xcprivacy" 2>&1)"
-grep -q 'APPLE-MANIFEST-BAD-VALUE.*NSPrivacyCollectedDataType must be a non-empty string' <<<"$OUT" \
+OUT="$($V "$T/q.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyCollectedDataType must be a non-empty string' <<<"$OUT" \
   && ok "blank collected data type flags bad value" || bad "blank collected data type"
+
+# 18 a string "false" for NSPrivacyCollectedDataTypeLinked is a critical bad value
+TYPES_STR_LINKED='<array><dict>
+<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+<key>NSPrivacyCollectedDataTypeLinked</key><string>false</string>
+<key>NSPrivacyCollectedDataTypeTracking</key><false/>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+write_manifest "$T/r.xcprivacy" false '<array/>' "$TYPES_STR_LINKED"
+OUT="$($V "$T/r.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyCollectedDataTypeLinked must be a Boolean' <<<"$OUT" \
+  && ok "non-boolean collected-type linked flags a critical bad value" || bad "non-boolean collected-type linked"
+
+# 19 a blank domain beside a valid one is a critical bad value, and the valid domain still counts
+write_manifest "$T/s.xcprivacy" true '<array><string>att.attr.appsflyersdk.com</string><string>   </string></array>' '<array/>'
+OUT="$($V "$T/s.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyTrackingDomains' <<<"$OUT" \
+    && ! grep -q 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' <<<"$OUT"; then
+  ok "a blank domain beside a valid one flags a critical bad value only"
+else
+  bad "a blank domain beside a valid one"
+fi
+
+# 20 a blank reason beside a valid one is a critical bad value, and the valid reason still counts
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string><string>   </string></array></dict></array></dict></plist>' > "$T/t.xcprivacy"
+OUT="$($V "$T/t.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyAccessedAPITypeReasons' <<<"$OUT" \
+    && ! grep -q 'APPLE-MANIFEST-API-NO-REASON' <<<"$OUT"; then
+  ok "a blank reason beside a valid one flags a critical bad value only"
+else
+  bad "a blank reason beside a valid one"
+fi
 
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
