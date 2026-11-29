@@ -3521,9 +3521,9 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  if grep_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
+  if nolock_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
     if ! grep_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." src 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." nolock 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then
@@ -3647,7 +3647,6 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
       -o -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' | while IFS= read -r m; do
         case "$m" in *.xcodeproj/*|*.xcworkspace/*) continue ;; esac
         case "/$m/" in *Tests/*|*/androidTest/*|*/__tests__/*|*/test/*|*/tests/*|*/integration_test/*) continue ;; esac
-        output_path "$m" && continue
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
