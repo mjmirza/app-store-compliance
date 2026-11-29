@@ -6034,7 +6034,7 @@ rm -rf "$D"
 for LK in npm-shrinkwrap.json pnpm-lock.yaml; do
   D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
   mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
-  printf 'resolved: http://localhost:4873/x/-/x-1.tgz\n' > "$D/$LK"
+  printf '{"packages":{"node_modules/x":{"resolved":"http://localhost:4873/x/-/x-1.tgz"}}}\n' > "$D/$LK"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
   grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-14 a $LK registry URL is not a staging backend" || ok "2431-14 a $LK registry URL is not a staging backend"
   rm -rf "$D"
