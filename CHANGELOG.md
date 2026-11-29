@@ -2,6 +2,12 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## Unreleased
+
+### Added
+
+- The repo installs as an agent plugin. `/plugin install app-store-compliance --marketplace mjmirza/app-store-compliance` in Claude Code adds the guard hook and the `app-store-compliance` and `app-store-audit` skills, and `codex plugin marketplace add mjmirza/app-store-compliance` then `codex plugin add app-store-compliance@app-store-compliance-marketplace` adds the two skills to Codex. The skills read `data/`, `references/`, `docs/` and `scripts/` from the installed copy. `scripts/install.sh` is unchanged. `validate.py` now fails when `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` names a version other than `VERSION`, since both tools only update an installed plugin when its version changes, and when the classic skill and the plugin skill name different `docs/` files. Contributed by @GamerDubz (#2440).
+
 ## 2.5.4 (2026-11-28)
 
 A patch release. It adds checks for a subscription with no Terms of Use link and for the discontinued ImageCreator class, and records Google Play's agentic purchase clarification and the October 2026 crypto licensing update. `install.sh --tool kiro` wires the guard into Kiro. Fixes cut false findings on Universal Links, removed manifest permissions, comments in the staging backend check, and a byte order mark, and find non-Latin duplicate keywords. It is a patch version.
