@@ -11,7 +11,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a collected data type or required reason that is not a string, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
-- `scripts/generate-timeline.py` now writes its deadline warnings as UTF-8, as `scripts/deadline-checker.py` already does. On a console or pipe with a non-UTF-8 encoding such as Windows cp1252, a deadline whose law name or jurisdiction is not ASCII used to stop the script with a `UnicodeEncodeError`. Contributed by @a-kio (#2443).
+- `scripts/generate-timeline.py` now writes its deadline warnings as UTF-8, as `scripts/deadline-checker.py` already does. On a console or pipe with a non-UTF-8 encoding such as Windows cp1252, a law name or jurisdiction that is not ASCII came out as backslash escapes, and a timeline output path that is not ASCII stopped the script with a `UnicodeEncodeError`. Importing the script does not change the importer's streams. Contributed by @a-kio (#2443).
 
 ## 2.5.4 (2026-11-28)
 

@@ -228,6 +228,40 @@ class TestWarningTextAsUtf8(unittest.TestCase):
         self.assertIn("改正 第56号".encode("utf-8"), result.stderr)
         self.assertIn("Türkiye".encode("utf-8"), result.stderr)
 
+    def test_non_ascii_output_path_survives_a_cp1252_pipe(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "deadlines.json")
+            out_dir = os.path.join(tmp, "改")
+            os.mkdir(out_dir)
+            with open(db, "wb") as f:
+                f.write(self._upcoming())
+            env = dict(
+                os.environ,
+                DEADLINES_FILE=db,
+                TIMELINE_OUTPUT_FILE=os.path.join(out_dir, "timeline.md"),
+                PYTHONIOENCODING="cp1252",
+            )
+            result = subprocess.run([sys.executable, self.SCRIPT], capture_output=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertIn("改".encode("utf-8"), result.stdout)
+
+    def test_import_leaves_the_importer_streams_alone(self):
+        code = (
+            "import importlib.util, sys\n"
+            "before = sys.stdout.encoding\n"
+            "spec = importlib.util.spec_from_file_location('gt', sys.argv[1])\n"
+            "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+            "print(before == sys.stdout.encoding, sys.stdout.encoding)\n"
+        )
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        result = subprocess.run(
+            [sys.executable, "-c", code, self.SCRIPT], capture_output=True, env=env
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(result.stdout.split()[0], b"True")
+
 
 if __name__ == "__main__":
     unittest.main()

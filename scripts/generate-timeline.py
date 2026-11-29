@@ -19,11 +19,15 @@ OUTPUT_FILE = os.environ.get(
     "TIMELINE_OUTPUT_FILE", os.path.join(ROOT, "docs", "REGULATORY-TIMELINE.md")
 )
 
-# Deadline names and jurisdictions are not always ASCII. Keep the warning text
-# readable on a non-UTF-8 console (Windows cp1252 pipes, for example).
-for _stream in (sys.stdout, sys.stderr):
-    if hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(encoding="utf-8", errors=_stream.errors)
+
+def use_utf8_streams():
+    # Deadline names, jurisdictions and paths are not always ASCII. Run only as a script,
+    # so an importer keeps its own stream encoding.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
+        except (AttributeError, ValueError, OSError):
+            pass
 
 
 def load_deadlines():
@@ -180,4 +184,5 @@ def main():
 
 
 if __name__ == "__main__":
+    use_utf8_streams()
     sys.exit(main())
