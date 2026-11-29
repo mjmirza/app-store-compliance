@@ -11,6 +11,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a collected data type or required reason that is not a string, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
+- The `APPLE-ACCESSIBILITY-REDUCEMOTION` rule in `scripts/accessibility-audit.py` now reads Swift and Objective-C code with comments and string contents blanked. A `withAnimation` or `UIView.animate` named only in a comment or string no longer raises the finding, and a Reduce Motion check named only in a comment no longer clears it. Contributed by @a-kio (#2444).
 
 ## 2.5.4 (2026-11-28)
 

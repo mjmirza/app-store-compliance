@@ -1342,6 +1342,33 @@ else
   bad "a real withAnimation call was not reported. Output:"; echo "$OUT"
 fi
 
+mkdir -p "$CODEVIEW_DIR/commented-check" "$CODEVIEW_DIR/real-check"
+cat << 'EOF' > "$CODEVIEW_DIR/commented-check/V.swift"
+import SwiftUI
+// TODO read UIAccessibility.isReduceMotionEnabled here
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+cat << 'EOF' > "$CODEVIEW_DIR/real-check/V.swift"
+import SwiftUI
+struct V: View {
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  var body: some View { Text("Hi").onAppear { withAnimation { } } }
+}
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/commented-check" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a Reduce Motion check named only in a comment does not count as a check"
+else
+  bad "a commented Reduce Motion check hid the finding. Output:"; echo "$OUT"
+fi
+
+OUT=$($AUDIT "$CODEVIEW_DIR/real-check" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "a real accessibilityReduceMotion read still clears the finding"
+else
+  bad "a real Reduce Motion read was not counted. Output:"; echo "$OUT"
+fi
+
 rm -rf "$CODEVIEW_DIR"
 
 echo ""
