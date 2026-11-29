@@ -2444,7 +2444,9 @@ def parse_imports(toks):
     # Returns [(spec, kind, imported, local, (start, end))]. kind is default, named, ns.
     out = []
     own_require = any(
-        is_(t, "id", "require") and not is_(at(toks, k + 1), "p", "(") for k, t in enumerate(toks)
+        is_(t, "id", "require")
+        and (not is_(at(toks, k + 1), "p", "(") or k and (is_(toks[k - 1], "id", "function") or is_(toks[k - 1], "p", "*")))
+        for k, t in enumerate(toks)
     )
     for k, t in enumerate(toks):
         if not is_(t, "id", "import") or not stmt_start(toks, k):

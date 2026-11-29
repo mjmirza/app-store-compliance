@@ -4452,6 +4452,16 @@ const { RevenueCatUI: R } = require('./iap');
 R.presentPaywall();")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_check "subt-276 a file with its own require loader is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "function require(name) { return { RevenueCatUI: { presentPaywall() {} } }; }
+const { RevenueCatUI: R } = require('./iap');
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-279 a file that declares a require function is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "function* require(name) { yield name; }
+const { RevenueCatUI: R } = require('./iap');
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-280 a file that declares a require generator is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_rn "import { R } from './iap';
 R.presentPaywall();")"
 mkdir -p "$D/src/iap"
