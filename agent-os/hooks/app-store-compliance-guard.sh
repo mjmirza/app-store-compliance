@@ -3231,7 +3231,8 @@ CALL = re.compile(
     r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\([ \t]*([0-9]+)[ \t]*\)", re.M
 )
 SLASHY_AFTER = set("=([,:~?&|!+-*{};^%<>")
-SLASHY_KW = re.compile(r"(?:^|[^A-Za-z0-9_$])(?:return|case|assert|in)$")
+SLASHY_KW = {"return", "case", "assert", "in", "else"}
+WORD = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 
 
 def blank(s, kts):
@@ -3242,6 +3243,7 @@ def blank(s, kts):
         ["code", 0]
     ]  # code frames carry template brace depth, string frames carry their kind
     last = ""  # last significant code character, across lines
+    word = ""  # the code word that ended at last, so a slashy opener never rescans the text
 
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
@@ -3284,18 +3286,17 @@ def blank(s, kts):
                 and (
                     not last
                     or last in SLASHY_AFTER
-                    or SLASHY_KW.search("".join(out).rstrip())
+                    or word in SLASHY_KW
                 )
             ):
                 kind, w = "$/", 2
             elif (
                 not kts
                 and c == "/"
-                and not s.startswith("/=", i)
                 and (
                     not last
                     or last in SLASHY_AFTER
-                    or SLASHY_KW.search("".join(out).rstrip())
+                    or word in SLASHY_KW
                 )
             ):
                 kind, w = "/", 1
@@ -3314,9 +3315,16 @@ def blank(s, kts):
                     continue
                 top[1] -= 1
             inside = len(stack) > 1
+            m = WORD.match(s, i) if (c.isalpha() or c in "_$") else None
+            if m:
+                for ch in m.group():
+                    put(ch, not inside)
+                last, word = m.group()[-1], m.group()
+                i = m.end()
+                continue
             put(c, not inside)
             if not c.isspace():
-                last = c
+                last, word = c, ""
             i += 1
             continue
         kind = top[0]

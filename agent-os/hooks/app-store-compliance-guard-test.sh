@@ -795,6 +795,21 @@ targetSdkVersion(37)
 """ }"
     buildTypes { release { minifyEnabled true } }
 }' 35 build.gradle
+tsdk_case "a slashy string after else does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = preview ? "" : null
+    if (notes) { notes = "" } else /Upgrade notes:
+targetSdkVersion(37)
+/
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
+tsdk_case "a slashy string starting with an equals sign does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def rule = /=
+targetSdkVersion(37)
+/
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
