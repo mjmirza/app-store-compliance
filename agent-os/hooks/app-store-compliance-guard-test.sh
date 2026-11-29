@@ -5955,6 +5955,770 @@ D="$(gs_ios ok.swift 'let a = 1')"; mkdir -p "$D/App.xcodeproj"
 printf "{\n A1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n PRODUCT_BUNDLE_IDENTIFIER = com.a;\n IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n // \"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]\" = 12.0;\n };\n name = Release;\n };\n}\n" > "$D/App.xcodeproj/project.pbxproj"
 gs_check "ios13-quoted-9 a commented-out quoted key stays silent" "$D" 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' 0
 
+# ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
+# Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
+for VD in grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+  mkdir -p "$D/$VD/deep"; printf 'document.cookie = "a=1";\n' > "$D/$VD/deep/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && bad "2431-1 a cookie write under $VD is not app source" || ok "2431-1 a cookie write under $VD is not app source"
+  rm -rf "$D"
+done
+# The control: the same cookie write in app source still fires.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && ok "2431-2 the same cookie write in app source still fires" || bad "2431-2 the same cookie write in app source still fires"
+rm -rf "$D"
+# A funding field in a lockfile is dependency metadata, not an in-app donation link.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && bad "2431-3 a lockfile funding field is not an in-app donation link" || ok "2431-3 a lockfile funding field is not an in-app donation link"
+rm -rf "$D"
+# The control: a donation URL in app code still fires, and package.json still counts as a manifest.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && ok "2431-4 the same donation URL in app source still fires" || bad "2431-4 the same donation URL in app source still fires"
+rm -rf "$D"
+# With a lockfile funding field next to it, the finding names the app file, never the lockfile.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
+printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] Donate[.]kt' && ok "2431-5 the donation finding names the app file, not the lockfile" || bad "2431-5 the donation finding names the app file, not the lockfile"
+rm -rf "$D"
+# A tracker named in lockfile metadata is not a tracker the web app loads. The same name in app code still fires.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/x":{"resolved":"https://r/google-analytics"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-6 a tracker in a lockfile is not a loaded tracker" || ok "2431-6 a tracker in a lockfile is not a loaded tracker"
+printf 'gtag("config", "G-1");\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && ok "2431-7 the same tracker in app source still fires" || bad "2431-7 the same tracker in app source still fires"
+rm -rf "$D"
+# Lockfiles stay readable for the native module check. An Expo app often names expo-file-system only there.
+D="$(mktemp -d)"; printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/expo":{"dependencies":{"expo-file-system":"17.0.0"}}}}\n' > "$D/package-lock.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'CRITICAL[]] RN-PRIVACY-MANIFEST-MISSING' <<< "$OUT" && ok "2431-8 a module named only in the lockfile still needs a privacy manifest" || bad "2431-8 a module named only in the lockfile still needs a privacy manifest"
+rm -rf "$D"
+
+# A registry URL or a funding field in a lockfile is dependency metadata, never a release string.
+D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+printf '{"packages":{"node_modules/x":{"resolved":"http://localhost:4873/x/-/x-1.tgz"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-9 a lockfile registry URL is not a staging backend" || ok "2431-9 a lockfile registry URL is not a staging backend"
+printf 'const API = "http://localhost:4873/api";\n' > "$D/App.tsx"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && ok "2431-10 the same host in app source still fires" || bad "2431-10 the same host in app source still fires"
+grep -A1 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" | grep -q 'file[.] App[.]tsx' && ok "2431-11 the staging finding names the app file" || bad "2431-11 the staging finding names the app file"
+rm -rf "$D"
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/x":{"funding":"https://example.com/fund"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-12 a lockfile funding URL is not placeholder content" || ok "2431-12 a lockfile funding URL is not placeholder content"
+printf '<p>Write to hello@example.com</p>\n' > "$D/about.html"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && ok "2431-13 the same placeholder in app source still fires" || bad "2431-13 the same placeholder in app source still fires"
+rm -rf "$D"
+# Every lockfile name, not only package-lock.json, is dependency metadata.
+for LK in npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+  mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+  printf '{"packages":{"node_modules/x":{"resolved":"http://localhost:4873/x/-/x-1.tgz"}}}\n' > "$D/$LK"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-14 a $LK registry URL is not a staging backend" || ok "2431-14 a $LK registry URL is not a staging backend"
+  rm -rf "$D"
+done
+# Build output nested below the root is skipped too, and a real src/dist-dev source folder is not.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+mkdir -p "$D/apps/web/dist-dev"; printf 'document.cookie = "a=1";\n' > "$D/apps/web/dist-dev/chunk.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-15 nested dist-dev output is not app source" || ok "2431-15 nested dist-dev output is not app source"
+mkdir -p "$D/src/dist-dev"; printf 'document.cookie = "a=1";\n' > "$D/src/dist-dev/api.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-16 a src/dist-dev source folder is still read" || bad "2431-16 a src/dist-dev source folder is still read"
+rm -rf "$D"
+# An app cached under a tool folder is not discovered and scanned as a second app.
+D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+B="$D/.superpowers/baseline"; mkdir -p "$B/ios/App.xcodeproj" "$B/android"; printf '{\n}\n' > "$B/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"cached"}}\n' > "$B/app.json"
+printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$B/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$B/App.tsx"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE 'APPLE-2.1-STAGING-BACKEND|[.]superpowers' <<< "$OUT" && bad "2431-17 an app cached under .superpowers is not scanned" || ok "2431-17 an app cached under .superpowers is not scanned"
+rm -rf "$D"
+# A nested src/dist-dev is source too, not build output.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+mkdir -p "$D/apps/web/src/dist-dev"; printf 'document.cookie = "a=1";\n' > "$D/apps/web/src/dist-dev/api.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-18 a nested src/dist-dev source folder is still read" || bad "2431-18 a nested src/dist-dev source folder is still read"
+rm -rf "$D"
+# Every lockfile name is skipped by the donation and tracking checks too, not only the release-string checks.
+for LK in npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+  printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+  printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/$LK"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" && bad "2431-19 a $LK funding field is not a donation link" || ok "2431-19 a $LK funding field is not a donation link"
+  rm -rf "$D"
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+  printf '{"packages":{"node_modules/x":{"resolved":"https://r/google-analytics"}}}\n' > "$D/$LK"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-20 a tracker in $LK is not a loaded tracker" || ok "2431-20 a tracker in $LK is not a loaded tracker"
+  rm -rf "$D"
+done
+# A cache folder that is a symlink to a cached app is not scanned as a second app either.
+D="$(mktemp -d)"; X="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+mkdir -p "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"cached"}}\n' > "$X/app.json"
+printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"
+ln -s "$X" "$D/.superpowers"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE 'APPLE-2.1-STAGING-BACKEND|[.]superpowers' <<< "$OUT" && bad "2431-21 a symlinked .superpowers cache is not scanned" || ok "2431-21 a symlinked .superpowers cache is not scanned"
+rm -rf "$D" "$X"
+# A privacy manifest in a cache folder is neither the app's own manifest nor one to validate.
+D="$(mk_rr_ios '' 'let d = UserDefaults.standard')"
+rm -f "$D/App/PrivacyInfo.xcprivacy"
+mkdir -p "$D/.superpowers/baseline"; printf '%s' "$PLIST_EMPTY" > "$D/.superpowers/baseline/PrivacyInfo.xcprivacy"
+rr_run "$D"
+rr_has 'APPLE-PRIVACY-MANIFEST-MISSING' && ok "2431-22 a cached privacy manifest does not vouch for the app" || bad "2431-22 a cached privacy manifest does not vouch for the app"
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><true/></dict></plist>' > "$D/.superpowers/baseline/PrivacyInfo.xcprivacy"
+rr_run "$D"
+rr_has 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' && bad "2431-23 a cached privacy manifest is not validated" || ok "2431-23 a cached privacy manifest is not validated"
+rm -rf "$D"
+# A Flutter project cached under a tool folder does not make the scanned project a Flutter app.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+mkdir -p "$D/.superpowers/baseline/ios" "$D/.superpowers/baseline/lib"
+printf 'name: cached\ndependencies:\n  flutter:\n    sdk: flutter\n' > "$D/.superpowers/baseline/pubspec.yaml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'Flutter=1' <<< "$OUT" && bad "2431-24 a cached pubspec does not make the project a Flutter app" || ok "2431-24 a cached pubspec does not make the project a Flutter app"
+rm -rf "$D"
+# Consent words in a lockfile are not consent handling in the app.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
+printf 'gtag("config", "G-1");\n' > "$D/app.js"
+printf '{"packages":{"node_modules/optOutTracking":{"version":"1.0.0"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && ok "2431-25 consent words in a lockfile do not hide a tracker" || bad "2431-25 consent words in a lockfile do not hide a tracker"
+rm -rf "$D"
+# A build cache that imports package.json does not make package.json ship.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+printf '{"name":"w","homepage":"https://example.com"}\n' > "$D/package.json"
+mkdir -p "$D/.next"; printf 'import p from "../package.json";\nexport default p;\n' > "$D/.next/cache.mjs"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-26 an importer under .next does not ship package.json" || ok "2431-26 an importer under .next does not ship package.json"
+rm -rf "$D"
+# A dist-dev nested below src/dist-dev is still output, a symlink to a cached app included.
+D="$(mktemp -d)"; X="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+mkdir -p "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"cached"}}\n' > "$X/app.json"
+printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"
+mkdir -p "$D/src/dist-dev/tools"; ln -s "$X" "$D/src/dist-dev/tools/dist-dev"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE 'APPLE-2.1-STAGING-BACKEND|tools/dist-dev' <<< "$OUT" && bad "2431-27 a dist-dev symlink below src/dist-dev is not scanned" || ok "2431-27 a dist-dev symlink below src/dist-dev is not scanned"
+rm -rf "$D" "$X"
+# A build cache that imports a test file does not make that test file ship.
+D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj" "$D/src" "$D/.next"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+printf 'export const ok = 1;\n' > "$D/src/App.tsx"
+printf 'export const api = "http://localhost:4873/api";\n' > "$D/src/helper.test.ts"
+printf 'import "../src/helper.test.ts";\n' > "$D/.next/cache.mjs"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-28 a test file imported only from .next does not ship" || ok "2431-28 a test file imported only from .next does not ship"
+rm -rf "$D"
+# A native project cached below a candidate folder does not make it an app root.
+D="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+mkdir -p "$D/apps/fake/ios/.next/App.xcodeproj"; printf 'com.apple.product-type.application\n' > "$D/apps/fake/ios/.next/App.xcodeproj/project.pbxproj"
+printf '<plist/>' > "$D/apps/fake/ios/.next/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE 'app roots|apps/fake' <<< "$OUT" && bad "2431-29 a cached native project does not make an app root" || ok "2431-29 a cached native project does not make an app root"
+rm -rf "$D"
+# Scanning a folder named src keeps a dist-dev app inside it, the same exception src/dist-dev has.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mkdir -p "$D/src/ios/App.xcodeproj"; printf '{\n}\n' > "$D/src/ios/App.xcodeproj/project.pbxproj"
+printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/src/package.json"
+mkdir -p "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"real"}}\n' > "$X/app.json"
+printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"
+ln -s "$X" "$D/src/dist-dev"
+OUT="$(bash "$GUARD" "$D/src" 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && ok "2431-30 scanning a folder named src still scans its dist-dev app" || bad "2431-30 scanning a folder named src still scans its dist-dev app"
+rm -rf "$D" "$X"
+# Scanning src by a relative path keeps a dist-dev app inside it.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mkdir -p "$D/src/ios/App.xcodeproj"; printf '{\n}\n' > "$D/src/ios/App.xcodeproj/project.pbxproj"
+printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/src/package.json"
+mkdir -p "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"real"}}\n' > "$X/app.json"
+printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"
+ln -s "$X" "$D/src/dist-dev"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && ok "2431-31 scanning src as . still scans its dist-dev app" || bad "2431-31 scanning src as . still scans its dist-dev app"
+rm -rf "$D" "$X"
+# A lockfile entry naming node_modules/package is not an import of package.json.
+D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+printf '{"homepage":"https://example.com","dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+printf '{"packages":{"node_modules/package":{"version":"1.0.0"}}}\n' > "$D/package-lock.json"
+printf 'export const ok = 1;\n' > "$D/App.tsx"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-32 a lockfile entry does not ship package.json" || ok "2431-32 a lockfile entry does not ship package.json"
+rm -rf "$D"
+# A cached Podfile, C file or Gradle file is not the app's.
+for VD in grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj" "$D/$VD/baseline" "$D/$VD/x"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"; printf 'export const ok = 1;\n' > "$D/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$D/$VD/baseline/Podfile"
+  printf 'int f(void) { return inet_addr("1.2.3.4"); }\n' > "$D/$VD/x/a.c"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && bad "2431-33 a Podfile cached in $VD is not read" || ok "2431-33 a Podfile cached in $VD is not read"
+  grep -q 'APPLE-2.5.5-IPV4-ONLY-NETWORKING' <<< "$OUT" && bad "2431-34 a C file cached in $VD is not read" || ok "2431-34 a C file cached in $VD is not read"
+  rm -rf "$D"
+done
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/.superpowers/b"
+printf 'android {\n  buildTypes { release { } }\n}\n' > "$D/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { buildTypes { release { minifyEnabled true } } }\n' > "$D/.superpowers/b/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && ok "2431-35 a cached Gradle file does not hide a missing R8 setting" || bad "2431-35 a cached Gradle file does not hide a missing R8 setting"
+rm -rf "$D"
+# A cached React import does not turn a separate native app into an embedded host.
+D="$(mktemp -d)"; mkdir -p "$D/ios/App" "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/Legacy" "$D/native/Legacy/.superpowers/baseline"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/ios/App/Info.plist"
+printf 'X=1;\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"
+printf '<plist><dict></dict></plist>' > "$D/native/Legacy/Legacy/Info.plist"
+printf 'import React\n' > "$D/native/Legacy/.superpowers/baseline/Cached.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-36 a cached React import does not hide a separate native app" || bad "2431-36 a cached React import does not hide a separate native app"
+rm -rf "$D"
+# Consent evidence counts mid-line too, so a named consent function clears the tracking check.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
+printf 'export function consentTracking() {}\ngtag("config", "G-1");\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-37 a consent function clears the tracking check" || ok "2431-37 a consent function clears the tracking check"
+rm -rf "$D"
+# The app's own minifyEnabled true still clears the R8 check, so find_tree has not stopped seeing the tree.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/.superpowers/b"
+printf 'android {\n  buildTypes { release { minifyEnabled true } }\n}\n' > "$D/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { buildTypes { release { } } }\n' > "$D/.superpowers/b/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && bad "2431-38 the app's own minifyEnabled true still clears the R8 check" || ok "2431-38 the app's own minifyEnabled true still clears the R8 check"
+rm -rf "$D"
+# A cached React import in dist-dev does not hide a separate native app either.
+D="$(mktemp -d)"; mkdir -p "$D/ios/App" "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/Legacy" "$D/native/Legacy/dist-dev"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/ios/App/Info.plist"
+printf 'X=1;\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"
+printf '<plist><dict></dict></plist>' > "$D/native/Legacy/Legacy/Info.plist"
+printf 'import React\n' > "$D/native/Legacy/dist-dev/Cached.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-39 a cached React import in dist-dev does not hide a separate native app" || bad "2431-39 a cached React import in dist-dev does not hide a separate native app"
+# A cached Android manifest does not stop that iOS app splitting off when the root has no Android folder.
+mkdir -p "$D/native/Legacy/.next"; printf '<manifest package="c.d"/>\n' > "$D/native/Legacy/.next/AndroidManifest.xml"; rm -f "$D/native/Legacy/dist-dev/Cached.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-40 a cached Android manifest does not keep a separate iOS app pooled" || bad "2431-40 a cached Android manifest does not keep a separate iOS app pooled"
+rm -rf "$D"
+# The app's own Podfile and C files are still read, in a normal app and when src/dist-dev is the scanned folder.
+for sub in "" "src/dist-dev"; do
+  D="$(mktemp -d)"; A="$D/$sub"; mkdir -p "$A/ios/App.xcodeproj" "$A/native"
+  printf '{\n}\n' > "$A/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$A/package.json"; printf 'export const ok = 1;\n' > "$A/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$A/ios/Podfile"
+  printf 'int f(void) { return inet_addr("1.2.3.4"); }\n' > "$A/native/a.c"
+  OUT="$(cd "$D" && bash "$GUARD" "${sub:-.}" 2>&1)"
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-41 the app's own Podfile is still read (${sub:-root})" || bad "2431-41 the app's own Podfile is still read (${sub:-root})"
+  grep -q 'APPLE-2.5.5-IPV4-ONLY-NETWORKING' <<< "$OUT" && ok "2431-42 the app's own C file is still read (${sub:-root})" || bad "2431-42 the app's own C file is still read (${sub:-root})"
+  rm -rf "$D"
+done
+# No lockfile name counts as an import of package.json.
+for lock in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+  printf '{"homepage":"https://example.com","dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+  printf '{"packages":{"node_modules/package":{"version":"1.0.0"}}}\n' > "$D/$lock"
+  printf 'export const ok = 1;\n' > "$D/App.tsx"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-43 $lock does not ship package.json" || ok "2431-43 $lock does not ship package.json"
+  rm -rf "$D"
+done
+# The scanned folder is read even when it is named like a cache, by any path form, and with glob characters in the path.
+mk_cache_named_app() {  # $1 dir to fill
+  mkdir -p "$1/ios/App.xcodeproj"; printf '{\n}\n' > "$1/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$1/package.json"; printf 'export const ok = 1;\n' > "$1/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$1/ios/Podfile"
+}
+P="$(mktemp -d)"; mkdir -p "$P/project[1]/.next"; mk_cache_named_app "$P/project[1]/.next"
+for form in abs slash rel dot; do
+  case "$form" in
+    abs) OUT="$(bash "$GUARD" "$P/project[1]/.next" 2>&1)" ;;
+    slash) OUT="$(bash "$GUARD" "$P/project[1]/.next/" 2>&1)" ;;
+    rel) OUT="$(cd "$P" && bash "$GUARD" "project[1]/.next" 2>&1)" ;;
+    dot) OUT="$(cd "$P/project[1]/.next" && bash "$GUARD" . 2>&1)" ;;
+  esac
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-44 a scanned folder named .next is read ($form)" || bad "2431-44 a scanned folder named .next is read ($form)"
+done
+rm -rf "$P"
+# A linked app whose target folder is named dist-dev is read in full.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mkdir -p "$X/dist-dev"; mk_cache_named_app "$X/dist-dev"
+mkdir -p "$D/apps/web" "$D/apps/other"; printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/package.json"
+printf '<html></html>\n' > "$D/apps/web/index.html"; printf '{"name":"web"}\n' > "$D/apps/web/package.json"
+ln -s "$X/dist-dev" "$D/apps/mobile"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-45 a linked app whose target is named dist-dev is read in full" || bad "2431-45 a linked app whose target is named dist-dev is read in full"
+rm -rf "$D" "$X"
+# The pooled pass over a root named like a cache still reads that root.
+P="$(mktemp -d)"; D="$P/.next"; mkdir -p "$D/ios/App" "$D/android/app/src/main" "$D/native/Legacy/app/src/main"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/ios/App/Info.plist"
+printf 'apply plugin: "com.android.application"\nandroid { buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+printf 'apply plugin: "com.android.application"\nandroid { buildTypes { release { minifyEnabled true } } }\n' > "$D/native/Legacy/app/build.gradle"
+printf '<manifest package="c.d"/>\n' > "$D/native/Legacy/app/src/main/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && bad "2431-46 the pooled pass over a cache-named root still reads its Gradle files" || ok "2431-46 the pooled pass over a cache-named root still reads its Gradle files"
+rm -rf "$P"
+# Scanning src as . keeps an ordinary dist-dev folder inside it.
+D="$(mktemp -d)"; mkdir -p "$D/src/ios/App.xcodeproj" "$D/src/dist-dev/ios"; printf '{\n}\n' > "$D/src/ios/App.xcodeproj/project.pbxproj"
+printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/src/package.json"; printf 'export const ok = 1;\n' > "$D/src/App.tsx"
+printf "platform :ios, '9.0'\n" > "$D/src/dist-dev/ios/Podfile"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-47 scanning src as . reads an ordinary dist-dev folder" || bad "2431-47 scanning src as . reads an ordinary dist-dev folder"
+rm -rf "$D"
+# A cookie library a dependency pulls in, named only in the lockfile, is not a cookie write.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'export const ok = 1;\n' > "$D/app.js"
+printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-49 a cookie library named only in the lockfile is not a cookie write" || ok "2431-49 a cookie library named only in the lockfile is not a cookie write"
+printf 'import Cookies from "js-cookie";\nCookies.set("a", "1");\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'WEB-COOKIE-CONSENT' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-50 a real js-cookie use still fires and names the app file" || bad "2431-50 a real js-cookie use still fires and names the app file"
+rm -rf "$D"
+# Twenty lockfiles carry the same URL, so a finding that read them would name one of them, never the app file.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
+printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/p$i/package-lock.json"; done
+printf 'val url = "https://github.com/sponsors/me"\n' > "$D/app/Donate.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-51 with twenty lockfiles the donation finding still names the app file" || bad "2431-51 with twenty lockfiles the donation finding still names the app file"
+rm -rf "$D"
+# An ios folder whose only project file sits in a cache is not a second app.
+D="$(mktemp -d)"; mkdir -p "$D/mobile/ios/App" "$D/other/ios/.next"
+printf '{"expo":{"name":"m"}}' > "$D/mobile/app.json"; printf '<plist/>' > "$D/mobile/ios/App/Info.plist"; printf '<plist/>' > "$D/other/ios/.next/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps\. ' <<< "$OUT" && bad "2431-52 an ios folder with only a cached Info.plist is not an app" || ok "2431-52 an ios folder with only a cached Info.plist is not an app"
+rm -rf "$D"
+# A bare native project under a root Expo app splits off only on files outside caches.
+mk_fw_native() {  # $1 root platforms (ios, android or both)
+  local d; d="$(mktemp -d)"; mkdir -p "$d/native/Legacy"; printf '{"expo":{"name":"root"}}' > "$d/app.json"
+  case "$1" in *ios*) mkdir -p "$d/ios/App"; printf '<plist/>' > "$d/ios/App/Info.plist" ;; esac
+  case "$1" in *android*) mkdir -p "$d/android/app/src/main"; printf '<manifest/>' > "$d/android/app/src/main/AndroidManifest.xml" ;; esac
+  echo "$d"
+}
+split() { grep -q "^App\. $1/native/Legacy$" <<< "$OUT"; }
+D="$(mk_fw_native ios)"; mkdir -p "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/.next"
+printf 'X=1;\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"; printf '<plist/>' > "$D/native/Legacy/.next/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+split "$D" && bad "2431-53 a cached Info.plist does not split off a native project" || ok "2431-53 a cached Info.plist does not split off a native project"
+rm -rf "$D"
+D="$(mk_fw_native ios)"; mkdir -p "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/Legacy" "$D/native/Legacy/.next/Other.xcodeproj"
+printf 'productType = "com.apple.product-type.framework";\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"; printf '<plist/>' > "$D/native/Legacy/Legacy/Info.plist"
+printf 'productType = "com.apple.product-type.application";\n' > "$D/native/Legacy/.next/Other.xcodeproj/project.pbxproj"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+split "$D" && bad "2431-54 a cached application Xcode project does not split off a framework" || ok "2431-54 a cached application Xcode project does not split off a framework"
+mkdir -p "$D/native/Legacy/.next/app"; printf "apply plugin: 'com.android.application'\n" > "$D/native/Legacy/.next/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+split "$D" && bad "2431-55 a cached application Gradle file does not split off a framework" || ok "2431-55 a cached application Gradle file does not split off a framework"
+rm -rf "$D"
+D="$(mk_fw_native android)"; mkdir -p "$D/native/Legacy/src/main" "$D/native/Legacy/.next"
+printf "apply plugin: 'com.android.application'\n" > "$D/native/Legacy/build.gradle"; printf '<manifest/>' > "$D/native/Legacy/src/main/AndroidManifest.xml"
+printf '<plist/>' > "$D/native/Legacy/.next/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+split "$D" && ok "2431-56 a cached Info.plist does not make the root keep an Android project" || bad "2431-56 a cached Info.plist does not make the root keep an Android project"
+rm -rf "$D"
+D="$(mk_fw_native ios)"; mkdir -p "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/Legacy" "$D/native/Legacy/.next"
+printf 'X=1;\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"; printf '<plist/>' > "$D/native/Legacy/Legacy/Info.plist"
+printf '<manifest/>' > "$D/native/Legacy/.next/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+split "$D" && ok "2431-57 a cached AndroidManifest does not make the root keep an Xcode project" || bad "2431-57 a cached AndroidManifest does not make the root keep an Xcode project"
+rm -rf "$D"
+# With a second app nested under the root, the root pass still skips a cached Gradle file.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/apps/two/ios/App" "$D/.superpowers/b"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf "apply plugin: 'com.android.application'\nandroid {\n  buildTypes { release { } }\n}\n" > "$D/android/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+printf '{"expo":{"name":"two"}}' > "$D/apps/two/app.json"; printf '<plist/>' > "$D/apps/two/ios/App/Info.plist"
+printf 'android { buildTypes { release { minifyEnabled true } } }\n' > "$D/.superpowers/b/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && ok "2431-58 with a nested app a cached Gradle file does not hide a missing R8 setting" || bad "2431-58 with a nested app a cached Gradle file does not hide a missing R8 setting"
+rm -rf "$D"
+# A consent word in a lockfile does not clear a real cookie write.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
+printf '{"packages":{"node_modules/x":{"resolved":"https://r.example.com/acceptCookies/-/x.tgz"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-59 a consent word in a lockfile does not clear a real cookie write" || bad "2431-59 a consent word in a lockfile does not clear a real cookie write"
+rm -rf "$D"
+# Scanning src itself still skips every cache name inside it, only dist-dev is kept there.
+for VD in grafana-data graphify-out .superpowers .next; do
+  D="$(mktemp -d)"; mkdir -p "$D/src/$VD/deep"; printf '<html></html>' > "$D/src/index.html"
+  printf 'document.cookie = "a=1";\n' > "$D/src/$VD/deep/plugin.js"
+  OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-60 scanning src skips a $VD cache inside it" || ok "2431-60 scanning src skips a $VD cache inside it"
+  rm -rf "$D"
+done
+# A symlink named like any cache is not followed as an app.
+for VD in grafana-data graphify-out .next; do
+  D="$(mktemp -d)"; X="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+  mkdir -p "$D/ios/App.xcodeproj" "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+  printf '{"expo":{"name":"cached"}}\n' > "$X/app.json"; printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+  printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"; ln -s "$X" "$D/$VD"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -qE "APPLE-2.1-STAGING-BACKEND|/$VD" <<< "$OUT" && bad "2431-61 a symlinked $VD cache is not scanned" || ok "2431-61 a symlinked $VD cache is not scanned"
+  rm -rf "$D" "$X"
+done
+# With twenty lockfiles of any kind, a finding still names the app file.
+for LK in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/web"
+  printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'funding: https://github.com/sponsors/y gtag\n' > "$D/p$i/$LK"; done
+  printf 'val url = "https://github.com/sponsors/me"\n' > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-62 with twenty $LK files the donation finding names the app file" || bad "2431-62 with twenty $LK files the donation finding names the app file"
+  rm -rf "$D"
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'gtag("config", "G-1");\n' > "$D/app.js"
+  for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'gtag\n' > "$D/p$i/$LK"; done
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-63 with twenty $LK files the tracking finding names the app file" || bad "2431-63 with twenty $LK files the tracking finding names the app file"
+  rm -rf "$D"
+done
+# Scanning src: a nested dist-dev output is skipped, a dist-dev directly under a nested src is read.
+D="$(mktemp -d)"; mkdir -p "$D/src/tools/dist-dev" "$D/src/pkg/src/dist-dev"; printf '<html></html>' > "$D/src/index.html"
+printf 'document.cookie = "a=1";\n' > "$D/src/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-64 scanning src skips a nested dist-dev output" || ok "2431-64 scanning src skips a nested dist-dev output"
+printf 'document.cookie = "a=1";\n' > "$D/src/pkg/src/dist-dev/app.js"; rm "$D/src/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-65 scanning src reads a dist-dev directly under a nested src" || bad "2431-65 scanning src reads a dist-dev directly under a nested src"
+rm -rf "$D"
+# A file whose name only ends in a lockfile name is app source and is read.
+for LK in my-package-lock.json my-npm-shrinkwrap.json my-pnpm-lock.yaml; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/$LK"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-66 $LK is not a lockfile and is read" || bad "2431-66 $LK is not a lockfile and is read"
+  rm -rf "$D"
+done
+# Each consent word in app source clears the cookie check.
+for W in cookieBanner cookieConsentBanner acceptCookies cookiePreferences; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n%s();\n' "$W" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-67 $W in app source clears the cookie check" || ok "2431-67 $W in app source clears the cookie check"
+  rm -rf "$D"
+done
+# A file whose name only starts with a lockfile name is app source and is read.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/package-lock.json.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-68 package-lock.json.js is not a lockfile and is read" || bad "2431-68 package-lock.json.js is not a lockfile and is read"
+rm -rf "$D"
+# Each consent word in app source clears the tracking check.
+for W in consentTracking disableTracking optOutTracking trackingPreferences; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'gtag("config", "G-1");\n%s();\n' "$W" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-69 $W in app source clears the tracking check" || ok "2431-69 $W in app source clears the tracking check"
+  rm -rf "$D"
+done
+# Every donation host in app source fires on its own.
+for U in opencollective.com/me ko-fi.com/me patreon.com/me buymeacoffee.com/me github.com/sponsors/me liberapay.com/me paypal.com/donate; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  printf 'val url = "https://%s"\n' "$U" > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-70 a $U link fires and names the file" || bad "2431-70 a $U link fires and names the file"
+  rm -rf "$D"
+done
+# Every cookie API in app source fires on its own.
+for C in 'document.cookie = "a=1";' 'setCookie("a", "1");' 'cookieStore.set("a", "1");' 'import Cookies from "js-cookie";' 'const cookieConsent = load();'; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$C" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-COOKIE-CONSENT' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-71 a cookie write ($C) fires and names the file" || bad "2431-71 a cookie write ($C) fires and names the file"
+  rm -rf "$D"
+done
+# Every tracker in app source fires on its own.
+for K in 'gtag("config", "G-1");' 'fbq("init", "1");' 'load("https://www.google-analytics.com/a");' 'trackingPixel();' 'load("/analytics.js");' 'hotjar.init(1);'; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$K" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-72 a tracker ($K) fires and names the file" || bad "2431-72 a tracker ($K) fires and names the file"
+  rm -rf "$D"
+done
+# A top-level dist-dev symlink under an ordinary root is output, not another app.
+D="$(mktemp -d)"; X="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+mkdir -p "$D/ios/App.xcodeproj" "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+printf '{"expo":{"name":"cached"}}\n' > "$X/app.json"; printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"; ln -s "$X" "$D/dist-dev"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE 'APPLE-2.1-STAGING-BACKEND|dist-dev' <<< "$OUT" && bad "2431-73 a top-level dist-dev symlink is not scanned" || ok "2431-73 a top-level dist-dev symlink is not scanned"
+rm -rf "$D" "$X"
+# A nested iOS app does not make an Android-only root an iOS app.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/apps/child/ios/Child"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf 'apply plugin: "com.android.application"\nandroid { buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+printf '{"expo":{"name":"child"}}' > "$D/apps/child/app.json"; printf '<plist><dict></dict></plist>' > "$D/apps/child/ios/Child/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+[ "$(grep -m1 '^Platforms[.]' <<< "$OUT")" = "Platforms. iOS=0 Android=1 Web=0" ] && ok "2431-74 a nested iOS app does not make the root an iOS app" || bad "2431-74 a nested iOS app does not make the root an iOS app"
+rm -rf "$D"
+# Under Expo Router a test-named route ships and is read, an app/ lockfile is not.
+D="$(mktemp -d)"; mkdir -p "$D/ios/App" "$D/app"; printf '<plist/>' > "$D/ios/App/Info.plist"
+printf '{"name":"t","dependencies":{"expo":"52.0.0","expo-router":"4.0.0","react-native":"0.76.0"}}\n' > "$D/package.json"
+printf 'export default function Home() { return null }\n' > "$D/app/index.tsx"
+printf '{"packages":{"x":{"resolved":"http://localhost:4873/x.tgz"}}}\n' > "$D/app/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-75 an app/ lockfile under Expo Router is not read" || ok "2431-75 an app/ lockfile under Expo Router is not read"
+printf 'export default function T() { fetch("http://localhost:3000/x"); return null }\n' > "$D/app/debug.test.tsx"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" | grep -q 'file[.] app/debug[.]test[.]tsx' && ok "2431-76 a test-named Expo Router route is still read" || bad "2431-76 a test-named Expo Router route is still read"
+rm -rf "$D"
+# A name that only looks like document.cookie is not a cookie write, and a real one is critical.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'const document_cookie = 1;\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-77 document_cookie is not a cookie write" || ok "2431-77 document_cookie is not a cookie write"
+printf 'document.cookie = "a=1";\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '\[CRITICAL\] WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-78 a cookie write without consent is critical" || bad "2431-78 a cookie write without consent is critical"
+rm -rf "$D"
+# An Objective-C RCTAppDelegate host stays in the root scan.
+D="$(mktemp -d)"; mkdir -p "$D/ios/Main.xcodeproj" "$D/ios/Main" "$D/Native/Native.xcodeproj" "$D/Native/js"
+printf '{"name":"r","dependencies":{"expo":"51.0.0","react-native":"0.74.0"}}' > "$D/package.json"
+printf 'module.exports = { name: "r" };\n' > "$D/app.config.js"
+printf 'productType = "com.apple.product-type.application";\n' > "$D/ios/Main.xcodeproj/project.pbxproj"
+printf 'productType = "com.apple.product-type.application";\n' > "$D/Native/Native.xcodeproj/project.pbxproj"
+printf '<plist><dict></dict></plist>' > "$D/ios/Main/Info.plist"; printf '<plist><dict></dict></plist>' > "$D/Native/Info.plist"
+printf '#import <RCTAppDelegate.h>\n@interface AppDelegate : RCTAppDelegate\n@end\n' > "$D/Native/AppDelegate.mm"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App[.] $D/Native\$" <<< "$OUT" && bad "2431-79 an Objective-C RCTAppDelegate host stays in the root scan" || ok "2431-79 an Objective-C RCTAppDelegate host stays in the root scan"
+rm -rf "$D"
+# An RN host whose only React marker sits in a header, a Gradle script, a Podfile or the project file stays with the root.
+mk_rn_brownfield() {  # $1 dir
+  mkdir -p "$1/ios/Main.xcodeproj" "$1/ios/Main" "$1/Native/Native.xcodeproj"
+  printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$1/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$1/app.json"
+  printf 'productType = "com.apple.product-type.application";\n' > "$1/ios/Main.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$1/ios/Main/Info.plist"
+  printf 'productType = "com.apple.product-type.application";\n' > "$1/Native/Native.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$1/Native/Info.plist"
+}
+for K in h gradle podfile pbxproj; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"
+  case "$K" in
+    h) printf '#import <React/RCTBridge.h>\n' > "$D/Native/Bridge.h" ;;
+    gradle) printf 'dependencies { implementation "com.facebook.react:react-native:+" }\n' > "$D/Native/extra.gradle" ;;
+    podfile) printf "pod 'React-Core'\n" > "$D/Native/Podfile" ;;
+    pbxproj) printf '/* React-Core */\n' >> "$D/Native/Native.xcodeproj/project.pbxproj" ;;
+  esac
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-80 a React marker in a $K file keeps the host with the root" || ok "2431-80 a React marker in a $K file keeps the host with the root"
+  rm -rf "$D"
+done
+# A Pods Info.plist does not give an Android app below the root an iOS side.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/Native/app/src/main" "$D/Native/app/Pods/X"
+printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$D/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$D/app.json"
+printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradle"; printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+printf 'apply plugin: "com.android.application"\n' > "$D/Native/app/build.gradle"; printf '<manifest package="c.d"/>\n' > "$D/Native/app/src/main/AndroidManifest.xml"
+printf '<plist><dict></dict></plist>' > "$D/Native/app/Pods/X/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-81 a Pods Info.plist does not keep an Android app with an Android-only root" || bad "2431-81 a Pods Info.plist does not keep an Android app with an Android-only root"
+rm -rf "$D"
+# A manifest under build does not give an iOS app below the root an Android side.
+D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/build/gen"; printf '<manifest package="c.d"/>\n' > "$D/Native/build/gen/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-82 a build manifest does not keep an iOS app with an iOS-only root" || bad "2431-82 a build manifest does not keep an iOS app with an iOS-only root"
+rm -rf "$D"
+# A link inside src/dist-dev is a real app, since src/dist-dev is source.
+P="$(mktemp -d)"; R="$P/R"; X="$(mktemp -d)"; mkdir -p "$R/web/src/dist-dev" "$X/App.xcodeproj" "$X/App"
+printf 'export const ok = 1;\n' > "$R/web/src/index.ts"
+printf 'productType = "com.apple.product-type.application";\n' > "$X/App.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$X/App/Info.plist"
+ln -s "$X" "$R/web/src/dist-dev/mobile"
+OUT="$(bash "$GUARD" "$R" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-83 a linked app inside src/dist-dev is scanned on its own" || bad "2431-83 a linked app inside src/dist-dev is scanned on its own"
+rm -rf "$P" "$X"
+# A lockfile stays out even where Expo Router keeps every file, in a project folder named app.
+P="$(mktemp -d)"; D="$P/app"; mkdir -p "$D/app" "$D/ios/App"; printf '<plist/>' > "$D/ios/App/Info.plist"
+printf '{"name":"t","dependencies":{"expo":"52.0.0","expo-router":"4.0.0","react-native":"0.76.0"}}\n' > "$D/package.json"
+printf '{"expo":{"name":"a"}}\n' > "$D/app.json"; printf 'export default function Home() { return null }\n' > "$D/app/index.tsx"
+printf '{"packages":{"node_modules/a":{"funding":{"url":"https://example.com/fund"}}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-84 a lockfile stays out of an Expo Router project named app" || ok "2431-84 a lockfile stays out of an Expo Router project named app"
+rm -rf "$P"
+# A cache name in the scan root's own path does not hide a linked app below it.
+P="$(mktemp -d)"; D="$P/.next/workspace"; X="$(mktemp -d)"; mkdir -p "$D/apps/web" "$X/ios/App.xcodeproj"
+printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/package.json"; printf '<html></html>\n' > "$D/apps/web/index.html"; printf '{"name":"web"}\n' > "$D/apps/web/package.json"
+printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+printf 'export const ok = 1;\n' > "$X/App.tsx"; printf "platform :ios, '9.0'\n" > "$X/ios/Podfile"
+ln -s "$X" "$D/apps/mobile"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-85 a cache name above the scan root does not hide a linked app" || bad "2431-85 a cache name above the scan root does not hide a linked app"
+rm -rf "$P" "$X"
+# Glob characters in the scan root's path never let a nested cache in.
+for N in 'project[1]' 'project]1' 'project*' 'project?' 'project\x'; do
+  P="$(mktemp -d)"; D="$P/$N/.next"; mkdir -p "$D/tools/.next"; printf '<html></html>' > "$D/index.html"
+  printf 'document.cookie = "a=1";\n' > "$D/tools/.next/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-86 a nested cache stays out when the root path holds $N" || ok "2431-86 a nested cache stays out when the root path holds $N"
+  mkdir -p "$D/android/app/src/main"; printf '<manifest package="a.b"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+  printf 'apply plugin: "com.android.application"\nandroid { buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && bad "2431-89 the root's own Gradle file is read when its path holds $N" || ok "2431-89 the root's own Gradle file is read when its path holds $N"
+  rm -rf "$P"
+done
+# A name with an underscore where a dot belongs is not a donation link or a tracker.
+for U in opencollective_com ko-fi_com patreon_com buymeacoffee_com github_com/sponsors liberapay_com paypal_com/donate; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  printf 'val k = "%s"\n' "$U" > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" && bad "2431-87 $U is not a donation link" || ok "2431-87 $U is not a donation link"
+  rm -rf "$D"
+done
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'const analytics_js = 1;\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-88 analytics_js is not a tracker" || ok "2431-88 analytics_js is not a tracker"
+rm -rf "$D"
+# Every file type the embedded-host probe reads can carry the React marker on its own.
+for K in swift m mm kt java kts; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"
+  case "$K" in
+    swift) printf 'import React_RCTAppDelegate\nclass AppDelegate: RCTAppDelegate {}\n' > "$D/Native/Host.swift" ;;
+    m) printf '#import <React/RCTRootView.h>\n' > "$D/Native/Host.m" ;;
+    mm) printf '#import <React/RCTRootView.h>\n' > "$D/Native/Host.mm" ;;
+    kt) printf 'class MainActivity : ReactActivity()\n' > "$D/Native/MainActivity.kt" ;;
+    java) printf 'public class MainActivity extends ReactActivity {}\n' > "$D/Native/MainActivity.java" ;;
+    kts) printf 'dependencies { implementation("com.facebook.react:react-native:+") }\n' > "$D/Native/extra.gradle.kts" ;;
+  esac
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-90 a React marker in a $K file keeps the host with the root" || ok "2431-90 a React marker in a $K file keeps the host with the root"
+  rm -rf "$D"
+done
+# Only a dist-dev directly under a src folder is source.
+for F in src/tools/dist-dev mysrc/dist-dev; do
+  D="$(mktemp -d)"; mkdir -p "$D/$F"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/$F/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-91 $F is output, not source" || ok "2431-91 $F is output, not source"
+  rm -rf "$D"
+done
+D="$(mktemp -d)"; mkdir -p "$D/src/dist-dev/tools/dist-dev"; printf '<html></html>' > "$D/src/index.html"; printf 'document.cookie = "a=1";\n' > "$D/src/dist-dev/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-92 scanning src skips a dist-dev nested in its dist-dev" || ok "2431-92 scanning src skips a dist-dev nested in its dist-dev"
+rm -rf "$D"
+# Each React, Expo, Flutter, Capacitor or Cordova marker alone keeps a native host with the root.
+while IFS= read -r MK; do
+  [ -n "$MK" ] || continue
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf '%s\n' "$MK" > "$D/Native/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-93 the marker ($MK) keeps the host with the root" || ok "2431-93 the marker ($MK) keeps the host with the root"
+  rm -rf "$D"
+done <<'MARKERS'
+let b: RCTBridge?
+let v: RCTRootView?
+let v: RCTSurfaceHostingProxyRootView?
+let v: RCTSurfaceHostingView?
+let f: RCTReactNativeFactory?
+class A: RCTAppDelegate {}
+import React
+import React_Core
+class M: ReactActivity {}
+class H: ReactNativeHost {}
+class A: ReactApplication {}
+let m: ReactInstanceManager?
+class D: RCTDefaultReactNativeFactoryDelegate {}
+class D: ReactNativeDelegate {}
+class A: ExpoAppDelegate {}
+let f: ExpoReactNativeFactory?
+pod 'React-Core'
+// react-native host
+let c = CodePush.self
+import ExpoModulesCore
+class A: EXAppDelegate {}
+let e: FlutterEngine?
+let v: FlutterViewController?
+#import <Flutter/Flutter.h>
+#import <React/Foo.h>
+import Capacitor
+#import <Capacitor/Capacitor.h>
+let v: CAPBridgeViewController?
+#import <Cordova/Foo.h>
+import Cordova
+let v: CDVViewController?
+let p: CDVPlugin?
+class A: CDVAppDelegate {}
+import Flutter
+MARKERS
+# A symlink into src keeps src/dist-dev as source when the scan starts at the link.
+P="$(mktemp -d)"; mkdir -p "$P/src/dist-dev"; printf '<html></html>' > "$P/src/index.html"; printf 'document.cookie = "a=1";\n' > "$P/src/dist-dev/app.js"
+ln -s "$P/src" "$P/mobile"
+OUT="$(cd "$P/mobile" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-94 src/dist-dev reached through a symlink is still source" || bad "2431-94 src/dist-dev reached through a symlink is still source"
+rm -rf "$P"
+# A marker is still found when the host has enough native files that grep runs in several batches.
+D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$D/Native/Host.swift"
+LONG="$(printf 'a%.0s' $(seq 1 240))"; L="$D/Native/vendor/$LONG/$LONG/$LONG"; mkdir -p "$L"; i=0
+while [ "$i" -lt 1500 ]; do : > "$L/$i.mm"; i=$((i+1)); done
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-95 a marker is found across several grep batches" || ok "2431-95 a marker is found across several grep batches"
+rm -rf "$D"
+# A native source file that is a symlink out of the project is not read, so its marker does not pool the host.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$X/Host.swift"; ln -s "$X/Host.swift" "$D/Native/Host.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-96 a symlinked native file outside the project is not read" || bad "2431-96 a symlinked native file outside the project is not read"
+rm -rf "$D" "$X"
+# Near misses of the anchored and dotted host markers do not pool an independent native app.
+for MK in 'import ReactiveSwift' '#import <Flutter/FlutterXh>' '#import <Capacitor/CapacitorXh>'; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf '%s\n' "$MK" > "$D/Native/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-97 a near miss ($MK) keeps the native app apart" || bad "2431-97 a near miss ($MK) keeps the native app apart"
+  rm -rf "$D"
+done
+# A marker inside a pruned folder (vendored packages, build output, caches) does not pool the native app.
+for PD in Pods node_modules build grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD/pkg"; printf 'import React\n' > "$D/Native/$PD/pkg/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-98 a marker under $PD keeps the native app apart" || bad "2431-98 a marker under $PD keeps the native app apart"
+  rm -rf "$D"
+done
+# A plist, an Xcode project or an app build.gradle that sits only in a pruned folder does not make a native app.
+for PD in Pods node_modules build; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD/x"; mv "$D/Native/Info.plist" "$D/Native/$PD/x/Info.plist"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an Info.plist only under $PD is not a native app" || ok "2431-99 an Info.plist only under $PD is not a native app"
+  rm -rf "$D"
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD"; mv "$D/Native/Native.xcodeproj" "$D/Native/$PD/Native.xcodeproj"; mkdir -p "$D/Native/Native.xcworkspace"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an Xcode app project only under $PD is not a native app" || ok "2431-99 an Xcode app project only under $PD is not a native app"
+  rm -rf "$D"
+done
+for PD in node_modules build; do
+  D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/Native/app/src/main" "$D/Native/$PD/app"; printf "include ':app'\n" > "$D/Native/settings.gradle"
+  printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$D/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$D/app.json"
+  printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradle"; printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+  printf 'apply plugin: "com.android.application"\n' > "$D/Native/$PD/app/build.gradle"; printf '<manifest package="c.d"/>\n' > "$D/Native/app/src/main/AndroidManifest.xml"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an app build.gradle only under $PD is not a native app" || ok "2431-99 an app build.gradle only under $PD is not a native app"
+  rm -rf "$D"
+done
+# A file name holding a newline cannot make the host probe read a file outside the project.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$X/m.swift"
+NL=$'\n'; mkdir -p "$D/Native/e$NL$X"; : > "$D/Native/e$NL$X/m.swift${NL}t.mm"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-100 a newline in a file name does not read outside the project" || bad "2431-100 a newline in a file name does not read outside the project"
+rm -rf "$D" "$X"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
