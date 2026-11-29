@@ -2118,6 +2118,7 @@ JS_MEMBERS = {
 DART_UI = "package:purchases_ui_flutter/"
 DART_OBJ_MEMBERS = {"presentPaywall", "presentPaywallIfNeeded"}
 DART_WIDGETS = {"PaywallView", "PaywallFooterView", "OriginalTemplatePaywallFooterView"}
+DART_KW = {"return", "await", "new", "const", "else", "case", "yield", "throw", "in", "is", "as", "show", "hide", "import", "export", "part", "of", "if", "while", "for", "switch", "assert", "final", "var", "late"}
 JS_EXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
 RESOLVE_EXT = [
     ".ios.ts",
@@ -2141,6 +2142,8 @@ MAX = 2_000_000
 ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
 RE_AFTER_P = set("(,=:[!&|?{};+-*%>~^")
+# A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
+TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|extends[^A-Za-z0-9_$])")
 RE_AFTER_KW = {
     "return",
     "typeof",
@@ -2188,10 +2191,46 @@ def skip_js_quote(s, i, q):
     return j + 1
 
 
-def js_tokens(s):
+def jsx_start(toks):
+    # A < that opens a JSX element: where an expression can begin.
+    p = toks[-1] if toks else None
+    if p is None or (p[0] == "id" and p[1] in ("return", "yield", "await", "default", "case", "else")):
+        return True
+    if p[0] != "p":
+        return False
+    if p[1] == ">":
+        return len(toks) > 1 and toks[-2][:2] == ("p", "=")
+    return p[1] in "(,=:[!&|?{};"
+
+
+def js_tokens(s, jsx=False):
     toks, i, n, nl = [], 0, len(s), True
     parens, ctrl = [], set()
+    # JSX stack: ["tag", braces, closing], ["kids"] (text, skipped) or ["expr", braces].
+    jx = []
     while i < n:
+        if jx and jx[-1][0] == "kids":
+            j = i
+            while j < n and s[j] not in "<{":
+                j += 1
+            nl = nl or "\n" in s[i:j]
+            i = j
+            if i >= n:
+                break
+            start, nl = nl, False
+            if s[i] == "{":
+                jx.append(["expr", 0])
+                toks.append(("p", "{", start))
+                i += 1
+            elif s.startswith("</", i):
+                jx.append(["tag", 0, True])
+                toks += [("p", "<", start), ("p", "/", False)]
+                i += 2
+            else:
+                jx.append(["tag", 0, False])
+                toks.append(("p", "<", start))
+                i += 1
+            continue
         c = s[i]
         if c == "\n":
             nl = True
@@ -2238,6 +2277,11 @@ def js_tokens(s):
             toks.append(("tpl", None, start))
             i = j + 1
             continue
+        intag = bool(jx) and jx[-1][0] == "tag" and jx[-1][1] == 0
+        if c == "/" and intag:
+            toks.append(("p", "/", start))
+            i += 1
+            continue
         if c == "/":
             p = toks[-1] if toks else None
             if (
@@ -2273,6 +2317,24 @@ def js_tokens(s):
             toks.append(("num", m.group(), start))
             i = m.end()
             continue
+        if jx and jx[-1][0] in ("tag", "expr") and c in "{}":
+            top = jx[-1]
+            if c == "{":
+                top[1] += 1
+            elif top[1] > 0:
+                top[1] -= 1
+            elif top[0] == "expr":
+                jx.pop()
+        elif intag and c == ">":
+            selfclose = bool(toks) and toks[-1][:2] == ("p", "/")
+            top = jx.pop()
+            if top[2]:
+                if jx and jx[-1][0] == "kids":
+                    jx.pop()
+            elif not selfclose:
+                jx.append(["kids"])
+        elif jsx and c == "<" and not intag and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_$>") and jsx_start(toks) and not TS_GENERIC.match(s, i):
+            jx.append(["tag", 0, False])
         if c == "(":
             parens.append(bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with"))
         elif c == ")" and parens and parens.pop():
@@ -2510,19 +2572,34 @@ def barrel_provides(toks):
         if is_(at(toks, e), "p", "*"):
             e += 1
         if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
-            # Every name in an exported declaration, all declarators included, shadows a star export.
-            depth, x = 0, e
+            # Each declarator name, and every name in a destructuring pattern, shadows a star export.
+            depth, x, head = 0, e, True
             while at(toks, x):
                 t2 = at(toks, x)
                 cont = is_(at(toks, x - 1), "p", ",") or is_(at(toks, x - 1), "p", "=")
                 if x > e and depth == 0 and (is_(t2, "p", ";") or (t2[2] and not cont)):
                     break
+                if head and t2[0] == "id":
+                    explicit.add(t2[1])
+                    head = False
+                elif head and t2[0] == "p" and t2[1] in "{[":
+                    d2, x = 1, x + 1
+                    while at(toks, x) and d2:
+                        if at(toks, x)[0] == "p" and at(toks, x)[1] in "{[":
+                            d2 += 1
+                        elif at(toks, x)[0] == "p" and at(toks, x)[1] in "}]":
+                            d2 -= 1
+                        elif at(toks, x)[0] == "id":
+                            explicit.add(at(toks, x)[1])
+                        x += 1
+                    head = False
+                    continue
                 if t2[0] == "p" and t2[1] in "([{":
                     depth += 1
                 elif t2[0] == "p" and t2[1] in ")]}":
                     depth -= 1
-                elif t2[0] == "id":
-                    explicit.add(t2[1])
+                elif depth == 0 and is_(t2, "p", ","):
+                    head = True
                 x += 1
         elif e > j and is_(at(toks, e), "id"):
             explicit.add(at(toks, e)[1])
@@ -2540,20 +2617,54 @@ def barrel_provides(toks):
 
 
 def resolve_js(dirn, spec):
+    # The platform variant and the plain file both, since which one ships depends on the bundler.
     if not spec.startswith("."):
-        return None
+        return []
     b = os.path.normpath(os.path.join(dirn, spec))
     if os.path.isfile(b):
-        return b
-    cands = [b + e for e in RESOLVE_EXT]
+        return [b]
+    bases = [b]
     for jsx in (".js", ".jsx", ".mjs", ".cjs"):
         if b.endswith(jsx):
-            cands += [b[: -len(jsx)] + e for e in (".ts", ".tsx", ".mts", ".cts")]
-    cands += [os.path.join(b, "index" + e) for e in RESOLVE_EXT]
-    for c in cands:
-        if os.path.isfile(c):
-            return c
-    return None
+            bases.append(b[: -len(jsx)])
+    for group in (bases, [os.path.join(b, "index")]):
+        plat = next((x + e for x in group for e in RESOLVE_EXT if "." in e[1:] and os.path.isfile(x + e)), None)
+        plain = next((x + e for x in group for e in RESOLVE_EXT if "." not in e[1:] and os.path.isfile(x + e)), None)
+        mode = os.environ.get("RC_JS_PLATFORM", "")
+        found = [x for x in ((plat or plain,) if mode == "rn" else (plain,) if mode == "web" else (plat, plain)) if x]
+        if found:
+            return found
+    return []
+
+
+TOK_CACHE, PROV_CACHE = {}, {}
+
+
+def toks_of(path):
+    real = os.path.realpath(path)
+    if real not in TOK_CACHE:
+        src = read(path)
+        TOK_CACHE[real] = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+    return TOK_CACHE[real]
+
+
+def provides_of(path):
+    real = os.path.realpath(path)
+    if real not in PROV_CACHE:
+        t = toks_of(path)
+        PROV_CACHE[real] = None if t is None else barrel_provides(t)
+    return PROV_CACHE[real]
+
+
+def common(provs):
+    # Names every variant provides the same way.
+    if not provs or any(x is None for x in provs):
+        return {}
+    out = {}
+    for k, v in provs[0].items():
+        if all(q.get(k) == v for q in provs[1:]):
+            out[k] = v
+    return out
 
 
 def obj_used(toks, k, k0):
@@ -2567,32 +2678,33 @@ def obj_used(toks, k, k0):
 
 
 def js_covered(f):
-    s = read(f)
-    if s is None:
+    toks = toks_of(f)
+    if toks is None:
         return False
-    toks = js_tokens(s)
-    binds, ranges = {}, []
+    binds, ranges, own = {}, [], {}
     dirn = os.path.dirname(f)
     for spec, kind, imp, loc, rng in parse_imports(toks):
         ranges.append(rng)
         res = resolve_js(dirn, spec)
-        if res is None or os.path.realpath(res) == os.path.realpath(f):
+        if not res or any(os.path.realpath(r) == os.path.realpath(f) for r in res):
             continue
-        b = read(res)
-        if b is None:
-            continue
-        prov = barrel_provides(js_tokens(b))
+        prov = common([provides_of(r) for r in res])
         if kind == "ns":
             if prov:
-                binds[loc] = ("ns", prov)
+                binds[loc], own[loc] = ("ns", prov), rng
         elif imp in prov:
-            binds[loc] = prov[imp]
+            binds[loc], own[loc] = prov[imp], rng
     inside = lambda k: any(a <= k < e for a, e in ranges)
-    # A bound name used other than as name.member may be a parameter, a local or a value: no clearance.
+    # A bound name used other than as name.member, or bound again by another import or require, may be
+    # a parameter, a local or a value: no clearance.
     for k, t in enumerate(toks):
-        if t[0] == "id" and t[1] in binds and not inside(k) and not is_(at(toks, k - 1), "p", "."):
-            if not is_(at(toks, k + 1), "p", "."):
-                binds.pop(t[1])
+        if t[0] != "id" or t[1] not in binds or is_(at(toks, k - 1), "p", "."):
+            continue
+        a, e = own[t[1]]
+        if a <= k < e:
+            continue
+        if inside(k) or not is_(at(toks, k + 1), "p", "."):
+            binds.pop(t[1])
     if not binds:
         return False
     for k, t in enumerate(toks):
@@ -2758,8 +2870,11 @@ def dart_directives(toks):
                     else toks[k + 1][1]
                 )
                 names.add(nm)
-            if prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late")) and k + 1 < n and toks[k + 1] in (("p", "="), ("p", ";"), ("p", ",")):
-                names.add(t[1])
+            nxt = toks[k + 1] if k + 1 < n else None
+            typed = prev is not None and (prev in (("p", ">"), ("p", "?")) or (prev[0] == "id" and prev[1] not in DART_KW))
+            if nxt in (("p", "="), ("p", ";"), ("p", ","), ("p", ")")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
+                if not (nxt == ("p", "=") and k + 2 < n and toks[k + 2] == ("p", "=")):
+                    names.add(t[1])
         k += 1
     return imports, parts, part_of, names
 
@@ -2894,7 +3009,10 @@ revenuecat_paywall_present() {
   done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
   # Without python3 nothing one level away counts, so the finding reports as before.
   [ -n "$cands" ] && command -v python3 >/dev/null 2>&1 || return 1
-  [ "$(printf '%s' "$cands" | python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
+  local plat=""
+  if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
+  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
