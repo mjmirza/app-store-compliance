@@ -4610,7 +4610,7 @@ if (process.env.NODE_ENV === 'development') { api = \"http://localhost:3000\"; }
 if (process.env.NODE_ENV !== 'production') { api = 'http://localhost:3000'; }"
   js_case "js-165 a localhost in the false branch of NODE_ENV production stays silent" 0 a.js "export const api = process.env.NODE_ENV === 'production' ? 'https://api.acme.io' : 'http://localhost:3000';"
   js_case "js-166 a localhost under import.meta.env.DEV stays silent" 0 a.ts "export const api = import.meta.env.DEV ? 'http://localhost:3000' : 'https://api.acme.io';"
-  js_case "js-167 a localhost under import.meta.env.MODE development stays silent" 0 a.ts "export const api = import.meta.env.MODE === 'development' ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-167 a localhost under import.meta.env.MODE development fires, a mode is not a dev build" src/a.ts:1 a.ts "export const api = import.meta.env.MODE === 'development' ? 'http://localhost:3000' : 'https://api.acme.io';"
   js_case "js-168 a localhost after __DEV__ && stays silent" 0 a.ts "export const api = __DEV__ && 'http://localhost:8081';"
   js_case "js-169 a localhost under a const bound to __DEV__ stays silent" 0 a.ts "const isDev = __DEV__;
 export const api = isDev ? 'http://localhost:3000' : 'https://api.acme.io';"
@@ -4666,6 +4666,16 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
   OUT="$(HOME="$H" BABEL_PARSER_DIR= bash "$GUARD" "$D" 2>&1)"
   [ -z "$(find "$H" -type f 2>/dev/null | grep _logs)" ] && ok "js-193 the global parser lookup writes no npm log" || bad "js-193 the global parser lookup writes no npm log"
   rm -rf "$D" "$H"
+  js_case "js-194 a define value with no deps fires" src/a.ts:1 a.ts "define('apiHost', 'localhost');"
+  js_case "js-195 __DEV__ === true is a dev test" 0 a.ts "if (__DEV__ === true) { fetch('http://localhost:3000'); }"
+  js_case "js-196 PROD === false is a dev test" 0 a.ts "if (import.meta.env.PROD === false) { fetch('http://localhost:3000'); }"
+  js_case "js-197 __DEV__ !== false is a dev test" 0 a.ts "if (__DEV__ !== false) { fetch('http://localhost:3000'); }"
+  js_case "js-198 __DEV__ === false is not a dev test" src/a.ts:1 a.ts "if (__DEV__ === false) { fetch('http://localhost:3000'); }"
+  js_case "js-199 a __DEV__ the app binds itself is not the dev flag" src/a.ts:1 a.ts "function send(__DEV__ = true) { if (__DEV__) fetch('http://localhost:3000'); } send();"
+  js_case "js-200 a single-quoted 127.0.0.1 fires" src/a.ts:1 a.ts "export const api = 'http://127.0.0.1:3000';"
+  js_case "js-201 a 127.0.0.1 under __DEV__ stays silent" 0 a.ts "export const api = __DEV__ ? 'http://127.0.0.1:3000' : 'https://api.acme.io';"
+  js_case "js-202 a double-quoted 127.0.0.1 under __DEV__ stays silent" 0 a.ts 'export const api = __DEV__ ? "http://127.0.0.1:3000" : "https://api.acme.io";'
+  js_case "js-203 a one-argument define value fires" src/a.ts:1 a.ts "define('localhost');"
   js_case "js-106 a capacitor origin with a staging path still fires" src/a.js:1 a.js "export const u = 'capacitor://localhost/https://staging.acme.io';"
   # #2423 round 3. More dev-only files read only for double quotes, as on main, and bare hosts that main fires on.
   for cfg in wdio.conf.js karma.conf.js proxy.conf.js webpack.dev.js webpack.local.js config/jest.config.js; do
@@ -4696,7 +4706,8 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
   rm -rf "$D"
   js_case "js-121 a bare single-quoted localhost host fires, as double quotes do on main" src/host.js:1 host.js "export const host = Platform.OS === 'android' ? '10.0.2.2' : 'localhost';"
   js_case "js-122 a bare double-quoted localhost host fires, as on main" src/host.js:1 host.js 'export const host = Platform.OS === "android" ? "10.0.2.2" : "localhost";'
-  js_case "js-123 a single-quoted Reactotron localhost host fires, as double quotes do on main" src/ReactotronConfig.js:1 ReactotronConfig.js "Reactotron.configure({ host: 'localhost' }).connect();"
+  js_case "js-123 a single-quoted Reactotron host stays silent, the config never ships" 0 ReactotronConfig.js "Reactotron.configure({ host: 'localhost' }).connect();"
+  js_case "js-123b a double-quoted Reactotron host fires, as on main" src/ReactotronConfig.js:1 ReactotronConfig.js 'Reactotron.configure({ host: "localhost" }).connect();'
   js_case "js-124 a double-quoted Reactotron localhost host fires, as on main" src/ReactotronConfig.js:1 ReactotronConfig.js 'Reactotron.configure({ host: "localhost" }).connect();'
   # The global parser lookup leaves no node-compile-cache behind (npm turns the cache on).
   CC_PFX="$(mktemp -d)"; mkdir -p "$CC_PFX/lib/node_modules/@babel"; ln -s "$BABEL_PARSER_DIR" "$CC_PFX/lib/node_modules/@babel/parser"

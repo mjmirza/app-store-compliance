@@ -1641,19 +1641,22 @@ const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostn
 const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
 // import.meta.env, the Vite build flags.
 const metaEnv = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "env" && a.object.type === "MetaProperty";
-const modeMember = (a) => envMember(a) || (!!a && a.type === "MemberExpression" && !a.computed && a.property.name === "MODE" && metaEnv(a.object));
+const modeMember = (a) => envMember(a);
 // Names a file binds once to a dev test, as in const isDev = __DEV__.
 const DEV_ALIAS = new Map();
+let DEV_BOUND = false;
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => {
   if (!t) return 0;
-  if (t.type === "Identifier") return t.name === "__DEV__" ? 1 : (DEV_ALIAS.get(t.name) || 0);
+  if (t.type === "Identifier") return t.name === "__DEV__" ? (DEV_BOUND ? 0 : 1) : (DEV_ALIAS.get(t.name) || 0);
   if (t.type === "MemberExpression" && !t.computed && metaEnv(t.object)) return t.property.name === "DEV" ? 1 : t.property.name === "PROD" ? -1 : 0;
   if (t.type === "UnaryExpression" && t.operator === "!") return -devTest(t.argument);
   // a && b is true only in dev when either side is, a || b only when both are.
   if (t.type === "LogicalExpression" && t.operator === "&&") return (devTest(t.left) > 0 || devTest(t.right) > 0) ? 1 : 0;
   if (t.type === "LogicalExpression" && t.operator === "||") return (devTest(t.left) > 0 && devTest(t.right) > 0) ? 1 : 0;
   if (t.type === "BinaryExpression" && /^[!=]={1,2}$/.test(t.operator)) {
+    const bl = t.right.type === "BooleanLiteral" ? t.right : t.left.type === "BooleanLiteral" ? t.left : null;
+    if (bl) { const b = devTest(bl === t.right ? t.left : t.right); const r = bl.value ? b : -b; return t.operator[0] === "!" ? -r : r; }
     const v = modeMember(t.left) ? plainText(t.right) : modeMember(t.right) ? plainText(t.left) : null;
     const d = v === "development" ? 1 : v === "production" ? -1 : 0;
     return t.operator[0] === "!" ? -d : d;
@@ -1745,13 +1748,13 @@ function firstHits(ast) {
     const resolvesPath = !!c && c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "require" && (c.computed ? plainText(c.property) === "resolve" : c.property.type === "Identifier" && c.property.name === "resolve");
     const loadsModule = !!c && (c.type === "Import" || (c.type === "Identifier" && c.name === "require") || resolvesPath);
     const takesPath = !loadsModule && pathCall(n) && modLike(n.arguments[0]);
-    // AMD define([deps], f) and define("id", [deps], f) name modules in their first two string or array arguments.
+    // AMD define([deps], f) and define("id", [deps], f) name modules. A string is the id only when more arguments follow.
     const defines = !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
       if (takesPath && k === "arguments") { n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
       if (defines && k === "arguments") {
-        n.arguments.forEach((a, i) => { const p = i < 2 && !!a && (a.type === "ArrayExpression" || a.type === "StringLiteral"); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
+        n.arguments.forEach((a, i) => { const p = !!a && (a.type === "ArrayExpression" ? i < 2 : a.type === "StringLiteral" && i === 0 && n.arguments.length > 1); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
         continue;
       }
       if (loadsModule && k === "arguments") {
@@ -1784,14 +1787,15 @@ function devAliases(ast) {
     const n = st.pop();
     if (!n || typeof n !== "object") continue;
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
-    if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); const v = n.kind === "const" && d.id.type === "Identifier" ? devTest(d.init) : 0; if (v) cand.set(d.id.name, v); }
+    if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
     if (/Function/.test(n.type) && Array.isArray(n.params)) n.params.forEach(bind);
     if (/Function|Class/.test(n.type) && n.id) bind(n.id);
     if (n.type === "CatchClause") bind(n.param);
     if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) bind(n.local);
     for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);
   }
-  for (const [k, v] of cand) if (count.get(k) === 1) DEV_ALIAS.set(k, v);
+  DEV_BOUND = (count.get("__DEV__") || 0) > 0;
+  for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
