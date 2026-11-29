@@ -1,0 +1,23 @@
+{
+  "name": "app-store-compliance-marketplace",
+  "description": "Agent skills marketplace for App Store and Google Play pre-submission compliance",
+  "owner": {
+    "name": "Mirza Iqbal",
+    "url": "https://github.com/mjmirza"
+  },
+  "plugins": [
+    {
+      "name": "app-store-compliance",
+      "source": "./",
+      "description": "Pre-submission App Store and Google Play compliance audit with guard, checklist, and ranked fix plan.",
+      "category": "development",
+      "keywords": [
+        "app-store",
+        "google-play",
+        "compliance",
+        "mobile",
+        "agent-skills"
+      ]
+    }
+  ]
+}

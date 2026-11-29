@@ -180,6 +180,25 @@ so I can decide whether to star it.
 
 After an install, the slash command `/app-store-audit` runs the same audit in Claude Code, Gemini CLI and OpenCode, and the skill offers it in every tool.
 
+### Install as an agent plugin
+
+This repository is also an agent-skills marketplace. The primary entry is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). It lists one plugin, `app-store-compliance`, whose skills live under [`skills/`](skills/) and reuse the existing guard, data, references, and checklist.
+
+Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills. The hook watches both the Bash and the PowerShell tool, so a submit run through PowerShell on Windows is checked too.
+
+```bash
+/plugin install app-store-compliance --marketplace mjmirza/app-store-compliance
+```
+
+Codex adds the marketplace, then the plugin. Codex gets the two skills but not the guard hook. If you want the hook in Codex, use `bash scripts/install.sh --tool codex` instead of the plugin. It installs the skill and the hook, and running both would load the skill twice.
+
+```bash
+codex plugin marketplace add mjmirza/app-store-compliance
+codex plugin add app-store-compliance@app-store-compliance-marketplace
+```
+
+In Claude Code the plugin's audit command is `/app-store-compliance:app-store-audit`. The short `/app-store-audit` comes from `scripts/install.sh`. Use one install, not both, or the guard runs twice on every shell command and two `app-store-compliance` skills load. To drop the plugin, run `/plugin uninstall app-store-compliance@app-store-compliance-marketplace`. To drop the classic install, run `bash scripts/install.sh uninstall`. The classic `scripts/install.sh` path above still works and is unchanged.
+
 ## It works. Approved on the first try
 
 A developer on Reddit ran only the one time check above, with no install, before submitting. The audit surfaced weaknesses they had not caught. They fixed them, and the app went through on the first attempt.
@@ -416,7 +435,11 @@ python3 scripts/deadline-checker.py
 | `data/rejection-patterns.json` | Machine readable taxonomy of rejection patterns with detection signals and fixes. Drives the guard |
 | `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (116 of 127), generated into `references/`. The other eleven are store listing and account checks done by hand |
 | `data/regulatory-deadlines.json` | Global regulatory deadline database (jurisdiction, law, effective/grace/mandatory/enforcement dates), read by `scripts/deadline-checker.py` |
-| `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit |
+| `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit (classic installer copy) |
+| `skills/app-store-compliance/SKILL.md` | Plugin marketplace skill for the full audit, pointing at this checkout's data, references, and scripts |
+| `skills/app-store-audit/SKILL.md` | Plugin marketplace skill for a focused pre-submission audit (same workflow as `/app-store-audit`) |
+| `.agents/plugins/marketplace.json` | Agent-agnostic marketplace listing the `app-store-compliance` plugin |
+| `.claude-plugin/`, `.codex-plugin/` | Claude Code and Codex plugin manifests for the same plugin |
 | `agent-os/hooks/app-store-compliance-guard.sh` | The tested pre submission guard, usable standalone or as an agent hook |
 | `scripts/verify-citations.py` | Verifies every cited URL resolves to real content, catching soft-404 pages that return HTTP 200 |
 | `scripts/monitor-privacy.py` | Monitors mobile and web privacy requirements across Apple, Google, and EU sources |
