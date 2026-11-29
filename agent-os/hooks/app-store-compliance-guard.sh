@@ -3306,7 +3306,7 @@ def blank(s, kts):
                 i += 2
                 continue
             if c == "\\" and s.startswith("\n", i + 1):
-                put(c, len(stack) == 1)
+                put(c, False)
                 put("\n", True)
                 i += 2
                 continue
@@ -3440,6 +3440,14 @@ def blank(s, kts):
     return "".join(out)
 
 
+def before(s, i):
+    """The last non-space character before i, so a member dot on the line before still counts."""
+    j = i - 1
+    while j >= 0 and s[j].isspace():
+        j -= 1
+    return s[j] if j >= 0 else ""
+
+
 def android_only(s):
     out = []
     depth, start, pending = 0, 0, False
@@ -3448,7 +3456,7 @@ def android_only(s):
         c = s[i]
         if (
             s.startswith("android", i)
-            and (i == 0 or not (name_part(s[i - 1]) or s[i - 1] == "."))
+            and (i == 0 or not (name_part(s[i - 1]) or before(s, i) == "."))
             and not (i + 7 < n and name_part(s[i + 7]))
         ):
             pending = True
@@ -3486,10 +3494,7 @@ for path in sys.argv[1:]:
             v = m.group(1)
             # A call after a member dot on the line before is a call on that object, and more than
             # six significant digits is no API level.
-            j = m.start() - 1
-            while j >= 0 and code[j].isspace():
-                j -= 1
-            if (j >= 0 and code[j] == ".") or len(v.lstrip("0")) > 6:
+            if before(code, m.start()) == "." or len(v.lstrip("0")) > 6:
                 continue
             # Groovy reads a leading zero as octal, and Kotlin rejects it, so it is skipped there.
             if len(v) > 1 and v[0] == "0":

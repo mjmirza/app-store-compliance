@@ -1495,6 +1495,23 @@ tsdk_case "a seven-digit value is not an API level" 'android {
     defaultConfig { targetSdkVersion(35) }
     def legacy = { targetSdkVersion(1000000) }
 }' 35 build.gradle
+tsdk_case "a member call continued with a backslash is not the target" 'class Preview {
+    int targetSdkVersion(int n) { n }
+}
+android {
+    defaultConfig { targetSdkVersion(35) }
+    def preview = new Preview()
+    preview. \
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "an android call on another object is not the android block" 'class Preview {
+    fun targetSdkVersion(n: Int) = n
+    fun android(block: Preview.() -> Unit) { block(this) }
+}
+val preview = Preview()
+preview.
+    android { targetSdkVersion(37) }
+android { defaultConfig { targetSdkVersion(35) } }' 35
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
