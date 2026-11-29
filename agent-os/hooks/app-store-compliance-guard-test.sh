@@ -1200,6 +1200,25 @@ fl_case "rs-44 a deletion inside if false never runs" "UNSURE" \
 fl_case "rs-44b a deletion beside an unrelated if false still counts" "CLEAN" \
   App/S.swift 'func deleteAccount() {\n  if false {\n    print("x")\n  }\n  api.delete("/users/me")\n}\n' \
   "$BTN" "$BTNC"
+fl_case "rs-45 a string built from the request is not its path" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  let label = request.description + "/account"\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-46 a request replaced after its DELETE method is a fresh request" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-47 a delete path under another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.post("/users/friend/delete/account")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-48 a deletion button only inside if false is no use" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    if false {\n      Button("Delete account", action: deleteAccount)\n    }\n  }\n}\n' \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { V() } }\n}\n'
+fl_case "rs-49 a deletion inside #if false is compiled out" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-49b a deletion in the #else of #if false is compiled in" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  print("x")\n#else\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
