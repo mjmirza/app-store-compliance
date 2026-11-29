@@ -273,6 +273,42 @@ blank_case "an integer tracking domain" "$T/id.xcprivacy" APPLE-MANIFEST-BAD-VAL
 write_manifest "$T/dd.xcprivacy" true '<dict><key>att.attr.appsflyersdk.com</key><string>x</string></dict>' '<array/>'
 blank_case "a tracking domains dictionary instead of an array" "$T/dd.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyTrackingDomains must be an array'
 
+# 30 every value check holds with tracking on and off, for every wrong plist type
+full_manifest() {  # file tracking dtype_xml linked_xml tracked_xml apitype_xml reasons_xml
+  local dom='<array/>'
+  [ "$2" = true ] && dom='<array><string>att.attr.appsflyersdk.com</string></array>'
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><%s/><key>NSPrivacyTrackingDomains</key>%s<key>NSPrivacyCollectedDataTypes</key><array><dict><key>NSPrivacyCollectedDataType</key>%s<key>NSPrivacyCollectedDataTypeLinked</key>%s<key>NSPrivacyCollectedDataTypeTracking</key>%s<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict></array><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key>%s<key>NSPrivacyAccessedAPITypeReasons</key><array>%s</array></dict></array></dict></plist>' \
+    "$2" "$dom" "$3" "$4" "$5" "$6" "$7" > "$1"
+}
+G_DT='<string>NSPrivacyCollectedDataTypeEmailAddress</string>'
+G_API='<string>NSPrivacyAccessedAPICategoryUserDefaults</string>'
+G_R='<string>CA92.1</string>'
+for trk in true false; do
+  full_manifest "$T/f-$trk.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R"
+  OUT="$($V "$T/f-$trk.xcprivacy" 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && ok "a valid full manifest with tracking $trk passes" || bad "a valid full manifest with tracking $trk (rc=$RC) $OUT"
+  n=0
+  for w in '<real>0.5</real>' '<integer>1</integer>' '<array/>' '<dict/>' '<data>AA==</data>' '<date>2026-01-01T00:00:00Z</date>' '<string>true</string>'; do
+    n=$((n+1))
+    full_manifest "$T/f-$trk-l$n.xcprivacy" "$trk" "$G_DT" "$w" '<false/>' "$G_API" "$G_R"
+    blank_case "tracking $trk, Linked as $w" "$T/f-$trk-l$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeLinked must be a Boolean'
+    full_manifest "$T/f-$trk-t$n.xcprivacy" "$trk" "$G_DT" '<false/>' "$w" "$G_API" "$G_R"
+    blank_case "tracking $trk, Tracking as $w" "$T/f-$trk-t$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeTracking must be a Boolean'
+  done
+  n=0
+  for w in '<true/>' '<real>42.5</real>' '<integer>42</integer>' '<array/>' '<dict/>' '<data>AA==</data>' '<date>2026-01-01T00:00:00Z</date>'; do
+    n=$((n+1))
+    full_manifest "$T/f-$trk-d$n.xcprivacy" "$trk" "$w" '<false/>' '<false/>' "$G_API" "$G_R"
+    blank_case "tracking $trk, data type as $w" "$T/f-$trk-d$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+    full_manifest "$T/f-$trk-a$n.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$w" "$G_R"
+    blank_case "tracking $trk, API category as $w" "$T/f-$trk-a$n.xcprivacy" APPLE-MANIFEST-API-TYPE-MISSING 'NSPrivacyAccessedAPIType'
+    full_manifest "$T/f-$trk-r$n.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R$w"
+    blank_case "tracking $trk, a reason as $w beside a valid one" "$T/f-$trk-r$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+  done
+  full_manifest "$T/f-$trk-rb.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R<string></string>"
+  blank_case "tracking $trk, a blank reason beside a valid one" "$T/f-$trk-rb.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+done
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
