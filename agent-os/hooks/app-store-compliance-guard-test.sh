@@ -4518,6 +4518,12 @@ module.exports = p;"
   js_at "js-127 a Vite server.host localhost stays silent" 0 vite.config.ts "export default defineConfig({ server: { host: 'localhost', origin: 'http://localhost:5173', hmr: { host: 'localhost' } }, preview: { host: 'localhost' } });"
   js_at "js-128 a vitest jsdom url localhost in a vite config stays silent" 0 vite.config.ts "export default defineConfig({ test: { environment: 'jsdom', environmentOptions: { jsdom: { url: 'http://localhost' } } } });"
   js_at "js-129 a Vite define staging host still fires beside a skipped server block" vite.config.ts:1 vite.config.ts "export default defineConfig({ server: { host: 'localhost' }, define: { server: JSON.stringify('https://staging.acme.io') } });"
+  js_at "js-130 a nested server under a computed define key still fires" vite.config.ts:1 vite.config.ts "export default { ['define']: { server: JSON.stringify('https://staging.acme.io') } };"
+  js_at "js-131 a server key in a helper object passed to define still fires" vite.config.ts:1 vite.config.ts "const backend = { server: 'https://staging.acme.io' };
+export default { define: { __BACKEND__: JSON.stringify(backend) } };"
+  js_at "js-132 a Vite server.host localhost in a defineConfig arrow stays silent" 0 vite.config.ts "export default defineConfig(({ mode }) => ({ server: { host: 'localhost' } }));"
+  js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
+export default config;"
   js_at "js-93 a single-quoted host in a jest.config.js inside app source stays silent" 0 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-94 a single-quoted host in a root jest.config.js stays silent" 0 jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-95 a single-quoted host in an msw handler under src/mocks stays silent" 0 src/mocks/handlers.ts "export const h = rest.get('http://localhost:3000/user', r);"

@@ -1646,7 +1646,7 @@ const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostn
 const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => !t ? 0 : (t.type === "Identifier" && t.name === "__DEV__") ? 1 : (t.type === "UnaryExpression" && t.operator === "!") ? -devTest(t.argument) : (t.type === "BinaryExpression" && /^={2,3}$/.test(t.operator) && ((envMember(t.left) && plainText(t.right) === "development") || (envMember(t.right) && plainText(t.left) === "development"))) ? 1 : 0;
-const DEVSRV = 1, LOCALOK = 2, NESTED = 4;
+const DEVSRV = 1, LOCALOK = 2;
 const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock)$/;
 const FLOW_TYPE = new Set(["TypeAlias", "OpaqueType", "InterfaceDeclaration", "TypeAnnotation", "TypeParameterDeclaration", "TypeParameterInstantiation", "DeclareModule", "DeclareModuleExports", "DeclareVariable", "DeclareFunction", "DeclareClass", "DeclareTypeAlias", "DeclareOpaqueType", "DeclareInterface", "DeclareExportDeclaration", "DeclareExportAllDeclaration"]);
 const SKIP_KEYS = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
@@ -1690,7 +1690,34 @@ const pathKeys = (n, amd, cont) => n.type === "BinaryExpression" ? (n.operator =
 // Keys whose values continue a file path already seen, so their own first piece need not start with . or /.
 const contKey = (n, k) => k === "arguments" || ((n.type === "TemplateLiteral" || n.type === "BinaryExpression") && k !== "quasis");
 const typeOnly = (n) => (n.type.startsWith("TS") && !TS_CODE.test(n.type)) || FLOW_TYPE.has(n.type) || n.declare === true || n.importKind === "type" || n.exportKind === "type" || (n.type === "TSModuleDeclaration" && n.declare);
+// The exported Vite config object: export default or module.exports of an object, a defineConfig() call, a function
+// returning one, or a top-level const holding one. Only its direct keys are dev settings. Unknown shapes skip nothing.
+const unwrapTs = (e) => { while (e && /^TS(As|Satisfies|NonNull)Expression$/.test(e.type)) e = e.expression; return e; };
+const isModExports = (l) => !!l && l.type === "MemberExpression" && !l.computed && l.object.type === "Identifier" && l.object.name === "module" && l.property.type === "Identifier" && l.property.name === "exports";
+function viteTopProps(ast) {
+  const decls = new Map(), roots = [], props = new WeakSet();
+  for (const st of ast.program.body) {
+    const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
+    if (d && d.type === "VariableDeclaration") for (const v of d.declarations) if (v.id.type === "Identifier" && v.init) decls.set(v.id.name, v.init);
+  }
+  const fnBody = (f) => { const b = unwrapTs(f.body); if (b.type !== "BlockStatement") return [b]; return b.body.filter((x) => x.type === "ReturnStatement" && x.argument).map((x) => x.argument); };
+  const collect = (e, byName) => {
+    e = unwrapTs(e);
+    if (!e) return;
+    if (e.type === "ObjectExpression") roots.push(e);
+    else if (e.type === "ArrowFunctionExpression" || e.type === "FunctionExpression") fnBody(e).forEach((r) => collect(r, false));
+    else if (e.type === "CallExpression" && e.callee.type === "Identifier" && e.callee.name === "defineConfig" && e.arguments.length === 1) collect(e.arguments[0], false);
+    else if (byName && e.type === "Identifier" && decls.has(e.name)) collect(decls.get(e.name), false);
+  };
+  for (const st of ast.program.body) {
+    if (st.type === "ExportDefaultDeclaration") collect(st.declaration, true);
+    else if (st.type === "ExpressionStatement" && st.expression.type === "AssignmentExpression" && st.expression.operator === "=" && isModExports(st.expression.left)) collect(st.expression.right, true);
+  }
+  for (const o of roots) for (const pr of o.properties) if ((pr.type === "ObjectProperty" || pr.type === "ObjectMethod") && !pr.computed) props.add(pr);
+  return props;
+}
 function firstHits(ast, isCfg, isVite) {
+  const viteTop = isVite ? viteTopProps(ast) : new WeakSet();
   let best = null, dq = null;
   const stack = [ast.program];
   // Bits a node passes to its children. DEVSRV under a devServer or proxy key, LOCALOK in a dev-only branch.
@@ -1711,8 +1738,8 @@ function firstHits(ast, isCfg, isVite) {
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
     // The value of a devServer or proxy key in a build config, and both sides of a hostname check.
     if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed) {
-      const k = keyName(n.key), dev = DEV_KEYS.has(k) || (isVite && !(nb & NESTED) && VITE_KEYS.has(k));
-      extra = (v) => v === n.key ? 0 : (NESTED | (dev ? DEVSRV : 0));
+      const k = keyName(n.key), dev = DEV_KEYS.has(k) || (viteTop.has(n) && VITE_KEYS.has(k));
+      if (dev) extra = (v) => v === n.key ? 0 : DEVSRV;
     }
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { mark(n.left, LOCALOK); mark(n.right, LOCALOK); }
     if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object)) mark(n.arguments[0], LOCALOK);
