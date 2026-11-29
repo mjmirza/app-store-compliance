@@ -1576,7 +1576,7 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
 own_privacy_manifest() {
   find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
-    -o -name build -o -name .git ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
+    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
     | grep . >/dev/null
 }
 
@@ -1681,6 +1681,10 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 # Build output and tool caches never ship, so app discovery and the source list both skip them (#2431).
 # dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
 OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \))
+output_path() {  # 0 if a path from find sits in a pruned build or cache folder, a symlink to one included
+  case "/${1#"$DIR"}/" in */grafana-data/*|*/graphify-out/*|*/.superpowers/*|*/.next/*) return 0 ;; */src/dist-dev/*) return 1 ;; */dist-dev/*) return 0 ;; esac
+  return 1
+}
 find_app() {  # find_app <maxdepth> <find name expression...>
   local depth="$1"; shift
   find "$DIR" -mindepth 1 -maxdepth "$depth" \
@@ -3094,7 +3098,7 @@ ENTPY
         -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
         -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
         -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
-      ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
+      "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
       -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
       | while IFS= read -r manifest; do
           python3 "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null
@@ -3626,6 +3630,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
       -o -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'build.gradle' -o -name 'build.gradle.kts' -o -name 'package.json' | while IFS= read -r m; do
         case "$m" in *.xcodeproj/*|*.xcworkspace/*) continue ;; esac
         case "/$m/" in *Tests/*|*/androidTest/*|*/__tests__/*|*/test/*|*/tests/*|*/integration_test/*) continue ;; esac
+        output_path "$m" && continue
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
@@ -3637,6 +3642,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
       done
     find_app 12 \( -type d \( -name ios -o -name android \) \) -o -type l | while IFS= read -r d; do
       case "/$d/" in *Tests/*|*/androidTest/*|*/__tests__/*|*/test/*|*/tests/*|*/integration_test/*) continue ;; esac
+      output_path "$d" && continue
       if [ -L "$d" ]; then linked_app_dir "$d" && printf '%s\n' "$d"; continue; fi
       native_dir_has_project "$d" && printf '%s\n' "$d"
     done
