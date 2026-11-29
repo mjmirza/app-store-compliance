@@ -6618,6 +6618,55 @@ D="$(mktemp -d)"; mkdir -p "$D/src/dist-dev/tools/dist-dev"; printf '<html></htm
 OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-92 scanning src skips a dist-dev nested in its dist-dev" || ok "2431-92 scanning src skips a dist-dev nested in its dist-dev"
 rm -rf "$D"
+# Each React, Expo, Flutter, Capacitor or Cordova marker alone keeps a native host with the root.
+while IFS= read -r MK; do
+  [ -n "$MK" ] || continue
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf '%s\n' "$MK" > "$D/Native/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-93 the marker ($MK) keeps the host with the root" || ok "2431-93 the marker ($MK) keeps the host with the root"
+  rm -rf "$D"
+done <<'MARKERS'
+let b: RCTBridge?
+let v: RCTRootView?
+let v: RCTSurfaceHostingProxyRootView?
+let v: RCTSurfaceHostingView?
+let f: RCTReactNativeFactory?
+class A: RCTAppDelegate {}
+import React
+import React_Core
+class M: ReactActivity {}
+class H: ReactNativeHost {}
+class A: ReactApplication {}
+let m: ReactInstanceManager?
+class D: RCTDefaultReactNativeFactoryDelegate {}
+class D: ReactNativeDelegate {}
+class A: ExpoAppDelegate {}
+let f: ExpoReactNativeFactory?
+pod 'React-Core'
+// react-native host
+let c = CodePush.self
+import ExpoModulesCore
+class A: EXAppDelegate {}
+let e: FlutterEngine?
+let v: FlutterViewController?
+#import <Flutter/Flutter.h>
+#import <React/Foo.h>
+import Capacitor
+#import <Capacitor/Capacitor.h>
+let v: CAPBridgeViewController?
+#import <Cordova/Foo.h>
+import Cordova
+let v: CDVViewController?
+let p: CDVPlugin?
+class A: CDVAppDelegate {}
+import Flutter
+MARKERS
+# A symlink into src keeps src/dist-dev as source when the scan starts at the link.
+P="$(mktemp -d)"; mkdir -p "$P/src/dist-dev"; printf '<html></html>' > "$P/src/index.html"; printf 'document.cookie = "a=1";\n' > "$P/src/dist-dev/app.js"
+ln -s "$P/src" "$P/mobile"
+OUT="$(cd "$P/mobile" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-94 src/dist-dev reached through a symlink is still source" || bad "2431-94 src/dist-dev reached through a symlink is still source"
+rm -rf "$P"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
