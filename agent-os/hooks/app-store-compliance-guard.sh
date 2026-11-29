@@ -3229,17 +3229,32 @@ import unicodedata
 # Prints the highest targetSdkVersion(N) written as code inside android { } of the given Gradle files.
 # Strings, templates and comments are blanked by a stack lexer, Kotlin rules in .kts, Groovy in .gradle.
 CALL = re.compile(
-    r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\([ \t]*([0-9]+)[ \t]*\)", re.M
+    r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\(\s*([0-9]+)\s*\)", re.M
 )
 SLASHY_AFTER = set("=([,:~?&|!+-*{;^%<>")
-SLASHY_KW = {"return", "case", "assert", "in", "else"}
+# Groovy keywords. A slashy string may follow any of them, as GroovyLexer.isRegexAllowed reads it.
+SLASHY_KW = set(
+    "as def in trait threadsafe var abstract assert break case catch class const continue default do"
+    " else enum extends final finally for goto if implements import instanceof interface native new"
+    " non-sealed package permits private protected public record return sealed static strictfp super"
+    " switch synchronized throw throws transient try void volatile while yield boolean byte char short"
+    " int long float double".split()
+)
 # A Java identifier part, the way Groovy and Kotlin read a name.
 PART = {"Mn", "Mc", "Pc", "Sc", "Nd", "Nl", "Cf"}
 
 
+def name_start(c):
+    return c.isalpha() or unicodedata.category(c) in ("Pc", "Sc", "Nl")
+
+
+def name_part(c):
+    return c.isalnum() or unicodedata.category(c) in PART
+
+
 def name_end(s, i):
     j, n = i + 1, len(s)
-    while j < n and (s[j].isalnum() or unicodedata.category(s[j]) in PART):
+    while j < n and name_part(s[j]):
         j += 1
     return j
 
@@ -3254,6 +3269,7 @@ def blank(s, kts):
     word = ""  # the code word that ended at last, so a slashy opener never rescans the text
     nl = False  # a newline since last, which ends a Groovy statement unless ( or [ is innermost
     last_slash = s.rfind("/")  # Groovy lexes a slashy string only when a closing slash follows
+    last_dslash = s.rfind("/$")
 
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
@@ -3299,13 +3315,13 @@ def blank(s, kts):
                 k += 1
             if k >= 2 and s.startswith('"', i + k):
                 w = 3 if s.startswith('"""', i + k) else 1
-                stack.append(['"' * w, k])
+                stack.append(['"' * w, k, "$" * k + "{"])
                 out.append(" " * (k + w))
                 i += k + w
                 continue
             if kts and c == "`":
                 j = s.find("`", i + 1)
-                e = s.find("\n", i + 1)
+                e = s.find("\n", i + 1, j if j >= 0 else n)
                 j = n if j < 0 else j
                 j = e if 0 <= e < j else j
                 out.append(" " * (min(j + 1, n) - i))
@@ -3318,7 +3334,7 @@ def blank(s, kts):
                 kind, w = "'''", 3
             elif c == '"' or c == "'":
                 kind, w = c, 1
-            elif not kts and s.startswith("$/", i):
+            elif not kts and s.startswith("$/", i) and i + 2 <= last_dslash:
                 kind, w = "$/", 2
             elif (
                 not kts
@@ -3351,7 +3367,7 @@ def blank(s, kts):
                     continue
                 top[1] -= 1
             inside = len(stack) > 1
-            if c.isalpha() or c in "_$":
+            if name_start(c):
                 j = name_end(s, i)
                 for ch in s[i:j]:
                     put(ch, not inside)
@@ -3378,6 +3394,10 @@ def blank(s, kts):
             out.append("  ")
             i += 2
             continue
+        if kind == "$/" and s.startswith("$/$", i):
+            out.append("   ")
+            i += 3
+            continue
         if kind == "$/" and (s.startswith("$$", i) or s.startswith("$/", i)):
             out.append("  ")
             i += 2
@@ -3388,8 +3408,15 @@ def blank(s, kts):
                 put(s[i + 1], False)
             i += 2
             continue
-        dollars = top[1] if len(top) > 1 else 1
-        if interp and kind != "'" and s.startswith("$" * dollars + "{", i):
+        dollars, opener = (top[1], top[2]) if len(top) > 2 else (1, "${")
+        if kts and kind != "'" and s.startswith(opener[:-1] + "`", i):
+            j = s.find("`", i + dollars + 1)
+            j = n - 1 if j < 0 else j
+            for ch in s[i:j + 1]:
+                put(ch, False)
+            i = j + 1
+            continue
+        if interp and kind != "'" and s.startswith(opener, i):
             stack.append(["code", 0, []])
             out.append(" " * (dollars + 1))
             i += dollars + 1
@@ -3421,8 +3448,8 @@ def android_only(s):
         c = s[i]
         if (
             s.startswith("android", i)
-            and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_.$"))
-            and not (i + 7 < n and s[i + 7].isalnum())
+            and (i == 0 or not (name_part(s[i - 1]) or s[i - 1] == "."))
+            and not (i + 7 < n and name_part(s[i + 7]))
         ):
             pending = True
             out.append(" " * 7)

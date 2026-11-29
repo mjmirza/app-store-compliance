@@ -1377,6 +1377,54 @@ tsdk_case "a closure argument closes before a division in parentheses" 'android 
     targetSdkVersion(37)
     */
 }' 35 build.gradle
+tsdk_case "a call split across lines is read" 'android {
+    defaultConfig {
+        targetSdkVersion(
+            30
+        )
+    }
+}' 30
+tsdk_case "an escaped dollar-slashy delimiter inside the string does not open a template" 'android {
+    def example = $/The template marker is $/${/$
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a dollar name divided with no dollar-slashy close after it is division" 'android {
+    def $ = 4096; def kb = $/1024
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a Kotlin interpolated backtick name holding a quote stays in the string" 'android { defaultConfig {
+    val `"` = "x"
+    val label = "$`"`"
+    targetSdkVersion(35)
+} }' 35
+tsdk_case "a slashy string after yield is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = switch (1) {
+        case 1 -> { yield /Upgrade notes:
+targetSdkVersion(37)
+/ }
+        default -> ""
+    }
+}' 35 build.gradle
+tsdk_case "a currency sign can start a name" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def €in = 4096
+    def kb = €in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a combining mark before android makes a longer name" 'def x́android = { Closure ignored -> }
+x́android { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a dollar-slashy close followed by in leaves a keyword" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def m = $/x/$in /x
+targetSdkVersion(37)
+/
+}' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
