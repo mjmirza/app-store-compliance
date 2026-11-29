@@ -3274,7 +3274,7 @@ def blank(s, kts):
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
 
-    dend = -1
+    dend = qend = -1
     while i < n:
         top = stack[-1]
         if s[i] == "$" and i >= dend:
@@ -3374,8 +3374,7 @@ def blank(s, kts):
                 j = name_end(s, i)
                 for ch in s[i:j]:
                     put(ch, not inside)
-                after_dot = last == "."
-                last, word = s[j - 1], ("" if after_dot else s[i:j])
+                last, word = s[j - 1], s[i:j]
                 nl = False
                 i = j
                 continue
@@ -3428,8 +3427,12 @@ def blank(s, kts):
         close = "/$" if kind == "$/" else kind
         if s.startswith(close, i):
             j = i + len(close)
-            while len(close) == 3 and j < n and s[j] == close[0]:
-                j += 1
+            if len(close) == 3:
+                if not i < qend:
+                    qend = i
+                    while qend < n and s[qend] == close[0]:
+                        qend += 1
+                j = qend
             # Kotlin ends a raw string at the last quote of a run, Groovy too for a run of four or five.
             if not kts and len(close) == 3 and j - i not in (4, 5):
                 j = i + 3

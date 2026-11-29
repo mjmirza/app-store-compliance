@@ -928,16 +928,14 @@ tsdk_case "a slashy string after in does not expose a fake call" 'android {
 targetSdkVersion(37)
 /
 }' 35 build.gradle
-tsdk_case "a property named in divided by a number is not a slashy string" 'android {
-    def traffic = ["in": 4096]
-    def incomingKb = traffic.in / 1024
-    defaultConfig {
-        targetSdkVersion(Integer.parseInt(project.TARGET_SDK))
-        /*
-        targetSdkVersion(33)
-        */
-    }
-}' '' build.gradle
+tsdk_case "a slash after a keyword member name opens a slashy string, as Groovy lexes it" 'def helper = [return: { text -> println text }]
+android {
+    defaultConfig { targetSdkVersion(35) }
+    helper.return /{ targetSdkVersion(37) }/
+}' 35 build.gradle
+tsdk_case "a closed string resets the previous word so a later division stays division" 'def ignored() { return "12" / 2 }
+android { defaultConfig { targetSdkVersion(35) } }
+def ignored2() { return 12 / 2 }' 35 build.gradle
 tsdk_case "a single-quoted Groovy string inside the android block does not expose a fake call" 'android {
     defaultConfig { targetSdkVersion(35) }
     def migrationExample = '"'"'{ targetSdkVersion(37) }'"'"'
