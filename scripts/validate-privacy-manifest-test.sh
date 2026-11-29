@@ -322,6 +322,16 @@ blank_case "a data value as a tracking domain" "$T/dd31.xcprivacy" APPLE-MANIFES
 write_manifest "$T/dd31b.xcprivacy" true '<array><string>att.attr.appsflyersdk.com</string><data>ZXhhbXBsZS5jb20=</data></array>' '<array/>'
 blank_case "a data value beside a valid tracking domain" "$T/dd31b.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
 
+# 32 an empty value of the wrong type is still not an array, with tracking on or off
+for trk in true false; do
+  n=0
+  for w in '<string></string>' '<dict/>' '<integer>0</integer>' '<false/>' '<data></data>'; do
+    n=$((n+1))
+    write_manifest "$T/ed-$trk-$n.xcprivacy" "$trk" "$w" '<array/>'
+    blank_case "tracking $trk, empty domains value $w" "$T/ed-$trk-$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyTrackingDomains must be an array'
+  done
+done
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
