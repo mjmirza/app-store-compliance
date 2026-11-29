@@ -1629,9 +1629,9 @@ JS_STRINGS_JS='const fs = require("fs");
 const [parserPath, pattern, cfgList] = process.argv.slice(1);
 const { parse } = require(parserPath);
 const re = new RegExp(pattern);
-// Build configs at a package root. A string under a top-level devServer or proxy key of the exported config never ships.
+// Build configs at a package root. A string under a top-level devServer key of the exported config never ships.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
-const DEV_KEYS = new Set(["devServer", "proxy"]);
+const DEV_KEYS = new Set(["devServer"]);
 // In a vite config the top-level server, preview and test settings never ship either. define and the rest are read.
 const VITE_KEYS = new Set(["server", "preview", "test"]);
 const VITE_CFG = /(^|\/)vite[.]config[.][cm]?[jt]s$/;
@@ -1701,13 +1701,26 @@ function viteTopProps(ast) {
   for (const st of ast.program.body) {
     const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
     if (d && d.type === "VariableDeclaration") for (const v of d.declarations) if (v.id.type === "Identifier" && v.init) decls.set(v.id.name, v.init);
+    if (d && d.type === "FunctionDeclaration" && d.id) decls.set(d.id.name, d);
   }
-  const fnBody = (f) => { const b = unwrapTs(f.body); if (b.type !== "BlockStatement") return [b]; return b.body.filter((x) => x.type === "ReturnStatement" && x.argument).map((x) => x.argument); };
+  // Every value a function can return, through if, switch, try and blocks, never inside a nested function.
+  const returns = (st, acc) => {
+    if (!st || typeof st !== "object") return acc;
+    if (st.type === "ReturnStatement") { if (st.argument) acc.push(st.argument); return acc; }
+    if (/Function|Class/.test(st.type)) return acc;
+    for (const k of ["body", "consequent", "alternate", "block", "handler", "finalizer", "cases"]) {
+      const v = st[k];
+      if (Array.isArray(v)) v.forEach((x) => returns(x, acc)); else if (v && typeof v === "object") returns(v, acc);
+    }
+    return acc;
+  };
+  const fnBody = (f) => { const b = unwrapTs(f.body); return b.type === "BlockStatement" ? returns(b, []) : [b]; };
   const collect = (e, byName) => {
     e = unwrapTs(e);
     if (!e) return;
     if (e.type === "ObjectExpression") roots.push(e);
-    else if (e.type === "ArrowFunctionExpression" || e.type === "FunctionExpression") fnBody(e).forEach((r) => collect(r, false));
+    else if (e.type === "ArrowFunctionExpression" || e.type === "FunctionExpression" || e.type === "FunctionDeclaration") fnBody(e).forEach((r) => collect(r, true));
+    else if (e.type === "ConditionalExpression") { collect(e.consequent, byName); collect(e.alternate, byName); }
     else if (e.type === "ArrayExpression") e.elements.forEach((x) => collect(x, byName));
     else if (e.type === "CallExpression" && e.callee.type === "Identifier" && /^(defineConfig|defineNuxtConfig|mergeConfig|merge)$/.test(e.callee.name)) e.arguments.forEach((x) => collect(x, byName));
     else if (byName && e.type === "Identifier" && decls.has(e.name)) collect(decls.get(e.name), false);
@@ -1799,18 +1812,20 @@ try {
 } catch (e) { p = ""; }
 process.stdout.write(p);'
 js_parser() {  # prints the path of a trusted @babel/parser, or nothing
-  local p="" g d
+  local p="" g d r
   d="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
+  # A parser anywhere in the scanned tree is the project's, so the boundary is the root a multi-app scan started at.
+  r="$(cd "${PROJECT_ROOT:-$DIR}" 2>/dev/null && pwd -P)" || r="$d"
   if [ "${APP_STORE_GUARD_TRUST_PROJECT_BABEL:-0}" = 1 ]; then
     p="$(cd / && node -e "$JS_PARSER_JS" project "$d" "$d" 2>/dev/null)"
   fi
   if [ -z "$p" ] && [ -n "${BABEL_PARSER_DIR:-}" ] && [ -d "$BABEL_PARSER_DIR" ]; then
-    g="$(cd "$BABEL_PARSER_DIR" && pwd -P)" && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g" "$d" 2>/dev/null)"
+    g="$(cd "$BABEL_PARSER_DIR" && pwd -P)" && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g" "$r" 2>/dev/null)"
   fi
   if [ -z "$p" ] && command -v npm >/dev/null 2>&1; then
     # npm turns on Node's compile cache, which would leave node-compile-cache in $TMPDIR after the scan.
     g="$(cd / && NODE_DISABLE_COMPILE_CACHE=1 npm root -g 2>/dev/null)"
-    [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$d" 2>/dev/null)"
+    [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$r" 2>/dev/null)"
   fi
   printf '%s' "$p"
 }

@@ -4530,6 +4530,24 @@ export default config;"
   js_case "js-137 an import = require() of a staging URL fires" src/api.ts:1 api.ts "import api = require('https://staging.acme.io/api.js');"
   js_case "js-138 a backend call compared with location.hostname still fires" src/a.js:1 a.js "export const ok = location.hostname === await fetch('http://localhost:3000/host').then((r) => r.text());"
   js_case "js-139 a staging URL wrapped in as const still fires" src/api.ts:1 api.ts "export const api = 'https://staging.acme.io' as const;"
+  js_at "js-140 a top-level Nuxt proxy destination still fires" nuxt.config.js:1 nuxt.config.js "export default { axios: { proxy: true }, proxy: { '/api/': 'https://staging.acme.io' } };"
+  js_at "js-141 a devServer in a const a config function returns stays silent" 0 vue.config.js "const config = { devServer: { proxy: 'http://localhost:3000' } };
+module.exports = () => config;"
+  js_at "js-142 a devServer in a conditional return stays silent" 0 webpack.config.js "module.exports = (env) => { if (env.prod) { return { mode: 'production' }; } return { devServer: { proxy: 'http://localhost:3000' } }; };"
+  js_at "js-143 a devServer returned by a function declaration stays silent" 0 webpack.config.js "function config() { return { devServer: { proxy: 'http://localhost:3000' } }; }
+module.exports = config;"
+  js_case "js-144 a staging URL in a runtime enum fires" src/api.ts:1 api.ts "enum Api { URL = 'https://staging.acme.io' }
+fetch(Api.URL);"
+  js_at "js-145 a devServer in defineNuxtConfig stays silent" 0 nuxt.config.ts "export default defineNuxtConfig({ devServer: { url: 'http://localhost:3000' } });"
+  # A parser inside the scanned tree is never trusted, even while a multi-app scan is on one of its apps.
+  D="$(mktemp -d)"; NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
+  for a in one two; do mkdir -p "$D/apps/$a/ios/App" "$D/apps/$a/android" "$D/apps/$a/src"; printf '<plist/>' > "$D/apps/$a/ios/App/Info.plist"
+    printf '{"name":"%s","dependencies":{"react-native":"0.80.0"}}\n' "$a" > "$D/apps/$a/package.json"
+    printf "export const api = 'https://staging.acme.io';\n" > "$D/apps/$a/src/api.ts"; done
+  plant_parser "$D"
+  OUT="$(BABEL_PARSER_DIR="$D/node_modules/@babel/parser" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
+  [ ! -e "$D/node_modules/@babel/parser/MARKER" ] && ok "js-146 a parser at the scan root is refused for every app of a multi-app scan" || bad "js-146 a parser at the scan root is refused for every app of a multi-app scan"
+  rm -rf "$D" "$NOGLOBAL"
   js_at "js-93 a single-quoted host in a jest.config.js inside app source stays silent" 0 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-94 a single-quoted host in a root jest.config.js stays silent" 0 jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-95 a single-quoted host in an msw handler under src/mocks stays silent" 0 src/mocks/handlers.ts "export const h = rest.get('http://localhost:3000/user', r);"
