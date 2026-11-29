@@ -6429,6 +6429,18 @@ for W in cookieBanner cookieConsentBanner acceptCookies cookiePreferences; do
   grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-67 $W in app source clears the cookie check" || ok "2431-67 $W in app source clears the cookie check"
   rm -rf "$D"
 done
+# A file whose name only starts with a lockfile name is app source and is read.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/package-lock.json.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-68 package-lock.json.js is not a lockfile and is read" || bad "2431-68 package-lock.json.js is not a lockfile and is read"
+rm -rf "$D"
+# Each consent word in app source clears the tracking check.
+for W in consentTracking disableTracking optOutTracking trackingPreferences; do
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'gtag("config", "G-1");\n%s();\n' "$W" > "$D/app.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-69 $W in app source clears the tracking check" || ok "2431-69 $W in app source clears the tracking check"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
