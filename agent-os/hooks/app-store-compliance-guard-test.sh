@@ -4625,6 +4625,47 @@ export function api(isDev) { return isDev ? 'http://localhost:3000' : 'https://a
   js_case "js-175 a localhost after __DEV__ || fires" src/a.ts:1 a.ts "export const api = __DEV__ || 'http://localhost:8081';"
   js_case "js-176 a localhost under import.meta.env.PROD fires" src/a.ts:1 a.ts "export const api = import.meta.env.PROD ? 'http://localhost:3000' : 'https://api.acme.io';"
   js_at "js-177 a localhost in src/scripts still fires" src/scripts/api.js:1 src/scripts/api.js "export const api = 'http://localhost:3000';"
+  js_case "js-178 a dev alias shadowed by a destructured parameter is not trusted" src/a.ts:2 a.ts "const isDev = __DEV__;
+export function api({ isDev }) { if (isDev) fetch('http://localhost:3000'); }"
+  js_case "js-179 a dev alias shadowed by a catch parameter is not trusted" src/a.ts:2 a.ts "const isDev = __DEV__;
+try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://api.acme.io'); }"
+  js_case "js-180 a decorator on a declare field is read" src/a.ts:1 a.ts "class C { @backend('http://localhost:3000') declare x: string; }"
+  js_case "js-181 a localhost under __DEV__ && another test stays silent" 0 a.ts "if (__DEV__ && enabled) { fetch('http://localhost:3000'); }"
+  js_case "js-182 a localhost under __DEV__ || another test fires" src/a.ts:1 a.ts "if (__DEV__ || enabled) { fetch('http://localhost:3000'); }"
+  js_case "js-183 a TypeScript import-equals path stays silent" 0 a.ts "import cfg = require('./staging.config');"
+  js_case "js-184 a localhost in the false branch of import.meta.env.PROD stays silent" 0 a.ts "export const api = import.meta.env.PROD ? 'https://api.acme.io' : 'http://localhost:3000';"
+  # A parser in a linked app folder is refused when the scan path is relative too.
+  D="$(mktemp -d)"; X="$(mktemp -d)"; NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
+  mkdir -p "$D/proj/apps/web" "$X/ios/App" "$X/src"; printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/proj/package.json"
+  printf '<html></html>\n' > "$D/proj/apps/web/index.html"; printf '{"name":"web"}\n' > "$D/proj/apps/web/package.json"
+  printf "export const api = 'https://api.acme.io';\n" > "$D/proj/apps/web/a.ts"
+  printf '<plist/>' > "$X/ios/App/Info.plist"; printf '{"name":"mobile","dependencies":{"react-native":"0.80.0"}}\n' > "$X/package.json"
+  printf "export const api = 'https://staging.acme.io';\n" > "$X/src/api.ts"
+  plant_parser "$X"; ln -s "$X" "$D/proj/apps/mobile"
+  OUT="$(cd "$D" && BABEL_PARSER_DIR="$X/node_modules/@babel/parser" PATH="$NOGLOBAL:$PATH" bash "$GUARD" proj 2>&1)"
+  [ ! -e "$X/node_modules/@babel/parser/MARKER" ] && ok "js-185 a linked app parser is refused for a relative scan path" || bad "js-185 a linked app parser is refused for a relative scan path"
+  rm -rf "$D" "$X" "$NOGLOBAL"
+  # Nx keeps a project.json beside an app's vite config, so the config reads as a build config.
+  D="$(mk_js a.ts 'export const ok = 1;')"; mkdir -p "$D/apps/mobile"; printf '{"name":"mobile"}\n' > "$D/apps/mobile/project.json"
+  printf "export default { server: { proxy: { '/api': 'http://localhost:3000' } } };\n" > "$D/apps/mobile/vite.config.ts"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"; ! rr_has 'APPLE-2.1-STAGING-BACKEND' && ok "js-186 an Nx app's vite config proxy stays silent" || bad "js-186 an Nx app's vite config proxy stays silent"
+  rm -rf "$D"
+  # The Ignite Reactotron config and the RN Storybook v9 folder never ship.
+  for F in app/devtools/ReactotronConfig.ts .rnstorybook/index.ts; do
+    D="$(mk_js a.ts 'export const ok = 1;')"; mkdir -p "$D/$(dirname "$F")"; printf "Reactotron.configure({ host: 'localhost', url: 'http://localhost:7007' });\n" > "$D/$F"
+    OUT="$(bash "$GUARD" "$D" 2>&1)"; ! rr_has 'APPLE-2.1-STAGING-BACKEND' && ok "js-187 $F stays silent" || bad "js-187 $F stays silent"
+    rm -rf "$D"
+  done
+  js_case "js-188 a localhost after !__DEV__ || stays silent" 0 a.ts "!__DEV__ || connect('http://localhost:8081');"
+  js_case "js-189 a localhost in the false branch of an env PROD test stays silent" 0 a.ts "export const api = import.meta.env.PROD ? 'https://api.acme.io' : 'http://localhost:3000';"
+  js_case "js-190 a declare const emits nothing and stays silent" 0 a.ts "declare const BASE = 'https://staging.acme.io';"
+  js_case "js-191 a define value after the deps fires" src/a.ts:1 a.ts "define('cfg', [], 'staging.acme.io');"
+  js_case "js-192 a bare host passed to new URL with a module base fires" src/a.ts:1 a.ts "export const u = new URL('localhost', import.meta.url);"
+  # Looking up the global parser leaves no npm log file in the home folder.
+  D="$(mk_js a.ts 'export const ok = 1;')"; H="$(mktemp -d)"
+  OUT="$(HOME="$H" BABEL_PARSER_DIR= bash "$GUARD" "$D" 2>&1)"
+  [ -z "$(find "$H" -type f 2>/dev/null | grep _logs)" ] && ok "js-193 the global parser lookup writes no npm log" || bad "js-193 the global parser lookup writes no npm log"
+  rm -rf "$D" "$H"
   js_case "js-106 a capacitor origin with a staging path still fires" src/a.js:1 a.js "export const u = 'capacitor://localhost/https://staging.acme.io';"
   # #2423 round 3. More dev-only files read only for double quotes, as on main, and bare hosts that main fires on.
   for cfg in wdio.conf.js karma.conf.js proxy.conf.js webpack.dev.js webpack.local.js config/jest.config.js; do

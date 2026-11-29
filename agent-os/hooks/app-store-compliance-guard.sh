@@ -1592,7 +1592,7 @@ ship_has() {  # grep_has over the files that ship. Test files are left out when 
 JS_STR_EXT_RE='\.(js|jsx|ts|tsx|mjs|cjs)$'
 # Test files, test folders, stories, test setup, msw mocks and root dev scripts never ship. The new quote styles do not count in
 # them, so only today's double-quoted strings can fire there, as before (#2402).
-JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook)/|(^|/)mocks/|^scripts/|(^|/)(apps|packages)/[^/]+/scripts/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
+JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook|[.]rnstorybook)/|(^|/)ReactotronConfig[.][cm]?[jt]sx?$|(^|/)mocks/|^scripts/|(^|/)(apps|packages)/[^/]+/scripts/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
 # Test, lint and style tool configs never ship either, but only at the scan root or a package root (#2423).
 JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|development|local)([.]config)?|webpack[.]config[.](dev|development|local))[.][cm]?[jt]s$'
 # A jest, vitest, karma or wdio config is a test tool wherever it lives.
@@ -1602,7 +1602,7 @@ JS_BUILDCFG_RE='^(next|vue|nuxt|svelte|astro|vite|webpack|rollup|babel|metro|cra
 js_root_cfg() {  # $1 file, $2 name regex. True when the name matches and it sits at the scan root or a package root
   local b="${1##*/}" d="${1%/*}"
   [[ "$b" =~ $2 ]] || return 1
-  [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ]
+  [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ] || [ -f "$d/project.json" ]
 }
 js_dev_only() {  # $1 file. Test configs anywhere, CRA src/setupProxy and dev-only Angular environments
   local b="${1##*/}" d="${1%/*}"
@@ -1650,6 +1650,9 @@ const devTest = (t) => {
   if (t.type === "Identifier") return t.name === "__DEV__" ? 1 : (DEV_ALIAS.get(t.name) || 0);
   if (t.type === "MemberExpression" && !t.computed && metaEnv(t.object)) return t.property.name === "DEV" ? 1 : t.property.name === "PROD" ? -1 : 0;
   if (t.type === "UnaryExpression" && t.operator === "!") return -devTest(t.argument);
+  // a && b is true only in dev when either side is, a || b only when both are.
+  if (t.type === "LogicalExpression" && t.operator === "&&") return (devTest(t.left) > 0 || devTest(t.right) > 0) ? 1 : 0;
+  if (t.type === "LogicalExpression" && t.operator === "||") return (devTest(t.left) > 0 && devTest(t.right) > 0) ? 1 : 0;
   if (t.type === "BinaryExpression" && /^[!=]={1,2}$/.test(t.operator)) {
     const v = modeMember(t.left) ? plainText(t.right) : modeMember(t.right) ? plainText(t.left) : null;
     const d = v === "development" ? 1 : v === "production" ? -1 : 0;
@@ -1674,7 +1677,7 @@ const builtUrl = (n) => (n.type === "TemplateLiteral" || (n.type === "BinaryExpr
 // The keys of a module path node whose values are still that path: the pieces of a template or a + concatenation,
 // the branches of a ?: or a fallback, and the items of an AMD require([...]) list. A string inside anything else,
 // a nested call, object or array, is read as before (#2423 review).
-const PATH_KEYS = { ConditionalExpression: ["consequent", "alternate"], LogicalExpression: ["left", "right"] };
+const PATH_KEYS = { ConditionalExpression: ["consequent", "alternate"], LogicalExpression: ["left", "right"], TSExternalModuleReference: ["expression"] };
 // The leading piece of a template or a + concatenation, __dirname read as /. Only . or / there is visibly a file path.
 const DIR_VARS = new Set(["__dirname", "__filename"]);
 const lead = (a) => !a ? null : a.type === "StringLiteral" ? a.value : (a.type === "Identifier" && DIR_VARS.has(a.name)) ? "/" : a.type === "TemplateLiteral" ? (((a.quasis[0].value.cooked ?? a.quasis[0].value.raw) === "" && a.expressions.length) ? lead(a.expressions[0]) : (a.quasis[0].value.cooked ?? a.quasis[0].value.raw)) : (a.type === "BinaryExpression" && a.operator === "+") ? lead(a.left) : null;
@@ -1718,7 +1721,9 @@ function firstHits(ast) {
     const n = stack.pop();
     nb = (n && typeof n === "object") ? (bits.get(n) | 0) : 0; extra = null;
     if (Array.isArray(n)) { for (const c of n) push(c, inPath.has(n), cont.has(n)); continue; }
-    if (!n || typeof n.type !== "string" || typeOnly(n)) continue;
+    // A declare field emits nothing, but its decorators still run.
+    if (n && typeof n.type === "string" && typeOnly(n)) { if (Array.isArray(n.decorators)) push(n.decorators, false); continue; }
+    if (!n || typeof n.type !== "string") continue;
     let text = null;
     if (n.type === "StringLiteral") text = n.value;
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
@@ -1756,7 +1761,7 @@ function firstHits(ast) {
         continue;
       }
       const along = inPath.has(n) && !builtUrl(n) && pathKeys(n, amd, cont).includes(k);
-      push(n[k], along || (k === "source" && /^(Import|Export)/.test(n.type)), along && contKey(n, k));
+      push(n[k], along || (k === "source" && /^(Import|Export)/.test(n.type)) || (k === "moduleReference" && n.type === "TSImportEqualsDeclaration"), along && contKey(n, k));
     }
   }
   return [best, dq];
@@ -1765,13 +1770,25 @@ function firstHits(ast) {
 // parameter, is not trusted.
 function devAliases(ast) {
   DEV_ALIAS.clear(); const count = new Map(), cand = new Map(), st = [ast];
-  const bind = (id) => { if (id && id.type === "Identifier") count.set(id.name, (count.get(id.name) || 0) + 1); };
+  // Every name a pattern binds, destructured and defaulted ones included.
+  const bind = (p) => {
+    if (!p || typeof p !== "object") return;
+    if (p.type === "Identifier") { count.set(p.name, (count.get(p.name) || 0) + 1); return; }
+    if (p.type === "ObjectPattern") { for (const q of p.properties) bind(q.type === "RestElement" ? q.argument : q.value); return; }
+    if (p.type === "ArrayPattern") { for (const q of p.elements) bind(q); return; }
+    if (p.type === "AssignmentPattern") { bind(p.left); return; }
+    if (p.type === "RestElement") { bind(p.argument); return; }
+    if (p.type === "TSParameterProperty") bind(p.parameter);
+  };
   while (st.length) {
     const n = st.pop();
     if (!n || typeof n !== "object") continue;
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
     if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); const v = n.kind === "const" && d.id.type === "Identifier" ? devTest(d.init) : 0; if (v) cand.set(d.id.name, v); }
     if (/Function/.test(n.type) && Array.isArray(n.params)) n.params.forEach(bind);
+    if (/Function|Class/.test(n.type) && n.id) bind(n.id);
+    if (n.type === "CatchClause") bind(n.param);
+    if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) bind(n.local);
     for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);
   }
   for (const [k, v] of cand) if (count.get(k) === 1) DEV_ALIAS.set(k, v);
@@ -1817,7 +1834,7 @@ ${ALL_APP_ROOTS:-}"
   fi
   if [ -z "$p" ] && command -v npm >/dev/null 2>&1; then
     # npm turns on Node's compile cache, which would leave node-compile-cache in $TMPDIR after the scan.
-    g="$(cd / && NODE_DISABLE_COMPILE_CACHE=1 npm root -g 2>/dev/null)"
+    g="$(cd / && NODE_DISABLE_COMPILE_CACHE=1 npm root -g --logs-max=0 2>/dev/null)"
     [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$r" "$d" 2>/dev/null)"
   fi
   printf '%s' "$p"
@@ -4255,7 +4272,7 @@ echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
 rule_pack_line
 ROOTS="$(app_roots)"
-ALL_APP_ROOTS="$ROOTS"
+ALL_APP_ROOTS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -n "$r" ] && (cd "$r" 2>/dev/null && pwd -P); done)"
 if [ -n "$ROOTS" ]; then
   PROJECT_ROOT="${DIR%/}"
   echo "Apps. $(printf '%s\n' "$ROOTS" | grep -c .) app roots, each scanned on its own"
