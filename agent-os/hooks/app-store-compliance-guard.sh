@@ -3223,6 +3223,7 @@ if [ "$IS_AND" -eq 1 ]; then
     | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -z "$TSDK" ] && command -v python3 >/dev/null 2>&1; then
     IFS= read -r -d '' TSDK_PY <<'TSDKPY' || :
+import functools
 import re
 import sys
 import unicodedata
@@ -3459,19 +3460,26 @@ def back(s, j):
     return j
 
 
+@functools.lru_cache(maxsize=2)
+def angle_pairs(s):
+    """Each > mapped to the < that balances it, found in one pass so any length of type arguments is read."""
+    pairs, open_at = {}, []
+    for k, ch in enumerate(s):
+        if ch == "<":
+            open_at.append(k)
+        elif ch == ">" and open_at:
+            pairs[k] = open_at.pop()
+    return pairs
+
+
 def member(s, i):
     """True after a member dot, a Groovy .& or :: method pointer, or a dot then @ or <type arguments>."""
     j = back(s, i - 1)
     if j > 0 and s[j] == "&" and s[j - 1] == "." or s[j - 1 : j + 1] == "::":
         return True
     if j >= 0 and s[j] == ">":
-        depth, k = 0, j
-        while k >= max(0, j - 1000):
-            depth += (s[k] == ">") - (s[k] == "<")
-            if depth == 0:
-                break
-            k -= 1
-        j = back(s, k - 1) if depth == 0 else -1
+        k = angle_pairs(s).get(j)
+        j = -1 if k is None else back(s, k - 1)
     elif j >= 0 and s[j] == "@":
         j = back(s, j - 1)
     return j >= 0 and s[j] == "."
