@@ -6568,6 +6568,30 @@ ln -s "$X" "$D/apps/mobile"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && ok "2431-85 a cache name above the scan root does not hide a linked app" || bad "2431-85 a cache name above the scan root does not hide a linked app"
 rm -rf "$P" "$X"
+# Glob characters in the scan root's path never let a nested cache in.
+for N in 'project[1]' 'project]1' 'project*' 'project?' 'project\x'; do
+  P="$(mktemp -d)"; D="$P/$N/.next"; mkdir -p "$D/tools/.next"; printf '<html></html>' > "$D/index.html"
+  printf 'document.cookie = "a=1";\n' > "$D/tools/.next/plugin.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-86 a nested cache stays out when the root path holds $N" || ok "2431-86 a nested cache stays out when the root path holds $N"
+  mkdir -p "$D/android/app/src/main"; printf '<manifest package="a.b"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+  printf 'apply plugin: "com.android.application"\nandroid { buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && bad "2431-89 the root's own Gradle file is read when its path holds $N" || ok "2431-89 the root's own Gradle file is read when its path holds $N"
+  rm -rf "$P"
+done
+# A name with an underscore where a dot belongs is not a donation link or a tracker.
+for U in opencollective_com ko-fi_com patreon_com buymeacoffee_com github_com/sponsors liberapay_com paypal_com/donate; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  printf 'val k = "%s"\n' "$U" > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" && bad "2431-87 $U is not a donation link" || ok "2431-87 $U is not a donation link"
+  rm -rf "$D"
+done
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'const analytics_js = 1;\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-88 analytics_js is not a tracker" || ok "2431-88 analytics_js is not a tracker"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
