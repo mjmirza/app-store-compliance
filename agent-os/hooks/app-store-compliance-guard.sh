@@ -2245,11 +2245,11 @@ def js_tokens(s, jsx=False):
                 i += 1
             elif s.startswith("</", i):
                 jx.append(["tag", 0, True])
-                toks += [("p", "<", start), ("p", "/", False)]
+                toks += [("p", "<", start, "jsx"), ("p", "/", False)]
                 i += 2
             else:
                 jx.append(["tag", 0, False])
-                toks.append(("p", "<", start))
+                toks.append(("p", "<", start, "jsx"))
                 i += 1
             continue
         c = s[i]
@@ -2315,7 +2315,15 @@ def js_tokens(s, jsx=False):
                 and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
                 and prev_nonspace(s, i) == p[1] * 2
             )
-            if not postfix and (
+            pn = prev_nonspace(s, i)
+            nonnull = (
+                len(toks) > 1
+                and p[:2] == ("p", "!")
+                and len(pn) == 2
+                and (pn[0].isalnum() or pn[0] in "_$)]")
+                and not (toks[-2][0] == "id" and toks[-2][1] in RE_AFTER_KW)
+            )
+            if not postfix and not nonnull and (
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
                 or (p[0] == "id" and p[1] in RE_AFTER_KW)
@@ -2368,6 +2376,9 @@ def js_tokens(s, jsx=False):
                 jx.append(["kids"])
         elif jsx and c == "<" and not intag and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_$>") and jsx_start(toks) and not TS_GENERIC.match(s, i):
             jx.append(["tag", 0, False])
+            toks.append(("p", "<", start, "jsx"))
+            i += 1
+            continue
         if c in "([{":
             depth += 1
         elif c in ")]}":
@@ -2380,7 +2391,7 @@ def js_tokens(s, jsx=False):
             parens.append(ctl)
         elif c == ")" and parens and parens.pop():
             ctrl.add(len(toks))
-        if c == "\\" or s.startswith("<!--", i):
+        if c == "\\" or s.startswith("<!--", i) or (c == "(" and toks and toks[-1][:2] == ("id", "with")):
             return toks + [BAD]
         toks.append(("p", c, start))
         i += 1
@@ -2744,6 +2755,10 @@ def common(provs):
     return out
 
 
+def jsx_lt(t):
+    return t is not None and len(t) > 3 and t[3] == "jsx"
+
+
 def member_use(toks, k):
     # toks[k] starts name.member...; True when the path is called or is a JSX tag name.
     m = k + 1
@@ -2751,9 +2766,7 @@ def member_use(toks, k):
         m += 2
     if is_(at(toks, m), "p", "("):
         return True
-    if is_(at(toks, k - 1), "p", "<") and jsx_start(toks[max(0, k - 3) : k - 1]):
-        return True
-    return is_(at(toks, k - 1), "p", "/") and is_(at(toks, k - 2), "p", "<")
+    return jsx_lt(at(toks, k - 1)) or (is_(at(toks, k - 1), "p", "/") and jsx_lt(at(toks, k - 2)))
 
 
 def obj_used(toks, k, k0):
@@ -2762,7 +2775,7 @@ def obj_used(toks, k, k0):
         is_(at(toks, k + 1), "p", ".")
         and is_(at(toks, k + 2), "id")
         and at(toks, k + 2)[1] in JS_MEMBERS
-        and (is_(at(toks, k + 3), "p", "(") or (is_(at(toks, k0 - 1), "p", "<") and jsx_start(toks[max(0, k0 - 3) : k0 - 1])))
+        and (is_(at(toks, k + 3), "p", "(") or jsx_lt(at(toks, k0 - 1)))
     )
 
 
@@ -2941,7 +2954,7 @@ def dart_directives(toks):
         if toks[q] != ("p", "(") or (q and toks[q - 1][:2] in (("id", "if"), ("id", "while"), ("id", "for"), ("id", "switch"))):
             continue
         after = toks[r + 1 : r + 3]
-        if after[:1] == [("p", "{")] or after == [("p", "="), ("p", ">")] or after[:1] == [("id", "async")]:
+        if after[:1] in ([("p", "{")], [("id", "async")], [("id", "sync")], [("p", ":")]) or after == [("p", "="), ("p", ">")]:
             for x in range(q + 1, r):
                 if toks[x][0] == "id" and toks[x - 1] != ("p", ".") and toks[x + 1] in (("p", ","), ("p", ")"), ("p", "="), ("p", "]"), ("p", "}"), ("p", ":")):
                     names.add(toks[x][1])

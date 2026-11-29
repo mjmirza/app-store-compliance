@@ -4234,6 +4234,37 @@ D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 await R.presentPaywall();")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_check "subt-237 a destructuring assignment to the paywall member does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+export const Screen = () => <View><R.Paywall /></View>;")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-238 a paywall nested inside other JSX counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const fraction = count! / total;
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-239 a division after a non-null assertion still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'main.dart';
+Future<void> open() async {
+  await RevenueCatUI.presentPaywallIfNeeded('pro');
+}")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-240 a Dart presentPaywallIfNeeded call in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'main.dart';
+Iterable<Widget> g(PaywallView) sync* { yield PaywallView(); }")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-241 a parameter before sync* shadows the widget" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class Preview {
+  final dynamic value;
+  Preview(RevenueCatUI)
+      : value = RevenueCatUI.presentPaywall();
+}")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-242 a constructor parameter before an initializer list shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "export const keep = 1;")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+printf "import { R } from './iap';\nwith (fakes) { R.presentPaywall(); }\n" > "$D/src/legacy.js"
+gs_check "subt-243 a with statement makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
