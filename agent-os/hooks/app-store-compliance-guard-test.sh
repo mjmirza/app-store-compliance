@@ -1425,6 +1425,8 @@ tsdk_case "a dollar-slashy close followed by in leaves a keyword" 'android {
 targetSdkVersion(37)
 /
 }' 35 build.gradle
+tsdk_case "an escaped dollar before a dollar-slashy close ends the string" 'def note = $/Price $$$/$
+android { defaultConfig { targetSdkVersion(35) } }' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order

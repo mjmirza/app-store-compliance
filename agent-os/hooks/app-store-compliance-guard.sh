@@ -3315,7 +3315,7 @@ def blank(s, kts):
                 k += 1
             if k >= 2 and s.startswith('"', i + k):
                 w = 3 if s.startswith('"""', i + k) else 1
-                stack.append(['"' * w, k, "$" * k + "{"])
+                stack.append(['"' * w, k, "$" * k + "{", "$" * k + "`"])
                 out.append(" " * (k + w))
                 i += k + w
                 continue
@@ -3394,11 +3394,11 @@ def blank(s, kts):
             out.append("  ")
             i += 2
             continue
-        if kind == "$/" and s.startswith("$/$", i):
+        if kind == "$/" and s.startswith("$/$", i) and s[i - 1] != "$":
             out.append("   ")
             i += 3
             continue
-        if kind == "$/" and (s.startswith("$$", i) or s.startswith("$/", i)):
+        if kind == "$/" and (s.startswith("$$", i) or (s.startswith("$/", i) and s[i + 2 : i + 3] != "$")):
             out.append("  ")
             i += 2
             continue
@@ -3408,8 +3408,8 @@ def blank(s, kts):
                 put(s[i + 1], False)
             i += 2
             continue
-        dollars, opener = (top[1], top[2]) if len(top) > 2 else (1, "${")
-        if kts and kind != "'" and s.startswith(opener[:-1] + "`", i):
+        dollars, opener, tick = (top[1], top[2], top[3]) if len(top) > 2 else (1, "${", "$`")
+        if kts and c == "$" and kind != "'" and s.startswith(tick, i):
             j = s.find("`", i + dollars + 1)
             j = n - 1 if j < 0 else j
             for ch in s[i:j + 1]:
