@@ -1295,6 +1295,231 @@ printf 'let x = "https://acme.example.io/.well-known/apple-app-site-association"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 ! echo "$OUT" | grep -q 'UNSAFE-DEEPLINK' && [ "$RC" -eq 0 ] && ok "612-12 a mitigation in another file still pairs with its trigger" || bad "612-12 a mitigation in another file still pairs with its trigger (rc=$RC)"
 rm -rf "$D"
+# The app side of Universal Links is the associated domains entitlement. The apple-app-site-association file is on the website.
+# Only the entitlements a Release configuration of the app target signs with count. dl_pbx DIR DEBUG RELEASE [RELEASE-EXTRA].
+DL_SCHEME='<plist><dict><key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>acme</string></array></dict></array></dict></plist>'
+DL_AL='<plist><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:acme.example.io</string></array></dict></plist>'
+dl_app() {
+  local d; d="$(mk_ios_clean)"
+  printf '%s' "$DL_SCHEME" > "$d/App/Info.plist"
+  echo "$d"
+}
+dl_pbx() {
+  mkdir -p "$1/App.xcodeproj"
+  printf '// !$*UTF8*$!\n{\n objects = {\n  P1 = {isa = PBXProject; buildConfigurationList = PL; mainGroup = G0; };\n  G0 = {isa = PBXGroup; children = (G1, ); sourceTree = "<group>"; };\n  G1 /* Config */ = {isa = PBXGroup; children = (F1 /* Release.xcconfig */, ); path = Config; sourceTree = "<group>"; };\n  F1 = {isa = PBXFileReference; path = Release.xcconfig; sourceTree = "<group>"; };\n  PL = {isa = XCConfigurationList; buildConfigurations = (PD, PR, ); };\n  PD = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; }; name = Debug; };\n  PR = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; }; name = Release; };\n  T1 /* App */ = {isa = PBXNativeTarget; buildConfigurationList = TL; name = App; productType = "com.apple.product-type.application"; };\n  TL = {isa = XCConfigurationList; buildConfigurations = (TD /* Debug */, TR /* Release */, ); };\n  TD = {\n   isa = XCBuildConfiguration;\n   buildSettings = {\n    %s\n    INFOPLIST_FILE = App/Info.plist;\n    PRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n   };\n   name = Debug;\n  };\n  TR = {\n   isa = XCBuildConfiguration;\n   %s\n   buildSettings = {\n    %s\n    INFOPLIST_FILE = App/Info.plist;\n    PRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n   };\n   name = Release;\n  };\n };\n rootObject = P1;\n}\n' "$2" "${4:-}" "$3" > "$1/App.xcodeproj/project.pbxproj"
+}
+dl_check() {  # dl_check NAME DIR WANT, where WANT 1 means the finding fires
+  local out; out="$(bash "$GUARD" "$2" 2>&1)"
+  if echo "$out" | grep -q 'BOTH-UNSAFE-DEEPLINK'; then [ "$3" = 1 ] && ok "$1" || bad "$1"
+  else [ "$3" = 0 ] && ok "$1" || bad "$1"; fi
+  rm -rf "$2"
+}
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-1 an applinks domain in the Release entitlements counts as Universal Links" "$D" 0
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:*.acme.example.io</string></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-2 a wildcard applinks domain counts as Universal Links" "$D" 0
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><string>webcredentials:acme.example.io</string></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-3 a webcredentials only associated domain is still flagged" "$D" 1
+D="$(dl_app)"
+dl_check "dl-4 a URL scheme with no Universal Links is flagged" "$D" 1
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><!-- <string>applinks:acme.example.io</string> --></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-comment an applinks entry inside an XML comment does not count" "$D" 1
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:acme.example.io?mode=developer</string></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-dev a developer-mode applinks entry does not count" "$D" 1
+D="$(dl_app)"; mkdir -p "$D/App.xcodeproj"
+printf '<plist><dict/></plist>' > "$D/App/Release.entitlements"; printf '%s' "$DL_AL" > "$D/App/Development.entitlements"
+printf '{\n R1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n CODE_SIGN_ENTITLEMENTS = App/Release.entitlements;\n INFOPLIST_FILE = App/Info.plist;\n IPHONEOS_DEPLOYMENT_TARGET = 16.0;\n PRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n };\n name = Release;\n };\n}\n' > "$D/App.xcodeproj/project.pbxproj"
+dl_check "dl-signing an entitlements file no release configuration signs with does not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '<plist><dict/></plist>' > "$D/App/Development.entitlements"
+dl_pbx "$D" 'CODE_SIGN_ENTITLEMENTS = App/Development.entitlements;' '"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = "$(PROJECT_DIR)/App/App.entitlements";'
+dl_check "dl-vars an SDK-conditional key with PROJECT_DIR resolves to the signed file" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Entitlements.plist"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = "$(SRCROOT)/App/Entitlements.plist";'
+dl_check "dl-plist a signed entitlements file named .plist counts" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '#include? "Missing.xcconfig"\n#include "Shared.xcconfig"\n' > "$D/Config/Release.xcconfig"
+printf 'CODE_SIGN_ENTITLEMENTS = App/$(TARGET_NAME).entitlements // signed\n' > "$D/Config/Shared.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-xcconfig signing set through an included xcconfig counts" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '<plist><dict/></plist>' > "$D/App/Release.entitlements"; printf '%s' "$DL_AL" > "$D/App/Staging.entitlements"
+printf '#include "Shared.xcconfig"\n' > "$D/Config/Release.xcconfig"
+printf 'CODE_SIGN_ENTITLEMENTS = $(SRCROOT)/App/Release.entitlements\n' > "$D/Config/Shared.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-xcconfig-unsigned an entitlements file the xcconfig does not sign does not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Dev.entitlements"
+dl_pbx "$D" 'CODE_SIGN_ENTITLEMENTS = App/Dev.entitlements;' ''
+dl_check "dl-debug an entitlements file only the Debug configuration signs does not count" "$D" 1
+D="$(dl_app)"; printf '<plist><dict/></plist>' > "$D/App/App.entitlements"; printf '%s' "$DL_AL" > "$D/App/Staging-Entitlements.plist"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-plist-unsigned an unsigned .plist with applinks does not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Entitlements.plist"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = $(MY_DIR)/App/Entitlements.plist;'
+dl_check "dl-unresolved a signing path with an unknown variable counts nothing" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Entitlements.plist"
+dl_pbx "$D" '' '"CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = App/Entitlements.plist;'
+dl_check "dl-simulator entitlements only the simulator SDK signs do not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_check "dl-no-project without a project file the applinks entry counts nothing, as before" "$D" 1
+# Several targets per project. dl_proj DIR PROJECT SPEC..., where SPEC is ID|NAME|PRODUCTTYPE|CFG^SETTINGS@CFG^SETTINGS.
+dl_proj() {
+  local dir="$1" proj="$2" objs="" tids="" pids="" pcfgs="" spec id name type cfgs one cname cids n=0; shift 2
+  for spec in "$@"; do
+    id="${spec%%|*}"; spec="${spec#*|}"; name="${spec%%|*}"; spec="${spec#*|}"; type="${spec%%|*}"; cfgs="${spec#*|}"; cids=""
+    while [ -n "$cfgs" ]; do
+      one="${cfgs%%@*}"; if [ "$one" = "$cfgs" ]; then cfgs=""; else cfgs="${cfgs#*@}"; fi
+      n=$((n+1)); cname="${one%%^*}"
+      objs="$objs  C$n = {isa = XCBuildConfiguration; buildSettings = {${one#*^} }; name = \"$cname\"; };\n"; cids="$cids C$n,"
+      case " $pcfgs " in *" $cname "*) ;; *) pcfgs="$pcfgs $cname" ;; esac
+    done
+    objs="$objs  $id = {isa = PBXNativeTarget; buildConfigurationList = L$id; name = $name; productType = \"$type\"; };\n  L$id = {isa = XCConfigurationList; buildConfigurations = ($cids ); };\n"
+    tids="$tids $id,"
+  done
+  for cname in $pcfgs; do n=$((n+1)); objs="$objs  C$n = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; }; name = \"$cname\"; };\n"; pids="$pids C$n,"; done
+  mkdir -p "$dir/$proj.xcodeproj"
+  printf '{\n objects = {\n  PX = {isa = PBXProject; buildConfigurationList = PXL; targets = (%s ); };\n  PXL = {isa = XCConfigurationList; buildConfigurations = (%s ); };\n%b };\n rootObject = PX;\n}\n' "$tids" "$pids" "$objs" > "$dir/$proj.xcodeproj/project.pbxproj"
+}
+DL_APPTYPE='com.apple.product-type.application'
+DL_NONE='<plist><dict/></plist>'
+D="$(dl_app)"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"; mkdir -p "$D/Example/Example"
+printf '<plist><dict/></plist>' > "$D/Example/Example/Info.plist"; printf '%s' "$DL_AL" > "$D/Example/Example/Example.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;'
+dl_proj "$D/Example" Example "E1|Example|$DL_APPTYPE|Release^INFOPLIST_FILE = Example/Info.plist; CODE_SIGN_ENTITLEMENTS = Example/Example.entitlements;"
+dl_check "dl-sibling applinks signed by an Example project never clear the app that owns the scheme" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"; printf '%s' "$DL_AL" > "$D/App/Mac.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;" \
+  "T2|AppMac|$DL_APPTYPE|Release^SDKROOT = macosx; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Mac.entitlements;"
+dl_check "dl-macos applinks on a macOS target that shares the plist do not cover iOS" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;" \
+  "T2|AppMac|$DL_APPTYPE|Release^SDKROOT = macosx; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;"
+dl_check "dl-macos-ios a macOS target sharing the plist is not an iOS build of it" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^SDKROOT = auto; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-sdk-auto a target whose SDKROOT names no iOS platform counts nothing" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^SDKROOT = auto; SUPPORTED_PLATFORMS = \"iphoneos iphonesimulator\"; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-platforms SUPPORTED_PLATFORMS with iphoneos makes the target iOS" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf 'CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*] = App/App.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-xcconfig-sdk an SDK-conditional key inside an xcconfig resolves" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+printf 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements\nCODE_SIGN_ENTITLEMENTS[sdk=iphoneos*] = App/Empty.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-xcconfig-device the device key in an xcconfig beats the plain key" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_pbx "$D" '' '"CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = App/Empty.entitlements; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-device-wins the device key beats a plain key that names other entitlements" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements; "CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*]" = App/App.entitlements;'
+dl_check "dl-simulator-plain the plain key wins over a simulator key and the simulator file does not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_pbx "$D" '' '"CODE_SIGN_ENTITLEMENTS[sdk=*]" = App/App.entitlements;'
+dl_check "dl-sdk-star an any-SDK key counts as the plain key" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Acme.entitlements"
+dl_pbx "$D" '' 'PRODUCT_NAME = Acme; CODE_SIGN_ENTITLEMENTS = "App/$(PRODUCT_NAME).entitlements";'
+dl_check "dl-product-name PRODUCT_NAME from the build settings resolves" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = "App/$(PRODUCT_NAME).entitlements";'
+dl_check "dl-product-name-default PRODUCT_NAME defaults to the target name" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/Release.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Debug.entitlements"
+dl_pbx "$D" 'CODE_SIGN_ENTITLEMENTS = "App/$(CONFIGURATION).entitlements";' 'CODE_SIGN_ENTITLEMENTS = "App/$(CONFIGURATION).entitlements";'
+dl_check "dl-configuration CONFIGURATION resolves to the configuration being read" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_NONE" > "$D/App/Release.entitlements"; printf '%s' "$DL_AL" > "$D/App/Debug.entitlements"
+dl_pbx "$D" 'CODE_SIGN_ENTITLEMENTS = "App/$(CONFIGURATION).entitlements";' 'CODE_SIGN_ENTITLEMENTS = "App/$(CONFIGURATION).entitlements";'
+dl_check "dl-configuration-debug CONFIGURATION never resolves to Debug for the Release build" "$D" 1
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '#include "Shared.xcconfig" // shared settings\n' > "$D/Config/Release.xcconfig"
+printf 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements\n' > "$D/Config/Shared.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-include-comment an include with a trailing comment resolves" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '#include "../Pods/Target Support Files/Pods-App/Pods-App.release.xcconfig"\nCODE_SIGN_ENTITLEMENTS = App/App.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-include-pods a missing CocoaPods include sets nothing" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '#include "Missing.xcconfig"\nCODE_SIGN_ENTITLEMENTS = App/App.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-include-missing any other missing include counts nothing" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Debug^INFOPLIST_FILE = App/Info.plist;@Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;@Release-AppStore^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;"
+dl_check "dl-release-appstore every Release-like configuration must sign applinks" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Production^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;@Staging^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-production a Production configuration counts as the Release build" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"; mkdir -p "$D/Widget"; printf '<plist><dict/></plist>' > "$D/Widget/Info.plist"; printf '%s' "$DL_AL" > "$D/Widget/Widget.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;" \
+  "T2|Widget|com.apple.product-type.app-extension|Release^INFOPLIST_FILE = Widget/Info.plist; CODE_SIGN_ENTITLEMENTS = Widget/Widget.entitlements;"
+dl_check "dl-extension applinks on a widget extension never cover the app" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '<plist><dict/></plist>' > "$D/App/Host.plist"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_FILE = App/Host.plist;" \
+  "T2|AppUnit|com.apple.product-type.bundle.unit-test|Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-test-target a test bundle that owns the scheme plist never clears it" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '<plist><dict><key>CFBundleURLSchemes</key><array><string>acme</string></array></dict></plist>' > "$D/App/Extra.plist"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-unowned a scheme plist no app target owns keeps the finding" "$D" 1
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><string>webcredentials:acme.example.io</string></array><key>com.example.notes</key><array><string>applinks:acme.example.io</string></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-other-key applinks under another entitlement key do not count" "$D" 1
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements; "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]" = App/App.entitlements;'
+dl_check "dl-device-over-plain the device key that names applinks beats a plain key without them" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Production^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;@Staging^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;"
+dl_check "dl-production-only with a Production configuration a Staging one is not the Release build" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+printf 'CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements\nCODE_SIGN_ENTITLEMENTS[config=Release] = App/App.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-config-release a config condition naming Release applies to the Release build" "$D" 0
+D="$(dl_app)"; mkdir -p "$D/Config"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+printf 'CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements\nCODE_SIGN_ENTITLEMENTS[config=Debug] = App/App.entitlements\n' > "$D/Config/Release.xcconfig"
+dl_pbx "$D" '' '' 'baseConfigurationReference = F1;'
+dl_check "dl-config-debug a config condition naming Debug never applies to the Release build" "$D" 1
+# Only a plist, Expo app.json or app.config, or a build setting declares a scheme. A source comment does not.
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '// Read CFBundleURLSchemes from the bundle\nlet ready = true\n' > "$D/App/Links.swift"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-swift-comment a Swift comment naming CFBundleURLSchemes never blocks the clearing" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+printf '{"expo":{"ios":{"infoPlist":{"CFBundleURLTypes":[{"CFBundleURLSchemes":["acme"]}]}}}}' > "$D/app.json"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-expo a scheme in Expo app.json that no target owns keeps the finding" "$D" 1
+D="$(mk_ios_clean)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_KEY_CFBundleURLTypes = CFBundleURLSchemes; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-settings a scheme in build settings clears with Release applinks" "$D" 0
+D="$(mk_ios_clean)"; printf '%s' "$DL_NONE" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_KEY_CFBundleURLTypes = CFBundleURLSchemes; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-settings-none a scheme in build settings without Release applinks is flagged" "$D" 1
+# INFOPLIST_FILE resolves per configuration. A plist only a Debug configuration owns never blocks.
+D="$(mk_ios_clean)"; printf '%s' "$DL_SCHEME" > "$D/App/Info-Debug.plist"; printf '%s' "$DL_SCHEME" > "$D/App/Info-Release.plist"
+printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Debug^INFOPLIST_FILE = \"App/Info-\$(CONFIGURATION).plist\";@Release^INFOPLIST_FILE = \"App/Info-\$(CONFIGURATION).plist\"; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-plist-debug a scheme plist only Debug owns never blocks the clearing" "$D" 0
+# Build-setting modifiers resolve when the base value is known.
+for m in identifier rfc1034identifier c99extidentifier lower upper; do
+  case "$m" in identifier|c99extidentifier) f="My_App" ;; rfc1034identifier) f="My-App" ;; lower) f="my app" ;; upper) f="MY APP" ;; esac
+  D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/$f.entitlements"
+  dl_pbx "$D" '' "PRODUCT_NAME = \"My App\"; CODE_SIGN_ENTITLEMENTS = \"App/\$(PRODUCT_NAME:$m).entitlements\";"
+  dl_check "dl-mod-$m PRODUCT_NAME:$m resolves" "$D" 0
+done
+# SDKROOT auto is iOS when an iOS deployment target is set.
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^SDKROOT = auto; IPHONEOS_DEPLOYMENT_TARGET = 16.0; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;"
+dl_check "dl-sdk-auto-ios SDKROOT auto with an iOS deployment target is iOS" "$D" 0
+D="$(dl_app)"; printf '%s' "$DL_AL" > "$D/App/App.entitlements"; printf '%s' "$DL_NONE" > "$D/App/Empty.entitlements"
+dl_proj "$D" App "T1|App|$DL_APPTYPE|Release^INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/App.entitlements;" \
+  "T2|AppMac|$DL_APPTYPE|Release^SDKROOT = auto; SUPPORTED_PLATFORMS = macosx; IPHONEOS_DEPLOYMENT_TARGET = 16.0; INFOPLIST_FILE = App/Info.plist; CODE_SIGN_ENTITLEMENTS = App/Empty.entitlements;"
+dl_check "dl-sdk-auto-mac SDKROOT auto with only macOS platforms is not iOS" "$D" 0
+# Apple documents mode=managed as reaching only devices under an MDM profile.
+D="$(dl_app)"; printf '<plist><dict><key>com.apple.developer.associated-domains</key><array><string>applinks:acme.example.io?mode=managed</string></array></dict></plist>' > "$D/App/App.entitlements"
+dl_pbx "$D" '' 'CODE_SIGN_ENTITLEMENTS = App/App.entitlements;'
+dl_check "dl-managed a managed-mode applinks entry does not count" "$D" 1
 
 # ===== Issue #612. Review findings, pinned =====
 # The project root is itself an Expo app and a nested Expo app lives under it. The child must not vouch for the root.
@@ -3309,6 +3534,226 @@ let c = CKContainer.default()')"
 gs_check "health-1 HealthKit plus CloudKit is flagged" "$D" 'APPLE-5.1.3-HEALTH-DATA-ICLOUD' 1
 D="$(gs_ios H.swift 'let s = HKHealthStore()')"
 gs_check "health-2 HealthKit alone stays silent" "$D" 'APPLE-5.1.3-HEALTH-DATA-ICLOUD' 0
+# Schedule 2 section 3.8(b). An auto-renewable subscription needs Terms of Use and Privacy Policy links in the app.
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod')"
+gs_check "subt-1 a subscription with no Terms of Use link is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Link("Terms of Use", destination: URL(string: "https://realbackend.io/terms")!)')"
+gs_check "subt-2 a Terms of Use link stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+let link = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")')"
+gs_check "subt-3 the Apple standard EULA link stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Store.swift 'let result = try await coins.purchase()')"
+gs_check "subt-4 a one-time purchase with no subscription stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+SubscriptionStoreView(groupID: "premium").storeButton(.hidden, for: .policies)')"
+gs_check "subt-5 SubscriptionStoreView with hidden policies is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Link("Terms", destination: URL(string: "https://realbackend.io/terms")!)')"
+gs_check "subt-6 a link labelled Terms stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+SubscriptionStoreView(groupID: "premium").storeButton(.visible, for: .policies)')"
+gs_check "subt-7 a paywall with SubscriptionStoreView stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Link("利用規約", destination: URL(string: "https://realbackend.io/legal")!)')"
+gs_check "subt-8 a translated terms link stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+let searchTerms = query.split(separator: " ")')"
+gs_check "subt-9 a searchTerms variable is not a terms link" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+guard ok else { throw StoreError.illegalState }')"
+gs_check "subt-10 illegalState is not a legal link" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+let preconditions = [ready]')"
+gs_check "subt-11 preconditions is not a conditions link" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+let color = UIColor(named: "AGBlue")')"
+gs_check "subt-12 AGBlue is not an AGB link" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Button("Legal") { showLegal = true }')"
+gs_check "subt-13 a Legal button stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Link("AGB", destination: URL(string: "https://realbackend.io/agb")!)')"
+gs_check "subt-14 an AGB link stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod')"
+rr_run "$D"; rm -rf "$D"
+rr_has 'MEDIUM.*APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' && ok "subt-15 the finding is medium severity" || bad "subt-15 the finding is medium severity"
+# Identifiers, comments and license headers are not a terms link, even when they hold a counter word.
+n=15
+for c in 'let isLegal = true' 'let legalAge = 18' 'let weatherConditions = [today]' '// handle edge conditions here' 'var termsAccepted = false' 'struct TermsOfSale {}' '// Licensed under the terms of the MIT license' '/* Terms of Use go here */' '// SubscriptionStoreView later'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+done
+# A terms URL path or a translated terms phrase in a string literal is a link.
+for c in 'let u = URL(string: "https://realbackend.io/tos")' 'let u = "https://realbackend.io/user-agreement"' 'let u = "https://realbackend.io/eula"' 'let u = "https://realbackend.fr/cgv"' 'Text("使用条款")' 'Text("Kullanım Koşulları")' 'Text("Gebruiksvoorwaarden")' "Text(\"Conditions d'utilisation\")" 'Text("CGU")' 'Text("Términos de uso")' 'Text("Termini di utilizzo")' 'Text("Termos de uso")' 'Text("이용약관")'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n a terms link stays silent. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+done
+# A key resolved from a localized strings file counts when the file holds the terms phrase.
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("paywall.footer")')"
+printf '{"strings":{"paywall.footer":{"localizations":{"en":{"stringUnit":{"value":"Terms of Use"}}}}}}' > "$D/App/Localizable.xcstrings"
+gs_check "subt-38 a terms phrase in Localizable.xcstrings stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("footer")')"
+printf '"footer" = "Terms of Use";\n' > "$D/App/Localizable.strings"
+gs_check "subt-39 a terms phrase in Localizable.strings stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# Flutter and React Native reach the subscription through a plugin. Dart literals and JSX text count.
+subt_flutter() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/Runner" "$d/lib"
+  printf 'name: t\ndependencies:\n  in_app_purchase: ^3.2.0\n' > "$d/pubspec.yaml"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/ios/Runner/Info.plist"
+  printf "const policy = 'https://realbackend.io/privacy-policy';\nfinal p = details.subscriptionPeriod;\n%s\n" "$1" > "$d/lib/paywall.dart"
+  echo "$d"
+}
+subt_rn() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
+  printf '{"dependencies":{"react-native":"0.74.0","react-native-iap":"12.0.0"}}' > "$d/package.json"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/ios/App/Info.plist"
+  printf "const policy = 'https://realbackend.io/privacy-policy';\nconst subs = await getSubscriptions({skus});\n%s\n" "$1" > "$d/src/Paywall.tsx"
+  echo "$d"
+}
+gs_check "subt-40 a Flutter subscription with no terms link is flagged" "$(subt_flutter 'final termsAccepted = false;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+gs_check "subt-41 a Flutter Text with Terms of Use stays silent" "$(subt_flutter "Text('Terms of Use')")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-42 a React Native subscription with no terms link is flagged" "$(subt_rn 'const termsAccepted = false;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+gs_check "subt-43 React Native JSX text Terms of Use stays silent" "$(subt_rn 'return <Text onPress={open}>Terms of Use</Text>;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# Text that spans lines is read whole. Prettier JSX, a Swift multi-line literal, a JS template literal.
+gs_check "subt-44 multi-line JSX text Terms of Use stays silent" "$(subt_rn 'return (
+  <Text onPress={open}>
+    Terms of Use
+  </Text>
+);')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+let footer = """
+    Terms of Use
+    """')"
+gs_check "subt-45 a Swift multi-line literal with Terms of Use stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+TICK="$(printf '\140')"
+gs_check "subt-46 a multi-line JS template literal with Terms of Use stays silent" "$(subt_rn "const label = ${TICK}
+  Terms of Use
+${TICK};")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# Nested i18next locale files are strings files.
+D="$(subt_rn 'const footer = t("paywall.footer");')"; mkdir -p "$D/public/locales/en"
+printf '{"paywall":{"footer":"Terms of Use"}}' > "$D/public/locales/en/translation.json"
+gs_check "subt-47 a terms label in public/locales/en/translation.json stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_rn 'const footer = t("legal.link");')"; mkdir -p "$D/locales/de"
+printf '{"legal":{"link":"Nutzungsbedingungen"}}' > "$D/locales/de/common.json"
+gs_check "subt-48 a terms label in locales/de/common.json stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# Common real labels, as a whole literal, JSX text with an escaped ampersand, or a WebView URL.
+n=48
+for c in 'let l = "Terms and Privacy"' 'let l = "Terms & Privacy"' 'let l = "Terms · Privacy"' 'let l = "Subscription Terms"' 'let l = "Usage Terms"' 'let l = "License Agreement"' 'let l = "Legal Info"' 'let l = "Legal Notice"' 'let l = "ToS"' 'WebView(url: URL(string: "https://realbackend.io/legal")!)'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n a terms label stays silent. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+done
+gs_check "subt-59 JSX Terms {&} Conditions stays silent" "$(subt_rn 'return <Text onPress={open}>Terms {"&"} Conditions</Text>;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# The trigger is code. A comment or a string that names the API is not a subscription.
+D="$(gs_ios Paywall.swift '// TODO subscriptionPeriod')"
+gs_check "subt-60 a subscriptionPeriod comment is not a subscription" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'let note = "we never use .autoRenewable"')"
+gs_check "subt-61 a .autoRenewable string is not a subscription" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A terms phrase inside a log, analytics or search string is not a link.
+n=61
+for c in 'print("Terms of Service loaded")' 'Analytics.log("terms of use viewed")' 'let q = "terms of service search"' 'let u = "https://realbackend.io/terms-of-sale"' 'let img = "https://realbackend.io/img/terms.png"' 'let f = "https://realbackend.io/fonts/eula.woff2"'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+done
+# A strings value counts when it holds a full terms phrase, or its key names the terms.
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("footer")')"
+printf '"footer" = "By subscribing you accept the terms and the renewal rules shown here";\n' > "$D/App/Localizable.strings"
+gs_check "subt-68 a long strings value with only a bare terms word is not a link" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("terms_link")')"
+printf '"terms_link" = "Read the legal details before you subscribe to the premium plan";\n' > "$D/App/Localizable.strings"
+gs_check "subt-69 a strings value under a terms key stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A bare Terms or Legal word inside a UI label, a terms path segment, a markdown link, or a phrase shown in the UI counts.
+n=69
+for c in 'Link("View Terms", destination: URL(string: "https://realbackend.io/x")!)' 'Text("Read our Terms")' 'let u = "https://realbackend.io/legal-terms"' 'let u = "/subscription-terms"' 'let u = "https://realbackend.io/policies/terms-of-use-2024"' 'let u = "https://realbackend.io/docs/terms.pdf"' 'let u = "https://realbackend.io/tou"' 'let md = "You agree to our [Terms of Use](https://realbackend.io/x) today"' 'let footer = "By subscribing you agree to our Terms of Use"
+Text(footer)' 'label.text = "By subscribing you agree to our Terms of Use"' 'let t = "Read the Terms of Service"
+button.title = t'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n a terms link stays silent. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+done
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("paywall.footer")')"
+printf '"paywall.footer" = "By subscribing you agree to our Terms of Use and Privacy Policy";\n' > "$D/App/Localizable.strings"
+gs_check "subt-81 a strings sentence with a terms phrase under any key stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-82 JSX text View Terms stays silent" "$(subt_rn 'return <Text onPress={open}>View Terms</Text>;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A phrase only logged, a lowercase search word, and a tours path are still not a terms link.
+n=82
+for c in 'let m = "Terms of Use opened"
+print(m)' 'Text("Your search terms returned nothing")' 'let u = "https://realbackend.io/tours"'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+done
+# Best-effort, leaning silent. A T and C label, a short lowercase terms label, a localized terms word,
+# a terms host and a terms-named identifier passed to a UI or link call all count (round 5).
+n=85
+for c in 'Text("T&C")' 'Text("T&Cs")' 'Text("T & C")' 'Button("view terms") { }' 'Text("read our terms")' 'Text("see legal")' 'label.text = "view terms"' 'Text("Regulamin")' 'Text("Warunki")' 'Text("Användarvillkor")' 'Text("Villkor")' 'Text("Ketentuan")' 'Text("Syarat")' 'Text("Conditions")' 'Text("Términos")' 'Text("Condiciones")' 'Text("Termini")' 'Text("Condizioni")' 'Text("Voorwaarden")' 'Text("条款")' 'Text("شروط")' 'Text("Условия")' 'let u = "https://terms.x.io/"' 'Link("Read", destination: Constants.termsURL)' 'openURL(termsURL)' 'Text(Strings.termsOfUse)' 'UIApplication.shared.open(Config.eulaURL)'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n a terms link stays silent. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+done
+D="$(gs_ios Paywall.swift 'let period = product.subscription?.subscriptionPeriod
+Text("footer")')"
+printf '"footer" = "Regulamin";\n' > "$D/App/Localizable.strings"
+gs_check "subt-113 a localized terms word in Localizable.strings stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-114 lowercase JSX text read our terms stays silent" "$(subt_rn 'return <Text onPress={open}>read our terms</Text>;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A log call and a non-terms identifier are still flagged.
+n=114
+for c in 'Analytics.log("view terms")' 'Button(action: { termsAccepted = true }) { }'; do
+  n=$((n+1)); D="$(gs_ios Paywall.swift "let period = product.subscription?.subscriptionPeriod
+$c")"
+  gs_check "subt-$n not a terms link. $c" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+done
+# A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard, like SubscriptionStoreView.
+D="$(gs_ios Paywall.swift 'import RevenueCatUI
+let period = product.subscriptionPeriod
+PaywallView(displayCloseButton: true)')"
+gs_check "subt-117 a RevenueCatUI PaywallView stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'import RevenueCatUI
+let period = product.subscriptionPeriod
+var body: some View { Home().presentPaywallIfNeeded(requiredEntitlementIdentifier: "pro") }')"
+gs_check "subt-118 a RevenueCatUI presentPaywallIfNeeded stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-119 a React Native RevenueCatUI paywall stays silent" "$(subt_rn 'import RevenueCatUI from "react-native-purchases-ui";
+await RevenueCatUI.presentPaywall();')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-120 a Flutter RevenueCatUI paywall stays silent" "$(subt_flutter "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';
+await RevenueCatUI.presentPaywall();")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(gs_ios Paywall.swift 'import RevenueCat
+let period = product.subscriptionPeriod
+let result = try await Purchases.shared.purchase(package: pkg)')"
+gs_check "subt-121 RevenueCat used for purchases only is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.swift 'let period = product.subscriptionPeriod
+PaywallView(displayCloseButton: true)')"
+gs_check "subt-122 an own PaywallView without RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The RevenueCatUI import and the paywall must share a file. An @_exported import covers the whole module.
+D="$(gs_ios Store.swift 'import RevenueCatUI
+let ready = true')"
+printf '%s\n' 'let period = product.subscriptionPeriod' 'struct PaywallView: View { var body: some View { Text("Upgrade") } }' > "$D/App/Paywall.swift"
+gs_check "subt-123 an own PaywallView in a file without the RevenueCatUI import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Exports.swift '@_exported import RevenueCatUI')"
+printf '%s\n' 'let period = product.subscriptionPeriod' 'PaywallView(displayCloseButton: true)' > "$D/App/Paywall.swift"
+gs_check "subt-124 an @_exported RevenueCatUI import covers a PaywallView in another file" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+subt_cap() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App/App" "$d/src"
+  printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"}}' > "$d/package.json"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/ios/App/App/Info.plist"
+  printf "const policy = 'https://realbackend.io/privacy-policy';\nconst subs = await getSubscriptions({skus});\n%s\n" "$1" > "$d/src/paywall.ts"
+  echo "$d"
+}
+gs_check "subt-125 a Capacitor RevenueCatUI presentPaywall stays silent" "$(subt_cap "import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+await RevenueCatUI.presentPaywall();")" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-125b a Capacitor subscription with no paywall is flagged" "$(subt_cap 'const termsAccepted = false;')" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(gs_ios Paywall.m '@import RevenueCatUI;
+RCPaywallViewController *vc = [[RCPaywallViewController alloc] initWithOffering:nil displayCloseButton:YES shouldBlockTouchEvents:NO dismissRequestedHandler:nil];')"
+printf '%s\n' 'let period = product.subscriptionPeriod' > "$D/App/Store.swift"
+gs_check "subt-126 an Objective-C RCPaywallViewController stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
@@ -3438,6 +3883,19 @@ printf 'val info = AdvertisingIdClient.getAdvertisingIdInfo(context)\n' > "$D/an
 rr_run "$D"
 printf '%s\n' "$OUT" | grep -A1 'ANDROID-ADVERTISING-ID' | grep -q '^      file\. android/app/src/main/java/Ads\.kt:1$' && ok "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call" || bad "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call"
 rm -rf "$D"
+# The other Play permission checks read a removed permission the same way.
+D="$(mk_android_perm '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove"/>')"
+gs_check "perm-1 a removed background location permission stays silent" "$D" 'GOOGLE-PERM-BACKGROUND-LOCATION' 0
+D="$(mk_android_perm '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>')"
+gs_check "perm-2 a declared background location permission is flagged" "$D" 'GOOGLE-PERM-BACKGROUND-LOCATION' 1
+D="$(mk_android_perm '<uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove"/>')"
+gs_check "perm-3 a removed call log permission stays silent" "$D" 'GOOGLE-PERM-SMS-CALLLOG' 0
+D="$(mk_android_perm '<uses-permission android:name="android.permission.READ_CALL_LOG" tools:node="remove"/>')"
+gs_check "perm-4 a removed call log permission needs no disclosure" "$D" 'ANDROID-USER-DATA-DISCLOSURE' 0
+D="$(mk_android_perm '<uses-permission android:name="android.permission.READ_CALL_LOG"/>')"
+gs_check "perm-5 a declared call log permission is flagged" "$D" 'GOOGLE-PERM-SMS-CALLLOG' 1
+D="$(mk_android_perm '<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove"/>')"
+gs_check "perm-6 a removed all files permission stays silent" "$D" 'GOOGLE-PERM-ALL-FILES' 0
 # X feedback, November 2026. a pre-permission button titled Allow, per Apple HIG Privacy.
 # Clean fixtures, so a pass means exit 0, CLEAR, and the finding at MEDIUM or absent.
 PP_KEYS='<key>NSLocationWhenInUseUsageDescription</key><string>Shows the nearest mosque on the map.</string><key>NSCameraUsageDescription</key><string>Scans a QR code to join a group.</string>'
@@ -4027,6 +4485,1448 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20; do
 done
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 printf '%s\n' "$OUT" | grep -A1 'BOTH-PLACEHOLDER' | grep -q '^      file\. src/copy\.ts:1$' && ok "ptr-4 the placeholder finding names the shipping file, not a test file" || bad "ptr-4 the placeholder finding names the shipping file, not a test file"
+rm -rf "$D"
+
+# ImageCreator is discontinued in the 27 OS family. A call fires. The sheet, a comment, and a string do not.
+ic_app() {  # $1 filename under App/, $2 source
+  local d; d="$(mktemp -d)"; mkdir -p "$d/App"
+  printf '<plist/>' > "$d/App/Info.plist"
+  printf '%s\n' "$2" > "$d/App/$1"
+  echo "$d"
+}
+ic_has() { grep -q 'APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED' <<<"$OUT"; }
+ic_at() { grep -q "^      file\\. $1$" <<<"$OUT"; }
+
+D="$(ic_app A.swift 'import ImagePlayground
+let creator = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "ImageCreator() in Swift fires and names the line" || bad "ImageCreator() in Swift fires and names the line"
+rm -rf "$D"
+D="$(ic_app A.swift 'let creator = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a Swift file without an ImagePlayground import stays silent" || bad "ImageCreator() in a Swift file without an ImagePlayground import stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let styles = ImageCreator.availableStyles')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "ImageCreator. member use fires" || bad "ImageCreator. member use fires"
+rm -rf "$D"
+D="$(ic_app A.m '@import ImagePlayground;
+NSString *note = @"ImageCreator()";
+ImageCreator *c = [[ImageCreator alloc] init];')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "Objective-C never fires, ImageCreator is a Swift-only API" || bad "Objective-C never fires, ImageCreator is a Swift-only API"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let creator = try ImageCreator()
+let sheet = ImagePlaygroundViewController()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "ImageCreator() still fires when the sheet is in the same file" || bad "ImageCreator() still fires when the sheet is in the same file"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let help = """
+/* Start a comment using this marker
+"""
+let creator = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "a comment marker inside a multiline string does not hide ImageCreator()" || bad "a comment marker inside a multiline string does not hide ImageCreator()"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let sheet = ImagePlaygroundViewController()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImagePlaygroundViewController alone stays silent" || bad "ImagePlaygroundViewController alone stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+import SwiftUI
+struct G: View {
+    var body: some View { Text("Draw").imagePlaygroundSheet(isPresented: $open) }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "imagePlaygroundSheet alone stays silent" || bad "imagePlaygroundSheet alone stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+// let creator = try ImageCreator()
+let sheet = ImagePlaygroundViewController() // ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a line comment stays silent" || bad "ImageCreator() in a line comment stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+/*
+let creator = try ImageCreator()
+*/
+let sheet = ImagePlaygroundViewController()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a block comment stays silent" || bad "ImageCreator() in a block comment stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+/* outer
+/* inner */
+let creator = try ImageCreator()
+*/
+let sheet = ImagePlaygroundViewController()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a nested Swift block comment stays silent" || bad "ImageCreator() in a nested Swift block comment stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+/* outer /* inner */ still a comment */
+let creator = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() after a closed nested Swift comment fires" || bad "ImageCreator() after a closed nested Swift comment fires"
+rm -rf "$D"
+D="$(ic_app A.m '/* a /* b */ ImageCreator *c = [[ImageCreator alloc] init];')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an Objective-C file stays silent even with nested block comments" || bad "an Objective-C file stays silent even with nested block comments"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+struct ImageCreator {}
+let renderer = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an app type named ImageCreator stays silent" || bad "an app type named ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let renderer = ImageCreator()')"
+printf 'final class ImageCreator {\n}\n' > "$D/App/Renderer.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an app type named ImageCreator in another file stays silent" || bad "an app type named ImageCreator in another file stays silent"
+rm -rf "$D"
+D="$(ic_app A.m '@interface ImageCreator : NSObject
+@end
+ImageCreator *c = [[ImageCreator alloc] init];')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an Objective-C class named ImageCreator stays silent" || bad "an Objective-C class named ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+// class ImageCreator wraps the system type
+let creator = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "a declaration in a comment does not hide ImageCreator()" || bad "a declaration in a comment does not hide ImageCreator()"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+final class ImageCreator {
+  func make() async throws { let c = try await ImagePlayground.ImageCreator() }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImagePlayground.ImageCreator() fires next to an app type of that name" || bad "ImagePlayground.ImageCreator() fires next to an app type of that name"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+/*
+class ImageCreator wraps the system type
+*/
+let creator = try await ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "a declaration in a block comment does not hide ImageCreator()" || bad "a declaration in a block comment does not hide ImageCreator()"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS 15.0, *) final class ImageCreator {}
+let renderer = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an app type behind @available(...) stays silent" || bad "an app type behind @available(...) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum MyImagePlayground {
+  struct ImageCreator {}
+}
+let c = MyImagePlayground.ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a namespace ending in ImagePlayground is not the Image Playground module" || bad "a namespace ending in ImagePlayground is not the Image Playground module"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if DEBUG
+func probe() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #if DEBUG stays silent, a Release build never compiles it" || bad "ImageCreator() under #if DEBUG stays silent, a Release build never compiles it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Rendering { struct ImageCreator {} }
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a nested app type named ImageCreator silences unqualified calls, the scan cannot follow Swift lookup" || bad "a nested app type named ImageCreator silences unqualified calls, the scan cannot follow Swift lookup"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Rendering {
+  struct ImageCreator {}
+  static func make() -> ImageCreator { ImageCreator() }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a call inside the type that nests ImageCreator stays silent" || bad "a call inside the type that nests ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let c = Rendering.ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator under another namespace stays silent" || bad "ImageCreator under another namespace stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Rendering { struct ImageCreator {} }
+extension Rendering { static func make() -> ImageCreator { ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a nested app type used from an extension stays silent" || bad "a nested app type used from an extension stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol ImageCreating { static func make() }
+protocol Renderer { associatedtype ImageCreator: ImageCreating }
+extension Renderer { func render() { ImageCreator.make() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an associatedtype named ImageCreator stays silent" || bad "an associatedtype named ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol ImageCreating { init() }
+func create<ImageCreator: ImageCreating>(_: ImageCreator.Type) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter named ImageCreator stays silent" || bad "a generic parameter named ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol ImageCreating { init() }
+func create<ImageCreator>() -> ImageCreator where ImageCreator: ImageCreating { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter constrained in a where clause stays silent" || bad "a generic parameter constrained in a where clause stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func create<
+  ImageCreator: P
+>(_: ImageCreator.Type) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter list split across lines stays silent" || bad "a generic parameter list split across lines stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if DEBUG
+let mode = 1
+#else
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "ImageCreator() in the #else of #if DEBUG fires, Release compiles it" || bad "ImageCreator() in the #else of #if DEBUG fires, Release compiles it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if !DEBUG
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if !DEBUG fires, Release compiles it" || bad "ImageCreator() under #if !DEBUG fires, Release compiles it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+#if DEBUG
+    _ = try await ImageCreator()
+#endif
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #if DEBUG alone stays silent, Release drops it" || bad "ImageCreator() under #if DEBUG alone stays silent, Release drops it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(>=6.1)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if compiler(>=6.1) fires, every SDK that has it passes" || bad "ImageCreator() under #if compiler(>=6.1) fires, every SDK that has it passes"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(<6.0)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #if compiler(<6.0) stays silent" || bad "ImageCreator() under #if compiler(<6.0) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if os(macOS)
+let probe = true
+#else
+func probe() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "ImageCreator() in the #else of #if os(macOS) fires" || bad "ImageCreator() in the #else of #if os(macOS) fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+typealias ImageCreator = ImagePlayground.ImageCreator
+func make() async throws {
+    let creator = try await ImageCreator()
+    _ = creator
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "a typealias back to ImagePlayground.ImageCreator does not silence calls" || bad "a typealias back to ImagePlayground.ImageCreator does not silence calls"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); open(sys.argv[1], "w", encoding="utf-8").write(chr(0xFEFF) + t)' "$D/App/A.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a UTF-8 BOM before import ImagePlayground still fires" || bad "a UTF-8 BOM before import ImagePlayground still fires"
+rm -rf "$D"
+D="$(ic_app A.swift '#if DEBUG
+import ImagePlayground
+let c = try ImageCreator()
+#endif')"
+python3 -c 'import sys; t = open(sys.argv[1], encoding="utf-8").read(); open(sys.argv[1], "w", encoding="utf-8").write(chr(0xFEFF) + t)' "$D/App/A.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a UTF-8 BOM before #if DEBUG still keeps the body out of Release" || bad "a UTF-8 BOM before #if DEBUG still keeps the body out of Release"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+typealias ImageCreator = MyRenderer
+let c = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a typealias to an app type named ImageCreator still silences calls" || bad "a typealias to an app type named ImageCreator still silences calls"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<T: Collection<String>, ImageCreator: P>(_: T) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter after a nested generic constraint stays silent" || bad "a generic parameter after a nested generic constraint stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if os(iOS)
+let probe = true
+#elseif DEBUG
+func probe() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #elseif DEBUG stays silent" || bad "ImageCreator() under #elseif DEBUG stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<T: Collection<(String, Int)>, ImageCreator: P>(_: T, creator: ImageCreator.Type) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter after a tuple constraint stays silent" || bad "a generic parameter after a tuple constraint stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if canImport(ImagePlayground)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if canImport fires, Release keeps it" || bad "ImageCreator() under #if canImport fires, Release keeps it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if os(iOS) && !targetEnvironment(macCatalyst)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under a platform-only #if fires" || bad "ImageCreator() under a platform-only #if fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if INTERNAL_BUILD
+let creatorType = ImageCreator.self
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator under a custom build flag fires, a Release build may set it" || bad "ImageCreator under a custom build flag fires, a Release build may set it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if !(DEBUG)
+func release() {}
+#else
+let creator = ImageCreator()
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #if !(DEBUG) stays silent" || bad "ImageCreator() under #if !(DEBUG) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if !DEBUG
+func release() {}
+#elseif os(macOS)
+let creator = ImageCreator()
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in an #elseif after #if !DEBUG stays silent" || bad "ImageCreator() in an #elseif after #if !DEBUG stays silent"
+rm -rf "$D"
+D="$(ic_app Renderer.h 'struct Renderer {};
+using ImageCreator = Renderer;
+inline auto makeRenderer() { return ImageCreator(); }')"
+printf 'import ImagePlayground\nlet r = ImageCreator()\n' > "$D/App/Use.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a C++ using alias named ImageCreator silences a Swift call" || bad "a C++ using alias named ImageCreator silences a Swift call"
+rm -rf "$D"
+D="$(ic_app Renderer.h 'struct Renderer {};
+typedef Renderer ImageCreator;
+inline auto makeRenderer() { return ImageCreator(); }')"
+printf 'import ImagePlayground\nlet r = ImageCreator()\n' > "$D/App/Use.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a C typedef named ImageCreator silences a Swift call" || bad "a C typedef named ImageCreator silences a Swift call"
+rm -rf "$D"
+D="$(ic_app Renderer.h 'typedef struct { int width; } ImageCreator;')"
+printf 'import ImagePlayground\nlet c = ImageCreator(width: 1)\n' > "$D/App/Editor.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an anonymous C typedef named ImageCreator silences a Swift call" || bad "an anonymous C typedef named ImageCreator silences a Swift call"
+rm -rf "$D"
+D="$(ic_app Renderer.h 'struct { int width; } ImageCreator;')"
+printf 'import ImagePlayground\nlet c = ImageCreator(width: 1)\n' > "$D/App/Editor.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ok "a C variable named ImageCreator is not a type and still fires" || bad "a C variable named ImageCreator is not a type and still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<T, /* renderer */ ImageCreator: P>(_: T) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter after a block comment stays silent" || bad "a generic parameter after a block comment stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<T, // renderer
+ImageCreator: P>(_: T, creator: ImageCreator.Type) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter after a line comment stays silent" || bad "a generic parameter after a line comment stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<T: Collection<() -> Void>, ImageCreator: P>(_: T, creator: ImageCreator.Type) -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter after a function-type constraint stays silent" || bad "a generic parameter after a function-type constraint stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func creatorType<ImageCreator>(_: ImageCreator.Type) -> Any.Type { ImageCreator.self }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an unconstrained generic parameter named ImageCreator stays silent" || bad "an unconstrained generic parameter named ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+protocol P { init() }
+func make<ImageCreator /* implementation */: P>() -> ImageCreator { ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a generic parameter with a comment before its constraint stays silent" || bad "a generic parameter with a comment before its constraint stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+import RenderingKit
+let renderer = RenderingKit::ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "another module selector, RenderingKit::ImageCreator, stays silent" || bad "another module selector, RenderingKit::ImageCreator, stays silent"
+rm -rf "$D"
+D="$(ic_app Model.swift 'struct ImageCreator {}')"
+printf 'import ImagePlayground\nlet renderer = ImageCreator()\n' > "$D/App/Editor.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an app type in a file without the import still silences an importing file" || bad "an app type in a file without the import still silences an importing file"
+rm -rf "$D"
+D="$(ic_app A.swift '@preconcurrency import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an attributed import counts as an ImagePlayground import" || bad "an attributed import counts as an ImagePlayground import"
+rm -rf "$D"
+D="$(ic_app A.swift '// import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a commented-out import does not count" || bad "a commented-out import does not count"
+rm -rf "$D"
+D="$(ic_app A.swift 'import RenderingKit
+/*
+import ImagePlayground
+*/
+let c = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an import inside a block comment does not count" || bad "an import inside a block comment does not count"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS 18.4, *) func make() async throws { if #unavailable(iOS 27.0) { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() kept for systems before 27 stays silent" || bad "ImageCreator() kept for systems before 27 stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 27, *) {
+        print(27)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in the else of #available(iOS 27) stays silent" || bad "ImageCreator() in the else of #available(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }
+func refresh() { if #available(iOS 27, *) { print(27) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a version 27 check elsewhere in the file does not hide a call" || bad "a version 27 check elsewhere in the file does not hide a call"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 27, *) {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "ImageCreator() inside #available(iOS 27) fires, it runs where the API is gone" || bad "ImageCreator() inside #available(iOS 27) fires, it runs where the API is gone"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    guard #unavailable(iOS 27) else { return }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "code after guard #unavailable(iOS 27) stays silent" || bad "code after guard #unavailable(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func a() {
+    guard #unavailable(iOS 27) else { return }
+}
+func make() async throws {
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:6' && ok "a guard #unavailable in another function does not hide a call" || bad "a guard #unavailable in another function does not hide a call"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    guard #available(iOS 27, *) else {
+        _ = try await ImageCreator()
+        return
+    }
+    print(27)
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "the else of guard #available(iOS 27) stays silent" || bad "the else of guard #available(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    guard #available(iOS 27, *) else { return }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "code after guard #available(iOS 27) fires" || bad "code after guard #available(iOS 27) fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(f: Bool) async throws {
+    if #available(iOS 27, *) {
+        print(27)
+    } else if f {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else if after #available(iOS 27) stays silent" || bad "an else if after #available(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 18, *) {
+        print(18)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else after #available(iOS 18) stays silent, it only runs below 18" || bad "an else after #available(iOS 18) stays silent, it only runs below 18"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(enabled: Bool) async throws {
+    if #unavailable(iOS 27),
+       enabled {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a multi-line #unavailable(iOS 27) condition stays silent" || bad "a multi-line #unavailable(iOS 27) condition stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(enabled: Bool) async throws {
+    guard #available(iOS 27, *), enabled else {
+        _ = try await ImageCreator()
+        return
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "the else of a compound guard #available(iOS 27) fires" || bad "the else of a compound guard #available(iOS 27) fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(enabled: Bool) async throws {
+    if #available(iOS 27, *), enabled {
+        print(27)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:6' && ok "the else of a compound if #available(iOS 27) fires" || bad "the else of a compound if #available(iOS 27) fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(enabled: Bool, fallback: Bool) async throws {
+    if #unavailable(iOS 27), enabled || fallback {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "#unavailable(iOS 27) with a comma clause holding || stays silent" || bad "#unavailable(iOS 27) with a comma clause holding || stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #unavailable(iOS 30) {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "#unavailable(iOS 30) fires, it runs on 27 to 29" || bad "#unavailable(iOS 30) fires, it runs on 27 to 29"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 30, *) {
+        print(30)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:6' && ok "the else of #available(iOS 30) fires, it runs on 27 to 29" || bad "the else of #available(iOS 30) fires, it runs on 27 to 29"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 26, *) {
+        print(26)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "the else of #available(iOS 26) stays silent" || bad "the else of #available(iOS 26) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #unavailable(iOS 27)
+    {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "#unavailable(iOS 27) with the brace on its own line stays silent" || bad "#unavailable(iOS 27) with the brace on its own line stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func m() async throws { if #available(iOS 18.4, *) { _ = try await ImageCreator() } else { print(1) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "the first branch of a one-line #available(iOS 18.4) with an else fires" || bad "the first branch of a one-line #available(iOS 18.4) with an else fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func m() async throws { if #available(iOS 27, *) { print(1) } else { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "the else of a one-line #available(iOS 27) stays silent" || bad "the else of a one-line #available(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func m() async throws {
+    if #available(iOS 27, *) { print("https://api.myapp.dev") }
+    else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a URL string before the else does not break block reading" || bad "a URL string before the else does not break block reading"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func m() async throws {
+    if #unavailable(iOS 27) {
+        print("{")
+    }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:6' && ok "a brace inside a string does not open a block" || bad "a brace inside a string does not open a block"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #unavailable(iOS 27), [1].contains(where: { $0 > 0 }) { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a closure inside a #unavailable(iOS 27) condition keeps the check" || bad "a closure inside a #unavailable(iOS 27) condition keeps the check"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+    if #unavailable(iOS 27),
+       [1].contains(where: {
+           $0 > 0
+       }) {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a multi-line closure inside a #unavailable(iOS 27) condition keeps the check" || bad "a multi-line closure inside a #unavailable(iOS 27) condition keeps the check"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+    if #available(iOS 27, *) {
+        let payload = #"{"message": "}"}"#
+        print(payload)
+    } else {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "braces in a raw string do not break block reading" || bad "braces in a raw string do not break block reading"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+    if [1].contains(where: { n in if #unavailable(iOS 27) { return n > 0 }; return n > 0 }) {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "an availability check inside a closure is not an outer gate" || bad "an availability check inside a closure is not an outer gate"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(enabled: Bool) async throws {
+    if #unavailable(iOS 27),
+       // Legacy fallback
+       enabled { _ = try await ImageCreator() }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a comment between condition clauses keeps the #unavailable(iOS 27) check" || bad "a comment between condition clauses keeps the #unavailable(iOS 27) check"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #unavailable (iOS 27) { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a space before the parenthesis of #unavailable still counts" || bad "a space before the parenthesis of #unavailable still counts"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(enabled: Bool) async throws {
+    if #unavailable(iOS 27) { print(1) }
+    // next block
+    if enabled {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:6' && ok "a comment line before a new if does not join it to the earlier condition" || bad "a comment line before a new if does not join it to the earlier condition"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(enabled: Bool) async throws { if enabled { return } else if #available(iOS 27, *) { return } else { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else if after an #available(iOS 27) branch stays silent" || bad "an else if after an #available(iOS 27) branch stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+    guard #unavailable(iOS 27)
+    else { return }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a guard #unavailable(iOS 27) with else on the next line stays silent" || bad "a guard #unavailable(iOS 27) with else on the next line stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #available(iOS 27, *) { return }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an early return under #available(iOS 27) stays silent" || bad "an early return under #available(iOS 27) stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+    if #available(iOS 27, *) {
+        print(1)
+        return
+    }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "other statements before the early return still gate the code after it" || bad "other statements before the early return still gate the code after it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(e: Bool) async throws {
+    if #available(iOS 27, *) {
+        if e { return }
+        print(1)
+    }
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:7' && ok "a return that only sometimes runs does not gate the code after it" || bad "a return that only sometimes runs does not gate the code after it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(enabled: Bool) async throws { if !enabled { return } else if #available(iOS 27, *) { return }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else if early return gates the code after it when every branch exits" || bad "an else if early return gates the code after it when every branch exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make(a: Bool) async throws { if a { print(1) } else if #available(iOS 27, *) { return }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an else if early return does not gate when an earlier branch falls through" || bad "an else if early return does not gate when an earlier branch falls through"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+ guard
+ #unavailable(iOS 27)
+ else { return }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a guard with #unavailable(iOS 27) on the next line stays silent" || bad "a guard with #unavailable(iOS 27) on the next line stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(enabled: Bool, notice: Bool) async throws { if !enabled { return } else if #available(iOS 27, *) { if notice { print(1) }; return }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a block nested in an else if branch keeps the chain exit" || bad "a block nested in an else if branch keeps the chain exit"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ legacy: Bool) async throws { switch legacy { case true: if #available(iOS 27, *) { return }; _ = try await ImageCreator(); case false: return } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an if after a case label still gates" || bad "an if after a case label still gates"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ x: Bool) async throws { switch x { case false: if #available(iOS 27, *) { return }; print(1); case true: _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an early exit in one case does not gate the next case" || bad "an early exit in one case does not gate the next case"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { for _ in [1] { if #available(iOS 27, *) { continue }; _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "continue under #available(iOS 27) gates the rest of the loop body" || bad "continue under #available(iOS 27) gates the rest of the loop body"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #unavailable(iOS 27) { let r = #/[^}]+/#; _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a brace in a Swift regex literal does not close the block" || bad "a brace in a Swift regex literal does not close the block"
+rm -rf "$D"
+D="$(ic_app A.swift 'import Foundation
+import ImagePlayground
+func make() async throws { guard #unavailable(iOS 27) else { return }; _ = NotificationCenter.default; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok ".default is not a case label" || bad ".default is not a case label"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum E { case a, b }
+func make(_ e: E) async throws { guard #unavailable(iOS 27) else { return }; if case .a = e { print(1) }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "if case is not a case label" || bad "if case is not a case label"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func fallback(default n: Int)->Int { n }; func f() async throws { guard #unavailable(iOS 27) else { return }; _ = fallback(default: 0); _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a default: argument label is not a case label" || bad "a default: argument label is not a case label"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #unavailable(iOS 27) { let r = /[^}]+/; _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a brace in a bare regex literal does not close the block" || bad "a brace in a bare regex literal does not close the block"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { do { if #available(iOS 27, *) { return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a do block that returns on 27 gates the code after it" || bad "a do block that returns on 27 gates the code after it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { do { try g(); if #available(iOS 27, *) { return } } catch { }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a do block with a catch still fires" || bad "a do block with a catch still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ x: ProcessInfo.ThermalState) async throws { switch x { case .nominal: if #available(iOS 27, *) { return }
+@unknown default: _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@unknown default: starts a new case" || bad "@unknown default: starts a new case"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #available(iOS 27, *) { return try await presenter
+.present() }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a return split across lines still exits" || bad "a return split across lines still exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func fallback(default n: Int)->Int { n }
+func f() async throws {
+    guard #unavailable(iOS 27) else { return }
+    _ = fallback(
+        default: 0
+    )
+    _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a default: argument on its own line is not a case label" || bad "a default: argument on its own line is not a case label"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ x: Int) async throws { switch x { case 0, 1: if #available(iOS 27, *) { return }; _ = try await ImageCreator()
+default: break } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "the commas of a grouped case label do not break the gate after it" || bad "the commas of a grouped case label do not break the gate after it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #available(iOS 27, *) { return try await
+ modern() }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a return whose expression wraps after await still exits" || bad "a return whose expression wraps after await still exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(items: [Int]) async throws { if #unavailable(iOS 27), items.contains { $0 > 0 } { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a trailing closure in the condition keeps the #unavailable gate" || bad "a trailing closure in the condition keeps the #unavailable gate"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(useCache: Bool) async throws { if #available(iOS 27, *) { if useCache { return } else { return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an if and else that both return gate the code after them" || bad "an if and else that both return gate the code after them"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(useCache: Bool) async throws { if #available(iOS 27, *) { if useCache { return } else { print(1) } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an if and else where only one returns still fires" || bad "an if and else where only one returns still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27.0)
+func legacy() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "@available obsoleted at iOS 27 keeps the body off iOS 27" || bad "@available obsoleted at iOS 27 keeps the body off iOS 27"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 28.0)
+func legacy() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@available obsoleted at iOS 28 still fires" || bad "@available obsoleted at iOS 28 still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Mode { case a, b }; func f(_ mode: Mode) async throws { if #available(iOS 27, *) { switch mode { case .a: return; case .b: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a switch where every case returns gates the code after it" || bad "a switch where every case returns gates the code after it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Mode { case a, b }; func f(_ mode: Mode) async throws { if #available(iOS 27, *) { switch mode { case .a: return; case .b: break } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a switch with a case that breaks still fires" || bad "a switch with a case that breaks still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(macOS, introduced: 15.4, obsoleted: 27.0)
+func legacy() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@available(macOS, obsoleted: 27.0) still compiles the body for iOS" || bad "@available(macOS, obsoleted: 27.0) still compiles the body for iOS"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+struct Renderer {}
+@available(*, unavailable, renamed: "Renderer")
+typealias LegacyRenderer = Renderer
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "an @available on an earlier declaration does not cover the next one" || bad "an @available on an earlier declaration does not cover the next one"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27)
+func make(
+ prompt: String
+) async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "@available above a signature that wraps still counts" || bad "@available above a signature that wraps still counts"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+enum Mode { case a(code: Int), b }; func f(_ mode: Mode) async throws { if #available(iOS 27, *) { switch mode { case .a(code: _): return; case .b: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an associated value label is not the end of a case label" || bad "an associated value label is not the end of a case label"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(
+ iOS, introduced: 18.4, obsoleted: 27.0
+)
+func legacy() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an @available attribute that wraps across lines still counts" || bad "an @available attribute that wraps across lines still counts"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+ if #available(iOS 27, *) {
+  do { return try await modern() }
+  catch { throw error }
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a do and catch that both exit gate the code after them" || bad "a do and catch that both exit gate the code after them"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws {
+ if #available(iOS 27, *) {
+  do { return try await modern() }
+  catch { print(error) }
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:7' && ok "a catch that falls through still fires" || bad "a catch that falls through still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import SwiftUI
+import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27)
+@SwiftUI.ViewBuilder
+func legacyView() -> some View { Text("Generate").task { _ = try? await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a qualified attribute such as @SwiftUI.ViewBuilder keeps the @available above it" || bad "a qualified attribute such as @SwiftUI.ViewBuilder keeps the @available above it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27)
+func legacy(
+ mode: Int = .init()
+) async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok ".init() in a default argument is not a declaration" || bad ".init() in a default argument is not a declaration"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ mode: Int, _ cached: Bool) async throws { if #available(iOS 27, *) { switch mode { case 1: if cached { return } else { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a case that ends with an if and else that both return exits" || bad "a case that ends with an if and else that both return exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ mode: Int, _ cached: Bool) async throws { if #available(iOS 27, *) { switch mode { case 1: if cached { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a case that ends with an if and no else still fires" || bad "a case that ends with an if and no else still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27)
+func legacy(onProgress: (Double) -> Void = { _ in }) async throws {
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a default closure in the parameters keeps the @available above it" || bad "a default closure in the parameters keeps the @available above it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func generate(_ remote: Bool) async throws {
+ if #available(iOS 27, *) {
+ switch remote {
+ case true: do { return } catch { return }
+ case false: return
+ }
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a case that ends with a do and catch that both exit" || bad "a case that ends with a do and catch that both exit"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, introduced: 18.4, obsoleted: 27)
+func legacy(onProgress: (Double) -> Void = { value in
+ let percentage = Int(value * 100)
+ print(percentage)
+}) async throws {
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a let inside a default closure is not the declaration" || bad "a let inside a default closure is not the declaration"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(iOS, obsoleted: 27)
+typealias LegacyCreatorError = ImageCreator.Error')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a typealias marked obsoleted at 27 is not reported" || bad "a typealias marked obsoleted at 27 is not reported"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+typealias CreatorError = ImageCreator.Error')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a typealias with no availability is still reported" || bad "a typealias with no availability is still reported"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, macOS 27, *) { switch n { case 0: switch b { case true: return; case false: return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a nested switch whose every case returns exits" || bad "a nested switch whose every case returns exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, macOS 27, *) { switch n { case 0: switch b { case true: return; case false: break }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a nested switch with a case that breaks still fires" || bad "a nested switch with a case that breaks still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, macOS 27, *) { switch n { case 0: switch b { case true: return
+case false: break }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "a nested switch whose cases sit on separate lines and one breaks still fires" || bad "a nested switch whose cases sit on separate lines and one breaks still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws {
+ if #available(iOS 27, *) {
+  switch n {
+  case 0:
+   switch b {
+   case true: return
+   case false: return
+   }
+  default: return
+  }
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a nested switch on separate lines whose every case returns exits" || bad "a nested switch on separate lines whose every case returns exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int) async throws { if #available(iOS 27, *) { switch n { case 0: print(n); fallthrough; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "fallthrough into a returning case exits" || bad "fallthrough into a returning case exits"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int) async throws { if #available(iOS 27, *) { switch n { case 0: print(n); fallthrough; default: break } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "fallthrough into a case that breaks still fires" || bad "fallthrough into a case that breaks still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ xs: [Int]) async throws { if #available(iOS 27, *) { switch n { case 0: if xs.contains(where: { $0 > 0 }) { return } else { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a closure in an if condition is not a branch" || bad "a closure in an if condition is not a branch"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+ if #available(iOS 27, macOS 27, *) {
+#if os(iOS)
+ return try await mobile()
+#else
+ return try await desktop()
+#endif
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "#if and #else that both return exit" || bad "#if and #else that both return exit"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+ if #available(iOS 27, macOS 27, *) {
+#if os(iOS)
+ return try await mobile()
+#endif
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:8' && ok "#if with no #else still fires" || bad "#if with no #else still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, *) { switch n { case 0: if b { return }
+else { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else on its own line continues the if" || bad "an else on its own line continues the if"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, *) { switch n { case 0: if b { return }
+else { print(1) }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "an else on its own line that falls through still fires" || bad "an else on its own line that falls through still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int) async throws {
+ if #available(iOS 27, *) {
+  switch n {
+  case 0:
+   do { return }
+   catch { return }
+  default: return
+  }
+ }
+ _ = try await ImageCreator()
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a catch on its own line continues the do" || bad "a catch on its own line continues the do"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ xs: [Int]) async throws { if #available(iOS 27, *) { switch n { case 0: if xs.contains { $0 > 0 } { return } else { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a trailing closure in the condition is not a branch" || bad "a trailing closure in the condition is not a branch"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async { if #unavailable(iOS 27), let c = try? await ImageCreator() { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a call after #unavailable in the same condition is gated" || bad "a call after #unavailable in the same condition is gated"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async { if #available(iOS 27, *), let c = try? await ImageCreator() { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a call after #available in the same condition still fires" || bad "a call after #available in the same condition still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async { if let c = try? await ImageCreator(), #unavailable(iOS 27) { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a call before #unavailable in the condition still fires" || bad "a call before #unavailable in the condition still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws -> String {
+if #available(iOS 27, *) {
+return """
+Use the sheet.
+"""
+}
+let c = try await ImageCreator()
+return String(describing: c)
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "returning a multiline string is an early return" || bad "returning a multiline string is an early return"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async { if #available(iOS 27, *) { print(27) } else if let c = try? await ImageCreator() { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else if condition after if #available(iOS 27) is gated" || bad "an else if condition after if #available(iOS 27) is gated"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ x: Bool) async { if #available(iOS 27, *), x { print(27) } else if let c = try? await ImageCreator() { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an else if after #available with another clause still fires" || bad "an else if after #available with another clause still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async { if #unavailable(iOS 27), let c =
+ try? await ImageCreator() { print(c) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a condition that wraps after = keeps its #unavailable gate" || bad "a condition that wraps after = keeps its #unavailable gate"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ disabled: Bool, _ flags: [Flag]) async { if disabled {} else if flags.contains(where: { flag in
+if #available(iOS 27, *) { return flag.enabled } else { return flag.legacyEnabled } }), let creator = try? await ImageCreator() { print(creator) } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "an else inside a closure in an else if condition does not gate it" || bad "an else inside a closure in an else if condition does not gate it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ n: Int, _ b: Bool) async throws { if #available(iOS 27, *) { switch n { case 0: if b
+{ return } else { return }; default: return } }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a brace on the line after if b still forms the if" || bad "a brace on the line after if b still forms the if"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws -> ImageCreator? { if #available(iOS 27, *) { return(nil) }; return try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "return(nil) with no space is an early return" || bad "return(nil) with no space is an early return"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws { if #available(iOS 27, *) { returnValue(nil) }; _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a call named returnValue is not a return and still fires" || bad "a call named returnValue is not a return and still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let diagnosticPattern = /ImageCreator(.+)/')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator inside a regex literal is not a call" || bad "ImageCreator inside a regex literal is not a call"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let p = #/
+  ImageCreator(.+)
+/#')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator inside an extended regex literal is not a call" || bad "ImageCreator inside an extended regex literal is not a call"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let p = #/
+  x
+/#
+func f() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "a call after a multiline regex is still reported on its own line" || bad "a call after a multiline regex is still reported on its own line"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ b: Bool) async throws -> String { if #available(iOS 27, *) { return b
+ ? "sheet"
+ : "service" }; _ = try await ImageCreator(); return "legacy" }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a ternary wrapped over lines after return is still a return" || bad "a ternary wrapped over lines after return is still a return"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ b: Bool) async throws -> String { if #available(iOS 27, *) { let s = b
+ ? "sheet"
+ : "service"; print(s) }; _ = try await ImageCreator(); return "legacy" }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "a wrapped ternary that is not returned still fires" || bad "a wrapped ternary that is not returned still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f(_ x: Bool) async {
+ if #available(iOS 27, *) {
+  print(27)
+ } else if x {
+  print(1)
+ } else if let c = try? await ImageCreator() {
+  print(c)
+ }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an else if chain on separate lines after if #available(iOS 27) is gated" || bad "an else if chain on separate lines after if #available(iOS 27) is gated"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func a() { if #available(iOS 27, *) { print(1) } }
+func b() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "an availability check in another function does not silence the call" || bad "an availability check in another function does not silence the call"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func f() async throws {
+    if #unavailable(iOS 27.1) {
+        _ = try await ImageCreator()
+    }
+}')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:4' && ok "#unavailable(iOS 27.1) still lets iOS 27.0 through" || bad "#unavailable(iOS 27.1) still lets iOS 27.0 through"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+import struct Graphics.ImageCreator
+func make() async throws { _ = try await ImagePlayground.ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "a qualified call fires next to a selective import of another module" || bad "a qualified call fires next to a selective import of another module"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws { if #available(iOS 26, *) { _ = try await ImageCreator() } }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an #available check below 27 still fires" || bad "an #available check below 27 still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+printf 'import struct Graphics.ImageCreator\n' > "$D/App/Render.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a selective import in another file does not silence this file" || bad "a selective import in another file does not silence this file"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+import struct Graphics.ImageCreator
+let c = ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a selective import of another module ImageCreator stays silent" || bad "a selective import of another module ImageCreator stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import class ImagePlayground.ImageCreator
+let c = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "a selective import of the ImagePlayground ImageCreator fires" || bad "a selective import of the ImagePlayground ImageCreator fires"
+rm -rf "$D"
+D="$(ic_app Exports.swift '@_exported import ImagePlayground')"
+printf 'func make() async throws { _ = try await ImageCreator() }\n' > "$D/App/Use.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/Use.swift:1' && ok "an @_exported import in another file counts for every Swift file" || bad "an @_exported import in another file counts for every Swift file"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground;
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "an import with a trailing semicolon counts" || bad "an import with a trailing semicolon counts"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let pool: Array<ImageCreator> = []
+let c = try ImageCreator()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "Array<ImageCreator> is a use, so the call still fires" || bad "Array<ImageCreator> is a use, so the call still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(>=6.3)
+let usesSheet = true
+#else
+func legacy() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "the #else of #if compiler(>=6.3) fires, the toolchain may be older" || bad "the #else of #if compiler(>=6.3) fires, the toolchain may be older"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(>=6.3)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if compiler(>=6.3) fires" || bad "ImageCreator() under #if compiler(>=6.3) fires"
+rm -rf "$D"
+for v in 6.1 6.2 9.0; do
+D="$(ic_app A.swift "import ImagePlayground
+#if compiler(>=$v)
+func make() async throws { _ = try await ImageCreator() }
+#endif")"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if compiler(>=$v) fires" || bad "ImageCreator() under #if compiler(>=$v) fires"
+rm -rf "$D"
+done
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(<6.0)
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() under #if compiler(<6.0) stays silent, a 6.1 toolchain drops it" || bad "ImageCreator() under #if compiler(<6.0) stays silent, a 6.1 toolchain drops it"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if PRO
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "ImageCreator() under #if PRO fires" || bad "ImageCreator() under #if PRO fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if APPSTORE
+let usesSheet = true
+#else
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "ImageCreator() in the #else of a custom flag fires" || bad "ImageCreator() in the #else of a custom flag fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if DEBUG
+let usesSheet = true
+#elseif ENABLE_IMAGE_GEN
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "ImageCreator() under #elseif of a custom flag fires" || bad "ImageCreator() under #elseif of a custom flag fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if !DEBUG
+let usesSheet = true
+#elseif PRO
+func make() async throws { _ = try await ImageCreator() }
+#endif')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in an #elseif PRO after a true branch stays silent" || bad "ImageCreator() in an #elseif PRO after a true branch stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(macOS, unavailable)
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@available(macOS, unavailable) still compiles for iOS, so the call fires" || bad "@available(macOS, unavailable) still compiles for iOS, so the call fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(macCatalyst, unavailable)
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@available(macCatalyst, unavailable) fires" || bad "@available(macCatalyst, unavailable) fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+@available(visionOS, unavailable, message: "not on visionOS")
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "@available(visionOS, unavailable, message:) fires" || bad "@available(visionOS, unavailable, message:) fires"
+rm -rf "$D"
+for plat in iOS iOSApplicationExtension '*'; do
+D="$(ic_app A.swift "import ImagePlayground
+@available($plat, unavailable)
+func make() async throws { _ = try await ImageCreator() }")"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "@available($plat, unavailable) keeps the body off iOS and stays silent" || bad "@available($plat, unavailable) keeps the body off iOS and stays silent"
+rm -rf "$D"
+done
+D="$(ic_app A.swift 'import ImagePlayground
+typealias Gen = ImageCreator
+func make() async throws { _ = try await Gen() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:3' && ok "a call through typealias Gen = ImageCreator fires" || bad "a call through typealias Gen = ImageCreator fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+typealias Gen = ImagePlayground.ImageCreator')"
+printf 'func make() async throws { _ = try await Gen.init() }\n' > "$D/App/Use.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/Use.swift:1' && ok "a call through a qualified typealias declared in another file fires" || bad "a call through a qualified typealias declared in another file fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+typealias Gen = ImageCreator
+// let c = Gen()
+let note = "Gen()"
+let gen = MyGen()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "a typealias with no call, a comment or a longer name stays silent" || bad "a typealias with no call, a comment or a longer name stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import SwiftUI; import ImagePlayground
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:2' && ok "import ImagePlayground after another import on the same line counts" || bad "import ImagePlayground after another import on the same line counts"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+#if compiler(>=6.3)
+let usesSheet = true
+#endif
+func make() async throws { _ = try await ImageCreator() }')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+ic_has && ic_at 'App/A.swift:5' && ok "ImageCreator() after a closed #if compiler block still fires" || bad "ImageCreator() after a closed #if compiler block still fires"
+rm -rf "$D"
+D="$(ic_app A.swift 'struct ImageCreator {}')"
+i=0; while [ "$i" -lt 5100 ]; do printf 'let v%s = 1\n' "$i" > "$D/App/F$i.swift"; i=$((i + 1)); done
+printf 'import ImagePlayground\nlet renderer = ImageCreator()\n' > "$D/App/Z.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "an app type still counts when the project has more than 5000 source files" || bad "an app type still counts when the project has more than 5000 source files"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+let note = "say \"ImageCreator()\""
+let raw = #"ImageCreator()"#
+let sheet = ImagePlaygroundViewController()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a string or a raw string stays silent" || bad "ImageCreator() in a string or a raw string stays silent"
+rm -rf "$D"
+D="$(ic_app A.swift 'import ImagePlayground
+func MyImageCreator() {}
+let view = ImageCreatorView()')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator inside a longer name stays silent" || bad "ImageCreator inside a longer name stays silent"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App" "$D/app/src/main/java/t"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'let x = 1\n' > "$D/App/A.swift"
+printf 'import ImagePlayground\nval c = ImageCreator()\n' > "$D/app/src/main/java/t/Src.kt"
+printf 'const c = ImageCreator()\n' > "$D/App/web.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in Kotlin or JavaScript stays silent" || bad "ImageCreator() in Kotlin or JavaScript stays silent"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App" "$D/AppTests" "$D/Pods/ImagePlayground"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'let x = 1\n' > "$D/App/A.swift"
+printf 'import ImagePlayground\nlet creator = try ImageCreator()\n' > "$D/AppTests/T.swift"
+printf 'let creator = ImageCreator()\n' > "$D/Pods/ImagePlayground/Gen.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+! ic_has && ok "ImageCreator() in a test directory or Pods stays silent" || bad "ImageCreator() in a test directory or Pods stays silent"
 rm -rf "$D"
 
 # macOS ships bash 3.2 as /bin/bash. CI runs a newer bash, so only a Mac run catches a 3.2 parse error.

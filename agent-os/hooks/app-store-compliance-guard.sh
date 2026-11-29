@@ -471,12 +471,1034 @@ manifest_has() {  # 0 if regex found in any AndroidManifest.xml in the source li
   [ -n "$out" ]
 }
 
+# Prints the first file:line that matches $1, or nothing. With $2 = manifest only AndroidManifest.xml counts.
+# A <uses-permission> with tools:node="remove" strips a permission that an SDK merges in, so the merged manifest
+# declares none. A removal scoped with tools:selector strips one library only, so the others still merge it in.
+permission_at() {
+  local re="$1" hits f n
+  grep_has "$re" || return 0
+  hits="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIls -e "$re" 2>/dev/null)"
+  [ "${2:-}" = "manifest" ] && hits="$(grep '/AndroidManifest[.]xml$' <<< "$hits")"
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    case "$f" in */AndroidManifest.xml)  # one element per line, so a tools:node on the next line is read
+      [ -n "$(tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -Ev "tools:node[[:space:]]*=[[:space:]]*[\"']remove[\"']" ; tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -E 'tools:selector')" ] || continue ;;
+    esac
+    n="$(grep -En -m1 -e "$re" "$f" 2>/dev/null | cut -d: -f1)"
+    printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+    return 0
+  done <<< "$hits"
+}
+
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
 apple_has() {  # 0 if regex found in a Swift or Objective-C source. Compose, Flutter and JS share names like Image( and Button
   [ -s "$FILELIST" ] || return 1
   local out
   out="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | head -1)"
   [ -n "$out" ]
+}
+
+# ImageCreator() and ImageCreator. in Swift or Objective-C, after comments and strings are skipped.
+# A mention in a comment or a string is not a call. The sheet APIs are a different type, so they never match.
+# Sets IMAGECREATOR_HIT to file:line. Test directories are already out of the file list.
+apple_imagecreator_hit() {
+  IMAGECREATOR_HIT=""
+  [ -s "$FILELIST" ] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  local out
+  # The list goes in on stdin, so one process sees every file and a declaration in any of them counts.
+  out="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | python3 -c "$(cat <<'ICPY'
+import re
+import sys
+
+def use_at(text, i, end):
+    name = "ImageCreator"
+    if not text.startswith(name, i):
+        return False
+    if i and (text[i - 1].isalnum() or text[i - 1] == "_"):
+        return False
+    k = i + len(name)
+    if k < end and (text[k].isalnum() or text[k] == "_"):
+        return False
+    # A type the app declares under this name is the app own type, not the Image Playground one.
+    global DECLARED
+    b = i - 1
+    while b >= 0:
+        if text[b] == chr(10):
+            ls = text.rfind(chr(10), 0, b) + 1
+            c = text.find("//", ls, b)
+            b = (c if c >= 0 else b) - 1
+        elif text[b].isspace():
+            b -= 1
+        elif text[b] == "/" and b and text[b - 1] == "*" and text.rfind("/*", 0, b - 1) >= 0:
+            b = text.rfind("/*", 0, b - 1) - 1
+        else:
+            break
+    w = b
+    while w >= 0 and (text[w].isalnum() or text[w] == "_"):
+        w -= 1
+    t2 = k
+    while t2 < end and text[t2].isspace():
+        t2 += 1
+    # A type from another module, as in RenderingKit::ImageCreator.
+    if i >= 2 and text[i - 2:i] == "::" and not text[:i - 2].endswith("ImagePlayground"):
+        return False
+    # A constrained type parameter, as in <ImageCreator: P>, <T, ImageCreator: P> or where ImageCreator: P.
+    generic = decl_generic(text, b) or t2 < end and text[t2] == ":" and not text.startswith("::", t2) and b >= 0 and (text[b] in ("<", ",") or text[w + 1:b + 1] == "where")
+    # A C typedef names its alias last, as in typedef Renderer ImageCreator;
+    st = max(text.rfind(";", 0, i), text.rfind(chr(123), 0, i), text.rfind(chr(125), 0, i)) + 1
+    typedef = t2 < end and text[t2] in (";", ",") and "typedef" in text[st:i].split()
+    if not typedef and t2 < end and text[t2] in (";", ",") and b >= 0 and text[b] == chr(125):
+        # An anonymous body, as in typedef struct { int width; } ImageCreator;
+        m = open_of(text, b)
+        st = max(text.rfind(";", 0, m), text.rfind(chr(123), 0, m), text.rfind(chr(125), 0, m)) + 1 if m > 0 else m
+        typedef = m > 0 and "typedef" in text[st:m].split()
+    if text[w + 1:b + 1] == "typealias" and t2 < end and text[t2] == "=":
+        rhs = text[t2 + 1:end].lstrip()
+        q = len("ImagePlayground.ImageCreator")
+        if rhs.startswith("ImagePlayground.ImageCreator") and not (rhs[q:q + 1].isalnum() or rhs[q:q + 1] == "_"):
+            # An alias back to the Image Playground type is not an app type of the same name.
+            return False
+    if generic or typedef or text[w + 1:b + 1] in DECL_WORDS:
+        # A text scan cannot follow Swift lookup through nesting, extensions or subclasses, so any
+        # app type of this name silences unqualified calls. Missing one is never worse than main.
+        DECLARED = True
+        return False
+    t = k
+    while t < end and text[t] in " \t":
+        t += 1
+    if t < end and text[t] in "?!":
+        t2 = t + 1
+        while t2 < end and text[t2] in " \t":
+            t2 += 1
+        if t2 < end and text[t2] in "(.":
+            return True
+    if t < end and text[t] in "(.":
+        return True
+    b = i - 1
+    while b >= 0 and text[b] in " \t":
+        b -= 1
+    if b >= 0 and text[b] == "[":
+        if t < end and (text[t].isalnum() or text[t] == "_"):
+            return True
+    return False
+
+NEST = False
+CUR = ""
+DECLARED = False
+HITS = []
+SKIP = dict()
+IMPORTS = set()
+EXPORTED = []
+QUIET = set()
+CODE = dict()
+
+def decl_generic(text, b):
+    # True when the name opens or follows a comma in a generic parameter list, as in func f<T, ImageCreator>.
+    if b < 0 or text[b] not in ("<", ","):
+        return False
+    depth = 0
+    j = b if text[b] == "<" else b - 1
+    while j >= 0:
+        c = text[j]
+        if c in "{};":
+            return False
+        if c == ">" and not (j and text[j - 1] == "-"):
+            depth += 1
+        elif c == "<":
+            if depth == 0:
+                break
+            depth -= 1
+        j -= 1
+    if j < 0:
+        return False
+    head = text[max(0, j - 200):j].split()
+    if head and head[-1] in ("init", "subscript"):
+        return True
+    return len(head) >= 2 and head[-2] in ("func", "struct", "class", "enum", "actor", "typealias", "protocol")
+
+def no_comments(text):
+    # Blank out comments and string contents with spaces, keeping every offset and line break.
+    out = list(text)
+    i, n, depth = 0, len(text), 0
+    while i < n:
+        if text.startswith("/*", i):
+            depth += 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif depth and text.startswith("*/", i):
+            depth -= 1
+            out[i] = out[i + 1] = " "
+            i += 2
+        elif depth:
+            if text[i] != chr(10):
+                out[i] = " "
+            i += 1
+        elif text.startswith("//", i):
+            e = text.find(chr(10), i)
+            e = n if e < 0 else e
+            for j in range(i, e):
+                out[j] = " "
+            i = e
+        elif text[i] == "/" and text[i + 1:i + 2] not in ("", " ", "=", chr(10)) and (text[:i].rstrip()[-1:] in ("=", "(", ",", ":", "[", chr(123), "!", "&", "|", "?", ";") or text[:i].rstrip().endswith("return")):
+            # A bare regex literal /.../ can hold braces.
+            j = i + 1
+            while j < n and text[j] != "/" and text[j] != chr(10):
+                j += 2 if text[j] == chr(92) else 1
+            if j < n and text[j] == "/":
+                for m in range(i + 1, j):
+                    out[m] = " "
+                i = j + 1
+            else:
+                i += 1
+        elif text[i] == "#" and text[i:].lstrip("#").startswith("/"):
+            # A Swift regex literal #/.../# can hold braces and quotes.
+            h = len(text[i:]) - len(text[i:].lstrip("#"))
+            close = "/" + "#" * h
+            e = text.find(close, i + h + 1)
+            e = n if e < 0 else e
+            for m in range(i + h + 1, e):
+                if text[m] != chr(10):
+                    out[m] = " "
+            i = e + len(close)
+        elif text[i] == "#" and text[i:].lstrip("#").startswith(chr(34)):
+            h = len(text[i:]) - len(text[i:].lstrip("#"))
+            q = chr(34) * 3 if text.startswith(chr(34) * 3, i + h) else chr(34)
+            close = q + "#" * h
+            j = i + h + len(q)
+            e = text.find(close, j)
+            e = n if e < 0 else e
+            for m in range(j, e):
+                if text[m] != chr(10):
+                    out[m] = " "
+            i = e + len(close)
+        elif text[i] == chr(34):
+            q = chr(34) * 3 if text.startswith(chr(34) * 3, i) else chr(34)
+            j = i + len(q)
+            while j < n and not text.startswith(q, j) and (len(q) == 3 or text[j] != chr(10)):
+                if text[j] == chr(92):
+                    if text[j] != chr(10):
+                        out[j] = " "
+                    j += 1
+                if j < n and text[j] != chr(10):
+                    out[j] = " "
+                j += 1
+            i = j + len(q)
+        else:
+            i += 1
+    return "".join(out)
+
+def gates_27(code, keys=("#unavailable(",)):
+    # Code under #unavailable(iOS N), or in the else of #available(iOS N), runs only below N.
+    # It never reaches 27 when every listed version N is 27.0 or lower.
+    for key in keys:
+        k = code.find(key)
+        while k >= 0:
+            e = code.find(")", k)
+            vers = []
+            for part in code[k + len(key):e if e > 0 else len(code)].replace(",", " ").split():
+                nums = part.split(".")
+                if nums[0].isdigit():
+                    vers.append((int(nums[0]), int(nums[1]) if len(nums) > 1 and nums[1].isdigit() else 0))
+            # 27.1 still lets 27.0 through, so the whole version must be 27.0 or lower.
+            if vers and max(vers) <= (27, 0):
+                return True
+            k = code.find(key, k + 1)
+    return False
+
+def open_of(code, j):
+    # The offset of the brace that the closing brace at j matches, or -1.
+    level = 0
+    while j >= 0:
+        if code[j] == chr(125):
+            level += 1
+        elif code[j] == chr(123):
+            level -= 1
+            if level == 0:
+                return j
+        j -= 1
+    return -1
+
+def head_of(code, k, pos=False):
+    # The condition before the brace at k. Scans back past parentheses, which hold any closure,
+    # and across a line break only when the condition continues on the next line.
+    depth = 0
+    j = k - 1
+    while j >= 0:
+        c = code[j]
+        if c == ")":
+            depth += 1
+        elif c == "(":
+            depth -= 1
+        elif depth <= 0 and c == chr(125) and not code[j + 1:k].strip():
+            # A trailing closure right before the brace can belong to the condition, as in
+            # if #unavailable(iOS 27), items.contains { $0 > 0 } { ... }.
+            m = open_of(code, j)
+            hm = head_of(code, m) if m > 0 and (code[:m].rstrip()[-1:].isalnum() or code[:m].rstrip()[-1:] in (")", "_")) else ""
+            if hm.split(" ")[0] in ("if", "guard", "while") or hm.startswith("else if"):
+                j = m - 1
+                continue
+            break
+        elif depth <= 0 and c in (chr(123), chr(125), ";"):
+            break
+        elif depth <= 0 and c == chr(10):
+            prev = code[code.rfind(chr(10), 0, j) + 1:j].rstrip()
+            cur = code[j + 1:k].strip()
+            # A blank line, including one that held a comment, does not end the condition.
+            ends_kw = prev.split()[-1:] in (["guard"], ["if"], ["while"])
+            if cur and prev.strip() and not ends_kw and not prev.endswith((",", "&&", "||", "(", "=")) and not cur.startswith((",", "&&", "||", ")", "else")):
+                break
+        j -= 1
+    if pos:
+        return j + 1
+    h = " ".join(code[j + 1:k].split())
+    for key in ("#available", "#unavailable"):
+        h = h.replace(key + " (", key + "(")
+    return h
+
+def outer(h):
+    # The condition with every parenthesised group removed except the version list of an availability check.
+    out = []
+    i = 0
+    while i < len(h):
+        if h[i] == "(" and not "".join(out).rstrip().endswith(("#available", "#unavailable")):
+            depth = 0
+            while i < len(h):
+                depth += {"(": 1, ")": -1}.get(h[i], 0)
+                i += 1
+                if depth == 0:
+                    break
+            continue
+        out.append(h[i])
+        i += 1
+    return "".join(out)
+
+def alone(h, key, joins):
+    # True when no other clause is joined to the availability check by joins.
+    k = h.find(key)
+    e = h.find(")", k)
+    rest = h[:k] + h[e + 1:] if k >= 0 and e > 0 else h
+    return not any(j in rest for j in joins)
+
+def first_word(s):
+    # The leading keyword of a statement, so return(nil) and if(x) read as return and if.
+    m = re.match(r"\s*([A-Za-z_]+)", s)
+    return m.group(1) if m else ""
+
+def last_stmt(body, raw=False):
+    # The last top-level statement of a block, split on semicolons and line breaks outside brackets.
+    depth = 0
+    cur = ""
+    last = ""
+    for i, c in enumerate(body):
+        if c in "([" + chr(123):
+            depth += 1
+        elif c in ")]" + chr(125):
+            depth -= 1
+        nxt = body[i + 1:].lstrip(" " + chr(9))
+        prev = cur.rstrip()
+        if depth == 0 and c == chr(10) and prev and (cur.count(chr(34) * 3) % 2 == 1 or (nxt.startswith(".") and not nxt.startswith("..")) or nxt.startswith(chr(123)) or nxt.startswith(("? ", ": ", "?? ", "&& ", "|| ", "+ ", "- ", "* ", "/ ", "== ", "!= ", "< ", "> ", "<= ", ">= ")) or first_word(nxt) in ("else", "catch") or prev.split()[-1] in ("try", "try?", "try!", "await", "return", "throw") or prev[-1] in "=+-*/&|<>?:,"):
+            # A line that starts with a member access, or sits inside a multiline string, continues the statement above.
+            cur += " "
+        elif depth == 0 and c in (";", chr(10)):
+            if cur.strip():
+                last = cur
+            cur = ""
+        else:
+            cur += c
+    out = cur if cur.strip() else last
+    # raw keeps the line breaks, which a nested switch needs to find its case labels.
+    return out.strip() if raw else " ".join(out.split())
+
+def is_case_label(code, k):
+    # A switch label, not .default, an enum case, or the pattern in if case and guard case.
+    if k > 0 and (code[k - 1].isalnum() or code[k - 1] == "_"):
+        return False
+    before = code[:k].rstrip()
+    line = code[:k].rsplit(chr(10), 1)[-1]
+    if before.endswith("@unknown"):
+        # @unknown default: is a switch label too.
+        before = before[:-8].rstrip()
+        line = line.rstrip()[:-8]
+    if before.endswith((".", ",", "(", "[")) or (before.split() or [""])[-1] in ("if", "guard", "while", "for", "else", "enum", "indirect"):
+        return False
+    if line.strip() and not before.endswith((chr(123), chr(125), ";")):
+        # A label starts a statement, so default: inside a call is an argument label.
+        return False
+    if code.startswith("case ", k):
+        return True
+    rest = code[k + 7:]
+    return code.startswith("default", k) and rest.lstrip().startswith(":") and not (rest[:1].isalnum() or rest[:1] == "_")
+
+def obsoleted_27(code, k):
+    # True when the declaration that opens the brace at k is obsoleted at iOS 27 or earlier.
+    seg = code[:k]
+    # The declaration starts after the last brace or semicolon outside parentheses,
+    # so a default closure in the parameter list does not cut it short.
+    cut, level = -1, 0
+    for i in range(len(seg) - 1, -1, -1):
+        c = seg[i]
+        if c == ")":
+            level += 1
+        elif c == "(":
+            level -= 1
+        elif level <= 0 and c in (chr(123), chr(125), ";"):
+            cut = i
+            break
+    lines = seg[cut + 1:].split(chr(10))
+    # Only the attributes of this declaration count: its own line and the attribute lines right above it.
+    decl = len(lines) - 1
+    while decl > 0 and not lines[decl].strip():
+        decl -= 1
+    # A signature can wrap, so start from the line that holds the declaration keyword.
+    # Only a keyword outside parentheses counts, so a let inside a default closure is skipped.
+    text = chr(10).join(lines)
+    level, depth = 0, []
+    for c in text:
+        depth.append(level)
+        level += {"(": 1, ")": -1}.get(c, 0)
+    hits = [m.start(2) for m in re.finditer(r"(^|[^A-Za-z0-9_.])(func|init|subscript|var|let|struct|class|enum|actor|extension|protocol|typealias)([^A-Za-z0-9_]|$)", text) if depth[m.start(2)] == 0]
+    if hits:
+        decl = text.count(chr(10), 0, hits[-1])
+    # Walk back over the attributes stacked on this declaration, each @name or @name(...), even across lines.
+    head = chr(10).join(lines[:decl])
+    keep = len(head)
+    while True:
+        t = head[:keep].rstrip()
+        if t.endswith(")"):
+            o = t.rfind("(")
+            level = 0
+            for o in range(len(t) - 1, -1, -1):
+                level += {")": 1, "(": -1}.get(t[o], 0)
+                if level == 0:
+                    break
+            m = re.search(r"@[A-Za-z_][A-Za-z0-9_.]*[ ]*$", t[:o])
+        else:
+            m = re.search(r"@[A-Za-z_][A-Za-z0-9_.]*$", t)
+        if not m:
+            break
+        keep = m.start()
+    seg = head[keep:] + chr(10) + chr(10).join(lines[decl:])
+    for m in re.finditer(r"@available[ ]*[(]([^)]*)[)]", seg):
+        args = [a.strip() for a in m.group(1).split(",")]
+        if not args or args[0] not in ("iOS", "iPadOS", "iOSApplicationExtension", "macOS", "macCatalyst", "visionOS", "*"):
+            continue
+        for a in args[1:]:
+            if a == "unavailable":
+                # Unavailable on macOS, macCatalyst or visionOS still compiles the body for iOS.
+                if args[0] in ("iOS", "iPadOS", "iOSApplicationExtension", "*"):
+                    return True
+                continue
+            if a.startswith("obsoleted") and args[0] in ("iOS", "iPadOS", "iOSApplicationExtension"):
+                v = a.split(":", 1)[-1].strip().split(".")
+                if v[0].isdigit() and (int(v[0]), int(v[1]) if len(v) > 1 and v[1].isdigit() else 0) <= (27, 0):
+                    return True
+    return False
+
+def body_exits(body):
+    # True when a block always leaves the function. A trailing #if ... #endif exits
+    # when it has an #else and every compiled branch exits.
+    lines = [l for l in body.split(chr(10)) if l.strip()]
+    if lines and lines[-1].strip().startswith("#endif"):
+        depth, branches, cur, i = 0, [], [], len(lines) - 2
+        has_else = False
+        while i >= 0:
+            t = lines[i].strip()
+            if t.startswith("#endif"):
+                depth += 1
+            elif t.startswith("#if") and depth > 0:
+                depth -= 1
+            elif depth == 0 and (t.startswith("#else") or t.startswith("#elseif") or t.startswith("#if")):
+                has_else = has_else or t.startswith("#else") and not t.startswith("#elseif")
+                branches.append(chr(10).join(reversed(cur)))
+                cur = []
+                if t.startswith("#if"):
+                    break
+                i -= 1
+                continue
+            cur.append(lines[i])
+            i -= 1
+        return has_else and bool(branches) and all(body_exits(b) for b in branches)
+    return stmt_exits(last_stmt(body, True))
+
+def stmt_exits(stmt):
+    # True when a statement always leaves the function: return, throw, continue,
+    # or an if chain that ends in else and whose every branch does.
+    first = first_word(stmt)
+    if first in ("return", "throw", "continue"):
+        return True
+    if first == "switch":
+        # A nested switch exits when every one of its cases does.
+        o = stmt.find(chr(123))
+        c = stmt.rfind(chr(125))
+        return o > 0 and c > o and not stmt[c + 1:].strip() and switch_exits(stmt[o + 1:c])
+    if first not in ("if", "do"):
+        return False
+    blocks, gaps, level, start, prev, paren = [], [], 0, -1, 0, 0
+    for i, c in enumerate(stmt):
+        if level == 0 and c in "([":
+            paren += 1
+        elif level == 0 and c in ")]":
+            paren -= 1
+        elif paren > 0:
+            # A closure inside the condition, as in if xs.contains(where: { $0 > 0 }) { ... }.
+            continue
+        elif c == chr(123):
+            if level == 0:
+                gaps.append(stmt[prev:i])
+                start = i
+            level += 1
+        elif c == chr(125):
+            level -= 1
+            if level == 0:
+                blocks.append(stmt[start + 1:i])
+                prev = i + 1
+    tail = stmt[prev:].strip()
+    if not blocks or tail:
+        return False
+    # Two blocks with nothing between them mean the first was a trailing closure in the condition.
+    i = 1
+    while i < len(blocks):
+        if not gaps[i].strip():
+            del blocks[i - 1]
+            del gaps[i]
+        else:
+            i += 1
+    if first == "do":
+        # A do and its catches, each of which must exit.
+        if gaps[0].strip() != "do" or not all(g.strip().startswith("catch") for g in gaps[1:]):
+            return False
+    elif gaps[-1].strip() != "else":
+        return False
+    return all(body_exits(b) for b in blocks)
+
+def switch_exits(body):
+    # True when every case of a switch body ends with return, throw, continue or break out.
+    starts = []
+    level = 0
+    for i, c in enumerate(body):
+        if c in "([" + chr(123):
+            level += 1
+        elif c in ")]" + chr(125):
+            level -= 1
+        elif level == 0 and c in "cd" and is_case_label(" " + body, i + 1):
+            starts.append(i)
+    if not starts:
+        return False
+    nxt = True
+    for n in range(len(starts) - 1, -1, -1):
+        a = starts[n]
+        part = body[a:starts[n + 1] if n + 1 < len(starts) else len(body)]
+        colon, lvl = -1, 0
+        for ci, ch in enumerate(part):
+            if ch in "([":
+                lvl += 1
+            elif ch in ")]":
+                lvl -= 1
+            elif ch == ":" and lvl == 0:
+                # The label ends at the first colon outside the parentheses of an associated value.
+                colon = ci
+                break
+        rest = part[colon + 1:] if colon >= 0 else ""
+        last = last_stmt(rest, True)
+        # fallthrough runs the next case, so it exits when that case does.
+        here = body_exits(rest) or (first_word(last) == "fallthrough" and n + 1 < len(starts) and nxt)
+        if not here:
+            return False
+        nxt = here
+    return True
+
+def split_top(h):
+    # The comma-separated clauses of a condition, ignoring commas inside parentheses.
+    parts, cur, depth = [], "", 0
+    for c in h:
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+    return parts + [cur]
+
+def else_below_27(code, k):
+    # True when the else if holding k follows a branch whose whole condition is #available(iOS 27),
+    # so its condition is only evaluated below 27.
+    def start(at):
+        q = head_of(code, at, True)
+        while q < at and code[q].isspace():
+            q += 1
+        return q if code.startswith("else", q) else -1
+    # The else that begins this condition, never one inside a closure in it.
+    p = start(k)
+    while p > 0:
+        b = code.rfind(chr(125), 0, p)
+        if b < 0 or code[b + 1:p].strip():
+            return False
+        m = open_of(code, b)
+        if m <= 0:
+            return False
+        ph = outer(head_of(code, m))
+        cond = ph[len("else if"):] if ph.startswith("else if") else ph[len("if"):] if ph.split(" ")[0] == "if" else None
+        if cond is None:
+            return False
+        parts = split_top(cond)
+        if len(parts) == 1 and gates_27(parts[0], ("#available(",)):
+            return True
+        if not ph.startswith("else if"):
+            return False
+        p = start(m)
+    return False
+
+def cond_gated(code, k):
+    # True when k sits in a condition after a clause such as #unavailable(iOS 27), which
+    # short-circuits, so the rest of the condition never runs on 27.
+    h = outer(head_of(code, k))
+    if not (h.split(" ")[0] in ("if", "guard", "while") or h.startswith("else if")):
+        return False
+    if h.startswith("else if") and else_below_27(code, k):
+        return True
+    parts, cur, depth = [], "", 0
+    for c in h:
+        depth += {"(": 1, ")": -1}.get(c, 0)
+        if c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+    return any(gates_27(p) for p in parts)
+
+def gated_at(code, stop):
+    # True when the block holding offset stop only runs below version 27.
+    k = min(stop, len(code))
+    return gated_many(code, [k])[k]
+
+def gated_many(code, stops):
+    # gated_at for every offset in stops, in one pass over the file.
+    # One frame per open block: runs below 27, starts a lone #available chain, is a guard #unavailable.
+    stack = []
+    open_at = []
+    # Chain state is kept per nesting depth, so a block nested in a branch cannot reset its chain.
+    chain_at = dict()
+    exits_at = dict()
+    top = False
+    want = sorted(set(min(x, len(code)) for x in stops))
+    res = dict()
+    wi = 0
+    for k in range((want[-1] if want else 0) + 1):
+        while wi < len(want) and want[wi] == k:
+            res[k] = top or any(f[0] for f in stack) or obsoleted_27(code, k) or cond_gated(code, k)
+            wi += 1
+        if k >= len(code) or wi >= len(want):
+            break
+        c = code[k]
+        if c == chr(123):
+            d = len(stack)
+            chain = chain_at.get(d, False)
+            chain_exits = exits_at.get(d, False)
+            open_at.append(k)
+            h = outer(head_of(code, k))
+            if h.split(" ")[0] in ("case", "default", "@unknown") and ":" in h:
+                # The commas of a case label are not clauses of the if that follows it.
+                h = h.split(":", 1)[1].strip()
+            words = h.split()
+            first = words[0] if words else ""
+            # An else runs whenever any comma clause fails, so only a lone #available check counts.
+            avail = gates_27(h, ("#available(",)) and alone(h, "#available(", (",",))
+            unavail = gates_27(h)
+            if first == "else" and "if" in words:
+                # An else if branch runs only when every earlier condition failed.
+                stack.append([chain or unavail, chain or avail, False, k if avail else -1, "elif", chain or unavail, -1])
+            elif first == "else":
+                stack.append([chain or unavail, chain, False, -1, "else", chain or unavail, -1])
+            elif "guard" in words:
+                stack.append([avail, False, unavail, -1, "guard", avail, -1])
+            elif obsoleted_27(code, k):
+                # @available(iOS, obsoleted: 27) on the declaration keeps its body off iOS 27.
+                stack.append([True, False, False, -1, "other", True, -1])
+            else:
+                # A case label or a statement label can sit before the if.
+                stack.append([unavail, avail, False, k if avail else -1, "if" if "if" in words else ("do" if first == "do" else ("switch" if first == "switch" else ("catch" if first == "catch" else "other"))), unavail, -1])
+        elif stack and c in "cd" and is_case_label(code, k):
+            # A case label starts a new path, so an early exit in an earlier case does not gate it.
+            stack[-1][0] = stack[-1][5]
+        elif c == chr(125) and stack:
+            done = stack.pop()
+            d = len(stack)
+            chain_at[d] = done[1]
+            chain_exits = exits_at.get(d, False)
+            body = code[open_at[-1] + 1:k]
+            # A block exits when its last statement does, or when it ends with an if and else that both exit.
+            ends_out = first_word(last_stmt(body)) in ("return", "throw", "continue", "break") or body_exits(body) or (done[6] >= 0 and not code[done[6] + 1:k].strip(" ;" + chr(9) + chr(10)))
+            exits = done[4] in ("if", "elif") and ends_out
+            if done[4] == "else" and ends_out and chain_exits and stack:
+                stack[-1][6] = k
+            open_at.pop()
+            all_before = chain_exits
+            exits_at[d] = exits and (done[4] == "if" or chain_exits)
+            # if #available(iOS 27) { ...; return } leaves only versions below 27 for the code after it,
+            # and so does an else if one, when every earlier branch of the chain exits too.
+            if done[3] >= 0 and exits and (done[4] == "if" or all_before):
+                if stack:
+                    stack[-1][0] = True
+                else:
+                    top = True
+            if done[4] == "do" and done[0] and not done[5] and not code[k + 1:].lstrip().startswith("catch"):
+                # A do block whose body returned on 27 leaves only versions below 27 after it.
+                if stack:
+                    stack[-1][0] = True
+                else:
+                    top = True
+            if done[2]:
+                # Code after guard #unavailable(iOS 27) else { return } runs only below 27.
+                if stack:
+                    stack[-1][0] = True
+                else:
+                    top = True
+    # A declaration without a body, such as a typealias, carries its @available on the same statement.
+    return res
+
+def imports_ip(text):
+    # import ImagePlayground in any form, with attributes, an access level or a declaration kind.
+    how = ""
+    # One line can hold several imports, as in import SwiftUI; import ImagePlayground.
+    for line in (seg for row in text.split(chr(10)) for seg in row.split(";")):
+        words = [w for w in line.split() if not w.startswith("@") and w not in ("public", "internal", "package", "private", "fileprivate")]
+        if len(words) < 2 or words[0] != "import":
+            continue
+        m = words[2] if words[1] in ("typealias", "struct", "class", "enum", "protocol", "let", "var", "func") and len(words) > 2 else words[1]
+        m = m.rstrip(";")
+        if m.endswith(".ImageCreator") and not m.startswith("ImagePlayground."):
+            # import struct Graphics.ImageCreator brings in a type of that name for this file only.
+            return "other"
+        if m == "ImagePlayground" or m.startswith("ImagePlayground."):
+            # @_exported makes the module visible in every file of the app.
+            if "@_exported" in line.split():
+                how = "exported"
+            elif not how:
+                how = "file"
+    return how
+
+def cond_value(cond):
+    # The value of an #if condition in a Release build for an Apple platform.
+    # T true, F false, P platform check (kept, later branches still possible), U unknown.
+    toks = []
+    c = cond.split("//")[0].strip()
+    i = 0
+    while i < len(c):
+        ch = c[i]
+        if ch.isspace():
+            i += 1
+        elif c.startswith("&&", i) or c.startswith("||", i):
+            toks.append(c[i:i + 2])
+            i += 2
+        elif ch in "!()":
+            toks.append(ch)
+            i += 1
+        else:
+            j = i
+            while j < len(c) and (c[j].isalnum() or c[j] in "_."):
+                j += 1
+            if j == i:
+                return "U"
+            name = c[i:j]
+            if j < len(c) and c[j] == "(":
+                e = c.find(")", j)
+                if e < 0:
+                    return "U"
+                toks.append((name, c[j + 1:e].replace(" ", "")))
+                i = e + 1
+            else:
+                toks.append((name, None))
+                i = j
+    pos = [0]
+
+    def atom(t):
+        name, arg = t
+        if arg is None:
+            return "F" if name == "DEBUG" else ("T" if name == "true" else "F" if name == "false" else "U")
+        if name in ("os", "canImport", "arch", "targetEnvironment", "hasFeature", "hasAttribute"):
+            return "P"
+        if name in ("compiler", "swift") and arg.startswith((">=", "<")):
+            op = ">=" if arg.startswith(">=") else "<"
+            ver = arg[len(op):].split(".")
+            try:
+                v = (int(ver[0]), int(ver[1]) if len(ver) > 1 else 0)
+            except ValueError:
+                return "U"
+            # ImageCreator needs Swift 6.1 or later, so any toolchain that builds it is at least 6.1.
+            if v <= (6, 1):
+                return "T" if op == ">=" else "F"
+        return "U"
+
+    def unary():
+        if pos[0] >= len(toks):
+            return "U"
+        t = toks[pos[0]]
+        pos[0] += 1
+        if t == "!":
+            v = unary()
+            return {"T": "F", "F": "T"}.get(v, v)
+        if t == "(":
+            v = disj()
+            if pos[0] < len(toks) and toks[pos[0]] == ")":
+                pos[0] += 1
+                return v
+            return "U"
+        if isinstance(t, tuple):
+            return atom(t)
+        return "U"
+
+    def conj():
+        vals = [unary()]
+        while pos[0] < len(toks) and toks[pos[0]] == "&&":
+            pos[0] += 1
+            vals.append(unary())
+        if "F" in vals:
+            return "F"
+        if "U" in vals:
+            return "U"
+        return "P" if "P" in vals else "T"
+
+    def disj():
+        vals = [conj()]
+        while pos[0] < len(toks) and toks[pos[0]] == "||":
+            pos[0] += 1
+            vals.append(conj())
+        if "T" in vals:
+            return "T"
+        if "U" in vals:
+            return "U"
+        return "P" if "P" in vals else "F"
+
+    v = disj()
+    return v if pos[0] == len(toks) else "U"
+
+def cond_lines(text):
+    # Lines a Release build does not compile. A branch whose flag cannot be
+    # evaluated, such as a custom PRO flag, counts as compiled and is reported.
+    out = set()
+    stack = []
+    for n, raw in enumerate(text.split(chr(10)), 1):
+        s = raw.strip()
+        if s.startswith("#elseif"):
+            if stack:
+                stack[-1]["branches"].append((n, cond_value(s[7:])))
+        elif s.startswith("#else"):
+            if stack:
+                stack[-1]["branches"].append((n, "T"))
+        elif s.startswith("#if"):
+            stack.append({"start": n, "branches": [(n, cond_value(s[3:]))]})
+        elif s.startswith("#endif"):
+            if stack:
+                chain = stack.pop()
+                br = chain["branches"]
+                live = True
+                for idx, (bn, v) in enumerate(br):
+                    end_n = br[idx + 1][0] if idx + 1 < len(br) else n
+                    if not live or v == "F":
+                        out.update(range(bn, end_n + 1))
+                    if v == "T":
+                        live = False
+                out.add(n)
+    return out
+DECL_WORDS = ("struct", "class", "enum", "actor", "typealias", "protocol", "associatedtype", "interface", "implementation", "using")
+
+def block_end(text, i, end):
+    # Swift block comments nest, Objective-C ones do not. Returns where the comment closes, or -1.
+    if not NEST:
+        return text.find("*/", i + 2, end)
+    depth = 0
+    while i < end:
+        if text.startswith("/*", i):
+            depth += 1
+            i += 2
+        elif text.startswith("*/", i):
+            depth -= 1
+            if depth == 0:
+                return i
+            i += 2
+        else:
+            i += 1
+    return -1
+
+def walk(text, i, end, line, stop_paren):
+    depth = 0
+    while i < end:
+        ch = text[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            continue
+        if stop_paren and ch == ")" and depth == 0:
+            return 0, i, line
+        if text.startswith("//", i):
+            nl = text.find("\n", i, end)
+            if nl < 0:
+                return 0, end, line
+            i = nl
+            continue
+        if text.startswith("/*", i):
+            close = block_end(text, i, end)
+            if close < 0:
+                line += text.count("\n", i, end)
+                return 0, end, line
+            line += text.count("\n", i, close + 2)
+            i = close + 2
+            continue
+        h = 0
+        j = i
+        while j < end and text[j] == "#":
+            h += 1
+            j += 1
+        if h and j < end and text[j] == '"':
+            got, i, line = skip_delim(text, j, end, line, h, text.startswith('"""', j))
+            if got:
+                return got, i, line
+            continue
+        if h and j < end and text[j] == "/":
+            # An extended regex literal #/.../# holds pattern text, never a call.
+            close = text.find("/" + "#" * h, j + 1, end)
+            stop_at = end if close < 0 else close + 1 + h
+            line += text.count(chr(10), i, stop_at)
+            i = stop_at
+            continue
+        if ch == "/" and text[i + 1:i + 2] not in ("", " ", "=", chr(10), "/", "*") and (text[:i].rstrip()[-1:] in ("=", "(", ",", ":", "[", chr(123), "!", "&", "|", "?", ";") or text[:i].rstrip().endswith("return")):
+            # A bare regex literal /.../ on one line.
+            r = i + 1
+            while r < end and text[r] not in ("/", chr(10)):
+                r += 2 if text[r] == chr(92) else 1
+            if r < end and text[r] == "/":
+                i = r + 1
+                continue
+        if ch == "@" and i + 1 < end and text[i + 1] == '"':
+            got, i, line = skip_delim(text, i + 1, end, line, 0, False, True)
+            if got:
+                return got, i, line
+            continue
+        if text.startswith('"""', i):
+            got, i, line = skip_delim(text, i, end, line, 0, True)
+            if got:
+                return got, i, line
+            continue
+        if ch == '"':
+            got, i, line = skip_delim(text, i, end, line, 0, False)
+            if got:
+                return got, i, line
+            continue
+        if ch == "'":
+            i = skip_char(text, i, end)
+            continue
+        if use_at(text, i, end):
+            b = i - 1
+            while b >= 0 and text[b] in (" ", chr(9)):
+                b -= 1
+            qual = False
+            if b >= 0 and text[b] == ".":
+                a = b - 1
+                while a >= 0 and text[a] in (" ", chr(9)):
+                    a -= 1
+                mod = "ImagePlayground"
+                s0 = a + 1 - len(mod)
+                qual = s0 >= 0 and text[s0:a + 1] == mod and not (s0 and (text[s0 - 1].isalnum() or text[s0 - 1] == "_"))
+            # Under any other namespace, Foo.ImageCreator is the app own type.
+            if qual or not (b >= 0 and text[b] == "."):
+                HITS.append((CUR, line, qual, i))
+            i += len("ImageCreator")
+            continue
+        if ch == "(":
+            depth += 1
+        elif ch == ")" and depth:
+            depth -= 1
+        i += 1
+    return 0, i, line
+
+def skip_char(text, i, end):
+    j = i + 1
+    if j < end and text[j] == "\\":
+        j += 2
+    elif j < end and text[j] != "'":
+        j += 1
+    if j < end and text[j] == "'":
+        return j + 1
+    return i + 1
+
+def skip_delim(text, i, end, line, h, triple, objc=False):
+    closer = '"""' if triple else '"'
+    i += len(closer)
+    while i < end:
+        if text[i] == "\n":
+            line += 1
+            i += 1
+            continue
+        if text[i] == "\\" and text.startswith("#" * h, i + 1):
+            j = i + 1 + h
+            if not objc and j < end and text[j] == "(":
+                got, i, line = walk(text, j + 1, end, line, True)
+                if got:
+                    return got, i, line
+                if i < end and text[i] == ")":
+                    i += 1
+                continue
+            i = j + (1 if j < end else 0)
+            continue
+        if text.startswith(closer, i) and text.startswith("#" * h, i + len(closer)):
+            return 0, i + len(closer) + h, line
+        i += 1
+    return 0, i, line
+
+for path in sys.stdin.read().split(chr(10)):
+    if not path:
+        continue
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read().lstrip(chr(0xFEFF))
+    except OSError:
+        continue
+    NEST = path.endswith(".swift")
+    CUR = path
+    walk(text, 0, len(text), 1, False)
+    if NEST:
+        SKIP[path] = cond_lines(text)
+        code = no_comments(text)
+        how = imports_ip(code)
+        CODE[path] = code
+        if how == "other":
+            QUIET.add(path)
+            how = "file"
+        if how:
+            IMPORTS.add(path)
+        if how == "exported":
+            EXPORTED.append(path)
+# A typealias to the Apple type, as in typealias Gen = ImageCreator, makes Gen another name for it.
+ALIAS_HIT = set()
+for src, scode in list(CODE.items()):
+    for am in re.finditer(r"(?<![A-Za-z0-9_.])typealias\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(ImagePlayground\s*\.\s*)?ImageCreator(?![A-Za-z0-9_.<])", scode):
+        name, aq = am.group(1), bool(am.group(2))
+        if name == "ImageCreator" or not (src in IMPORTS or EXPORTED) or (not aq and src in QUIET):
+            continue
+        use = re.compile(r"(?<![A-Za-z0-9_.])" + re.escape(name) + r"\s*[?!]?[ \t]*[" + chr(40) + ".]")
+        for p, pcode in CODE.items():
+            for um in use.finditer(pcode):
+                HITS.append((p, pcode.count(chr(10), 0, um.start()) + 1, aq, um.start()))
+                ALIAS_HIT.add((p, um.start()))
+# With an app type of that name, only a call qualified as ImagePlayground.ImageCreator is the Apple one.
+# ImageCreator is Swift-only, so only a Swift file that imports ImagePlayground can name it.
+# Only the first ungated hit is printed, so stop there, and run the costly gated_at check last.
+live = [h for h in HITS if ((h[0], h[3]) in ALIAS_HIT or (h[2] or h[0] not in QUIET) and (h[0] in IMPORTS or (EXPORTED and h[0].endswith(".swift")))) and (h[2] or not DECLARED) and h[1] not in SKIP.get(h[0], ())]
+GATED = dict()
+for h in live:
+    if h[0] not in GATED:
+        code = CODE.get(h[0], "")
+        GATED[h[0]] = gated_many(code, [x[3] for x in live if x[0] == h[0]])
+pick = next((h for h in live if not GATED[h[0]][min(h[3], len(CODE.get(h[0], "")))]), None)
+if pick:
+    sys.stdout.write("%s:%s" % (pick[0], pick[1]) + chr(10))
+ICPY
+)" 2>/dev/null)" || true
+  [ -n "$out" ] || return 1
+  IMAGECREATOR_HIT="${out%%$'\n'*}"
+  IMAGECREATOR_HIT="${IMAGECREATOR_HIT#"${DIR%/}"/}"
+  return 0
 }
 
 # Where a purpose string can live. Info.plist and its strings, build settings, XcodeGen, Expo config.
@@ -676,6 +1698,418 @@ if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
   echo "$NOTE"; exit 1
 fi
 SCAN_ERROR=""
+
+# Terms of Use evidence for an auto-renewable subscription (Schedule 2 section 3.8(b)).
+# Files are read whole, so a literal or JSX text that spans lines counts. Comments never count.
+IFS= read -r -d '' TERMS_PY <<'TERMSPY' || :
+import sys, re, json
+
+NL, Q2, Q1, BT, BS = chr(10), chr(34), chr(39), chr(96), chr(92)
+SQ_EXT = (
+    ".js",
+    ".jsx",
+    ".ts",
+    ".tsx",
+    ".mjs",
+    ".cjs",
+    ".dart",
+    ".kt",
+    ".kts",
+    ".java",
+    ".cs",
+)
+JSX_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+PHRASE = (
+    r"terms\s+(of\s+(use|service)|(&|&amp;|and)\s+conditions)|(?<![a-z])eula(?![a-z])|stdeula|end[- ]user\s+licen[cs]e"
+    r"|nutzungsbedingungen|gesch.{1,2}ftsbedingungen|t.{1,2}rminos\s+(de\s+(uso|servicio)|y\s+condiciones)"
+    r"|termos\s+(de\s+(uso|servi)|e\s+condi)|termini\s+(di\s+(utilizzo|uso|servizio)|e\s+condizioni)|condizioni\s+d.{1,3}uso"
+    r"|conditions\s+(d.{1,3}utilisation|g.{1,2}n.{1,2}rales)|(?<![a-z])(cgu|cgv)(?![a-z])|gebruiksvoorwaarden|algemene\s+voorwaarden"
+    r"|kullan.{1,2}m\s+ko.{1,2}ullar|利用規約|使用条款|服务条款|服務條款|用户协议|이용약관"
+    r"|условия\s+(использования|пользования|обслуживания)|пользовательское\s+соглашение"
+)
+PHRASE_RE = re.compile(PHRASE, re.I)
+# Localized terms words, escaped so this heredoc stays ASCII.
+LOCAL = (
+    r"regulamin|warunki|anv\u00e4ndarvillkor|villkor|ketentuan|syarat|conditions|t\u00e9rminos|condiciones"
+    r"|termini|condizioni|voorwaarden|\u6761\u6b3e|\u0634\u0631\u0648\u0637|\u0443\u0441\u043b\u043e\u0432\u0438\u044f"
+)
+ITEM = (
+    PHRASE
+    + r"|subscription\s+terms|usage\s+terms|licen[cs]e\s+agreement|legal\s+(info|information|notice|notices)"
+    r"|legal|terms|tos|agb|rechtliches|t\s*(&|&amp;)\s*cs?|" + LOCAL
+)
+PRIV = r"privacy(\s+(policy|notice))?|datenschutz\S*|cookie\s+policy"
+SEP = r"(\s*(&amp;|&|·|•|\||/|,|\+|(?<![a-z])(and|und|et|y)(?![a-z]))\s*|\s+)"
+ANY = "(" + ITEM + "|" + PRIV + ")"
+WHOLE_RE = re.compile(r"^\W*" + ANY + "(" + SEP + ANY + r")*\W*$", re.I)
+ITEM_RE = re.compile(r"(?<![a-z])(" + ITEM + r")(?![a-z])", re.I)
+SEG_RE = re.compile(
+    r"terms|^(tou|tos|eula|stdeula|legal|agb|cgu|cgv|user[-_]agreement)(?![a-z])", re.I
+)
+SALE_RE = re.compile(r"terms[-_]?of[-_]?sale", re.I)
+DOC_EXT = ("html", "htm", "php", "aspx", "asp", "jsp", "pdf", "md", "txt")
+UI_RE = re.compile(
+    r"((?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab)\s*\(\s*([A-Za-z_]+\s*[:=]\s*)?"
+    r"|(?<![A-Za-z0-9_])href\s*[=:]\s*\{?\s*)$"
+)
+BARE_RE = re.compile(r"(?<![A-Za-z])(Terms|TERMS|Legal|LEGAL|EULA|ToS|TOS|AGB|Rechtliches|T\s*(&|&amp;)\s*Cs?)(?![A-Za-z])")
+WORD_RE = re.compile(
+    r"(?<![a-z])(terms|legal|eula|tos|tou|agb|rechtliches|t\s*(&|&amp;)\s*cs?|" + LOCAL + r")(?![a-z])", re.I
+)
+PAREN = BS + chr(40)
+PROP_RE = re.compile(
+    r"(\.(text|title|attributedText|placeholder)\s*=\s*|(?<![A-Za-z0-9_])set(Title|Text)\s*" + PAREN + r"\s*)$"
+)
+ASSIGN_RE = re.compile(r"(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*(:\s*[A-Za-z_?]+\s*)?=\s*$")
+UI_CALL = (
+    r"(?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab)\s*" + PAREN + r"\s*([A-Za-z_]+\s*[:=]\s*)?"
+)
+# An identifier argument named for the terms, passed to a UI, link or URL call.
+ARG_CALL_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(Link|Button|Text|Label|NavigationLink|TextButton|Tab|openURL|openUrl|open|launchUrl"
+    r"|launchURL|launch|URL|NSURL|WebView|SFSafariViewController|SafariView|parse)\s*" + PAREN + r"([^()]{0,240})"
+)
+ARG_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*\s*:\s*)?([A-Za-z_][A-Za-z0-9_.]*)[!]?\s*$")
+ARG_TOKENS = ("terms", "tos", "tou", "eula", "legal", "agb", "license", "licence")
+TRIGGER_RE = re.compile(
+    r"subscriptionPeriod|\.autoRenewable|getSubscriptions\(|requestSubscription\("
+)
+KEY_TOKENS = ("terms", "tos", "eula", "legal", "agb")
+NEXT_RE = re.compile("[/" + Q2 + Q1 + BT + "]")
+
+
+def norm(s):
+    return " ".join(s.split())
+
+
+def seg_terms(seg):
+    seg = seg.lower()
+    stem, dot, ext = seg.rpartition(".")
+    if dot and stem:
+        if ext not in DOC_EXT:
+            return False
+        seg = stem
+    return bool(SEG_RE.search(seg)) and not SALE_RE.search(seg)
+
+
+def host_terms(s):
+    m = re.match(r"^https?://([^/#:]+)", s, re.I)
+    labels = re.split(r"[.-]", m.group(1).lower()) if m else []
+    return any("terms" in g or "legal" in g or g == "tos" for g in labels)
+
+
+def is_url_terms(s):
+    s = s.strip()
+    if not re.match(r"^(https?://\S+|/\S*)$", s):
+        return False
+    if host_terms(s):
+        return True
+    path = re.split("[?#]", re.sub(r"^https?://[^/]+", "", s), maxsplit=1)[0]
+    return any(seg_terms(g) for g in path.split("/") if g)
+
+
+def md_links(body):
+    out, i = [], 0
+    while True:
+        j = body.find(chr(93) + chr(40), i)
+        if j < 0:
+            return out
+        k = body.rfind(chr(91), 0, j)
+        e = body.find(chr(41), j + 2)
+        if k >= 0 and e > j:
+            out.append((body[k + 1 : j], body[j + 2 : e].strip()))
+        i = j + 2
+
+
+def md_hit(body):
+    for label, url in md_links(body):
+        if PHRASE_RE.search(label) or is_label(label) or BARE_RE.search(label) or ui_word(label) or is_url_terms(url):
+            return True
+    return False
+
+
+def shown_var(code, name):
+    n = re.escape(name)
+    pats = (
+        UI_CALL + n + r"(?![A-Za-z0-9_])",
+        r"\.(text|title|attributedText|placeholder)\s*=\s*" + n + r"(?![A-Za-z0-9_])",
+        r"(?<![A-Za-z0-9_])set(Title|Text)\s*" + PAREN + r"\s*" + n + r"(?![A-Za-z0-9_])",
+        r">\s*\{\s*" + n + r"\s*\}",
+    )
+    return any(re.search(x, code) for x in pats)
+
+
+def ui_word(s):
+    s = norm(s)
+    return bool(WORD_RE.search(s)) and len(s.split()) <= 4
+
+
+def arg_hit(code):
+    for m in ARG_CALL_RE.finditer(code):
+        for a in m.group(2).split(","):
+            g = ARG_RE.match(a)
+            if g and any(t in ARG_TOKENS for t in key_tokens(g.group(2))):
+                return True
+    return False
+
+
+def is_label(s):
+    s = norm(s)
+    return bool(s) and bool(WHOLE_RE.match(s)) and bool(ITEM_RE.search(s))
+
+
+def scan(text, ext):
+    out, lits, i, n, pos = [], [], 0, len(text), 0
+    sq, bt = ext in SQ_EXT, ext in JSX_EXT
+    while i < n:
+        c = text[i]
+        if c == "/" and text[i + 1 : i + 2] == "/" and (i == 0 or text[i - 1] != ":"):
+            j = text.find(NL, i)
+            i = n if j < 0 else j
+            continue
+        if c == "/" and text[i + 1 : i + 2] == "*":
+            j = text.find("*/", i + 2)
+            end = n if j < 0 else j + 2
+            k = NL * text.count(NL, i, end)
+            out.append(k)
+            pos += len(k)
+            i = end
+            continue
+        if c == Q2 or (c == Q1 and sq) or (c == BT and bt):
+            tri = c != BT and text[i : i + 3] == c * 3
+            close = c * 3 if tri else c
+            multi = tri or c == BT
+            j, buf = i + len(close), []
+            while j < n and not text.startswith(close, j):
+                if text[j] == NL and not multi:
+                    break
+                if text[j] == BS:
+                    buf.append(text[j + 1 : j + 2])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            if j >= n or not text.startswith(close, j):
+                out.append(c)
+                pos += 1
+                i += 1
+                continue
+            body = "".join(buf)
+            lits.append((body, pos))
+            mark = chr(1) + str(len(lits) - 1) + chr(2) + NL * body.count(NL)
+            out.append(mark)
+            pos += len(mark)
+            i = j + len(close)
+            continue
+        m = NEXT_RE.search(text, i + 1)
+        j = n if m is None else m.start()
+        out.append(text[i:j])
+        pos += j - i
+        i = j
+    return "".join(out), lits
+
+
+def jsx_texts(code, lits):
+    def sub(m):
+        return lits[int(m.group(1))][0]
+
+    code = re.sub(r"\{\s*" + chr(1) + r"(\d+)" + chr(2) + r"\s*\}", sub, code)
+    code = re.sub(chr(1) + r"\d+" + chr(2), " ", code)
+    return [norm(t) for t in re.findall(r">([^<>{}]+)<", code)]
+
+
+def read(path):
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+    except OSError:
+        return ""
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return data.decode("utf-16", "replace")
+    return data.decode("utf-8", "replace")
+
+
+def source_hit(path):
+    low = path.lower()
+    text = read(path)
+    if low.endswith(".html") or low.endswith(".htm"):
+        text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+        for t in re.findall(r">([^<>]+)<", text):
+            if PHRASE_RE.search(t) or is_label(t):
+                return True
+        for t in re.findall(r"<a\s[^>]*>([^<>]+)</a>", text, re.I):
+            if BARE_RE.search(t) or ui_word(t):
+                return True
+        for u in re.findall(
+            r"href\s*=\s*[" + Q2 + Q1 + r"]([^" + Q2 + Q1 + r"]+)", text, re.I
+        ):
+            if is_url_terms(u):
+                return True
+        return False
+    ext = "." + low.rsplit(".", 1)[-1]
+    code, lits = scan(text, ext)
+    for body, pos in lits:
+        if is_label(body) or is_url_terms(body) or md_hit(body):
+            return True
+        before = code[max(0, pos - 80) : pos]
+        shown = PHRASE_RE.search(body) or BARE_RE.search(body) or ui_word(body)
+        if (UI_RE.search(before) or PROP_RE.search(before)) and shown:
+            return True
+        if not PHRASE_RE.search(body):
+            continue
+        m = ASSIGN_RE.search(before)
+        if m and shown_var(code, m.group(1)):
+            return True
+    if arg_hit(code):
+        return True
+    if ext in JSX_EXT:
+        for t in jsx_texts(code, lits):
+            if PHRASE_RE.search(t) or is_label(t) or BARE_RE.search(t) or ui_word(t):
+                return True
+    return False
+
+
+def key_tokens(key):
+    return [t.lower() for t in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", key)]
+
+
+def value_counts(key, val):
+    val = norm(val)
+    if not val:
+        return False
+    if is_label(val) or is_url_terms(val):
+        return True
+    if PHRASE_RE.search(val) or md_hit(val):
+        return True
+    if any(t in KEY_TOKENS for t in key_tokens(key)) and (
+        PHRASE_RE.search(val) or ITEM_RE.search(val)
+    ):
+        return True
+    return False
+
+
+def flatten(obj, pre, acc):
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(k, str) and not k.startswith("@"):
+                flatten(v, pre + "." + k if pre else k, acc)
+    elif isinstance(obj, list):
+        for v in obj:
+            flatten(v, pre, acc)
+    elif isinstance(obj, str):
+        acc.append((pre, obj))
+
+
+def strings_pairs(path):
+    text = read(path)
+    low = path.lower()
+    pairs = []
+    if low.endswith(".strings"):
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        lit = Q2 + r"((?:[^" + Q2 + BS + BS + r"]|" + BS + BS + r".)*)" + Q2
+        for k, v in re.findall(lit + r"\s*=\s*" + lit + r"\s*;", text):
+            pairs.append((k, v))
+    elif low.endswith(".xml"):
+        pat = (
+            r"<string\s+name\s*=\s*"
+            + Q2
+            + r"([^"
+            + Q2
+            + r"]*)"
+            + Q2
+            + r"[^>]*>(.*?)</string>"
+        )
+        for k, v in re.findall(pat, text, re.S):
+            pairs.append((k, re.sub(r"<[^>]*>|<!\[CDATA\[|\]\]>", " ", v)))
+    else:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return pairs
+        if (
+            low.endswith(".xcstrings")
+            and isinstance(data, dict)
+            and isinstance(data.get("strings"), dict)
+        ):
+            for k, entry in data["strings"].items():
+                pairs.append((k, k))
+                acc = []
+                flatten(entry, "", acc)
+                pairs.extend((k, v) for p, v in acc if p.endswith("value"))
+        else:
+            flatten(data, "", pairs)
+    return pairs
+
+
+def main():
+    mode = sys.argv[1]
+    src, strs = [], []
+    cur = src
+    for line in sys.stdin.read().split(NL):
+        if line == "--strings--":
+            cur = strs
+            continue
+        if line:
+            cur.append(line)
+    if mode == "trigger":
+        for p in src:
+            ext = "." + p.lower().rsplit(".", 1)[-1]
+            if ext in (".html", ".htm"):
+                continue
+            code, _ = scan(read(p), ext)
+            m = TRIGGER_RE.search(code)
+            if m:
+                print(p + ":" + str(code.count(NL, 0, m.start()) + 1))
+                return 0
+        return 1
+    for p in src:
+        if source_hit(p):
+            return 0
+    for p in strs:
+        for k, v in strings_pairs(p):
+            if value_counts(k, v):
+                return 0
+    return 1
+
+
+sys.exit(main())
+TERMSPY
+terms_inputs() {  # source files, then a marker, then the strings files the app ships
+  grep -E "$SRC_EXT_RE|[.]html?$" "$FILELIST"
+  printf '%s\n' '--strings--'
+  find_app 12 \( -name '*.strings' -o -name '*.xcstrings' -o -name '*.arb' -o -name 'strings.xml' -o -name '*.json' \) -type f \
+    | grep -E '[.](strings|xcstrings|arb)$|/res/values[^/]*/strings[.]xml$|/(locales?|i18n|l10n|lang|langs|languages|translations|messages)/([^/]+/)?[^/]+[.]json$|/[a-z][a-z]([-_][A-Za-z]+)?[.]json$'
+  return 0  # no strings file is not a failure under pipefail
+}
+# Prints the file and line of a subscription call in code, never in a comment or a string. Silent without python3.
+subscription_hit() {
+  [ -s "$FILELIST" ] && command -v python3 >/dev/null 2>&1 || return 1
+  local h
+  h="$(grep -E "$SRC_EXT_RE" "$FILELIST" | python3 -c "$TERMS_PY" trigger 2>/dev/null | head -n 1)"
+  [ -n "$h" ] || return 1
+  printf '%s' "${h#"${DIR%/}"/}"
+}
+RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|react-native-purchases-ui|purchases_ui_flutter|@revenuecat/purchases-capacitor-ui'
+RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
+# A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
+# that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
+revenuecat_paywall_present() {
+  impl_has "$RC_UI_IMPORT_RE" && impl_has "$RC_PAYWALL_RE" || return 1
+  impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
+  local f s
+  while IFS= read -r f; do
+    s="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" || s="$(cat "$f" 2>/dev/null)"
+    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && grep -Eq -e "$RC_PAYWALL_RE" <<< "$s" && return 0
+  done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
+  return 1
+}
+terms_link_present() {
+  # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
+  if impl_has 'SubscriptionStoreView' && ! impl_has 'storeButton\([[:space:]]*\.hidden[[:space:]]*,[[:space:]]*for:[^)]*\.policies'; then return 0; fi
+  revenuecat_paywall_present && return 0
+  command -v python3 >/dev/null 2>&1 || return 0
+  terms_inputs 2>/dev/null | python3 -c "$TERMS_PY" terms 2>/dev/null
+}
 
 # ----- the scan of one tree (issue #612). Runs once per app root, or once on the project root -----
 detect_frameworks() {  # sets the IS_<framework> flags for the tree under DIR
@@ -1042,6 +2476,11 @@ SIWAPY
   if grep_has 'NSBundleResourceRequest|OnDemandResources|on-demand-resource'; then
     finding high "APPLE-ODR-DEPRECATED-27" "On-Demand Resources in use, deprecated starting iOS 27" "Migrate tagged resources to the Background Assets framework." src 'NSBundleResourceRequest|OnDemandResources|on-demand-resource'
   fi
+  # ImageCreator is discontinued in iOS 27, iPadOS 27, macOS 27, and visionOS 27 (Apple news dz9wvq0r, 11 June 2026).
+  # A call or member use counts outside #if chains that Release may drop. The sheet does not.
+  if apple_imagecreator_hit; then
+    finding high "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED" "ImageCreator will not work on iOS 27 or later" "Present the Image Playground sheet (ImagePlaygroundViewController or imagePlaygroundSheet), or use another image generation service, before the public release of iOS 27, iPadOS 27, macOS 27, and visionOS 27." at "$IMAGECREATOR_HIT"
+  fi
   # A Podfile has no extension, so it is outside the source list. Read it directly.
   podfile_below_ios13() {
     find "$DIR" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules \) -prune \) -o -name Podfile -type f -print 2>/dev/null \
@@ -1179,6 +2618,11 @@ PBXPY
   if grep_has 'Stripe|PayPalCheckout|braintree|razorpay'; then
     grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src 'Stripe|PayPalCheckout|braintree|razorpay'
   fi
+  # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
+  # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
+  if SUB_HIT="$(subscription_hit)"; then
+    terms_link_present || finding medium "APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS" "Auto-renewable subscription without a Terms of Use link in the app" "Link the Terms of Use (your own, or Apple's standard EULA) and the Privacy Policy from inside the app, for example on the subscription screen (Apple 3.1.2, License Agreement Schedule 2 section 3.8(b))." at "$SUB_HIT"
+  fi
   if grep_has 'api\.openai\.com|anthropic|generativelanguage|chat/completions'; then
     finding medium "APPLE-5.1.2-AI-NO-CONSENT-MODAL" "Third party AI integration detected" "If personal data is sent, show a consent modal naming the AI provider and data types (Apple 5.1.2)." src 'api\.openai\.com|anthropic|generativelanguage|chat/completions'
   fi
@@ -1191,7 +2635,421 @@ PBXPY
     fi
   fi
   if grep_has 'CFBundleURLSchemes'; then
-    if ! grep_has 'apple-app-site-association'; then
+    # The app side of Universal Links is an applinks: entry in the associated domains entitlement. The file is on the website.
+    # A scheme plist is cleared only by applinks in the Release entitlements of the iOS app target that owns it.
+    universal_links_cover() {
+      command -v python3 >/dev/null 2>&1 || return 1
+      # A scheme is declared in a plist, in Expo app.json or app.config, or in build settings. Source code never declares one.
+      local schemes in_settings=0
+      schemes="$(grep -E '[.]plist$|/app[.]json$|/app[.]config[.][cm]?[jt]s$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lIs -e 'CFBundleURLSchemes' 2>/dev/null)"
+      [ -n "$(grep -E '[.](pbxproj|xcconfig)$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lIs -e 'INFOPLIST_KEY_CFBundleURLTypes' 2>/dev/null)" ] && in_settings=1
+      [ -n "$schemes" ] || [ "$in_settings" -eq 1 ] || return 1
+      grep '[.]pbxproj$' "$FILELIST" | tr '\n' '\0' | DL_SCHEMES="$schemes" DL_IN_SETTINGS="$in_settings" xargs -0 python3 -c "$(cat <<'ENTPY'
+import fnmatch
+import os
+import plistlib
+import re
+import sys
+
+LB, RB, LP, RP, LS, RS = chr(123), chr(125), chr(40), chr(41), chr(91), chr(93)
+DQ, NL, BS, DOL = chr(34), chr(10), chr(92), chr(36)
+PUNCT = LB + RB + LP + RP + "=;,"
+DOMAINS = "com.apple.developer.associated-domains"
+UNSURE = object()
+
+
+def tokens(text):
+    out, i, n = [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+        elif text.startswith("//", i):
+            j = text.find(NL, i)
+            i = n if j < 0 else j + 1
+        elif c == DQ:
+            j, buf = i + 1, []
+            while j < n and text[j] != DQ:
+                if text[j] == BS and j + 1 < n:
+                    j += 1
+                buf.append(text[j])
+                j += 1
+            out.append(("s", "".join(buf)))
+            i = j + 1
+        elif c in PUNCT:
+            out.append(("p", c))
+            i += 1
+        else:
+            j = i
+            while j < n and not text[j].isspace() and text[j] not in PUNCT and text[j] != DQ and not text.startswith("/*", j):
+                j += 1
+            out.append(("s", text[i:j]))
+            i = j
+    return out
+
+
+def parse(toks, k):
+    kind, val = toks[k]
+    if kind == "p" and val == LB:
+        obj, k = dict(), k + 1
+        while toks[k] != ("p", RB):
+            key = toks[k][1]
+            value, k = parse(toks, k + 2)
+            obj[key] = value
+            if toks[k] == ("p", ";"):
+                k += 1
+        return obj, k + 1
+    if kind == "p" and val == LP:
+        arr, k = [], k + 1
+        while toks[k] != ("p", RP):
+            value, k = parse(toks, k)
+            arr.append(value)
+            if toks[k] == ("p", ","):
+                k += 1
+        return arr, k + 1
+    return val, k + 1
+
+
+def split_key(raw):
+    raw = raw.replace(" ", "")
+    i = 0
+    while i < len(raw) and (raw[i].isalnum() or raw[i] == "_"):
+        i += 1
+    name, rest, conds = raw[:i], raw[i:], []
+    while rest.startswith(LS):
+        j = rest.find(RS)
+        if j < 0:
+            return None
+        for part in rest[1:j].split(","):
+            k, _, v = part.partition("=")
+            conds.append((k, v))
+        rest = rest[j + 1:]
+    if rest or not name:
+        return None
+    return name, conds
+
+
+def is_pods(path):
+    return "Pods" in path.split(os.sep) or os.path.basename(path).startswith("Pods-")
+
+
+def xcconfig(path, depth=0):
+    if depth > 8:
+        return UNSURE
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return UNSURE
+    found = dict()
+    for line in lines:
+        s = line.split("//", 1)[0].strip()
+        if s.startswith("#include"):
+            rest = s[len("#include"):]
+            optional = rest.startswith("?")
+            name = rest.lstrip("?").strip().strip(DQ).strip()
+            if DOL in name or not name:
+                return UNSURE
+            inc = name if os.path.isabs(name) else os.path.join(os.path.dirname(path), name)
+            if not os.path.exists(inc):
+                if optional or is_pods(inc):
+                    continue
+                return UNSURE
+            sub = xcconfig(inc, depth + 1)
+            if sub is UNSURE:
+                return UNSURE
+            found.update(sub)
+            continue
+        level, cut = 0, -1
+        for idx, ch in enumerate(s):
+            if ch == LS:
+                level += 1
+            elif ch == RS:
+                level -= 1
+            elif ch == "=" and level == 0:
+                cut = idx
+                break
+        if cut < 0:
+            continue
+        key = s[:cut].replace(" ", "")
+        if split_key(key) is None:
+            continue
+        found[key] = s[cut + 1:].strip().rstrip(";").strip().strip(DQ)
+    return found
+
+
+def cond_state(conds, cfg_name):
+    known_false, unknown, spec = False, False, 0
+    for k, v in conds:
+        if k == "sdk":
+            hit = fnmatch.fnmatchcase("iphoneos", v) or fnmatch.fnmatchcase("iphoneos26.0", v)
+        elif k == "config":
+            hit = fnmatch.fnmatchcase(cfg_name, v)
+        else:
+            unknown = True
+            continue
+        if not hit:
+            known_false = True
+        elif v.strip("*"):
+            spec += 1
+    if known_false:
+        return False, 0
+    if unknown:
+        return None, 0
+    return True, spec
+
+
+def pick(settings, name, cfg_name):
+    if settings is UNSURE:
+        return UNSURE
+    best, top, unsure = [], -1, False
+    for raw, value in settings.items():
+        if isinstance(value, list):
+            value = " ".join(str(x) for x in value)
+        if not isinstance(value, str):
+            continue
+        parsed = split_key(raw)
+        if parsed is None or parsed[0] != name:
+            continue
+        ok, spec = cond_state(parsed[1], cfg_name)
+        if ok is False:
+            continue
+        if ok is None:
+            unsure = True
+        elif spec > top:
+            best, top = [value], spec
+        elif spec == top:
+            best.append(value)
+    if unsure:
+        return UNSURE
+    if not best:
+        return None
+    return best[0] if len(set(best)) == 1 else UNSURE
+
+
+def setting(levels, name, cfg_name):
+    for settings in levels:
+        value = pick(settings, name, cfg_name)
+        if value is not None:
+            return value
+    return None
+
+
+REF_RE = re.compile(re.escape(DOL) + LP + "?:" + re.escape(LP) + "([A-Za-z0-9_]+)((?::[A-Za-z0-9_]+)*)" + re.escape(RP)
+                    + "|" + re.escape(LB) + "([A-Za-z0-9_]+)((?::[A-Za-z0-9_]+)*)" + re.escape(RB) + RP)
+
+
+def modify(value, mods):
+    for mod in mods.split(":")[1:]:
+        if mod in ("identifier", "c99extidentifier"):
+            value = re.sub("[^A-Za-z0-9_]", "_", value)
+            if value[:1].isdigit():
+                value = "_" + value
+        elif mod == "rfc1034identifier":
+            value = re.sub("[^A-Za-z0-9.-]", "-", value)
+        elif mod == "lower":
+            value = value.lower()
+        elif mod == "upper":
+            value = value.upper()
+        else:
+            return None
+    return value
+
+
+def expand(value, names):
+    def sub(m):
+        var, mods = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        if var not in names:
+            return m.group(0)
+        real = modify(names[var], mods)
+        return m.group(0) if real is None else real
+    for _ in range(6):
+        before = value
+        value = REF_RE.sub(sub, value)
+        if value == before:
+            break
+    return UNSURE if DOL in value else value
+
+
+def resolve(value, proj_dir, names):
+    value = value.strip()
+    if not value:
+        return UNSURE
+    value = expand(value, names)
+    if value is UNSURE:
+        return UNSURE
+    if not os.path.isabs(value):
+        value = os.path.join(proj_dir, value)
+    return os.path.realpath(os.path.normpath(value))
+
+
+def file_path(objects, parents, ref, proj_dir):
+    parts, cur = [], ref
+    for _ in range(64):
+        node = objects.get(cur)
+        if not isinstance(node, dict):
+            return UNSURE
+        if node.get("path"):
+            parts.append(node["path"])
+        tree = node.get("sourceTree", "<group>")
+        if tree == "<group>" and cur in parents:
+            cur = parents[cur]
+            continue
+        if tree == "<absolute>":
+            return os.path.normpath(os.path.join(*reversed(parts)))
+        if tree in ("<group>", "SOURCE_ROOT"):
+            return os.path.normpath(os.path.join(proj_dir, *reversed(parts)))
+        return UNSURE
+    return UNSURE
+
+
+def base_settings(objects, parents, cfg, proj_dir):
+    ref = cfg.get("baseConfigurationReference")
+    if not ref:
+        return dict()
+    path = file_path(objects, parents, ref, proj_dir)
+    if path is UNSURE:
+        return UNSURE
+    if not os.path.exists(path):
+        return dict() if is_pods(path) else UNSURE
+    return xcconfig(path)
+
+
+def configs(objects, list_id):
+    lst = objects.get(list_id)
+    if not isinstance(lst, dict):
+        return []
+    return [objects[c] for c in lst.get("buildConfigurations", []) if isinstance(objects.get(c), dict)]
+
+
+def release_only(cfgs):
+    words = ("release", "appstore", "app store", "production")
+    named = [c for c in cfgs if any(w in str(c.get("name", "")).lower() for w in words)]
+    return named or [c for c in cfgs if "debug" not in str(c.get("name", "")).lower()]
+
+
+def is_ios(sdk, plats, dep):
+    if isinstance(plats, str) and "iphoneos" in plats.split():
+        return True
+    if isinstance(sdk, str) and sdk.strip().lower() not in ("", "auto"):
+        return sdk.strip().lower().startswith("iphoneos")
+    if isinstance(plats, str) and plats.strip():
+        return False
+    return isinstance(dep, str) and bool(dep.strip())
+
+
+def applinks(path):
+    try:
+        with open(path, "rb") as fh:
+            data = plistlib.load(fh)
+    except Exception:
+        return False
+    doms = data.get(DOMAINS) if isinstance(data, dict) else None
+    if not isinstance(doms, list):
+        return False
+    for entry in doms:
+        if isinstance(entry, str):
+            entry = entry.strip()
+            mode = entry.partition("?")[2].partition("mode=")[2]
+            if entry.startswith("applinks:") and len(entry.partition("?")[0]) > 9 and "developer" not in mode and "managed" not in mode:
+                return True
+    return False
+
+
+pairs, in_settings, unshipped, blind = [], [], set(), []
+for pbx in sys.argv[1:]:
+    try:
+        with open(pbx, encoding="utf-8", errors="replace") as fh:
+            root, _ = parse(tokens(fh.read()), 0)
+    except (OSError, IndexError, TypeError):
+        continue
+    if not isinstance(root, dict):
+        continue
+    objects = root.get("objects", root)
+    if not isinstance(objects, dict):
+        continue
+    proj_dir = os.path.dirname(os.path.dirname(os.path.abspath(pbx)))
+    proj_name = os.path.splitext(os.path.basename(os.path.dirname(os.path.abspath(pbx))))[0]
+    parents = dict()
+    for oid, obj in objects.items():
+        if isinstance(obj, dict) and isinstance(obj.get("children"), list):
+            for child in obj["children"]:
+                parents[child] = oid
+    project = next((o for o in objects.values() if isinstance(o, dict) and o.get("isa") == "PBXProject"), None)
+    project_cfgs = configs(objects, project.get("buildConfigurationList")) if project else []
+    by_name = dict((str(c.get("name", "")), c) for c in project_cfgs)
+    targets = [o for o in objects.values() if isinstance(o, dict) and o.get("isa") == "PBXNativeTarget"]
+    work = []
+    for t in targets:
+        if t.get("productType") == "com.apple.product-type.application":
+            work.append((str(t.get("name", "")), configs(objects, t.get("buildConfigurationList"))))
+    if not targets:
+        loose = [o for o in objects.values() if isinstance(o, dict) and o.get("isa") == "XCBuildConfiguration"
+                 and o not in project_cfgs and "PRODUCT_BUNDLE_IDENTIFIER" in (o.get("buildSettings") or dict())]
+        work.append(("", loose))
+    for target_name, cfgs in work:
+        shipped = release_only(cfgs)
+        for cfg in cfgs:
+            cname = str(cfg.get("name", ""))
+            ships = any(cfg is c for c in shipped)
+            levels = [cfg.get("buildSettings") or dict(), base_settings(objects, parents, cfg, proj_dir)]
+            if cname in by_name:
+                proj_cfg = by_name[cname]
+                levels += [proj_cfg.get("buildSettings") or dict(), base_settings(objects, parents, proj_cfg, proj_dir)]
+            sdk = setting(levels, "SDKROOT", cname)
+            plats = setting(levels, "SUPPORTED_PLATFORMS", cname)
+            dep = setting(levels, "IPHONEOS_DEPLOYMENT_TARGET", cname)
+            if not is_ios(sdk, plats, dep):
+                if UNSURE in (sdk, plats, dep):
+                    blind.append(ships)
+                continue
+            names = dict(PROJECT_DIR=proj_dir, SRCROOT=proj_dir, SOURCE_ROOT=proj_dir, PROJECT_NAME=proj_name, CONFIGURATION=cname)
+            if target_name:
+                names["TARGET_NAME"] = target_name
+            product = setting(levels, "PRODUCT_NAME", cname)
+            if product is None and target_name:
+                product = target_name
+            if isinstance(product, str):
+                product = expand(product, names)
+                if isinstance(product, str) and product:
+                    names["PRODUCT_NAME"] = product
+            ent = setting(levels, "CODE_SIGN_ENTITLEMENTS", cname)
+            if isinstance(ent, str):
+                ent = resolve(ent, proj_dir, names)
+            signed = isinstance(ent, str) and applinks(ent)
+            if ships and setting(levels, "INFOPLIST_KEY_CFBundleURLTypes", cname) is not None:
+                in_settings.append(signed)
+            plist = setting(levels, "INFOPLIST_FILE", cname)
+            if isinstance(plist, str):
+                plist = resolve(plist, proj_dir, names)
+            if not isinstance(plist, str):
+                blind.append(ships)
+                continue
+            if ships:
+                pairs.append((plist, signed))
+            else:
+                unshipped.add(plist)
+
+schemes = [os.path.realpath(os.path.abspath(p)) for p in os.environ.get("DL_SCHEMES", "").split(NL) if p.strip()]
+by_settings = os.environ.get("DL_IN_SETTINGS") == "1"
+covered = bool(schemes) or by_settings
+if by_settings and (not in_settings or not all(in_settings)):
+    covered = False
+for scheme in schemes:
+    owners = [ok for plist, ok in pairs if plist == scheme]
+    if not owners and scheme in unshipped and not any(blind):
+        continue
+    if not owners or not all(owners):
+        covered = False
+if covered:
+    print("CLEAR")
+ENTPY
+)" 2>/dev/null | grep -qx CLEAR
+    }
+    if ! grep_has 'apple-app-site-association' && ! universal_links_cover; then
       finding high "BOTH-UNSAFE-DEEPLINK" "Custom URL deep link schemes declared without Universal Links configuration" "Configure Universal Links (iOS) using apple-app-site-association verification to prevent URL hijacking." src 'CFBundleURLSchemes'
     fi
   fi
@@ -1287,14 +3145,17 @@ fi
 
 # ===== Android checks =====
 if [ "$IS_AND" -eq 1 ]; then
-  if grep_has 'ACCESS_BACKGROUND_LOCATION'; then
-    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." src 'ACCESS_BACKGROUND_LOCATION'
+  PERM_AT="$(permission_at 'ACCESS_BACKGROUND_LOCATION')"
+  if [ -n "$PERM_AT" ]; then
+    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." at "$PERM_AT"
   fi
-  if grep_has 'MANAGE_EXTERNAL_STORAGE'; then
-    finding critical "GOOGLE-PERM-ALL-FILES" "All files access declared" "Use scoped storage. Request all files access only for a qualifying use case." src 'MANAGE_EXTERNAL_STORAGE'
+  PERM_AT="$(permission_at 'MANAGE_EXTERNAL_STORAGE')"
+  if [ -n "$PERM_AT" ]; then
+    finding critical "GOOGLE-PERM-ALL-FILES" "All files access declared" "Use scoped storage. Request all files access only for a qualifying use case." at "$PERM_AT"
   fi
-  if grep_has 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)'; then
-    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." src 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)'
+  PERM_AT="$(permission_at 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)')"
+  if [ -n "$PERM_AT" ]; then
+    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." at "$PERM_AT"
   fi
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
@@ -1590,28 +3451,16 @@ ABIPY
   fi
   # Declared permissions in AndroidManifest.xml, the surface Play enforces on (#542). English words matched prose,
   # and bare API symbols match imports, comments and vendored SDKs. READ_MEDIA_* has its own check below.
-  if manifest_has 'android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG|GET_ACCOUNTS|MANAGE_EXTERNAL_STORAGE)'; then
+  PERM_AT="$(permission_at 'android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG|GET_ACCOUNTS|MANAGE_EXTERNAL_STORAGE)' manifest)"
+  if [ -n "$PERM_AT" ]; then
     if ! grep_has 'prominent disclosure|user consent|privacy consent|accept policy|[Pp]rominentDisclosure|[Dd]isclosureDialog|[Cc]onsentDialog|showDisclosure|requestConsent'; then
-      finding critical "ANDROID-USER-DATA-DISCLOSURE" "Missing prominent disclosure for sensitive user data" "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent." manifest 'android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG|GET_ACCOUNTS|MANAGE_EXTERNAL_STORAGE)'
+      finding critical "ANDROID-USER-DATA-DISCLOSURE" "Missing prominent disclosure for sensitive user data" "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent." at "$PERM_AT"
     fi
   fi
-  # Prints the first file:line that uses the advertising ID, or nothing. A <uses-permission> with tools:node="remove"
-  # strips the AD_ID permission that an SDK such as firebase-analytics merges in, so the merged manifest declares none.
-  # AD_ID after a letter or digit is the end of a longer word (THREAD_ID, UPLOAD_ID, PAYLOAD_ID) and does not count.
+  # Prints the first file:line that uses the advertising ID, or nothing. A removed AD_ID permission (firebase-analytics
+  # merges one in) does not count. AD_ID after a letter or digit is the end of a longer word (THREAD_ID, UPLOAD_ID).
   advertising_id_at() {
-    local re='com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9])AD_ID|getAdvertisingIdInfo' hits f n
-    grep_has "$re" || return 0
-    hits="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIls -e "$re" 2>/dev/null)"
-    while IFS= read -r f; do
-      [ -n "$f" ] || continue
-      case "$f" in */AndroidManifest.xml)  # one element per line, so a tools:node on the next line is read
-        # A removal scoped with tools:selector strips one library only, so the others still merge it in.
-        [ -n "$(tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -Ev "tools:node[[:space:]]*=[[:space:]]*[\"']remove[\"']" ; tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -E 'tools:selector')" ] || continue ;;
-      esac
-      n="$(grep -En -m1 -e "$re" "$f" 2>/dev/null | cut -d: -f1)"
-      printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
-      return 0
-    done <<< "$hits"
+    permission_at 'com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9])AD_ID|getAdvertisingIdInfo'
   }
   ADID_AT="$(advertising_id_at)"
   if [ -n "$ADID_AT" ]; then
