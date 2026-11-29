@@ -1427,6 +1427,30 @@ targetSdkVersion(37)
 }' 35 build.gradle
 tsdk_case "an escaped dollar before a dollar-slashy close ends the string" 'def note = $/Price $$$/$
 android { defaultConfig { targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a slashy string after a division sign is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def ratio = 4 / /xx
+targetSdkVersion(37)
+xx/.length()
+}' 35 build.gradle
+tsdk_case "a Kotlin not-null assertion before a division is not a slashy string" 'android {
+    defaultConfig {
+        val seed: Int? = 8
+        val half = seed!! / run {
+            targetSdkVersion(35)
+            2
+        } / 2
+    }
+}' 35
+BIG="$(printf '%05000d' 0 | tr 0 9)"
+tsdk_case "a 5000-digit number is skipped and the real call still read" "android {
+    defaultConfig { targetSdkVersion($BIG) }
+    defaultConfig { targetSdkVersion(35) }
+}" 35 build.gradle
+tsdk_case "a 5000-digit octal number is skipped and the real call still read" "android {
+    defaultConfig { targetSdkVersion(0$(printf '%05000d' 0 | tr 0 7)) }
+    defaultConfig { targetSdkVersion(35) }
+}" 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order

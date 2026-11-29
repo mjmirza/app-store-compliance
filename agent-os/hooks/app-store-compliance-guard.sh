@@ -3231,7 +3231,7 @@ import unicodedata
 CALL = re.compile(
     r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\(\s*([0-9]+)\s*\)", re.M
 )
-SLASHY_AFTER = set("=([,:~?&|!+-*{;^%<>")
+SLASHY_AFTER = set("=([,:~?&|!+-*/{;^%<>")
 # Groovy keywords. A slashy string may follow any of them, as GroovyLexer.isRegexAllowed reads it.
 SLASHY_KW = set(
     "as def in trait threadsafe var abstract assert break case catch class const continue default do"
@@ -3483,6 +3483,8 @@ for path in sys.argv[1:]:
         found = []
         for m in CALL.finditer(android_only(blank(text, kts))):
             v = m.group(1)
+            if len(v) > 6:
+                continue
             # Groovy reads a leading zero as octal, and Kotlin rejects it, so it is skipped there.
             if len(v) > 1 and v[0] == "0":
                 if kts or not set(v) <= set("01234567"):
