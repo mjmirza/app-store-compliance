@@ -1780,6 +1780,7 @@ ROUTE_KEEP='^$'
 grep '/package[.]json$' "$FILELIST" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -Il '"expo-router"' 2>/dev/null | grep . >/dev/null && ROUTE_KEEP='/app/'
 # Test files stay in the source list, so they still count as evidence the way they always did.
 # Only the release-string checks (staging host, placeholder text) read SHIPLIST, which leaves them out.
+# Lockfiles never ship either. A registry or funding URL there is dependency metadata, not a release string (#2431).
 # CI config, end-to-end flows and npm scripts never ship either, imported or not (issue #2397).
 # Matched below the project root, so a project that itself sits in a folder named e2e is still read.
 NOSHIP_RE='(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines)[.]ya?ml$'
@@ -1793,8 +1794,8 @@ NOSHIP_RE='(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|__e2e__
 SHIP_TEST_RE='^$'
 [ -z "$TEST_IMPORTERS" ] && SHIP_TEST_RE="$JS_TEST_RE"
 SHIPLIST="$FILELIST"
-if awk -v root="${DIR%/}/" -v n="$NOSHIP_RE" -v t="$SHIP_TEST_RE" -v k="$ROUTE_KEEP" \
-     '{ p = (index($0, root) == 1) ? substr($0, length(root) + 1) : $0 } (p !~ n && $0 !~ t) || $0 ~ k' \
+if awk -v root="${DIR%/}/" -v n="$NOSHIP_RE" -v t="$SHIP_TEST_RE" -v k="$ROUTE_KEEP" -v l="$LOCK_RE" \
+     '{ p = (index($0, root) == 1) ? substr($0, length(root) + 1) : $0 } $0 !~ l && ((p !~ n && $0 !~ t) || $0 ~ k)' \
      "$FILELIST" > "$FILELIST.ship" 2>/dev/null && ! cmp -s "$FILELIST" "$FILELIST.ship"; then
   SHIPLIST="$FILELIST.ship"
 fi
