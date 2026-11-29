@@ -305,9 +305,22 @@ for trk in true false; do
     full_manifest "$T/f-$trk-r$n.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R$w"
     blank_case "tracking $trk, a reason as $w beside a valid one" "$T/f-$trk-r$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
   done
+  for w in '<string></string>' '<string>   </string>'; do
+    n=$((n+1))
+    full_manifest "$T/f-$trk-d$n.xcprivacy" "$trk" "$w" '<false/>' '<false/>' "$G_API" "$G_R"
+    blank_case "tracking $trk, data type as $w" "$T/f-$trk-d$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+    full_manifest "$T/f-$trk-a$n.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$w" "$G_R"
+    blank_case "tracking $trk, API category as $w" "$T/f-$trk-a$n.xcprivacy" APPLE-MANIFEST-API-TYPE-MISSING 'NSPrivacyAccessedAPIType'
+  done
   full_manifest "$T/f-$trk-rb.xcprivacy" "$trk" "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R<string></string>"
   blank_case "tracking $trk, a blank reason beside a valid one" "$T/f-$trk-rb.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
 done
+
+# 31 a data value where a tracking domain string belongs
+write_manifest "$T/dd31.xcprivacy" true '<array><data>ZXhhbXBsZS5jb20=</data></array>' '<array/>'
+blank_case "a data value as a tracking domain" "$T/dd31.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+write_manifest "$T/dd31b.xcprivacy" true '<array><string>att.attr.appsflyersdk.com</string><data>ZXhhbXBsZS5jb20=</data></array>' '<array/>'
+blank_case "a data value beside a valid tracking domain" "$T/dd31b.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
 
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
