@@ -28,7 +28,7 @@
     "category": "Coding",
     "developerName": "Mirza Iqbal",
     "websiteUrl": "https://github.com/mjmirza/app-store-compliance",
-    "logo": "./assets/plugin-logo.jpg",
+    "logo": "./assets/plugin-logo.png",
     "defaultPrompt": [
       "Run an App Store compliance audit on this project before I submit.",
       "Scan this iOS app for App Store rejection risks and give me a ranked fix plan.",

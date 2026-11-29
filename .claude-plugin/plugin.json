@@ -20,6 +20,7 @@
     "pre-submission",
     "agent-skills"
   ],
+  "icon": "./assets/plugin-logo.png",
   "skills": "./skills/",
   "hooks": {
     "PreToolUse": [
