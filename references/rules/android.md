@@ -161,7 +161,7 @@ grep -rn 'com.google.android.play:age-signals\|AgeSignalsManager\|AgeSignalsRequ
 How to detect.
 
 ```bash
-grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|targetSdkVersion[ ]*[(][ ]*[0-9]+' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
+grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|(^|[[:space:]{;])targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
 ```
 
 ## GOOGLE-ORG-REGISTRATION-REQUIRED
@@ -395,7 +395,7 @@ grep -rn 'opencollective.com\|ko-fi.com\|patreon.com\|buymeacoffee.com\|github.c
 How to detect.
 
 ```bash
-grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'ACTION_PICK\|ContactPicker' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
+grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|(^|[[:space:]{;])targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9][[:space:]]*[)]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'ACTION_PICK\|ContactPicker' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
 ```
 
 ## GOOGLE-LOCATION-BUTTON-SCOPE
@@ -412,7 +412,7 @@ grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' 
 How to detect.
 
 ```bash
-grep -rqn 'ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'onlyForLocationButton' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
+grep -rqn 'ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|(^|[[:space:]{;])targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9][[:space:]]*[)]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'onlyForLocationButton' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
 ```
 
 ## GOOGLE-FGS-GEOFENCE-REMOVED

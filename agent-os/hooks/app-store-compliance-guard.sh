@@ -3216,7 +3216,20 @@ if [ "$IS_AND" -eq 1 ]; then
   # android/app/build.gradle was never read. Play rejects new apps and updates below API 36 since 31 August 2026.
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
-  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+|targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+' 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)"
+  # The method call is read only as a whole call, targetSdkVersion(35), after a space, brace or semicolon and
+  # outside // and /* */ comments, so a comment, a string, defaultTargetSdkVersion(30) or (34 + 2) is not a target.
+  TSDK="$( { grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null
+      grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk 'FNR == 1 { inb = 0 }
+        { line = $0; out = ""
+          while (line != "") {
+            if (inb) { i = index(line, "*/"); if (!i) { line = ""; break }; line = substr(line, i + 2); inb = 0; continue }
+            i = index(line, "/*"); j = index(line, "//")
+            if (j && (!i || j < i)) { out = out substr(line, 1, j - 1); line = ""; break }
+            if (i) { out = out substr(line, 1, i - 1) " "; line = substr(line, i + 2); inb = 1 } else { out = out line; line = "" }
+          }
+          print out }' 2>/dev/null \
+        | grep -oE '(^|[[:space:]{;])targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]'; } \
+    | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'
   fi

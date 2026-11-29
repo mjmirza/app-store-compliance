@@ -663,6 +663,33 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' <<< "$OUT" && bad "targetSdkVersion(36) keeps the API 37 contact-picker finding silent" || ok "targetSdkVersion(36) keeps the API 37 contact-picker finding silent"
 rm -rf "$D"
 
+# The method call is read only as a whole call, outside comments and strings and not inside a longer name.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
+printf '<manifest package="t"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+tsdk_case() {  # $1 label, $2 build.gradle.kts content, $3 expected read (empty means no finding)
+  printf '%s\n' "$2" > "$D/android/app/build.gradle.kts"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  if [ -n "$3" ]; then
+    grep -Eq "^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is $3," <<< "$OUT" && ok "$1" || bad "$1"
+  else
+    grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "$1" || ok "$1"
+  fi
+}
+tsdk_case "a commented targetSdkVersion(36) does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+// targetSdkVersion(36)' 35
+tsdk_case "a block-commented targetSdkVersion(30) is not read" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+/*
+targetSdkVersion(30)
+*/' ''
+tsdk_case "targetSdkVersion(30) inside a string is not read" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+val s = "targetSdkVersion(30)"' ''
+tsdk_case "mytargetSdkVersion(30) is another name" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+fun x() = mytargetSdkVersion(30)' ''
+tsdk_case "targetSdkVersion(34 + 2) is an expression, not read as 34" 'android { defaultConfig { targetSdkVersion(34 + 2) } buildTypes { release { isMinifyEnabled = true } } }' ''
+tsdk_case "targetSdkVersion(3_6) is not read as 3" 'android { defaultConfig { targetSdkVersion(3_6) } buildTypes { release { isMinifyEnabled = true } } }' ''
+tsdk_case "a tab-spaced targetSdkVersion(35) is read" "android { defaultConfig { targetSdkVersion	(	35	) } buildTypes { release { isMinifyEnabled = true } } }" 35
+rm -rf "$D"
+
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main/java/t"
 printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
