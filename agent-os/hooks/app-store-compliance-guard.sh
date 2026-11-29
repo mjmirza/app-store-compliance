@@ -2093,13 +2093,53 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
+# One level of indirection also covers it (issue #2434): a TypeScript barrel that re-exports the RevenueCat UI
+# package covers a file importing that barrel, and a Dart part file shares its library's imports.
+rc_indirect_import_covers() {  # $1 the paywall file, $2 its comment-stripped content
+  local f="$1" s="$2" dir base rel cand m ms
+  dir="${f%/*}"; [ "$dir" = "$f" ] && dir="."
+  base="${f##*/}"
+  case "$f" in
+    *.dart)
+      # part of 'lib.dart'; the library file carries the import.
+      while IFS= read -r rel; do
+        cand="$dir/${rel#./}"
+        [ -f "$cand" ] || continue
+        ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$cand" 2>/dev/null)" || ms="$(cat "$cand" 2>/dev/null)"
+        grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && return 0
+      done < <(printf '%s\n' "$s" | sed -n "s/^[[:space:]]*part[[:space:]]*of[[:space:]]*['\"]\\([^'\"]*\\)['\"][[:space:]]*;.*/\\1/p")
+      # or the library lists part '<...>/basename' and carries the import itself
+      while IFS= read -r m; do
+        [ "$m" = "$f" ] && continue
+        ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$m" 2>/dev/null)" || ms="$(cat "$m" 2>/dev/null)"
+        grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" || continue
+        printf '%s\n' "$ms" | grep -Eq "part[[:space:]]*['\"][^'\"]*/?${base//./\\.}['\"]" && return 0
+      done < <(grep -E '[.]dart$' "$FILELIST")
+      ;;
+    *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts)
+      # A barrel exactly one level away: this file's relative imports may re-export the package.
+      while IFS= read -r rel; do
+        for cand in "$dir/${rel#./}" "$dir/${rel#./}.ts" "$dir/${rel#./}.tsx" "$dir/${rel#./}.js" "$dir/${rel#./}.jsx" \
+                    "$dir/${rel#./}.mjs" "$dir/${rel#./}.cjs" "$dir/${rel#./}.mts" "$dir/${rel#./}.cts" \
+                    "$dir/${rel#./}/index.ts" "$dir/${rel#./}/index.tsx" "$dir/${rel#./}/index.js" "$dir/${rel#./}/index.jsx"; do
+          [ -f "$cand" ] || continue
+          ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$cand" 2>/dev/null)" || ms="$(cat "$cand" 2>/dev/null)"
+          grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" && return 0
+        done
+      done < <(printf '%s\n' "$s" | sed -n "s/.*[[:space:]]from[[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p; s/.*require([[:space:]]*['\"]\\(\\.[^'\"]*\\)['\"].*/\\1/p")
+      ;;
+  esac
+  return 1
+}
 revenuecat_paywall_present() {
   impl_has "$RC_UI_IMPORT_RE" && impl_has "$RC_PAYWALL_RE" || return 1
   impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s
   while IFS= read -r f; do
     s="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" || s="$(cat "$f" 2>/dev/null)"
-    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && grep -Eq -e "$RC_PAYWALL_RE" <<< "$s" && return 0
+    grep -Eq -e "$RC_PAYWALL_RE" <<< "$s" || continue
+    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && return 0
+    rc_indirect_import_covers "$f" "$s" && return 0
   done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
   return 1
 }

@@ -2,6 +2,12 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## Unreleased
+
+### Fixed
+
+- `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` no longer fires when the RevenueCatUI import sits one indirection away from the paywall call. The check required the import and the paywall call to share one file, so two real layouts raised a wrong finding even though the app does show the RevenueCat terms footer: a TypeScript barrel file that re-exports the package (`export * from '@revenuecat/purchases-capacitor-ui'`) with the paywall used in a file that imports from the barrel, and a Flutter app that imports `purchases_ui_flutter` in `main.dart` and calls `presentPaywall` from a `part` file. A barrel re-export is now followed exactly one level, and a Dart `part` file shares its library's imports, whether it names the library with `part of 'main.dart'` or the library lists it with `part 'paywall.dart'`. A two-level barrel chain and an own `PaywallView` in a file without the import still fire (#2434).
+
 ## 2.5.4 (2026-11-28)
 
 A patch release. It adds checks for a subscription with no Terms of Use link and for the discontinued ImageCreator class, and records Google Play's agentic purchase clarification and the October 2026 crypto licensing update. `install.sh --tool kiro` wires the guard into Kiro. Fixes cut false findings on Universal Links, removed manifest permissions, comments in the staging backend check, and a byte order mark, and find non-Latin duplicate keywords. It is a patch version.

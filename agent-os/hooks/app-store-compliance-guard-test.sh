@@ -3728,6 +3728,34 @@ D="$(gs_ios Paywall.m '@import RevenueCatUI;
 RCPaywallViewController *vc = [[RCPaywallViewController alloc] initWithOffering:nil displayCloseButton:YES shouldBlockTouchEvents:NO dismissRequestedHandler:nil];')"
 printf '%s\n' 'let period = product.subscriptionPeriod' > "$D/App/Store.swift"
 gs_check "subt-126 an Objective-C RCPaywallViewController stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# issue #2434. A barrel re-export one level away, or a Dart part file, shares the RevenueCatUI import.
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-127 a Capacitor paywall behind a one-level barrel re-export stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+printf "export { presentPaywall } from '@revenuecat/purchases-capacitor';\n" > "$D/src/iap.ts"
+gs_check "subt-128 a barrel that re-exports only the purchases package is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+printf "export * from './ui';\n" > "$D/src/iap.ts"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/ui.ts"
+gs_check "subt-129 a two-level barrel chain is still flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+await RevenueCatUI.presentPaywall();")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_check "subt-130 a paywall in a Dart part file shares its library's RevenueCat import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'app_lib';
+await RevenueCatUI.presentPaywall();")"
+printf "library app_lib;\nimport 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_check "subt-131 a Dart part file named by its library's part directive stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'unrelated.dart';
+await RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'other.dart';\n" > "$D/lib/main.dart"
+printf "part of 'main.dart';\n" > "$D/lib/other.dart"
+printf "part of 'unrelated.dart';\n" > "$D/lib/unrelated.dart"
+gs_check "subt-132 a Dart part file whose own library has no RevenueCat import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
