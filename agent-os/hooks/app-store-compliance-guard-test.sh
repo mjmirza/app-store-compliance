@@ -4663,7 +4663,7 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
   js_case "js-192 a bare host passed to new URL with a module base fires" src/a.ts:1 a.ts "export const u = new URL('localhost', import.meta.url);"
   # Looking up the global parser leaves no npm log file in the home folder.
   D="$(mk_js a.ts 'export const ok = 1;')"; H="$(mktemp -d)"
-  OUT="$(HOME="$H" BABEL_PARSER_DIR= bash "$GUARD" "$D" 2>&1)"
+  OUT="$(HOME="$H" BABEL_PARSER_DIR='' bash "$GUARD" "$D" 2>&1)"
   [ -z "$(find "$H" -type f 2>/dev/null | grep _logs)" ] && ok "js-193 the global parser lookup writes no npm log" || bad "js-193 the global parser lookup writes no npm log"
   rm -rf "$D" "$H"
   js_case "js-194 a define value with no deps fires" src/a.ts:1 a.ts "define('apiHost', 'localhost');"
@@ -4769,6 +4769,17 @@ hostname.includes("http://localhost:3000/api");'
 export async function loadDraft() { return AsyncStorage.getItem('staging.draft'); }"
   js_case "js-255 a single-quoted bare staging host fires" src/api.js:1 api.js "export const host = 'staging.acme.io';"
   js_case "js-256 a single-quoted ngrok host fires" src/api.js:1 api.js "export const host = 'abc.ngrok.io';"
+  js_case "js-257 serialized config in single quotes still fires" src/api.js:1 api.js "const config = '{\"api\": \"http://localhost:3000\"}';
+fetch(JSON.parse(config).api);"
+  js_case "js-258 injected script in single quotes still fires" src/api.js:1 api.js "export const s = 'fetch(\"http://localhost:3000\"); true;';"
+  js_case "js-259 a single-quoted log sentence naming a host stays silent" 0 api.js "console.warn('Could not reach staging.acme.io, retrying');"
+  js_case "js-260 an app-defined hostname.includes still fires" src/api.js:2 api.js 'const transport = { hostname: { includes: (url) => fetch(url) } };
+transport.hostname.includes("http://localhost:3000");'
+  js_case "js-261 a single-quoted RegExp search pattern stays silent" 0 normalize.ts "export const normalizeHost = (host: string) => host.replace(new RegExp('localhost', 'g'), 'api.acme.io');"
+  js_case "js-262 a single-quoted replace target stays silent" 0 normalize.ts "export const fix = (u: string) => u.replace('staging.acme.io', 'api.acme.io');"
+  js_case "js-263 a double-quoted RegExp pattern is read as on main" src/normalize.ts:1 normalize.ts 'export const re = new RegExp("localhost");'
+  js_case "js-264 a RegExp the file defines is not a search pattern" src/api.js:2 api.js "const RegExp = (u) => fetch(u);
+RegExp('http://localhost:3000');"
   js_case "js-230 a proxy.conf in src stays silent" 0 proxy.conf.js "module.exports = { '/api': { target: 'http://localhost:3000', secure: false } };"
   D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/web"
   printf "module.exports = { '/api': { target: 'http://localhost:3000' } };\n" > "$D/web/proxy.conf.js"
