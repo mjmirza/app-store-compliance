@@ -4430,6 +4430,43 @@ D="$(subt_cap "export const keep = 1;")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 printf "import { RevenueCatUI as R } from './iap';\nconst html = \`\${render(<span>Preview</span>)}\`;\nR.presentPaywall();\n" > "$D/src/paywall.tsx"
 gs_clear "subt-271 JSX inside an interpolation in a .tsx file keeps a real call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "export const keep = 1;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+printf "import { RevenueCatUI } from './iap';\nconst a = 'x' + <T>Don't</T>;\nconst s = 'RevenueCatUI.presentPaywall()';\n// '\n" > "$D/src/paywall.tsx"
+gs_check "subt-272 JSX after a plus sign is JSX, and a string never spans a line" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "export const keep = 1;")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+python3 -c 'import sys; open(sys.argv[1], "w").write("import { R } from \"./iap\";\nconst preview = <View\n" + "".join("  /* prop%d={x} */\n" % i for i in range(25)) + "/>;\nR.presentPaywall();\n")' "$D/src/Screen.tsx"
+gs_clear "subt-273 many comments inside a JSX tag scan quickly and still clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const score = base + +/(R.presentPaywall())/.test(label);")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-274 two separated plus signs are not a postfix increment" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const settings = { if() { return 100; } };
+const ratio = settings.if() / total; const pattern = /(R.presentPaywall())/;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-275 a method named if does not open a control condition" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "const require = (name) => ({ RevenueCatUI: { presentPaywall() {} } });
+const { RevenueCatUI: R } = require('./iap');
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-276 a file with its own require loader is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+R.presentPaywall();")"
+mkdir -p "$D/src/iap"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap/index.ts"
+printf '{"main":"preview.js"}\n' > "$D/src/iap/package.json"
+printf "exports.R = { presentPaywall() {} };\n" > "$D/src/iap/preview.js"
+gs_check "subt-277 a barrel directory with its own package.json is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+void open(Holder holder) {
+  final Holder(:RevenueCatUI) = holder;
+  RevenueCatUI.presentPaywall();
+}")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\nimport 'model.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+printf "class FakeUi { void presentPaywall() {} }\nclass Holder { Holder(this.RevenueCatUI); final FakeUi RevenueCatUI; }\n" > "$D/lib/model.dart"
+gs_check "subt-278 a Dart object pattern variable shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

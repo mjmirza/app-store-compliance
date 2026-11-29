@@ -2130,7 +2130,7 @@ ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
 RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^/")
 # A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
-TS_GENERIC = re.compile(r"<(?:\s|/\*[\s\S]*?\*/)*[A-Za-z_$][A-Za-z0-9_$]*(?:\s|/\*[\s\S]*?\*/)*(,|=[^=>]|extends[^A-Za-z0-9_$])|<(?:\s|/\*[\s\S]*?\*/)*const\s")
+TS_GENERIC = re.compile(r"<(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*[A-Za-z_$][A-Za-z0-9_$]*(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*(,|=[^=>]|extends[^A-Za-z0-9_$])|<(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*const\s")
 RE_AFTER_KW = {
     "default",
     "continue",
@@ -2202,7 +2202,7 @@ def jsx_start(toks):
         return False
     if p[1] == ">":
         return len(toks) > 1 and toks[-2][:2] == ("p", "=")
-    return p[1] in "(,=:[!&|?{};"
+    return p[1] in "(,=:[!&|?{};+-*%~^"
 
 
 def js_tokens(s, jsx=False, i0=0, interp=False):
@@ -2262,6 +2262,8 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
                 i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
             else:
                 i, v = skip_quote(s, i, c)
+                if "\n" in v:
+                    return toks + [BAD]
             if i > n:
                 return toks + [BAD]
             toks.append(("str", v, start))
@@ -2295,6 +2297,7 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
                 and p[0] == "p"
                 and p[1] in "+-"
                 and toks[-2][:2] == p[:2]
+                and len(p) > 3
                 and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
             )
             nonnull = (
@@ -2371,14 +2374,17 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
             if depth < 0:
                 return toks + [BAD]
         if c == "(":
-            ctl = bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with")
+            ctl = bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with") and not member_dot(toks, len(toks) - 1)
             ctl = ctl or (len(toks) > 1 and toks[-1][:2] == ("id", "await") and toks[-2][:2] == ("id", "for"))
             parens.append(ctl)
         elif c == ")" and parens and parens.pop():
             ctrl.add(len(toks))
         if c == "\\" or s.startswith("<!--", i) or (c == "(" and toks and toks[-1][:2] == ("id", "with") and not (len(toks) > 1 and toks[-2][:2] == ("p", "."))):
             return toks + [BAD]
-        toks.append(("p", c, start))
+        if c in "+-" and i and s[i - 1] == c:
+            toks.append(("p", c, start, "adj"))
+        else:
+            toks.append(("p", c, start))
         i += 1
     return toks + [BAD] if jx or depth else toks
 
@@ -2437,6 +2443,9 @@ def name_list(toks, k):
 def parse_imports(toks):
     # Returns [(spec, kind, imported, local, (start, end))]. kind is default, named, ns.
     out = []
+    own_require = any(
+        is_(t, "id", "require") and not is_(at(toks, k + 1), "p", "(") for k, t in enumerate(toks)
+    )
     for k, t in enumerate(toks):
         if not is_(t, "id", "import") or not stmt_start(toks, k):
             continue
@@ -2462,6 +2471,7 @@ def parse_imports(toks):
                 and is_(at(toks, j + 4), "str")
                 and is_(at(toks, j + 5), "p", ")")
                 and not chained(at(toks, j + 6))
+                and not own_require
             ):
                 out.append((at(toks, j + 4)[1], "ns", None, name, (k, j + 6)))
                 continue
@@ -2519,6 +2529,7 @@ def parse_imports(toks):
             and is_(at(toks, j + 3), "str")
             and is_(at(toks, j + 4), "p", ")")
             and not chained(at(toks, j + 5))
+            and not own_require
         ):
             spec, rng = at(toks, j + 3)[1], (k, j + 5)
             if pat is None:
@@ -2696,7 +2707,7 @@ def resolve_js(dirn, spec):
         if b.endswith(jsx):
             bases.append(b[: -len(jsx)])
     mode = os.environ.get("RC_JS_PLATFORM", "")
-    for group in (bases, [os.path.join(b, "index")]):
+    for group in (bases, [] if os.path.isfile(os.path.join(b, "package.json")) else [os.path.join(b, "index")]):
         picks = []
         for ext in JS_SRC_EXT:
             files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
@@ -3028,8 +3039,11 @@ def dart_directives(toks):
                                 names.add(toks[x][1])
                             x = match[x] + 1 if x in match else x + 1
             nxt = toks[k + 1] if k + 1 < n else None
-            if t[1] in ("final", "var") and nxt is not None and nxt[0] == "p" and nxt[1] in "([{" and k + 1 in match:
-                for w in toks[k + 2 : match[k + 1]]:
+            g = k + 1
+            if nxt is not None and nxt[0] == "id" and k + 2 < n and toks[k + 2] == ("p", "("):
+                g = k + 2
+            if t[1] in ("final", "var") and g < n and toks[g][0] == "p" and toks[g][1] in "([{" and g in match:
+                for w in toks[g + 1 : match[g]]:
                     if w[0] == "id":
                         names.add(w[1])
             q = k + 1
