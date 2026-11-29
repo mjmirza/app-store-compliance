@@ -1512,6 +1512,20 @@ val preview = Preview()
 preview.
     android { targetSdkVersion(37) }
 android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a backtick property name before the android block keeps the block" 'val input = System.`in`
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a backtick property name right before the call keeps the call" 'android {
+    defaultConfig {
+        val input = System.`in`
+        targetSdkVersion(35)
+    }
+}' 35
+tsdk_case "a quoted property name before the android block keeps the block" "def input = System.'in'
+android { defaultConfig { targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a dollar before a template is plain text" 'android {
+    val s = "$${x}"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order

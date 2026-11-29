@@ -3274,8 +3274,13 @@ def blank(s, kts):
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
 
+    dend = -1
     while i < n:
         top = stack[-1]
+        if s[i] == "$" and i >= dend:
+            dend = i
+            while dend < n and s[dend] == "$":
+                dend += 1
         c = s[i]
         if top[0] == "code":
             if s.startswith("//", i):
@@ -3310,9 +3315,7 @@ def blank(s, kts):
                 put("\n", True)
                 i += 2
                 continue
-            k = 0
-            while kts and i + k < n and s[i + k] == "$":
-                k += 1
+            k = dend - i if kts and c == "$" else 0
             if k >= 2 and s.startswith('"', i + k):
                 w = 3 if s.startswith('"""', i + k) else 1
                 stack.append(['"' * w, k, "$" * k + "{", "$" * k + "`"])
@@ -3324,7 +3327,7 @@ def blank(s, kts):
                 e = s.find("\n", i + 1, j if j >= 0 else n)
                 j = n if j < 0 else j
                 j = e if 0 <= e < j else j
-                out.append(" " * (min(j + 1, n) - i))
+                out.append("".join(ch if ch == "\n" else "x" for ch in s[i : j + 1]))
                 i = j + 1
                 continue
             kind = None
@@ -3409,14 +3412,14 @@ def blank(s, kts):
             i += 2
             continue
         dollars, opener, tick = (top[1], top[2], top[3]) if len(top) > 2 else (1, "${", "$`")
-        if kts and c == "$" and kind != "'" and s.startswith(tick, i):
+        if kts and kind != "'" and dend - i == dollars and s[dend : dend + 1] == "`":
             j = s.find("`", i + dollars + 1)
             j = n - 1 if j < 0 else j
             for ch in s[i:j + 1]:
                 put(ch, False)
             i = j + 1
             continue
-        if interp and kind != "'" and s.startswith(opener, i):
+        if interp and kind != "'" and dend - i == dollars and s[dend : dend + 1] == "{":
             stack.append(["code", 0, []])
             out.append(" " * (dollars + 1))
             i += dollars + 1
@@ -3429,7 +3432,8 @@ def blank(s, kts):
             while len(close) == 3 and j < n and s[j] == close[0]:
                 j += 1
             stack.pop()
-            out.append(" " * (j - i))
+            # The closing quote reads as a name, so a member dot before a quoted name never reaches past it.
+            out.append(" " * (j - i - 1) + "x")
             i = j
             last, word, nl = "s", "", False
             continue
