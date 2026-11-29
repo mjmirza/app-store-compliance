@@ -1572,6 +1572,16 @@ tsdk_case "a Kotlin raw string ending in six quotes keeps three as content" 'and
         targetSdkVersion(35)
     }
 }' 35
+tsdk_case "a three-dollar raw string keeps a two-dollar brace as content" 'val syntaxNote = $$$"""A shell expansion starts with ${"""
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "an upper-case name like a keyword stays an operand before division" 'android {
+    defaultConfig {
+        def IN = 8
+        def fraction = IN / 2
+        targetSdkVersion(35)
+        def q = fraction / 2
+    }
+}' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
