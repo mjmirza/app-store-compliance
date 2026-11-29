@@ -726,7 +726,7 @@ dw_case "fl-a a called name with no definition falls back and reports" fire \
 fl_case "fl-a2 an API client method with no definition is unsure" "UNSURE" \
   App/Account.kt 'suspend fun deleteAccount() = repo.delete(userId)\n' \
   App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun delete(id: String) = api.deleteUser(id)\n}\n'
-fl_case "fl-a3 constructing an app type is unsure" "UNSURE" \
+fl_case "fl-a3 constructing an app type whose file holds a mailto is weak" "WEAK App/D.swift 2" \
   App/S.swift 'func deleteAccount() { present(DeleteAccountView()) }\n' \
   App/D.swift 'struct DeleteAccountView {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
 fl_case "fl-d a local let is not resolved to a same named property elsewhere" "CLEAN" \
@@ -799,7 +799,7 @@ fl_case "ev-15 a React hook call needs no definition" "CLEAN" \
   App/a.ts 'export const deleteAccount = async () => {\n  const nav = useNavigation();\n  await api.delete("/users/me");\n  nav.goBack();\n};\n' \
   App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n' \
   App/App.tsx 'export default function App() {\n  return <DeleteButton />;\n}\n'
-fl_case "ev-16 constructing an app view after a real deletion is unsure" "UNSURE" \
+fl_case "ev-16 constructing an app view whose file holds a mailto is weak" "WEAK App/C.swift 2" \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  let s = ContactSheet()\n}\n' \
   App/C.swift 'struct ContactSheet {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
 fl_case "ev-17 a Retrofit annotation above the called method is a real deletion" "CLEAN" \
@@ -1132,6 +1132,52 @@ got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-
 t1="$(now)"
 [ "$got" = UNSURE ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 3 else 1)" && ok "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds" || bad "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds (got: $got)"
 rm -rf "$D" "$D.list"
+
+# Round 9. CLEAN needs positive proof. A weak token anywhere in a file the deletion reaches is weak,
+# and a call that may land in code the follower does not parse is unsure.
+R9_ROOT='struct RootView: View {\n  var body: some View {\n    Button("Delete my data") { Task { try? await AccountService.deleteAccount() } }\n'
+R9_TS_APP='import { deleteAccount } from "./account";\nimport support from "./support";\nexport default function App() {\n  return <View><Button onPress={() => deleteAccount()} /><Button onPress={support.open} /></View>;\n}\n'
+R9_OBJC='@implementation MailHelper\n+ (void)openSupport {\n  [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"mailto:h@x.io"]];\n}\n@end\n'
+fl_case "r9-1 a one line type holding a one line mailto member is weak" "WEAK App/Help.swift 1" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Help.swift 'enum Support { static var supportMailURL: URL { URL(string: "mailto:h@x.io")! } }\n' \
+  App/Root.swift "$R9_ROOT"'    Link("x", destination: Support.supportMailURL)\n  }\n}\n'
+dw_case "r9-1 a one line type holding a one line mailto member is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Help.swift 'enum Support { static var supportMailURL: URL { URL(string: "mailto:h@x.io")! } }\n' \
+  App/Root.swift "$R9_ROOT"'    Link("x", destination: Support.supportMailURL)\n  }\n}\n'
+fl_case "r9-2 a one line Swift extension method that opens a mailto is weak" "WEAK App/Ext.swift 1" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Ext.swift 'extension String { func composeSupportMessage() { UIApplication.shared.open(URL(string: "mailto:a@b.c")!) } }\n' \
+  App/Root.swift "$R9_ROOT"'    Button("x") { "a".composeSupportMessage() }\n  }\n}\n'
+dw_case "r9-2 a one line Swift extension method that opens a mailto is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Ext.swift 'extension String { func composeSupportMessage() { UIApplication.shared.open(URL(string: "mailto:a@b.c")!) } }\n' \
+  App/Root.swift "$R9_ROOT"'    Button("x") { "a".composeSupportMessage() }\n  }\n}\n'
+fl_case "r9-3 a one line default export object whose method opens a mailto is weak" "WEAK App/support.ts 1" \
+  App/account.ts "$RR_TS_ACC" App/App.tsx "$R9_TS_APP" \
+  App/support.ts 'export default { open() { Linking.openURL("mailto:h@x.io"); } };\n'
+dw_case "r9-3 a one line default export object whose method opens a mailto is flagged" fire \
+  App/account.ts "$RR_TS_ACC" App/App.tsx "$R9_TS_APP" \
+  App/support.ts 'export default { open() { Linking.openURL("mailto:h@x.io"); } };\n'
+fl_case "r9-4 a call into an Objective-C file the follower does not parse is unsure" "UNSURE" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/MailHelper.m "$R9_OBJC" \
+  App/Root.swift "$R9_ROOT"'    Button("h") { MailHelper.openSupport() }\n  }\n}\n'
+dw_case "r9-4 a mailto in an Objective-C file the deletion screen calls is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/MailHelper.m "$R9_OBJC" \
+  App/Root.swift "$R9_ROOT"'    Button("h") { MailHelper.openSupport() }\n  }\n}\n'
+R9_U2_SET='import React from "react";\nimport { View, Button, Alert } from "react-native";\nimport { deleteAccount } from "./api/account";\nexport default function Settings() {\n  const onDelete = async () => {\n    await deleteAccount();\n    Alert.alert("Deleted");\n  };\n  return <View><Button title="Delete account" onPress={onDelete} /></View>;\n}\n'
+R9_U2_APP='import React from "react";\nimport { NavigationContainer } from "@react-navigation/native";\nimport { createNativeStackNavigator } from "@react-navigation/native-stack";\nimport Settings from "./Settings";\nconst Stack = createNativeStackNavigator();\nexport default function App() {\n  return (\n    <NavigationContainer>\n      <Stack.Navigator><Stack.Screen name="Settings" component={Settings} /></Stack.Navigator>\n    </NavigationContainer>\n  );\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "r9-5 a Swift deletion with nothing weak reachable is clean" "$want" \
+    App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/Root.swift "$R9_ROOT"'  }\n}\n'
+  ${k}_case "r9-6 a React Native deletion is clean beside a mailto in a file nothing imports" "$want" \
+    App/Settings.tsx "$R9_U2_SET" App/App.tsx "$R9_U2_APP" \
+    App/old.ts 'import { Linking } from "react-native";\nexport const contact = () => Linking.openURL("mailto:support@x.io");\n' \
+    App/api/account.ts 'import { api } from "./client";\nexport async function deleteAccount() {\n  return api.delete("/users/me");\n}\n' \
+    App/api/client.ts 'import axios from "axios";\nexport const api = axios.create({ baseURL: "https://api.x.io/v1" });\n'
+done
 
 # 52 A cross-platform app selling digital goods through a store plugin, and physical goods through a
 # payment SDK, is not an external-payment violation. Without the plugin it still is.

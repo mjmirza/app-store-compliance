@@ -3104,6 +3104,7 @@ ENTPY
   del_follow() {  # follows the deleting code into the functions and constants it uses. WEAK<tab>file<tab>line, CLEAN or UNSURE
     command -v python3 >/dev/null 2>&1 || { echo UNSURE; return; }
     python3 -c "$(cat <<'DELPY'
+import os
 import re
 import sys
 
@@ -3248,6 +3249,18 @@ LIFE_JS = set("render constructor componentDidMount componentDidUpdate component
 OVERRIDE = rx("~boverride~b|@Override~b|@override~b")
 EXPORTREF = rx("^~s*<?export~s+default~s+[A-Za-z_$][A-Za-z0-9_$]*~s*;?~s*$|module~.exports~b|exports~.[A-Za-z_$][A-Za-z0-9_$]*~s*=>>")
 WORK_MAX = 20000
+# Languages the follower does not parse. A call that may land in one is never vouched for.
+UNPARSED_EXT = (".m", ".mm", ".h", ".hpp", ".c", ".cc", ".cpp", ".cxx")
+BRIDGE = rx("~b<?NativeModules|TurboModuleRegistry|requireNativeComponent|MethodChannel|EventChannel|JNIEnv|external~s+fun>>~b")
+JSIMPORT = rx("<?~bfrom|~bimport|~brequire~s*~" + LP + ">>~s*" + LS + DQ + SQ + RS + LP + "~.~.?/[^" + DQ + SQ + "]+" + RP + LS + DQ + SQ + RS)
+JS_TRY = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".dart", "/index.ts", "/index.tsx", "/index.js", "/index.jsx")
+DEFHEAD_KW = "~b<?func|fun|function|def|fn>>~s+"
+NSHEAD = rx("^~s*<?namespace|module>>~b")
+FAR = 10 ** 9
+OPAQUE = object()
+VALUE_TAIL = ("=", ":", LP, ",", LS, "??", "||", "&&")
+VALUE_WORD = rx("<?^|~W>><?default|return|exports|yield>>$")
+DECLGAP = rx("[A-Za-z0-9_~s*" + LP + RP + "]*")
 
 
 class Budget(Exception):
@@ -3813,7 +3826,7 @@ def main():
     except OSError:
         print("UNSURE")
         return
-    src, clean, nocom, where, total, apptypes = {}, {}, {}, {}, 0, set()
+    src, clean, nocom, where, total, apptypes, typefiles = {}, {}, {}, {}, 0, set(), {}
     skipped = False
     for p in paths:
         try:
@@ -3837,6 +3850,7 @@ def main():
                 where.setdefault(t, []).append((p, i))
             for m in TYPEDEF.finditer(c):
                 apptypes.add(m.group(1))
+                typefiles.setdefault(m.group(1), set()).add(p)
     state = {"unsure": skipped, "real": False, "generic": False, "selfref": False}
     frontier, called, defined = set(), [], set()
 
@@ -3901,6 +3915,7 @@ def main():
         print("UNSURE")
         return
     dbg_memo, reach_memo, enc_memo, units_memo, scl_memo, work = {}, {}, {}, {}, {}, [0]
+    depth_memo = {}
 
     def spend():
         # A global work budget. Past it nothing is vouched for, so the verdict is UNSURE.
@@ -3979,19 +3994,21 @@ def main():
         for pat, kind in pats:
             for m in pat.finditer(c):
                 region, ok = span(p, j, m.start())
-                out.append((m.group(1), j, m.start(), kind, region, ok))
+                out.append((m.group(1), j, m.start(), kind, region, ok, brace_end(p, j, m.start(), region)))
         m = METHODHEAD.match(c)
         words = set(m.group(1).split()) if m else set()
         if m and m.group(2) not in CTRL and not words & (CTRL | NOT_TYPE):
             d = body_def(nocom[p], scl(p), j, METHODHEAD, js)
             if d:
                 region, ok = block(nocom[p], d[0], d[1])
-                out.append((m.group(2), j, m.start(2), "func", set(range(j, d[0])) | set(region), ok))
+                region = set(range(j, d[0])) | set(region)
+                out.append((m.group(2), j, m.start(2), "func", region, ok, brace_end(p, d[0], d[1], region)))
             elif words:
                 a = ARROWHEAD.match(c)
                 if a:
-                    region = cont(scl(p), j)
-                    out.append((a.group(2), j, a.start(2), "func", set(region or [j]), region is not None))
+                    r = cont(scl(p), j)
+                    region = set(r or [j])
+                    out.append((a.group(2), j, a.start(2), "func", region, r is not None, (max(region), FAR)))
         # One unit per name, so a head two patterns both match is never its own parent.
         uniq = []
         for u in out:
@@ -4000,22 +4017,78 @@ def main():
         units_memo[(p, j)] = uniq
         return uniq
 
-    def enclosing(p, i, start=None, maxcol=None):
-        # The innermost unit whose body holds line i, or None at the top level.
-        key = (p, i, start, maxcol)
+    def brace_end(p, j, col, region):
+        # Where the brace body opened after column col of line j closes, past any parameter list.
+        # A unit with no brace body ends with its last line.
+        cl, depth, par, last = scl(p), 0, 0, max(region) if region else j
+        for q in range(j, min(len(cl), last + 1)):
+            t = cl[q]
+            for k in range(col if q == j else 0, len(t)):
+                ch = t[k]
+                if ch == LP and not depth:
+                    par += 1
+                elif ch == RP and not depth:
+                    par = max(0, par - 1)
+                elif ch == LB and not par:
+                    depth += 1
+                elif ch == RB and depth:
+                    depth -= 1
+                    if not depth:
+                        return (q, k)
+        return (last, FAR)
+
+    def brace_rows(p):
+        # Per line, the open braces at its start. Each is its opener text, the code just before the brace.
+        if p in depth_memo:
+            return depth_memo[p]
+        cl, stack, rows, prev = scl(p), [], [], ""
+        for t in cl:
+            rows.append(tuple(stack))
+            for k, ch in enumerate(t):
+                if ch == LB:
+                    stack.append(t[:k].strip() or prev)
+                elif ch == RB and stack:
+                    stack.pop()
+            if t.strip():
+                prev = t.strip()
+        depth_memo[p] = rows
+        return rows
+
+    def held_by_value(p, i, col):
+        # True when the innermost open brace is a value, an object literal or a stored closure, not code.
+        stack, t, cl = list(brace_rows(p)[i]), scl(p)[i], scl(p)
+        prev = next((cl[q].strip() for q in range(i - 1, -1, -1) if cl[q].strip()), "")
+        for k, ch in enumerate(t[:col]):
+            if ch == LB:
+                stack.append(t[:k].strip() or prev)
+            elif ch == RB and stack:
+                stack.pop()
+        stack = [h for h in stack if not NSHEAD.match(h)]
+        if not stack:
+            return False
+        h = stack[-1]
+        if h.count(LP) > h.count(RP):
+            # A closure handed to a call as an argument is code, like a trailing closure.
+            return False
+        return h == "" or h.endswith(VALUE_TAIL) or bool(VALUE_WORD.search(h))
+
+    def enclosing(p, i, col=FAR):
+        # The innermost unit whose body holds column col of line i, by brace position, not by line.
+        # None at the top level. OPAQUE when braces hold the position but no unit was understood.
+        key = (p, i, col)
         if key in enc_memo:
             return enc_memo[key]
         spend()
-        res, top = None, i if start is None else start
-        for j in range(top, max(-1, top - 4000), -1):
+        res, pos = None, (i, col)
+        for j in range(i, max(-1, i - 4000), -1):
             for u in sorted(units_on(p, j), key=lambda x: -x[2]):
-                if j == top and maxcol is not None and u[2] >= maxcol:
-                    continue
-                if i in u[4] and (len(u[4]) > 1 or j == i):
+                if (u[1], u[2]) < pos <= u[6]:
                     res = u
                     break
             if res:
                 break
+        if res is None and held_by_value(p, i, min(col, len(scl(p)[i]))):
+            res = OPAQUE
         enc_memo[key] = res
         return res
 
@@ -4026,7 +4099,7 @@ def main():
         if kind == "type":
             head = " ".join(src[p][max(0, j - 3) : j + 1])
             return bool(MAINATTR.search(head) or ENTRYBASE.search(scrub(src[p][j])))
-        return kind == "func" and name == "main" and enclosing(p, j, j, col) is None
+        return kind == "func" and name == "main" and enclosing(p, j, col) is None
 
     def overrides(p, j):
         if OVERRIDE.search(scl(p)[j]):
@@ -4043,21 +4116,24 @@ def main():
         name, j, col, kind, region = u[:5]
         out = []
         if kind in ("func", "var"):
-            par = enclosing(p, j, j, col)
+            par = enclosing(p, j, col)
             life = LIFE_SWIFT if p.endswith(".swift") else LIFE_JS if p.endswith(JS_EXT) else set()
-            if par and par[3] == "type" and (name in life or overrides(p, j)):
+            if isinstance(par, tuple) and par[3] == "type" and (name in life or overrides(p, j)):
                 out.append((p, par))
         pat = rx("~b" + re.escape(name) + "~b")
         for q, k in where.get(name, []):
             spend()
-            if TESTPATH.search(q) or (q == p and k in region) or k in debug_lines(q):
+            if TESTPATH.search(q) or k in debug_lines(q):
                 continue
             c = scl(q)[k]
-            if not pat.search(c) or IMPORTISH.search(c) or EXPORTREF.search(c):
+            if IMPORTISH.search(c) or EXPORTREF.search(c):
                 continue
-            if any(x[0] == name for x in units_on(q, k)):
-                continue
-            out.append((q, enclosing(q, k)))
+            for m in pat.finditer(c):
+                if q == p and (j, col) < (k, m.start()) <= u[6]:
+                    continue
+                if any(x[0] == name and x[2] <= m.start() and DECLGAP.fullmatch(c[x[2] : m.start()]) for x in units_on(q, k)):
+                    continue
+                out.append((q, enclosing(q, k, m.start())))
         return out
 
     def reach(p, u):
@@ -4076,6 +4152,9 @@ def main():
                 got = True
                 break
             for r, w in preds(q, v):
+                if w is OPAQUE:
+                    state["unsure"] = True
+                    continue
                 if w is None:
                     got = True
                     break
@@ -4094,11 +4173,14 @@ def main():
                 reach_memo[kw] = False
         return got
 
-    def release_use(p, i):
+    def release_use(p, i, col):
         # A use counts only when a Release build can reach it. Unclear reachability never counts.
         if i in debug_lines(p):
             return False
-        enc = enclosing(p, i)
+        enc = enclosing(p, i, col)
+        if enc is OPAQUE:
+            state["unsure"] = True
+            return False
         if enc is None:
             return True
         return reach(p, enc)
@@ -4120,7 +4202,7 @@ def main():
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
                 try:
-                    live = release_use(p, i)
+                    live = release_use(p, i, m.start())
                 except Budget:
                     print("UNSURE")
                     return
@@ -4137,6 +4219,47 @@ def main():
         harvest(p, region, True)
     # Nothing weak reached is still reported, but a deletion nothing uses is never called clean.
     state["unsure"] = state["unsure"] or not used
+    held = set(full)
+    ios = any(q.endswith((".swift",) + UNPARSED_EXT) for q in full)
+
+    def settle(held, seen, called):
+        # Every file the deletion reaches, the files holding the types it names, and the files those import.
+        # A weak token anywhere in them is weak. A name that may land in code this does not parse is unsure.
+        files = set(held)
+        for t in seen:
+            files.update(q for q in typefiles.get(t, ()) if not TESTPATH.search(q))
+        for q in sorted(files):
+            if q.endswith(JS_EXT + (".dart",)):
+                for m in JSIMPORT.finditer(" ".join(nocom[q])):
+                    base = os.path.normpath(os.path.join(os.path.dirname(q), m.group(1)))
+                    hits = [base + e for e in JS_TRY if base + e in src]
+                    if hits:
+                        files.add(hits[0])
+                    elif not os.path.exists(base) and not any(os.path.exists(base + e) for e in JS_TRY):
+                        state["unsure"] = True
+        names = set(seen)
+        for nm, rt, lit in called:
+            names.add(nm)
+            if rt and rt not in ("?", "self", "this", "super"):
+                names.add(rt)
+        for t in names:
+            for q, k in where.get(t, []):
+                if q.endswith(UNPARSED_EXT) or (ios and q.endswith(".java")):
+                    state["unsure"] = True
+        for nm, rt, lit in called:
+            if nm in defined:
+                continue
+            head = rx(DEFHEAD_KW + re.escape(nm) + "~b")
+            if any(head.search(clean[q][k]) for q, k in where.get(nm, []) if not q.endswith(UNPARSED_EXT)):
+                state["unsure"] = True
+        for q in sorted(files):
+            for j, line in enumerate(nocom[q]):
+                if BRIDGE.search(line):
+                    state["unsure"] = True
+                if WEAK.search(LAYOUT.sub(" ", line)):
+                    return q, j
+        return None
+
     for hop in range(MAX_HOPS):
         names = sorted(t for t in frontier if t not in seen)
         seen.update(names)
@@ -4160,7 +4283,8 @@ def main():
             bound = rx("~b" + n + "~s*[:=]")
             for p, i in where.get(name, []):
                 c = clean[p][i]
-                if any(w in TYPEKW for w in c.split(name)[0].split()):
+                lead = rx("~b" + n + "~b").split(c, 1)[0].split()
+                if lead and lead[-1] in TYPEKW:
                     continue
                 if closure.search(c):
                     state["unsure"] = True
@@ -4202,6 +4326,7 @@ def main():
                 reached.extend((p, j) for j in region)
                 evidence(p, region)
                 harvest(p, region, scoped)
+        held.update(p for p, j in reached)
         for p, j in reached:
             if WEAK.search(LAYOUT.sub(" ", src[p][j])):
                 print("WEAK" + TAB + p + TAB + str(j + 1))
@@ -4212,6 +4337,10 @@ def main():
                 for nm, rt, lit in called
             ):
                 state["unsure"] = True
+            weak = settle(held, seen, called)
+            if weak:
+                print("WEAK" + TAB + weak[0] + TAB + str(weak[1] + 1))
+                return
             # CLEAN needs a real deletion call in what the deletion reaches, not just nothing weak found.
             # A users id path counts only when the deletion also names the signed in user.
             real = state["real"] or (state["generic"] and state["selfref"])
