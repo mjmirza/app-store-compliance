@@ -3522,7 +3522,7 @@ if [ "$IS_WEB" -eq 1 ]; then
     fi
   fi
   if nolock_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
-    if ! grep_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
+    if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
       finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." nolock 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
     fi
   fi

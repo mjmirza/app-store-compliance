@@ -6180,14 +6180,16 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-32 a lockfile entry does not ship package.json" || ok "2431-32 a lockfile entry does not ship package.json"
 rm -rf "$D"
 # A cached Podfile, C file or Gradle file is not the app's.
-D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj" "$D/.superpowers/baseline" "$D/.next/x"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
-printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"; printf 'export const ok = 1;\n' > "$D/App.tsx"
-printf "platform :ios, '9.0'\n" > "$D/.superpowers/baseline/Podfile"
-printf 'int f(void) { return inet_addr("1.2.3.4"); }\n' > "$D/.next/x/a.c"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && bad "2431-33 a cached Podfile is not read" || ok "2431-33 a cached Podfile is not read"
-grep -q 'APPLE-2.5.5-IPV4-ONLY-NETWORKING' <<< "$OUT" && bad "2431-34 a cached C file is not read" || ok "2431-34 a cached C file is not read"
-rm -rf "$D"
+for VD in grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj" "$D/$VD/baseline" "$D/$VD/x"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+  printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"; printf 'export const ok = 1;\n' > "$D/App.tsx"
+  printf "platform :ios, '9.0'\n" > "$D/$VD/baseline/Podfile"
+  printf 'int f(void) { return inet_addr("1.2.3.4"); }\n' > "$D/$VD/x/a.c"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' <<< "$OUT" && bad "2431-33 a Podfile cached in $VD is not read" || ok "2431-33 a Podfile cached in $VD is not read"
+  grep -q 'APPLE-2.5.5-IPV4-ONLY-NETWORKING' <<< "$OUT" && bad "2431-34 a C file cached in $VD is not read" || ok "2431-34 a C file cached in $VD is not read"
+  rm -rf "$D"
+done
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/.superpowers/b"
 printf 'android {\n  buildTypes { release { } }\n}\n' > "$D/app/build.gradle"
 printf '<manifest package="a.b"/>\n' > "$D/app/src/main/AndroidManifest.xml"
@@ -6262,9 +6264,10 @@ mk_cache_named_app() {  # $1 dir to fill
   printf "platform :ios, '9.0'\n" > "$1/ios/Podfile"
 }
 P="$(mktemp -d)"; mkdir -p "$P/project[1]/.next"; mk_cache_named_app "$P/project[1]/.next"
-for form in abs rel dot; do
+for form in abs slash rel dot; do
   case "$form" in
     abs) OUT="$(bash "$GUARD" "$P/project[1]/.next" 2>&1)" ;;
+    slash) OUT="$(bash "$GUARD" "$P/project[1]/.next/" 2>&1)" ;;
     rel) OUT="$(cd "$P" && bash "$GUARD" "project[1]/.next" 2>&1)" ;;
     dot) OUT="$(cd "$P/project[1]/.next" && bash "$GUARD" . 2>&1)" ;;
   esac
@@ -6363,6 +6366,12 @@ printf '{"expo":{"name":"two"}}' > "$D/apps/two/app.json"; printf '<plist/>' > "
 printf 'android { buildTypes { release { minifyEnabled true } } }\n' > "$D/.superpowers/b/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && ok "2431-58 with a nested app a cached Gradle file does not hide a missing R8 setting" || bad "2431-58 with a nested app a cached Gradle file does not hide a missing R8 setting"
+rm -rf "$D"
+# A consent word in a lockfile does not clear a real cookie write.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
+printf '{"packages":{"node_modules/x":{"resolved":"https://r.example.com/acceptCookies/-/x.tgz"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-59 a consent word in a lockfile does not clear a real cookie write" || bad "2431-59 a consent word in a lockfile does not clear a real cookie write"
 rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
