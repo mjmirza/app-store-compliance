@@ -342,6 +342,14 @@ for trk in true false; do
   done
 done
 
+# 34 required reasons given as one value instead of an array
+n=0
+for w in '<string>CA92.1</string>' '<dict/>' '<integer>1</integer>' '<true/>'; do
+  n=$((n+1))
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string><key>NSPrivacyAccessedAPITypeReasons</key>%s</dict></array></dict></plist>' "$w" > "$T/sr-$n.xcprivacy"
+  blank_case "reasons as a single $w" "$T/sr-$n.xcprivacy" APPLE-MANIFEST-API-NO-REASON "declares no reason codes"
+done
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
