@@ -927,6 +927,20 @@ tsdk_case "a slashy string after in does not expose a fake call" 'android {
 targetSdkVersion(37)
 /
 }' 35 build.gradle
+tsdk_case "a property named in divided by a number is not a slashy string" 'android {
+    def traffic = ["in": 4096]
+    def incomingKb = traffic.in / 1024
+    defaultConfig {
+        targetSdkVersion(Integer.parseInt(project.TARGET_SDK))
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "a single-quoted Groovy string inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def migrationExample = '"'"'{ targetSdkVersion(37) }'"'"'
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

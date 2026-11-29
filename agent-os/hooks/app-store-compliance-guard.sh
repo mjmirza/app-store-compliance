@@ -3317,7 +3317,8 @@ def blank(s, kts):
             if m:
                 for ch in m.group():
                     put(ch, not inside)
-                last, word = m.group()[-1], m.group()
+                after_dot = last == "."
+                last, word = m.group()[-1], ("" if after_dot else m.group())
                 i = m.end()
                 continue
             put(c, not inside)
