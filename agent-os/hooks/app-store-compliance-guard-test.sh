@@ -4350,6 +4350,59 @@ const u = \`RevenueCatUI.presentPaywall()\`;
 // \`")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_check "subt-257 an interpolation regex that never closes makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+for (;;) { break
+  a / '/' + 'RevenueCatUI.presentPaywall()';
+  // '
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-258 a name after break on the next line is not a label" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const a = \`\${i ++ / 2}\`;
+const q = j++ / 2; if (z) {
+}
+const t = \`RevenueCatUI.presentPaywall()\`;
+// \`")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-259 an interpolation is lexed as code, spaced postfix included" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const t = \`\${count! / total}\`;
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_clear "subt-260 a non-null division in an interpolation keeps a real call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_rn "import { UI } from './iap';
+function open() {
+  const { ...UI } = { presentPaywall() {} };
+  UI.presentPaywall();
+}")"
+printf "export { default as UI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-261 an object rest declaration shadows the binding" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "export const keep = 1;")"
+printf "%s\nexport module RevenueCatUI {\n  export const Paywall = () => null;\n}\n" "$CAPUI" > "$D/src/ui.tsx"
+printf "import { RevenueCatUI as R } from './ui';\nexport const Screen = () => <R.Paywall />;\n" > "$D/src/Screen.tsx"
+gs_check "subt-262 an exported TypeScript module shadows the star export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+enum PaymentChoice {
+  RevenueCatUI;
+  void presentPaywall() {}
+  void show() => RevenueCatUI.presentPaywall();
+}")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => PaymentChoice.RevenueCatUI.show();\n" > "$D/lib/main.dart"
+gs_check "subt-263 a Dart enum value shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "export const keep = 1;")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+printf "import R from './iap';\nexport const A = () => <R . Paywall />;\nexport const B = () => <R.\n  Paywall />;\n" > "$D/src/Screen.tsx"
+gs_clear "subt-264 a JSX member name with spaces or a line break still counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_rn "import { UI } from './iap';
+const label = \`\${price /* cents */ / 100}\`;
+UI.presentPaywall();")"
+printf "export { default as UI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_clear "subt-265 a comment before a division in an interpolation keeps a real call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_rn "import { RevenueCatUI } from './iap';
+RevenueCatUI.presentPaywall();")"
+printf "export const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap.ios.ts"
+printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.native.ts"
+gs_check "subt-266 React Native reads the .ios barrel before .native" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

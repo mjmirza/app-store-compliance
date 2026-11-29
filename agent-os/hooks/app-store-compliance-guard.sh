@@ -2091,7 +2091,7 @@ subscription_hit() {
 }
 RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|react-native-purchases-ui|purchases_ui_flutter|@revenuecat/purchases-capacitor-ui'
 # A paywall member on any name, for a file that reaches RevenueCatUI through an aliased barrel import.
-RC_INDIRECT_RE='[.](presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_.])(PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)[[:space:]]*[(]'
+RC_INDIRECT_RE='(^|[^A-Za-z0-9_])(presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView|PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)([^A-Za-z0-9_]|$)'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
@@ -2183,35 +2183,11 @@ def skip_template(s, i):
         elif s[j] == "`":
             return j + 1
         elif s.startswith("${", j):
-            depth, j = 1, j + 2
-            st = j
-            while j < n and depth:
-                if s.startswith("//", j):
-                    k = s.find("\n", j)
-                    j = n if k < 0 else k
-                elif s.startswith("/*", j):
-                    k = s.find("*/", j + 2)
-                    j = n + 1 if k < 0 else k + 2
-                elif s[j] in "'\"":
-                    j = skip_quote(s, j, s[j])[0]
-                elif s[j] == "/" and s[st:j].rstrip().endswith("*/"):
-                    return n + 1
-                elif s[j] == "/" and s[st:j].rstrip()[-1:] in ("", *RE_AFTER_P) and not re.search(r"[A-Za-z0-9_$)\]](\+\+|--)$", s[st:j].rstrip()):
-                    k, cls = j + 1, False
-                    while k < n and s[k] != "\n" and (cls or s[k] != "/"):
-                        if s[k] == "\\":
-                            k += 1
-                        elif s[k] == "[":
-                            cls = True
-                        elif s[k] == "]":
-                            cls = False
-                        k += 1
-                    j = k + 1
-                elif s[j] == "`":
-                    j = skip_template(s, j)
-                else:
-                    depth += 1 if s[j] == "{" else -1 if s[j] == "}" else 0
-                    j += 1
+            # The interpolation is code: lex it with the full lexer, which stops at its closing brace.
+            r = js_tokens(s, False, j + 2, True)
+            if not isinstance(r, int):
+                return n + 1
+            j = r
         else:
             j += 1
     return n + 1
@@ -2229,8 +2205,9 @@ def jsx_start(toks):
     return p[1] in "(,=:[!&|?{};"
 
 
-def js_tokens(s, jsx=False):
-    toks, i, n, nl = [], 0, len(s), True
+def js_tokens(s, jsx=False, i0=0, interp=False):
+    # interp: lex from i0 to the unmatched } that closes a template interpolation, and return its end.
+    toks, i, n, nl = [], i0, len(s), True
     parens, ctrl = [], set()
     # JSX stack: ["tag", braces, closing], ["kids"] (text, skipped) or ["expr", braces].
     jx, depth = [], 0
@@ -2332,7 +2309,7 @@ def js_tokens(s, jsx=False):
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
                 or (p[0] == "id" and p[1] in RE_AFTER_KW)
-                or (p[0] == "id" and len(toks) > 1 and toks[-2][:2] in (("id", "break"), ("id", "continue")))
+                or (p[0] == "id" and not p[2] and len(toks) > 1 and toks[-2][:2] in (("id", "break"), ("id", "continue")))
                 or (p == ("p", ")", p[2]) and len(toks) - 1 in ctrl)
             ):
                 j, cls = i + 1, False
@@ -2389,6 +2366,8 @@ def js_tokens(s, jsx=False):
             depth += 1
         elif c in ")]}":
             depth -= 1
+            if depth < 0 and interp and c == "}":
+                return i + 1
             if depth < 0:
                 return toks + [BAD]
         if c == "(":
@@ -2578,7 +2557,7 @@ def barrel_provides(toks):
         # Bound once, and used only in its import, an export list, or as o.member.
         a, e = own.get(o, (0, 0))
         for k, t in enumerate(toks):
-            if t[0] == "id" and t[1] == o and not (a <= k < e) and k not in exlist and not is_(at(toks, k - 1), "p", "."):
+            if t[0] == "id" and t[1] == o and not (a <= k < e) and k not in exlist and not member_dot(toks, k):
                 if not is_(at(toks, k + 1), "p", ".") or not member_use(toks, k):
                     return False
         return True
@@ -2651,6 +2630,7 @@ def barrel_provides(toks):
             "class",
             "enum",
             "namespace",
+            "module",
             "import",
         ):
             e += 1
@@ -2761,6 +2741,11 @@ def common(provs):
     return out
 
 
+def member_dot(toks, k):
+    # toks[k] follows a member dot, not the third dot of a ... spread or rest.
+    return is_(at(toks, k - 1), "p", ".") and not (is_(at(toks, k - 2), "p", ".") and is_(at(toks, k - 3), "p", "."))
+
+
 def jsx_lt(t):
     return t is not None and len(t) > 3 and t[3] == "jsx"
 
@@ -2803,7 +2788,7 @@ def js_covered(f):
     # A bound name used other than as name.member, including in another import or require, may be a
     # parameter, a local or a value: no clearance.
     for k, t in enumerate(toks):
-        if t[0] != "id" or t[1] not in binds or is_(at(toks, k - 1), "p", "."):
+        if t[0] != "id" or t[1] not in binds or member_dot(toks, k):
             continue
         a, e = own[t[1]]
         if a <= k < e:
@@ -2816,7 +2801,7 @@ def js_covered(f):
         if (
             t[0] != "id"
             or t[1] not in binds
-            or is_(at(toks, k - 1), "p", ".")
+            or member_dot(toks, k)
         ):
             continue
         v = binds[t[1]]
@@ -3023,6 +3008,17 @@ def dart_directives(toks):
                     else toks[k + 1][1]
                 )
                 names.add(nm)
+                if t[1] == "enum":
+                    # Each enum value is a constant in scope inside the enum.
+                    q = k + 1
+                    while q < n and toks[q] != ("p", "{"):
+                        q += 1
+                    if q in match:
+                        r, x = match[q], q + 1
+                        while x < r and toks[x] != ("p", ";"):
+                            if toks[x][0] == "id" and toks[x - 1] in (("p", "{"), ("p", ",")):
+                                names.add(toks[x][1])
+                            x = match[x] + 1 if x in match else x + 1
             nxt = toks[k + 1] if k + 1 < n else None
             if t[1] in ("final", "var") and nxt is not None and nxt[0] == "p" and nxt[1] in "([{" and k + 1 in match:
                 for w in toks[k + 2 : match[k + 1]]:
