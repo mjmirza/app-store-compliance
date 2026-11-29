@@ -722,10 +722,11 @@ val text = """
 targetSdkVersion(37)
 """
 }' 35
-tsdk_case "a Groovy triple-single-quoted call does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+tsdk_case "a Groovy triple-single-quoted call does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 def text = '''
 targetSdkVersion(37)
-'''" 35 build.gradle
+'''
+}" 35 build.gradle
 tsdk_case "a braced call in a slashy string does not hide targetSdkVersion(35)" 'android {
     defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
 def text = /{ targetSdkVersion(37) }/
@@ -962,6 +963,223 @@ tsdk_case "a slashy string after a comma does not expose a fake call" 'android {
 targetSdkVersion(37)
 /)
 }' 35 build.gradle
+tsdk_case 'a slashy string after ! does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = !/Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after % does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 5 % /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after & does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 1 & /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after ( does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    foo(/Legacy:
+targetSdkVersion(37)
+/)
+}' 35 build.gradle
+tsdk_case 'a slashy string after * does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 2 * /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after : does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def m = [a: /Legacy:
+targetSdkVersion(37)
+/]
+}' 35 build.gradle
+tsdk_case 'a slashy string after ; does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def y = 1; /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after < does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 < /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after > does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 > /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after ? does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = c ? /Legacy:
+targetSdkVersion(37)
+/ : 0
+}' 35 build.gradle
+tsdk_case 'a slashy string after [ does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def l = [/Legacy:
+targetSdkVersion(37)
+/]
+}' 35 build.gradle
+tsdk_case 'a slashy string after ^ does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 ^ /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after { does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def c = { /Legacy:
+targetSdkVersion(37)
+/ }
+}' 35 build.gradle
+tsdk_case 'a slashy string after | does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 | /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a call alone on its own line is read" 'android {
+    namespace = "com.example.app"
+    defaultConfig {
+        minSdk = 24
+        targetSdkVersion(30)
+    }
+}' 30
+tsdk_case "a call alone on its own line is read in Groovy" 'android {
+    defaultConfig {
+        minSdkVersion 24
+        targetSdkVersion(30)
+    }
+}' 30 build.gradle
+tsdk_case "a line comment holding a braced call is not read" 'android {
+    defaultConfig {
+        targetSdkVersion(35)
+        // was: { targetSdkVersion(37) }
+    }
+}' 35
+tsdk_case "the highest call wins over a lower flavor" 'android {
+    defaultConfig {
+        targetSdkVersion(35)
+    }
+    productFlavors {
+        create("legacy") {
+            targetSdkVersion(30)
+        }
+    }
+}' 35
+tsdk_case "a call after a long header is read" "/*
+ * Copyright 2026 Example Corp. Licensed under the Apache License, Version 2.0 (the License);
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0 unless required by law.
+ */
+android {
+    defaultConfig {
+        targetSdkVersion(30)
+    }
+}" 30
+tsdk_case "a division after a decrement is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def i = 10
+    def half = i-- / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a division right after a string is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def dir = "build" / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a name starting with an underscore is one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def _in = 4096
+    def kb = _in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a slashy string at the start of the file is blanked" '/android { defaultConfig { targetSdkVersion(37) } }/
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "code in a template across lines is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val notes = """
+${
+targetSdkVersion(37)
+}
+"""
+}' 35
+tsdk_case "a closure inside a template keeps the template open" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val tag = "v${ listOf(1).map { it }.joinToString("; targetSdkVersion(37) ") }"
+}' 35
+tsdk_case "a closure inside a template closes before the next line" 'android {
+    val tag = "v${ listOf(1).map { it }.size }"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a dollar sign in a single-quoted Groovy string is not a template" "android {
+    def notes = '''
+cost \${ is literal here
+'''
+    defaultConfig { targetSdkVersion(35) }
+    def more = '''x'''
+}" 35 build.gradle
+tsdk_case "an escaped quote in a Kotlin string does not end it" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val q = "note \"; targetSdkVersion(37) \""
+}' 35
+tsdk_case "an escaped quote in a Kotlin char does not end it" "android {
+    defaultConfig { val q = '\\''; targetSdkVersion(35) }
+}" 35
+tsdk_case "a dollar-slashy string with an escaped dollar ends at its close" 'def price = $/costs $$/$
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "names that only contain android are not the android block" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+androidComponents { onVariants { targetSdkVersion(37) } }
+android_legacy { targetSdkVersion(37) }
+my_android { targetSdkVersion(37) }
+sample.android { targetSdkVersion(37) }' 35
+tsdk_case "a dollar name containing android is not the android block" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+def $android = [:]
+$android { targetSdkVersion(37) }' 35 build.gradle
+tsdk_case "an android call nested in the android block keeps the block open" 'android {
+    compileOptions { android { } }
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a block before the android block is not read" 'allprojects { afterEvaluate { targetSdkVersion(37) } }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a block after the android block is not read" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+tasks.register("legacy") { targetSdkVersion(37) }' 35
+tsdk_case "a mention of android that is not a block opens nothing" 'println(android)
+tasks { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "an earlier closed block inside android keeps it open" 'android {
+    buildFeatures { buildConfig = true }
+    defaultConfig { targetSdkVersion(35) }
+}' 35
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

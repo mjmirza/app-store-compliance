@@ -3379,7 +3379,6 @@ def android_only(s):
         if (
             s.startswith("android", i)
             and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_.$"))
-            and not (i + 7 < n and (s[i + 7].isalnum() or s[i + 7] == "_"))
         ):
             pending = True
             out.append(" " * 7)
@@ -3399,7 +3398,7 @@ def android_only(s):
         else:
             if not c.isspace():
                 pending = False
-            out.append(c if start or c in ";\n" else " ")
+            out.append(c if start or c == "\n" else " ")
         i += 1
     return "".join(out)
 
