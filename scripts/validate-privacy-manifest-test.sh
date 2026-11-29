@@ -332,6 +332,16 @@ for trk in true false; do
   done
 done
 
+# 33 an array of only invalid domains is a bad value, with tracking on or off
+for trk in true false; do
+  n=0
+  for w in '<array><false/></array>' '<array><string></string></array>' '<array><integer>1</integer><string>   </string></array>'; do
+    n=$((n+1))
+    write_manifest "$T/oi-$trk-$n.xcprivacy" "$trk" "$w" '<array/>'
+    blank_case "tracking $trk, only invalid domains $w" "$T/oi-$trk-$n.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+  done
+done
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
