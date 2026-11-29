@@ -693,6 +693,16 @@ val message = "please targetSdkVersion(37)"' 35
 tsdk_case "a URL string before a real call on the same line keeps the call" 'android { defaultConfig { val url = "https://example.com"; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 tsdk_case "a /* inside a string does not hide a later call" 'val glob = "src/*"
 android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a call on a line inside a raw string does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+val text = """
+please targetSdkVersion(37)
+"""' 35
+tsdk_case "a call inside a slashy string does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = /please targetSdkVersion(37)/' 35
+tsdk_case "a call inside a nested GString quote does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+def text = "prefix ${String.valueOf("please targetSdkVersion(37)")} suffix"' 35
+tsdk_case "a call inside a nested block comment does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+/* outer /* inner */ targetSdkVersion(37) */' 35
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

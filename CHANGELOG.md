@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `GOOGLE-TARGET-API` now reads the target set by a Gradle method call, `targetSdkVersion(35)`, the same setting as `targetSdk = 35` and `targetSdkVersion 35`. Before, that form was not read, so a build below the API 36 floor passed with no finding, and the API 37 contact picker and location button checks never opened. The call is read only as a whole call with a plain number, after a space, brace or semicolon and outside `//` and `/* */` comments, so a comment, a string, a longer name such as `mytargetSdkVersion(30)`, or an expression such as `targetSdkVersion(34 + 2)` is not read as the target. Contributed by @Johnbjoseph-cybersec (#2435).
+- `GOOGLE-TARGET-API` now reads the target set by a Gradle method call, `targetSdkVersion(35)`, the same setting as `targetSdk = 35` and `targetSdkVersion 35`. Before, that form was not read, so a build below the API 36 floor passed with no finding, and the API 37 contact picker and location button checks never opened. The call is read only as a whole call with a plain number, at the start of a line or after `{` or `;`, and outside `//` and `/* */` comments, so a comment, a call inside text, a longer name such as `mytargetSdkVersion(30)`, or an expression such as `targetSdkVersion(34 + 2)` is not read as the target. As before, the highest target across the project's `build.gradle` files is the one checked. Contributed by @Johnbjoseph-cybersec (#2435).
 
 ## 2.5.4 (2026-11-28)
 
