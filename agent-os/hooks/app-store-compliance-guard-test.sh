@@ -6211,6 +6211,28 @@ printf 'export function consentTracking() {}\ngtag("config", "G-1");\n' > "$D/ap
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" && bad "2431-37 a consent function clears the tracking check" || ok "2431-37 a consent function clears the tracking check"
 rm -rf "$D"
+# The app's own minifyEnabled true still clears the R8 check, so find_tree has not stopped seeing the tree.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/.superpowers/b"
+printf 'android {\n  buildTypes { release { minifyEnabled true } }\n}\n' > "$D/app/build.gradle"
+printf '<manifest package="a.b"/>\n' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { buildTypes { release { } } }\n' > "$D/.superpowers/b/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<< "$OUT" && bad "2431-38 the app's own minifyEnabled true still clears the R8 check" || ok "2431-38 the app's own minifyEnabled true still clears the R8 check"
+rm -rf "$D"
+# A cached React import in dist-dev does not hide a separate native app either.
+D="$(mktemp -d)"; mkdir -p "$D/ios/App" "$D/native/Legacy/Legacy.xcodeproj" "$D/native/Legacy/Legacy" "$D/native/Legacy/dist-dev"
+printf '{"expo":{"name":"root"}}' > "$D/app.json"
+printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/ios/App/Info.plist"
+printf 'X=1;\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"
+printf '<plist><dict></dict></plist>' > "$D/native/Legacy/Legacy/Info.plist"
+printf 'import React\n' > "$D/native/Legacy/dist-dev/Cached.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-39 a cached React import in dist-dev does not hide a separate native app" || bad "2431-39 a cached React import in dist-dev does not hide a separate native app"
+# A cached Android manifest does not stop that iOS app splitting off when the root has no Android folder.
+mkdir -p "$D/native/Legacy/.next"; printf '<manifest package="c.d"/>\n' > "$D/native/Legacy/.next/AndroidManifest.xml"; rm -f "$D/native/Legacy/dist-dev/Cached.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q "^App\. $D/native/Legacy$" <<< "$OUT" && ok "2431-40 a cached Android manifest does not keep a separate iOS app pooled" || bad "2431-40 a cached Android manifest does not keep a separate iOS app pooled"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
