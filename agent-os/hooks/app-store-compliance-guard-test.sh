@@ -6713,6 +6713,12 @@ for PD in node_modules build; do
   grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an app build.gradle only under $PD is not a native app" || ok "2431-99 an app build.gradle only under $PD is not a native app"
   rm -rf "$D"
 done
+# A file name holding a newline cannot make the host probe read a file outside the project.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$X/m.swift"
+NL=$'\n'; mkdir -p "$D/Native/e$NL$X"; : > "$D/Native/e$NL$X/m.swift${NL}t.mm"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-100 a newline in a file name does not read outside the project" || bad "2431-100 a newline in a file name does not read outside the project"
+rm -rf "$D" "$X"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
