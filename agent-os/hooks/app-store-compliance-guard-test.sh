@@ -6679,6 +6679,13 @@ D="$(mktemp -d)"; X="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-96 a symlinked native file outside the project is not read" || bad "2431-96 a symlinked native file outside the project is not read"
 rm -rf "$D" "$X"
+# Near misses of the anchored and dotted host markers do not pool an independent native app.
+for MK in 'import ReactiveSwift' '#import <Flutter/FlutterXh>' '#import <Capacitor/CapacitorXh>'; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf '%s\n' "$MK" > "$D/Native/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-97 a near miss ($MK) keeps the native app apart" || bad "2431-97 a near miss ($MK) keeps the native app apart"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
