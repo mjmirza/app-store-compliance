@@ -6373,6 +6373,14 @@ printf '{"packages":{"node_modules/x":{"resolved":"https://r.example.com/acceptC
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-59 a consent word in a lockfile does not clear a real cookie write" || bad "2431-59 a consent word in a lockfile does not clear a real cookie write"
 rm -rf "$D"
+# Scanning src itself still skips every cache name inside it, only dist-dev is kept there.
+for VD in grafana-data graphify-out .superpowers .next; do
+  D="$(mktemp -d)"; mkdir -p "$D/src/$VD/deep"; printf '<html></html>' > "$D/src/index.html"
+  printf 'document.cookie = "a=1";\n' > "$D/src/$VD/deep/plugin.js"
+  OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+  grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-60 scanning src skips a $VD cache inside it" || ok "2431-60 scanning src skips a $VD cache inside it"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
