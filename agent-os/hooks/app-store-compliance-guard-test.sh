@@ -4539,6 +4539,18 @@ module.exports = config;"
   js_case "js-144 a staging URL in a runtime enum fires" src/api.ts:1 api.ts "enum Api { URL = 'https://staging.acme.io' }
 fetch(Api.URL);"
   js_at "js-145 a devServer in defineNuxtConfig stays silent" 0 nuxt.config.ts "export default defineNuxtConfig({ devServer: { url: 'http://localhost:3000' } });"
+  js_at "js-147 a dev-only webpack config name stays silent" 0 webpack.config.dev.js "module.exports = { devtool: 'eval', output: { publicPath: 'https://staging.acme.io/' } };"
+  js_at "js-148 a dev-only webpack.development.config name stays silent" 0 webpack.development.config.js "module.exports = { output: { publicPath: 'https://staging.acme.io/' } };"
+  js_at "js-149 a devServer in craco.config.js stays silent" 0 craco.config.js "module.exports = { devServer: { proxy: { '/api': 'https://staging.acme.io' } } };"
+  js_at "js-150 a Vite server passed by name stays silent" 0 vite.config.js "const server = { proxy: { '/api': 'https://staging.acme.io' } };
+export default defineConfig({ server });"
+  js_at "js-151 a devServer proxy passed by name stays silent" 0 webpack.config.js "const proxy = { '/api': 'https://staging.acme.io' };
+module.exports = { devServer: { proxy } };"
+  js_at "js-152 config.devServer set by assignment stays silent" 0 webpack.config.js "const config = { mode: 'production' };
+config.devServer = { proxy: { '/api': 'https://staging.acme.io' } };
+module.exports = config;"
+  js_at "js-153 a value shared by devServer and the shipped config still fires" vite.config.js:1 vite.config.js "const API = 'https://staging.acme.io';
+export default defineConfig({ server: { proxy: { '/a': API } }, define: { BASE: API } });"
   # A parser inside the scanned tree is never trusted, even while a multi-app scan is on one of its apps.
   D="$(mktemp -d)"; NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
   for a in one two; do mkdir -p "$D/apps/$a/ios/App" "$D/apps/$a/android" "$D/apps/$a/src"; printf '<plist/>' > "$D/apps/$a/ios/App/Info.plist"

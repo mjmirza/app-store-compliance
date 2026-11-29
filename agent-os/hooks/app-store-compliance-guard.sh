@@ -1594,11 +1594,11 @@ JS_STR_EXT_RE='\.(js|jsx|ts|tsx|mjs|cjs)$'
 # them, so only today's double-quoted strings can fire there, as before (#2402).
 JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook)/|(^|/)src/mocks/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
 # Test, lint and style tool configs never ship either, but only at the scan root or a package root (#2423).
-JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|local))[.][cm]?[jt]s$'
+JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|development|local)([.]config)?|webpack[.]config[.](dev|development|local))[.][cm]?[jt]s$'
 # A jest, vitest, karma or wdio config is a test tool wherever it lives.
 JS_TESTCFG_RE='^((jest|vitest|karma|wdio)[.]conf(ig)?)[.][cm]?[jt]s$'
 # Build configs can put values in the bundle, so they are read in full except devServer, proxy and Vite dev settings.
-JS_BUILDCFG_RE='^(next|vue|nuxt|svelte|astro|vite|webpack|rollup|babel|metro)[.]config[.][cm]?[jt]s$'
+JS_BUILDCFG_RE='^(next|vue|nuxt|svelte|astro|vite|webpack|rollup|babel|metro|craco)[.]config[.][cm]?[jt]s$'
 js_root_cfg() {  # $1 file, $2 name regex. True when the name matches and it sits at the scan root or a package root
   local b="${1##*/}" d="${1%/*}"
   [[ "$b" =~ $2 ]] || return 1
@@ -1697,7 +1697,7 @@ const typeOnly = (n) => (n.type.startsWith("TS") && !TS_CODE.test(n.type)) || FL
 const unwrapTs = (e) => { while (e && /^TS(As|Satisfies|NonNull)Expression$/.test(e.type)) e = e.expression; return e; };
 const isModExports = (l) => !!l && l.type === "MemberExpression" && !l.computed && l.object.type === "Identifier" && l.object.name === "module" && l.property.type === "Identifier" && l.property.name === "exports";
 function viteTopProps(ast) {
-  const decls = new Map(), roots = [], props = new WeakSet();
+  const decls = new Map(), roots = [], props = new WeakSet(), assigned = [];
   for (const st of ast.program.body) {
     const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
     if (d && d.type === "VariableDeclaration") for (const v of d.declarations) if (v.id.type === "Identifier" && v.init) decls.set(v.id.name, v.init);
@@ -1730,10 +1730,38 @@ function viteTopProps(ast) {
     else if (st.type === "ExpressionStatement" && st.expression.type === "AssignmentExpression" && st.expression.operator === "=" && isModExports(st.expression.left)) collect(st.expression.right, true);
   }
   for (const o of roots) for (const pr of o.properties) if ((pr.type === "ObjectProperty" || pr.type === "ObjectMethod") && !pr.computed) props.add(pr);
-  return props;
+  // config.devServer = ... on an exported config object sets the same top-level key.
+  const rootSet = new Set(roots);
+  for (const st of ast.program.body) {
+    const e = st.type === "ExpressionStatement" ? st.expression : null;
+    if (!e || e.type !== "AssignmentExpression" || e.operator !== "=" || e.left.type !== "MemberExpression" || e.left.computed) continue;
+    const o = e.left.object, owner = o.type === "Identifier" && decls.has(o.name) ? unwrapTs(decls.get(o.name)) : null;
+    if ((owner && rootSet.has(owner)) || isModExports(o)) assigned.push([keyName(e.left.property), e.right]);
+  }
+  return { props, decls, assigned };
+}
+// Top-level declarations reached only from dev settings, so a value the shipped config also uses is still read.
+function devOnlyDecls(ast, top, devKey) {
+  const refs = new Map(), devRefs = new Map(), out = new Set();
+  const walk = (n, inDev, parent, key) => {
+    if (Array.isArray(n)) { n.forEach((c) => walk(c, inDev, parent, key)); return; }
+    if (!n || typeof n.type !== "string") return;
+    if (n.type === "Identifier" && top.decls.has(n.name)) {
+      const decl = parent && ((parent.type === "VariableDeclarator" && key === "id") || (parent.type === "FunctionDeclaration" && key === "id"));
+      const prop = parent && !parent.computed && ((parent.type === "MemberExpression" && key === "property") || (parent.type === "ObjectProperty" && key === "key"));
+      if (!decl && !prop) { refs.set(n.name, (refs.get(n.name) | 0) + 1); if (inDev) devRefs.set(n.name, (devRefs.get(n.name) | 0) + 1); }
+    }
+    const dev = inDev || (top.props.has(n) && devKey(keyName(n.key)));
+    for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) walk(n[k], dev && !(top.props.has(n) && k === "key"), n, k);
+  };
+  walk(ast.program, false, null, null);
+  for (const [k, v] of top.assigned) if (devKey(k)) walk(v, true, null, null);
+  for (const [name, c] of devRefs) if (c === refs.get(name)) out.add(top.decls.get(name));
+  return out;
 }
 function firstHits(ast, isCfg, isVite) {
-  const viteTop = isCfg ? viteTopProps(ast) : new WeakSet();
+  const top = isCfg ? viteTopProps(ast) : { props: new WeakSet(), decls: new Map(), assigned: [] }, viteTop = top.props;
+  const devKey = (k) => DEV_KEYS.has(k) || (isVite && VITE_KEYS.has(k));
   let best = null, dq = null;
   const stack = [ast.program];
   // Bits a node passes to its children. DEVSRV under a devServer or proxy key, LOCALOK in a dev-only branch.
@@ -1744,6 +1772,7 @@ function firstHits(ast, isCfg, isVite) {
   let nb = 0, extra = null;
   const push = (v, path, more) => { if (v && typeof v === "object") { if (path) { inPath.add(v); if (more) cont.add(v); } const b = nb | (extra ? extra(v) : 0); if (b) bits.set(v, (bits.get(v) | 0) | b); } stack.push(v); };
   const mark = (v, b) => { if (v && typeof v === "object") bits.set(v, (bits.get(v) | 0) | b); };
+  if (isCfg) { for (const d of devOnlyDecls(ast, top, devKey)) mark(d, DEVSRV); for (const [k, v] of top.assigned) if (devKey(k)) mark(v, DEVSRV); }
   while (stack.length) {
     const n = stack.pop();
     nb = (n && typeof n === "object") ? (bits.get(n) | 0) : 0; extra = null;
@@ -1754,7 +1783,7 @@ function firstHits(ast, isCfg, isVite) {
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
     // The value of a devServer or proxy key in a build config, and both sides of a hostname check.
     if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed) {
-      const k = keyName(n.key), dev = viteTop.has(n) && (DEV_KEYS.has(k) || (isVite && VITE_KEYS.has(k)));
+      const k = keyName(n.key), dev = viteTop.has(n) && devKey(k);
       if (dev) extra = (v) => v === n.key ? 0 : DEVSRV;
     }
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { if (litOnly(n.left)) mark(n.left, LOCALOK); if (litOnly(n.right)) mark(n.right, LOCALOK); }
