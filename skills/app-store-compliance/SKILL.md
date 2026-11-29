@@ -8,7 +8,7 @@ description: Run an enterprise pre submission compliance audit on a mobile app p
 
 This skill runs a full pre submission compliance audit against the Apple App Store Review Guidelines and the Google Play Developer Program Policies, then produces a fix plan ranked by severity. It exists because roughly one in four App Store submissions is rejected and Google blocked over 1.75 million Play submissions in 2025, almost always for the same handful of preventable causes.
 
-All paths below are relative to this plugin or playbook checkout (the repository root that contains `agent-os/`, `data/`, `docs/`, `references/`, and `scripts/`). Resolve that root first, then run every command from there or with that root prefixed.
+Set `ROOT` to the playbook root, the folder two levels above this SKILL.md, which contains `agent-os/`, `data/`, `docs/`, `references/` and `scripts/`. In an installed plugin that is the plugin's own copy, for example under `~/.claude/plugins/` or `~/.codex/plugins/cache/`. Every playbook path below is relative to `ROOT`, so write it as `$ROOT/...`. Run the commands from the app project, so `./metadata` and any other app path stay in the app, never in the plugin copy.
 
 ## When to run it
 
@@ -39,11 +39,11 @@ The key files in this checkout are.
 For the strongest audit, also run the metadata layer. A large share of rejections live in the listing text, not the source.
 
 ```
-bash scripts/pull-metadata.sh apple      # pulls the live listing into ./metadata via the asc CLI
-python3 scripts/metadata-audit.py ./metadata        # audits name, subtitle, keywords, description, URLs
-python3 scripts/metadata-audit.py ./metadata --propose   # writes suggested fixes, source copy untouched
-python3 scripts/metadata-audit.py ./metadata/android --platform google   # Google Play limits and rules
-python3 scripts/release-audit.py /path/to/app --metadata ./metadata     # full gate, exit 0 clear, 2 blocked, 3 incomplete
+bash "$ROOT"/scripts/pull-metadata.sh apple      # pulls the live listing into ./metadata via the asc CLI
+python3 "$ROOT"/scripts/metadata-audit.py ./metadata        # audits name, subtitle, keywords, description, URLs
+python3 "$ROOT"/scripts/metadata-audit.py ./metadata --propose   # writes suggested fixes, source copy untouched
+python3 "$ROOT"/scripts/metadata-audit.py ./metadata/android --platform google   # Google Play limits and rules
+python3 "$ROOT"/scripts/release-audit.py /path/to/app --metadata ./metadata     # full gate, exit 0 clear, 2 blocked, 3 incomplete
 ```
 
 The metadata audit checks character limits, other platform mentions, future functionality, negative Apple sentiment, profanity, ranking and price claims, keyword formatting, missing privacy policy and subscription terms, China storefront AI references, and malformed URLs (pass `--check-urls` to also test that each URL loads). It audits every locale folder on its own, filled from a fastlane `default/` folder and parent folders like fastlane does, and names the locale in each finding. It flags a URL that is not a real http or https address, an Apple listing with no support URL, a Google listing with no contact email, and a subscription with no real Terms or EULA link. Run it, then re run it after applying fixes. That is the detect, propose, re validate loop.
@@ -53,23 +53,23 @@ The release audit blocks on any critical or high finding with exit 2. It exits 3
 For monitoring evolving developer requirements, also run the Apple Developer requirements monitor. This tracks 25 key categories against active developer news/announcements and maps updates directly to repository impact:
 
 ```
-python3 scripts/monitor.py --project /path/to/app/project
+python3 "$ROOT"/scripts/monitor.py --project /path/to/app/project
 ```
 
 Or simulate a simulated track update (e.g., "Privacy Manifests") to preview impact:
 
 ```
-python3 scripts/monitor.py --project /path/to/app/project --simulate "Privacy Manifests"
+python3 "$ROOT"/scripts/monitor.py --project /path/to/app/project --simulate "Privacy Manifests"
 ```
 
 The monitor determines repository impact, identifies affected files, generates migration tasks, estimates release impact, and drafts a complete pull request description.
 
 ### Step 2. Run the automated scan
 
-Run the guard against the project root from this checkout.
+Run the guard against the project root.
 
 ```
-bash agent-os/hooks/app-store-compliance-guard.sh "/path/to/app/project"
+bash "$ROOT"/agent-os/hooks/app-store-compliance-guard.sh "/path/to/app/project"
 ```
 
 If the user already installed the playbook with `scripts/install.sh`, the same guard may also live in that tool's hooks folder. Prefer the copy in this checkout when working from the plugin.

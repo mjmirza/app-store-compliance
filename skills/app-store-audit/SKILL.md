@@ -8,7 +8,7 @@ description: Run an enterprise pre submission compliance audit on an iOS or Andr
 
 Run a full pre submission compliance audit on a mobile app project so it passes review on the first try. Use before any submission, or after a rejection to build the fix and appeal plan.
 
-All paths below are relative to this plugin or playbook checkout (the repository root that contains `agent-os/`, `data/`, `docs/`, `references/`, and `scripts/`). Resolve that root first.
+Set `ROOT` to the playbook root, the folder two levels above this SKILL.md, which contains `agent-os/`, `data/`, `docs/`, `references/` and `scripts/`. In an installed plugin that is the plugin's own copy, for example under `~/.claude/plugins/` or `~/.codex/plugins/cache/`. Every playbook path below is relative to `ROOT`, so write it as `$ROOT/...`. Run the commands from the app project, so `./metadata` and any other app path stay in the app, never in the plugin copy.
 
 ## What to do
 
@@ -17,14 +17,14 @@ All paths below are relative to this plugin or playbook checkout (the repository
 2. Run the automated guard against the project root and capture the ranked findings.
 
 ```
-bash agent-os/hooks/app-store-compliance-guard.sh <project-path>
+bash "$ROOT"/agent-os/hooks/app-store-compliance-guard.sh <project-path>
 ```
 
 2b. Load the structured references for full context. From `references/` load the by app type file that matches the app (`references/guidelines/by-app-type/<type>.md`) and the relevant rule category files under `references/rules/`, so the audit reasons from the full guideline set, not only the guard output. Offer the user `templates/REVIEW-NOTES-TEMPLATE.md` for a new submission.
 
-2c. Run the metadata layer. If the user pulled the listing into a metadata directory, run `python3 scripts/metadata-audit.py <metadata-dir>` to audit the real store listing, and `--propose` to write suggested fixes. The pull step is `bash scripts/pull-metadata.sh apple`. A large share of rejections live in the listing text.
+2c. Run the metadata layer. If the user pulled the listing into a metadata directory, run `python3 "$ROOT"/scripts/metadata-audit.py <metadata-dir>` to audit the real store listing, and `--propose` to write suggested fixes. The pull step is `bash "$ROOT"/scripts/pull-metadata.sh apple`. A large share of rejections live in the listing text.
 
-2d. Run the Apple Developer requirements monitor. Run `python3 scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
+2d. Run the Apple Developer requirements monitor. Run `python3 "$ROOT"/scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
 
 3. Run the human checks the scanner cannot see, from `docs/PRE-SUBMISSION-CHECKLIST.md`.
    - The production backend is live and stays up during review.

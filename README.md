@@ -184,7 +184,7 @@ After an install, the slash command `/app-store-audit` runs the same audit in Cl
 
 This repository is also an agent-skills marketplace. The primary entry is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). It lists one plugin, `app-store-compliance`, whose skills live under [`skills/`](skills/) and reuse the existing guard, data, references, and checklist.
 
-Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills.
+Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills. On Windows the hook covers PowerShell as well as Bash, as `scripts/install.sh` does.
 
 ```bash
 /plugin install app-store-compliance --marketplace mjmirza/app-store-compliance
@@ -197,7 +197,7 @@ codex plugin marketplace add mjmirza/app-store-compliance
 codex plugin add app-store-compliance@app-store-compliance-marketplace
 ```
 
-In Claude Code the skill `app-store-audit` is the `/app-store-audit` command. If you also ran `scripts/install.sh`, remove one of the two installs, or the guard runs twice on every shell command. The classic `scripts/install.sh` path above still works and is unchanged.
+In Claude Code the plugin's audit command is `/app-store-compliance:app-store-audit`. The short `/app-store-audit` comes from `scripts/install.sh`. Use one install, not both, or the guard runs twice on every shell command and two `app-store-compliance` skills load. To drop the plugin, run `/plugin uninstall app-store-compliance@app-store-compliance-marketplace`. To drop the classic install, run `bash scripts/install.sh uninstall`. The classic `scripts/install.sh` path above still works and is unchanged.
 
 ## It works. Approved on the first try
 
