@@ -3217,52 +3217,200 @@ if [ "$IS_AND" -eq 1 ]; then
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
   # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one, and only inside
-  # android { }, as a whole call at a line start or after { or ;, outside comments and strings.
+  # android { }, as a whole call at a line start or after { or ;, outside comments, strings and templates (needs python3).
   TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
-  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'function andr(s,   o, n, i, c) {
-          o = ""; n = length(s)
-          for (i = 1; i <= n; i++) {
-            c = substr(s, i, 1)
-            if (substr(s, i, 7) == "android" && (i == 1 || substr(s, i - 1, 1) !~ /[A-Za-z0-9_.]/) && substr(s, i + 7, 1) !~ /[A-Za-z0-9_]/) { pend = 1; o = o "       "; i += 6; continue }
-            if (c == "{") { d++; if (pend && !ad) ad = d; pend = 0; o = o c; continue }
-            if (c !~ /[[:space:]]/) pend = 0
-            if (c == "}") { o = o c; if (ad && d == ad) ad = 0; if (d > 0) d--; continue }
-            o = o ((ad || c == ";") ? c : " ")
-          }
-          return o
-        }
-        FNR == 1 { kts = (FILENAME ~ /[.]kts$/); d = 0; ad = 0; pend = 0; inb = 0; tq = ""; q = ""; gd = 0; nq = ""; cont = 0 }
-        { out = ""; n = length($0); i = 1; lc = ""
-          if (!(cont || gd > 0 || q == "/" || q == "$/")) { q = ""; gd = 0; nq = "" }
-          cont = 0
-          while (i <= n) {
-            c = substr($0, i, 1); c2 = substr($0, i, 2); c3 = substr($0, i, 3)
-            if (inb) { if (c2 == "*/") { inb--; i += 2 } else if (kts && c2 == "/*") { inb++; i += 2 } else i++; continue }
-            if (tq != "") { if (!kts && c == "\\") { i += 2; continue }; if (c3 == tq) { tq = ""; out = out " "; lc = "s"; i += 3 } else i++; continue }
-            if (q == "$/") { if (c2 == "$$" || c2 == "$/") { i += 2 } else if (c2 == "/$") { q = ""; out = out " "; lc = "s"; i += 2 } else i++; continue }
-            if (q != "") {
-              if (gd > 0) {
-                if (nq != "") { if (c == "\\") { i += 2; continue }; if (c == nq) nq = ""; i++; continue }
-                if (c == "\"" || c == SQ) { nq = c; i++; continue }
-                if (c == "{") gd++; else if (c == "}") gd--; i++; continue
-              }
-              if (c == "\\") { i += 2; continue }
-              if (q != SQ && c2 == "${") { gd++; i += 2; continue }
-              if (c == q) { q = ""; out = out " "; lc = "s" }
-              i++; continue
-            }
-            if (c2 == "//") break
-            if (c2 == "/*") { inb = 1; out = out " "; i += 2; continue }
-            if (c3 == "\"\"\"" || (!kts && c3 == SQ SQ SQ)) { tq = c3; out = out " "; i += 3; continue }
-            if (c == "\"" || c == SQ) { q = c; out = out " "; i++; continue }
-            if (!kts && (c == "/" || c2 == "$/") && (lc == "[" || lc ~ /[=(,:~?&|]/ || out ~ /(^|[^A-Za-z0-9_])(return|case|assert|in)[[:space:]]*$/)) { if (c2 == "$/") { q = "$/"; i += 2 } else { q = "/"; i++ }; out = out " "; continue }
-            out = out c; if (c !~ /[[:space:]]/) lc = c; i++
-          }
-          if (q != "" && substr($0, n, 1) == "\\") cont = 1
-          print andr(out) }' 2>/dev/null \
-        | grep -oE '(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' \
-    | grep -oE '[0-9]+' | sort -n | tail -1)"
+  if [ -z "$TSDK" ] && command -v python3 >/dev/null 2>&1; then
+    IFS= read -r -d '' TSDK_PY <<'TSDKPY' || :
+import re
+import sys
+
+# Prints the highest targetSdkVersion(N) written as code inside android { } of the given Gradle files.
+# Strings, templates and comments are blanked by a stack lexer, Kotlin rules in .kts, Groovy in .gradle.
+CALL = re.compile(
+    r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\([ \t]*([0-9]+)[ \t]*\)", re.M
+)
+SLASHY_AFTER = set("=([,:~?&|!+-*{};^%<>")
+SLASHY_KW = re.compile(r"(?:^|[^A-Za-z0-9_$])(?:return|case|assert|in)$")
+
+
+def blank(s, kts):
+    out = []
+    n = len(s)
+    i = 0
+    stack = [
+        ["code", 0]
+    ]  # code frames carry template brace depth, string frames carry their kind
+    last = ""  # last significant code character, across lines
+
+    def put(ch, keep):
+        out.append(ch if keep or ch == "\n" else " ")
+
+    while i < n:
+        top = stack[-1]
+        c = s[i]
+        if top[0] == "code":
+            if s.startswith("//", i):
+                j = s.find("\n", i)
+                j = n if j < 0 else j
+                out.append(" " * (j - i))
+                i = j
+                continue
+            if s.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if kts and s.startswith("/*", j):
+                        depth += 1
+                        j += 2
+                    elif s.startswith("*/", j):
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                for ch in s[i:j]:
+                    put(ch, False)
+                i = j
+                continue
+            kind = None
+            if s.startswith('"""', i):
+                kind, w = '"""', 3
+            elif not kts and s.startswith("'''", i):
+                kind, w = "'''", 3
+            elif c == '"' or c == "'":
+                kind, w = c, 1
+            elif (
+                not kts
+                and s.startswith("$/", i)
+                and (
+                    not last
+                    or last in SLASHY_AFTER
+                    or SLASHY_KW.search("".join(out).rstrip())
+                )
+            ):
+                kind, w = "$/", 2
+            elif (
+                not kts
+                and c == "/"
+                and not s.startswith("/=", i)
+                and (
+                    not last
+                    or last in SLASHY_AFTER
+                    or SLASHY_KW.search("".join(out).rstrip())
+                )
+            ):
+                kind, w = "/", 1
+            if kind:
+                stack.append([kind])
+                out.append(" " * w)
+                i += w
+                continue
+            if c == "{":
+                top[1] += 1
+            elif c == "}":
+                if len(stack) > 1 and top[1] == 0:
+                    stack.pop()
+                    out.append(" ")
+                    i += 1
+                    continue
+                top[1] -= 1
+            inside = len(stack) > 1
+            put(c, not inside)
+            if not c.isspace():
+                last = c
+            i += 1
+            continue
+        kind = top[0]
+        interp = kts or kind in ('"', '"""', "/", "$/")
+        esc = (
+            (not kts and kind not in ("/", "$/"))
+            or (kts and kind == '"')
+            or (kts and kind == "'")
+        )
+        if kind == "/" and s.startswith("\\/", i):
+            out.append("  ")
+            i += 2
+            continue
+        if kind == "$/" and (s.startswith("$$", i) or s.startswith("$/", i)):
+            out.append("  ")
+            i += 2
+            continue
+        if esc and c == "\\":
+            put(c, False)
+            if i + 1 < n:
+                put(s[i + 1], False)
+            i += 2
+            continue
+        if interp and kind != "'" and s.startswith("${", i):
+            stack.append(["code", 0])
+            out.append("  ")
+            i += 2
+            continue
+        close = "/$" if kind == "$/" else kind
+        if s.startswith(close, i):
+            stack.pop()
+            out.append(" " * len(close))
+            i += len(close)
+            last = "s"
+            continue
+        if kind in ('"', "'") and c == "\n":
+            stack.pop()
+        put(c, False)
+        i += 1
+    return "".join(out)
+
+
+def android_only(s):
+    out = []
+    depth, start, pending = 0, 0, False
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if (
+            s.startswith("android", i)
+            and (i == 0 or not (s[i - 1].isalnum() or s[i - 1] in "_.$"))
+            and not (i + 7 < n and (s[i + 7].isalnum() or s[i + 7] == "_"))
+        ):
+            pending = True
+            out.append(" " * 7)
+            i += 7
+            continue
+        if c == "{":
+            depth += 1
+            if pending and not start:
+                start = depth
+            pending = False
+            out.append(c)
+        elif c == "}":
+            out.append(c)
+            if start and depth == start:
+                start = 0
+            depth = max(0, depth - 1)
+        else:
+            if not c.isspace():
+                pending = False
+            out.append(c if start or c in ";\n" else " ")
+        i += 1
+    return "".join(out)
+
+
+best = None
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(4_000_000)
+        found = [
+            int(m.group(1))
+            for m in CALL.finditer(android_only(blank(text, path.endswith(".kts"))))
+        ]
+    except Exception:
+        continue
+    if found:
+        best = max(found + ([best] if best is not None else []))
+if best is not None:
+    print(best)
+TSDKPY
+    TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$TSDK_PY" 2>/dev/null | sort -n | tail -1)"
+  fi
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'
   fi

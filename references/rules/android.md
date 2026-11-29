@@ -164,7 +164,7 @@ How to detect.
 grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
 ```
 
-The guard reads the `targetSdkVersion(35)` form only when no `targetSdk = 35` form exists, only inside the `android { }` block, and skips it inside comments and strings. This grep does neither, so check each hit by eye.
+The guard reads the `targetSdkVersion(35)` form only when no `targetSdk = 35` form exists, only inside the `android { }` block, skips it inside comments, strings and string templates, and needs `python3` to read it. This grep does neither, so check each hit by eye.
 
 ## GOOGLE-ORG-REGISTRATION-REQUIRED
 

@@ -779,6 +779,22 @@ targetSdkVersion(37)
 /$' 35 build.gradle
 tsdk_case "a comment in a template expression does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
 val example = "${ /* } */ "x; targetSdkVersion(37)" }"' 35
+tsdk_case "a raw string nested in a template inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val sampleBuild = """
+        ${if (providers.gradleProperty("preview").isPresent) """
+            targetSdkVersion(37)
+        """ else ""}
+    """
+    buildTypes { release { isMinifyEnabled = true } }
+}' 35
+tsdk_case "a Groovy GString template inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def note = "${ "x" + """
+targetSdkVersion(37)
+""" }"
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
