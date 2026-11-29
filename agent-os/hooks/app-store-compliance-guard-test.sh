@@ -1451,6 +1451,24 @@ tsdk_case "a 5000-digit octal number is skipped and the real call still read" "a
     defaultConfig { targetSdkVersion(0$(printf '%05000d' 0 | tr 0 7)) }
     defaultConfig { targetSdkVersion(35) }
 }" 35 build.gradle
+tsdk_case "a slashy quoted property name is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def props = [:]
+    props./legacy:
+targetSdkVersion(37)
+/ = true
+}' 35 build.gradle
+tsdk_case "a Kotlin multi-dollar string keeps a single-dollar brace literal" 'android {
+    val marker = $$"Use ${ to start an expression"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a decimal number before a division is not a slashy opener" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def r = 4.5 / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order

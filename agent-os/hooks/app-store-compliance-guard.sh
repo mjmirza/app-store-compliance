@@ -3231,7 +3231,7 @@ import unicodedata
 CALL = re.compile(
     r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\(\s*([0-9]+)\s*\)", re.M
 )
-SLASHY_AFTER = set("=([,:~?&|!+-*/{;^%<>")
+SLASHY_AFTER = set("=([,:~?&|!+-*/{;^%<>.")
 # Groovy keywords. A slashy string may follow any of them, as GroovyLexer.isRegexAllowed reads it.
 SLASHY_KW = set(
     "as def in trait threadsafe var abstract assert break case catch class const continue default do"
