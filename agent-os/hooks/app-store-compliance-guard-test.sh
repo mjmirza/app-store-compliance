@@ -3729,8 +3729,8 @@ RCPaywallViewController *vc = [[RCPaywallViewController alloc] initWithOffering:
 printf '%s\n' 'let period = product.subscriptionPeriod' > "$D/App/Store.swift"
 gs_check "subt-126 an Objective-C RCPaywallViewController stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 # issue #2434. A barrel re-export one level away, or a Dart part file, shares the RevenueCatUI import.
-D="$(subt_cap "import { presentPaywall } from './iap';
-await presentPaywall();")"
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
 gs_check "subt-127 a Capacitor paywall behind a one-level barrel re-export stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { presentPaywall } from './iap';
@@ -3746,7 +3746,7 @@ D="$(subt_flutter "part of 'main.dart';
 await RevenueCatUI.presentPaywall();")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
 gs_check "subt-130 a paywall in a Dart part file shares its library's RevenueCat import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
-D="$(subt_flutter "part of 'app_lib';
+D="$(subt_flutter "part of app_lib;
 await RevenueCatUI.presentPaywall();")"
 printf "library app_lib;\nimport 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
 gs_check "subt-131 a Dart part file named by its library's part directive stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
@@ -3795,15 +3795,15 @@ await presentPaywall();")"
   mkdir -p "$D/src/iap"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/index.ts"
 gs_check "subt-140 the file module resolution picks wins over a folder index that re-exports" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import * as iap from './iap';
-await iap.presentPaywall();")"
+await iap.RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
 gs_check "subt-141 a namespace import that calls a paywall member through a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = {};\n" > "$D/src/iap.ts"
 gs_check "subt-142 a name the barrel declares itself shadows its star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "const { presentPaywall } = require('./iap');
-await presentPaywall();")"
+D="$(subt_cap "const { RevenueCatUI } = require('./iap');
+await RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
 gs_check "subt-143 a require of a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(mktemp -d)"
@@ -3815,6 +3815,39 @@ D="$(mktemp -d)"
     printf "part of 'main.dart';\nconst policy = 'https://realbackend.io/privacy-policy';\nfinal p = details.subscriptionPeriod;\nawait RevenueCatUI.presentPaywall();\n" > "$D/$rc_app/lib/paywall.dart"
   done
 gs_check "subt-144 two Flutter apps scanned in one run each see their own library import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { presentPaywall } from './iap';
+await presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-145 a bare presentPaywall is not a Capacitor export, so it is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\nconst Local = {};\nexport { Local as RevenueCatUI };\n" > "$D/src/iap.ts"
+gs_check "subt-146 a local value re-exported under the RevenueCat name shadows the star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const PaywallView = 1;")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-147 an imported RevenueCatUI that is never called is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "const t = \`a \\\\\` export * from '@revenuecat/purchases-capacitor-ui'\`;\nexport const RevenueCatUI = {};\n" > "$D/src/iap.ts"
+gs_check "subt-148 re-export text after an escaped backtick is not a re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+await RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as rc;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-149 a prefixed Dart import does not cover an unprefixed call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+await rc.RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as rc;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-150 a prefixed Dart import covers a prefixed call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'main.dart';
+class PaywallView {}
+PaywallView();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-151 a class the part file declares itself shadows the RevenueCat widget" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+await RevenueCatUI.presentPaywall();")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\nfinal s = '''\npart 'paywall.dart';\n''';\n" > "$D/lib/main.dart"
+gs_check "subt-152 a part directive inside a Dart string does not make a part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
