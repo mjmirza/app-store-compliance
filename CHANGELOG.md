@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a domains value that is not an array, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
+- `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a non-string domain, data type or reason, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
 
 ## 2.5.4 (2026-11-28)
 

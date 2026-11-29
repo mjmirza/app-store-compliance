@@ -350,6 +350,32 @@ for w in '<string>CA92.1</string>' '<dict/>' '<integer>1</integer>' '<true/>'; d
   blank_case "reasons as a single $w" "$T/sr-$n.xcprivacy" APPLE-MANIFEST-API-NO-REASON "declares no reason codes"
 done
 
+# 35 a carriage return as the only blank, a bad value third in a list, a bad second entry, and each flag beside the other set true
+CR='<string>&#13;</string>'
+write_manifest "$T/cr-d.xcprivacy" true "<array>$CR</array>" '<array/>'
+blank_case "a carriage-return tracking domain" "$T/cr-d.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+full_manifest "$T/cr-t.xcprivacy" false "$CR" '<false/>' '<false/>' "$G_API" "$G_R"
+blank_case "a carriage-return collected data type" "$T/cr-t.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+full_manifest "$T/cr-a.xcprivacy" false "$G_DT" '<false/>' '<false/>' "$CR" "$G_R"
+blank_case "a carriage-return API category" "$T/cr-a.xcprivacy" APPLE-MANIFEST-API-TYPE-MISSING NSPrivacyAccessedAPIType
+full_manifest "$T/cr-r.xcprivacy" false "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R$CR"
+blank_case "a carriage-return reason beside a valid one" "$T/cr-r.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+write_manifest "$T/tail-d.xcprivacy" true '<array><string>a.example.com</string><string>b.example.com</string><false/></array>' '<array/>'
+blank_case "a bad third tracking domain" "$T/tail-d.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyTrackingDomains
+full_manifest "$T/tail-r.xcprivacy" false "$G_DT" '<false/>' '<false/>' "$G_API" "$G_R<string>1C8F.1</string><false/>"
+blank_case "a bad third reason" "$T/tail-r.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+TYPE1="<dict><key>NSPrivacyCollectedDataType</key>$G_DT<key>NSPrivacyCollectedDataTypeLinked</key><false/><key>NSPrivacyCollectedDataTypeTracking</key><false/><key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict>"
+write_manifest "$T/two-t.xcprivacy" false '<array/>' "<array>$TYPE1<dict><key>NSPrivacyCollectedDataType</key><string></string><key>NSPrivacyCollectedDataTypeLinked</key><false/><key>NSPrivacyCollectedDataTypeTracking</key><false/><key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict></array>"
+blank_case "a blank data type in the second entry" "$T/two-t.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataType must be a non-empty string'
+write_manifest "$T/two-b.xcprivacy" false '<array/>' "<array>$TYPE1<dict><key>NSPrivacyCollectedDataType</key>$G_DT<key>NSPrivacyCollectedDataTypeLinked</key><string>false</string><key>NSPrivacyCollectedDataTypeTracking</key><false/><key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array></dict></array>"
+blank_case "a string Linked flag in the second entry" "$T/two-b.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeLinked must be a Boolean'
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key>%s<key>NSPrivacyAccessedAPITypeReasons</key><array>%s</array></dict><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryFileTimestamp</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>C617.1</string><false/></array></dict></array></dict></plist>' "$G_API" "$G_R" > "$T/two-r.xcprivacy"
+blank_case "a bad reason in the second API entry" "$T/two-r.xcprivacy" APPLE-MANIFEST-BAD-VALUE NSPrivacyAccessedAPITypeReasons
+full_manifest "$T/lt.xcprivacy" true "$G_DT" '<true/>' '<string>true</string>' "$G_API" "$G_R"
+blank_case "a string Tracking flag beside Linked true" "$T/lt.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeTracking must be a Boolean'
+full_manifest "$T/tl.xcprivacy" true "$G_DT" '<string>true</string>' '<true/>' "$G_API" "$G_R"
+blank_case "a string Linked flag beside Tracking true" "$T/tl.xcprivacy" APPLE-MANIFEST-BAD-VALUE 'NSPrivacyCollectedDataTypeLinked must be a Boolean'
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
