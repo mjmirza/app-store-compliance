@@ -184,7 +184,20 @@ After an install, the slash command `/app-store-audit` runs the same audit in Cl
 
 This repository is also an agent-skills marketplace. The primary entry is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json). It lists one plugin, `app-store-compliance`, whose skills live under [`skills/`](skills/) and reuse the existing guard, data, references, and checklist.
 
-Add the marketplace from a clone of this repo, then install `app-store-compliance@app-store-compliance-marketplace` with your agent's plugin commands. Claude Code and Codex read the same checkout through [`.claude-plugin/`](.claude-plugin/) and [`.codex-plugin/`](.codex-plugin/). The classic `scripts/install.sh` path above still works and is unchanged.
+Claude Code (2.1.275 or later) installs it in one step, with the guard hook and both skills.
+
+```bash
+/plugin install app-store-compliance --marketplace mjmirza/app-store-compliance
+```
+
+Codex adds the marketplace, then the plugin. Codex gets the two skills. It does not get the guard hook, so run `scripts/install.sh --tool codex` as well if you want the hook.
+
+```bash
+codex plugin marketplace add mjmirza/app-store-compliance
+codex plugin add app-store-compliance@app-store-compliance-marketplace
+```
+
+In Claude Code the skill `app-store-audit` is the `/app-store-audit` command. If you also ran `scripts/install.sh`, remove one of the two installs, or the guard runs twice on every shell command. The classic `scripts/install.sh` path above still works and is unchanged.
 
 ## It works. Approved on the first try
 

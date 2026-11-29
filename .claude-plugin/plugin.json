@@ -21,7 +21,6 @@
     "agent-skills"
   ],
   "skills": "./skills/",
-  "commands": "./agent-os/commands/",
   "hooks": {
     "PreToolUse": [
       {

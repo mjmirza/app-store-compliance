@@ -6,7 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
-- Agent-skills plugin marketplace packaging. `.agents/plugins/marketplace.json` lists the `app-store-compliance` plugin at the repo root. `.codex-plugin/plugin.json` and `.claude-plugin/plugin.json` (plus `.claude-plugin/marketplace.json`) carry the same name, version `2.5.4`, and listing metadata. `skills/app-store-compliance/` and `skills/app-store-audit/` are real skills that point at this checkout's `data/`, `references/`, `docs/`, `scripts/`, and `agent-os/hooks/app-store-compliance-guard.sh`. The classic `agent-os/skill/` and `scripts/install.sh` paths stay in place. Logo at `assets/plugin-logo.jpg` (maintainer avatar).
+- The repo installs as an agent plugin. `/plugin install app-store-compliance --marketplace mjmirza/app-store-compliance` in Claude Code adds the guard hook and the `app-store-compliance` and `app-store-audit` skills, and `codex plugin marketplace add mjmirza/app-store-compliance` then `codex plugin add app-store-compliance@app-store-compliance-marketplace` adds the two skills to Codex. The skills read `data/`, `references/`, `docs/` and `scripts/` from the installed copy. `scripts/install.sh` is unchanged. `validate.py` now fails when `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` names a version other than `VERSION`, since both tools only update an installed plugin when its version changes, and when the classic skill and the plugin skill name different `docs/` files. Contributed by @GamerDubz (#2440).
 
 ## 2.5.4 (2026-11-28)
 
