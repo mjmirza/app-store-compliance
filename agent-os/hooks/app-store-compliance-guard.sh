@@ -2322,6 +2322,7 @@ def js_tokens(s, jsx=False):
                 and len(pn) == 2
                 and (pn[0].isalnum() or pn[0] in "_$)]")
                 and not (toks[-2][0] == "id" and toks[-2][1] in RE_AFTER_KW)
+                and len(toks) - 2 not in ctrl
             )
             if not postfix and not nonnull and (
                 p is None
@@ -2391,7 +2392,7 @@ def js_tokens(s, jsx=False):
             parens.append(ctl)
         elif c == ")" and parens and parens.pop():
             ctrl.add(len(toks))
-        if c == "\\" or s.startswith("<!--", i) or (c == "(" and toks and toks[-1][:2] == ("id", "with")):
+        if c == "\\" or s.startswith("<!--", i) or (c == "(" and toks and toks[-1][:2] == ("id", "with") and not (len(toks) > 1 and toks[-2][:2] == ("p", "."))):
             return toks + [BAD]
         toks.append(("p", c, start))
         i += 1

@@ -4265,6 +4265,15 @@ D="$(subt_rn "export const keep = 1;")"
 printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
 printf "import { R } from './iap';\nwith (fakes) { R.presentPaywall(); }\n" > "$D/src/legacy.js"
 gs_check "subt-243 a with statement makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+if(ok)!/RevenueCatUI.presentPaywall()/.test(s);")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-244 a not after a control paren starts a regex" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const next = list.with(0, 1);
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-245 a with method call still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
