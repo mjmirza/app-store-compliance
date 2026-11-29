@@ -3728,28 +3728,33 @@ D="$(gs_ios Paywall.m '@import RevenueCatUI;
 RCPaywallViewController *vc = [[RCPaywallViewController alloc] initWithOffering:nil displayCloseButton:YES shouldBlockTouchEvents:NO dismissRequestedHandler:nil];')"
 printf '%s\n' 'let period = product.subscriptionPeriod' > "$D/App/Store.swift"
 gs_check "subt-126 an Objective-C RCPaywallViewController stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear() {  # $1 label, $2 dir, $3 id. Absent, and the scan ran to the end.
+  rr_run "$2"
+  ! rr_has "$3" && rr_has '^Scan time\. ' && ok "gs $1" || bad "gs $1 (rc=$RC)"
+  rm -rf "$2"
+}
 # issue #2434. A barrel re-export one level away, or a Dart part file, shares the RevenueCatUI import.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-127 a Capacitor paywall behind a one-level barrel re-export stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-127 a Capacitor paywall behind a one-level barrel re-export stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export { RevenueCatUI } from '@revenuecat/purchases-capacitor';\n" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
 gs_check "subt-128 a RevenueCatUI re-exported from the purchases package, not the UI package, is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { presentPaywall } from './iap';
-await presentPaywall();")"
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
 printf "export * from './ui';\n" > "$D/src/iap.ts"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/ui.ts"
 gs_check "subt-129 a two-level barrel chain is still flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 await RevenueCatUI.presentPaywall();")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
-gs_check "subt-130 a paywall in a Dart part file shares its library's RevenueCat import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-130 a paywall in a Dart part file shares its library's RevenueCat import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of app_lib;
 await RevenueCatUI.presentPaywall();")"
 printf "library app_lib;\nimport 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
-gs_check "subt-131 a Dart part file named by its library's part directive stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-131 a Dart part file named by its library's part directive stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'unrelated.dart';
 await RevenueCatUI.presentPaywall();")"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'other.dart';\n" > "$D/lib/main.dart"
@@ -3769,7 +3774,7 @@ gs_check "subt-134 a helper that imports the UI package without re-exporting it 
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
   printf "export {\n  RevenueCatUI,\n} from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-135 a multi-line named re-export of RevenueCatUI used through that name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-135 a multi-line named re-export of RevenueCatUI used through that name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'b.dart';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/lib/a"
@@ -3780,7 +3785,7 @@ D="$(subt_flutter "part of 'app_lib';
 await RevenueCatUI.presentPaywall();")"
 { printf "library app_lib;\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n"
   i=0; while [ "$i" -lt 6000 ]; do printf 'final v%s = "padding padding padding padding";\n' "$i"; i=$((i+1)); done; } > "$D/lib/main.dart"
-gs_check "subt-137 a large library file with the part directive still covers its part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-137 a large library file with the part directive still covers its part" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { helper } from './iap';
 export const PaywallView = () => helper;")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/iap.ts"
@@ -3797,7 +3802,7 @@ gs_check "subt-140 the file module resolution picks wins over a folder index tha
 D="$(subt_cap "import * as iap from './iap';
 await iap.RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-141 a namespace import that calls a paywall member through a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-141 a namespace import that calls a paywall member through a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = {};\n" > "$D/src/iap.ts"
@@ -3805,7 +3810,7 @@ gs_check "subt-142 a name the barrel declares itself shadows its star re-export"
 D="$(subt_cap "const { RevenueCatUI } = require('./iap');
 await RevenueCatUI.presentPaywall();")"
   printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-143 a require of a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-143 a require of a re-exporting barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(mktemp -d)"
   for rc_app in one two; do
     mkdir -p "$D/$rc_app/ios/Runner" "$D/$rc_app/lib"
@@ -3814,7 +3819,7 @@ D="$(mktemp -d)"
     printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/$rc_app/lib/main.dart"
     printf "part of 'main.dart';\nconst policy = 'https://realbackend.io/privacy-policy';\nfinal p = details.subscriptionPeriod;\nawait RevenueCatUI.presentPaywall();\n" > "$D/$rc_app/lib/paywall.dart"
   done
-gs_check "subt-144 two Flutter apps scanned in one run each see their own library import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-144 two Flutter apps scanned in one run each see their own library import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { presentPaywall } from './iap';
 await presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
@@ -3839,7 +3844,7 @@ gs_check "subt-149 a prefixed Dart import does not cover an unprefixed call" "$D
 D="$(subt_flutter "part of 'main.dart';
 await rc.RevenueCatUI.presentPaywall();")"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' as rc;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
-gs_check "subt-150 a prefixed Dart import covers a prefixed call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-150 a prefixed Dart import covers a prefixed call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 class PaywallView {}
 PaywallView();")"
@@ -3854,11 +3859,11 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 export const Upgrade = () => <IonText>Don't miss Pro</IonText>;
 export const open = () => RevenueCatUI.presentPaywall();")"
 mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-153 an apostrophe in JSX text does not hide a later paywall call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-153 an apostrophe in JSX text does not hide a later paywall call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 export const B = () => <IonButton><IonText>Pro</IonText><IonIcon onClick={() => RevenueCatUI.presentPaywall()} /></IonButton>;")"
 mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-154 a JSX closing tag does not hide a paywall call on the same line" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-154 a JSX closing tag does not hide a paywall call on the same line" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 export function open(RevenueCatUI) { return RevenueCatUI.presentPaywall(); }")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
@@ -3887,7 +3892,7 @@ gs_check "subt-160 a regex after an if condition is not code" "$D" 'APPLE-3.1.2-
 D="$(subt_rn "import RCUI from './iap';
 export const P = () => <RCUI.Paywall />;")"
 printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-161 an aliased default import rendered as JSX through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-161 an aliased default import rendered as JSX through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export const helper = base\n/*\n%s\n*/\n" "$CAPUI" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
@@ -3903,7 +3908,7 @@ gs_check "subt-164 a star re-export of the RN package does not carry its default
 D="$(subt_rn "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-165 the RN default re-exported under a name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-165 the RN default re-exported under a name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 RevenueCatUI.presentPaywall();")"
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart' hide RevenueCatUI;\npart 'paywall.dart';\n" > "$D/lib/main.dart"
@@ -3968,23 +3973,23 @@ gs_check "subt-179 a Capacitor app reads the plain barrel, not the .ios one" "$D
 D="$(subt_rn "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export const RevenueCatUI = {};\n" > "$D/src/iap.ts"; printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ios.ts"
-gs_check "subt-180 a React Native app reads the .ios barrel first" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-180 a React Native app reads the .ios barrel first" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "%s\nexport const sdkConfig = {\n  RevenueCatUI: { enabled: true }\n};\n" "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-181 a property key in an exported initializer does not shadow the star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-181 a property key in an exported initializer does not shadow the star re-export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_rn "import RCUI from './iap';
 export const P = () => <RCUI.OriginalTemplatePaywallFooterContainerView />;")"
 printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-182 an original-template paywall footer through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-182 an original-template paywall footer through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_rn "import RCUI from './iap';
 export const P = () => <RCUI.PaywallFooterContainerView />;")"
 printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-183 a paywall footer through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-183 a paywall footer through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywallIfNeeded({ requiredEntitlementIdentifier: 'pro' });")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-184 presentPaywallIfNeeded through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-184 presentPaywallIfNeeded through a barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "%s\nexport const { RevenueCatUI } = local;\n" "$CAPUI" > "$D/src/iap.ts"
@@ -3996,7 +4001,7 @@ gs_check "subt-186 a generic arrow in a tsx file is not JSX, so its parameter st
 D="$(subt_rn "import RCUI from './iap';
 export const P = () => <RCUI.Paywall />;")"
 printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.native.ts"
-gs_check "subt-187 a React Native .native barrel is read" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-187 a React Native .native barrel is read" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 const prefix = 'prefix}';
 const text = \`\${prefix.replace('}', '') + \`}\`} R.presentPaywall() \`;")"
@@ -4009,7 +4014,7 @@ gs_check "subt-189 a generic with a default in a tsx file is not JSX, so its par
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 export const open = <T = any>(arg: T) => R.presentPaywall();")"
 mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-190 a real paywall call after a generic arrow in a tsx file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-190 a real paywall call after a generic arrow in a tsx file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 export const open = <const T>(R: T) => { R.presentPaywall(); };")"
 mv "$D/src/paywall.ts" "$D/src/paywall.tsx"; printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
@@ -4071,11 +4076,11 @@ gs_check "subt-202 React Native barrels in two extensions must agree" "$D" 'APPL
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 R.presentPaywall();")"
 printf "import { settings } from './settings';\n%s\nexport const { RevenueCatUI: options } = settings;\n" "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-203 a destructuring key in an export is not a declared name" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-203 a destructuring key in an export is not a declared name" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RC } from './iap';
 RC.presentPaywall();")"
 printf "import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';\nexport { RevenueCatUI as RC };\n" > "$D/src/iap.ts"
-gs_check "subt-204 a local re-export of the imported RevenueCatUI stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-204 a local re-export of the imported RevenueCatUI stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export const helper = 1; // ; %s\n" "$CAPUI" > "$D/src/iap.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
@@ -4084,7 +4089,7 @@ D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 R.presentPaywall();
 const help = \`\${value.replace(/[}\`]/g, '')}\`;")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-206 a real call in a file the lexer cannot follow is still flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+gs_clear "subt-206 a real call beside a regex with a brace in an interpolation clears" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "let { RevenueCatUI: UI } = require('@revenuecat/purchases-capacitor-ui');\nUI = mock;\nexport { UI as RevenueCatUI };\n" > "$D/src/iap.ts"
@@ -4119,11 +4124,11 @@ D="$(subt_rn "import { R } from './iap';
 const P = () => <View<Props> />;
 R.presentPaywall();")"
 printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-213 a generic JSX tag still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-213 a generic JSX tag still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => OriginalTemplatePaywallFooterView(contentCreator: (p) => Text(''));")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
-gs_check "subt-214 a Dart original template footer in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-214 a Dart original template footer in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 R.presentPaywall();
 })(function () {")"
@@ -4171,11 +4176,11 @@ export async function show() {
   await R.presentPaywall();
 }")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-223 a division after a postfix increment still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-223 a division after a postfix increment still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_rn "export const keep = 1;")"
 printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
 printf "import { R } from './iap';\nexport const Screen = () => <R.Paywall />;\n" > "$D/src/Screen.jsx"
-gs_check "subt-224 a .jsx file rendering the paywall counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-224 a .jsx file rendering the paywall counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 DLIB="import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n"
 D="$(subt_flutter "part of 'main.dart';
 PaywallView() => const SizedBox();
@@ -4216,11 +4221,11 @@ gs_check "subt-232 an escaped identifier makes the file unreadable" "$D" 'APPLE-
 D="$(subt_rn "import R from './iap';
 await R.presentPaywall();")"
 printf "import UI from 'react-native-purchases-ui';\nexport default UI\nconsole.log('loaded');\n" > "$D/src/iap.ts"
-gs_check "subt-233 a default export that ends at a new line statement counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-233 a default export that ends at a new line statement counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { R } from './iap';
 R.RevenueCatUI.presentPaywall();")"
 printf "export * as R from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-234 a namespace re-export of the package counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-234 a namespace re-export of the package counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 export default /R.presentPaywall()/;")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
@@ -4237,18 +4242,18 @@ gs_check "subt-237 a destructuring assignment to the paywall member does not cou
 D="$(subt_rn "import R from './iap';
 export const Screen = () => <View><R.Paywall /></View>;")"
 printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
-gs_check "subt-238 a paywall nested inside other JSX counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-238 a paywall nested inside other JSX counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 const fraction = count! / total;
 R.presentPaywall();")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-239 a division after a non-null assertion still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-239 a division after a non-null assertion still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Future<void> open() async {
   await RevenueCatUI.presentPaywallIfNeeded('pro');
 }")"
 printf '%b' "$DLIB" > "$D/lib/main.dart"
-gs_check "subt-240 a Dart presentPaywallIfNeeded call in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-240 a Dart presentPaywallIfNeeded call in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Iterable<Widget> g(PaywallView) sync* { yield PaywallView(); }")"
 printf '%b' "$DLIB" > "$D/lib/main.dart"
@@ -4273,7 +4278,41 @@ D="$(subt_cap "import { RevenueCatUI as R } from './iap';
 const next = list.with(0, 1);
 R.presentPaywall();")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
-gs_check "subt-245 a with method call still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_clear "subt-245 a with method call still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();")"
+printf "import { customUI } from './custom';\n%s\nexport const helper = () =>\n  1, RevenueCatUI = customUI;\n" "$CAPUI" > "$D/src/iap.ts"
+printf "export const customUI = { presentPaywall: () => {} };\n" > "$D/src/custom.ts"
+gs_check "subt-246 a later declarator on the next line shadows the star export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Widget preview() {
+  Widget PaywallView<T>() => const SizedBox.shrink();
+  return PaywallView();
+}")"
+printf '%b' "$DLIB" > "$D/lib/main.dart"
+gs_check "subt-247 a generic Dart function named like the widget shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const n = 1 / /R.presentPaywall()/.source.length;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-248 a regex after a division operator is not a call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+const identity = <T /* data */ extends object>(x: T) => x;
+const other = <U
+  extends object>(x: U) => x;
+R.presentPaywall();")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_clear "subt-249 a generic arrow with a comment or newline still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const value = count++ /* previous */ / total;
+const ratio = count! /* checked */ / total;
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_clear "subt-250 a comment before a division still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const text = \`\${input.replace(/\`/g, '')}\`;
+R.presentPaywall();")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_clear "subt-251 a regex inside a template interpolation still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

@@ -2128,9 +2128,9 @@ MAX = 2_000_000
 BAD = ("bad", None, False)
 ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
-RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
+RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^/")
 # A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
-TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|=[^=>]|extends[^A-Za-z0-9_$])|<[ 	]*const[ 	]")
+TS_GENERIC = re.compile(r"<(?:\s|/\*[\s\S]*?\*/)*[A-Za-z_$][A-Za-z0-9_$]*(?:\s|/\*[\s\S]*?\*/)*(,|=[^=>]|extends[^A-Za-z0-9_$])|<(?:\s|/\*[\s\S]*?\*/)*const\s")
 RE_AFTER_KW = {
     "default",
     "continue",
@@ -2162,14 +2162,6 @@ def read(p):
     return None if len(b) > MAX else b.decode("utf-8", "replace")
 
 
-def prev_nonspace(s, i):
-    # The two characters before s[i], ignoring whitespace in between.
-    j = i - 1
-    while j >= 0 and s[j] in " \t\r\n":
-        j -= 1
-    return s[max(0, j - 1) : j + 1]
-
-
 def skip_quote(s, i, q):
     n = len(s)
     j, buf = i + 1, []
@@ -2192,6 +2184,7 @@ def skip_template(s, i):
             return j + 1
         elif s.startswith("${", j):
             depth, j = 1, j + 2
+            st = j
             while j < n and depth:
                 if s.startswith("//", j):
                     k = s.find("\n", j)
@@ -2201,6 +2194,17 @@ def skip_template(s, i):
                     j = n + 1 if k < 0 else k + 2
                 elif s[j] in "'\"":
                     j = skip_quote(s, j, s[j])[0]
+                elif s[j] == "/" and s[st:j].rstrip()[-1:] in ("", *RE_AFTER_P):
+                    k, cls = j + 1, False
+                    while k < n and s[k] != "\n" and (cls or s[k] != "/"):
+                        if s[k] == "\\":
+                            k += 1
+                        elif s[k] == "[":
+                            cls = True
+                        elif s[k] == "]":
+                            cls = False
+                        k += 1
+                    j = k + 1
                 elif s[j] == "`":
                     j = skip_template(s, j)
                 else:
@@ -2313,14 +2317,12 @@ def js_tokens(s, jsx=False):
                 and p[1] in "+-"
                 and toks[-2][:2] == p[:2]
                 and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
-                and prev_nonspace(s, i) == p[1] * 2
             )
-            pn = prev_nonspace(s, i)
             nonnull = (
                 len(toks) > 1
                 and p[:2] == ("p", "!")
-                and len(pn) == 2
-                and (pn[0].isalnum() or pn[0] in "_$)]")
+                and not p[2]
+                and (toks[-2][0] in ("id", "num") or toks[-2][:2] in (("p", ")"), ("p", "]")))
                 and not (toks[-2][0] == "id" and toks[-2][1] in RE_AFTER_KW)
                 and len(toks) - 2 not in ctrl
             )
@@ -2657,7 +2659,7 @@ def barrel_provides(toks):
             while at(toks, x):
                 t2 = at(toks, x)
                 cont = is_(at(toks, x - 1), "p", ",") or is_(at(toks, x - 1), "p", "=")
-                if x > e and depth == 0 and (is_(t2, "p", ";") or (t2[2] and not cont)):
+                if x > e and depth == 0 and (is_(t2, "p", ";") or (t2[2] and not cont and t2[0] == "id" and t2[1] in STMT_START)):
                     break
                 if head and t2[0] == "id":
                     explicit.add(t2[1])
@@ -3023,9 +3025,17 @@ def dart_directives(toks):
                 for w in toks[k + 2 : match[k + 1]]:
                     if w[0] == "id":
                         names.add(w[1])
-            if nxt == ("p", "(") and k + 1 in match and t[1] not in DART_KW:
-                after = toks[match[k + 1] + 1 : match[k + 1] + 3]
-                if after[:1] == [("p", "{")] or after == [("p", "="), ("p", ">")] or after[:1] == [("id", "async")]:
+            q = k + 1
+            if nxt == ("p", "<"):
+                d2 = 0
+                while q < n:
+                    d2 += 1 if toks[q] == ("p", "<") else -1 if toks[q] == ("p", ">") else 0
+                    q += 1
+                    if d2 == 0:
+                        break
+            if q < n and toks[q] == ("p", "(") and q in match and t[1] not in DART_KW:
+                after = toks[match[q] + 1 : match[q] + 3]
+                if after[:1] in ([("p", "{")], [("id", "async")], [("id", "sync")], [("p", ":")]) or after == [("p", "="), ("p", ">")]:
                     names.add(t[1])
             typed = prev is not None and (prev in (("p", ">"), ("p", "?"), ("p", ")")) or (prev[0] == "id" and prev[1] not in DART_KW))
             nn = toks[k + 2] if k + 2 < n else None
