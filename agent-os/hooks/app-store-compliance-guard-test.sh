@@ -6381,6 +6381,40 @@ for VD in grafana-data graphify-out .superpowers .next; do
   grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-60 scanning src skips a $VD cache inside it" || ok "2431-60 scanning src skips a $VD cache inside it"
   rm -rf "$D"
 done
+# A symlink named like any cache is not followed as an app.
+for VD in grafana-data graphify-out .next; do
+  D="$(mktemp -d)"; X="$(mktemp -d)"; printf '{"dependencies":{"react-native":"0.74.0","react":"18.2.0"}}\n' > "$D/package.json"
+  mkdir -p "$D/ios/App.xcodeproj" "$X/ios/App.xcodeproj" "$X/android"; printf '{\n}\n' > "$D/ios/App.xcodeproj/project.pbxproj"; printf '{\n}\n' > "$X/ios/App.xcodeproj/project.pbxproj"
+  printf '{"expo":{"name":"cached"}}\n' > "$X/app.json"; printf '{"dependencies":{"expo":"51.0.0","react-native":"0.74.0","react":"18.2.0"}}\n' > "$X/package.json"
+  printf 'const API = "http://localhost:4873/api";\n' > "$X/App.tsx"; ln -s "$X" "$D/$VD"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -qE "APPLE-2.1-STAGING-BACKEND|/$VD" <<< "$OUT" && bad "2431-61 a symlinked $VD cache is not scanned" || ok "2431-61 a symlinked $VD cache is not scanned"
+  rm -rf "$D" "$X"
+done
+# With twenty lockfiles of any kind, a finding still names the app file.
+for LK in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
+  D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/web"
+  printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
+  for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'funding: https://github.com/sponsors/y gtag\n' > "$D/p$i/$LK"; done
+  printf 'val url = "https://github.com/sponsors/me"\n' > "$D/app/Donate.kt"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-62 with twenty $LK files the donation finding names the app file" || bad "2431-62 with twenty $LK files the donation finding names the app file"
+  rm -rf "$D"
+  D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'gtag("config", "G-1");\n' > "$D/app.js"
+  for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'gtag\n' > "$D/p$i/$LK"; done
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-63 with twenty $LK files the tracking finding names the app file" || bad "2431-63 with twenty $LK files the tracking finding names the app file"
+  rm -rf "$D"
+done
+# Scanning src: a nested dist-dev output is skipped, a dist-dev directly under a nested src is read.
+D="$(mktemp -d)"; mkdir -p "$D/src/tools/dist-dev" "$D/src/pkg/src/dist-dev"; printf '<html></html>' > "$D/src/index.html"
+printf 'document.cookie = "a=1";\n' > "$D/src/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-64 scanning src skips a nested dist-dev output" || ok "2431-64 scanning src skips a nested dist-dev output"
+printf 'document.cookie = "a=1";\n' > "$D/src/pkg/src/dist-dev/app.js"; rm "$D/src/tools/dist-dev/plugin.js"
+OUT="$(cd "$D/src" && bash "$GUARD" . 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-65 scanning src reads a dist-dev directly under a nested src" || bad "2431-65 scanning src reads a dist-dev directly under a nested src"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
