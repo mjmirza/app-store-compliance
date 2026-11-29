@@ -1604,10 +1604,10 @@ js_root_cfg() {  # $1 file, $2 name regex. True when the name matches and it sit
   [[ "$b" =~ $2 ]] || return 1
   [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ] || [ -f "$d/project.json" ]
 }
-js_dev_only() {  # $1 file. Test configs anywhere, CRA src/setupProxy and dev-only Angular environments
+js_dev_only() {  # $1 file. Test configs anywhere, src/setupProxy and src/proxy.conf, and dev-only Angular environments
   local b="${1##*/}" d="${1%/*}"
   [[ "$b" =~ $JS_TESTCFG_RE ]] && return 0
-  if [[ "$b" =~ ^setupProxy[.][cm]?[jt]s$ ]] && [ "${d##*/}" = src ]; then
+  if [[ "$b" =~ ^(setupProxy|proxy[.]conf)[.][cm]?[jt]s$ ]] && [ "${d##*/}" = src ]; then
     d="${d%/*}"; [ "$d" = "${DIR%/}" ] || [ -f "$d/package.json" ]; return
   fi
   [ "${d##*/}" = environments ] || return 1
@@ -1700,7 +1700,7 @@ const isMeta = (o) => !!o && o.type === "MetaProperty" && o.meta.name === "impor
 const isId = (name) => (o) => !!o && o.type === "Identifier" && o.name === name;
 const member = (c, obj, names) => !!c && c.type === "MemberExpression" && !c.computed && c.property.type === "Identifier" && names.test(c.property.name) && obj(c.object);
 const pathCall = (n) => n.type === "NewExpression" ? (isId("URL")(n.callee) && n.arguments.length > 1 && member(n.arguments[1], isMeta, /^url$/)) : n.type === "CallExpression" && (member(n.callee, isMeta, /^(glob|globEager|resolve)$/) || member(n.callee, isId("require"), /^context$/) || member(n.callee, isId("jest"), /^(mock|doMock|unmock|requireActual|requireMock|createMockFromModule)$/) || member(n.callee, isId("vi"), /^(mock|doMock|unmock|importActual|importMock)$/));
-const modText = (t) => !URL_LIKE.test(t) && !t.includes("://") && (/^[.]{0,2}\//.test(t) || (/^@?[\w-]+(\/[\w.@-]+)*$/.test(t) && !re.test(t)));
+const modText = (t) => !URL_LIKE.test(t) && !t.includes("://") && (/^[.]{0,2}\//.test(t) || (/^@?[\w-]+(\/[\w.@-]+)*$/.test(t) && !re.test(t)) || (/^[\w.@-]+(\/[\w.@-]+)*$/.test(t) && SRC_EXT.test(t)));
 const modLike = (a) => !!a && (a.type === "ArrayExpression" ? a.elements.length > 0 && a.elements.every(modLike) : plainText(a) !== null ? modText(plainText(a)) : (/^[.\/]/.test(lead(a) ?? "") || endsAsFile(a)));
 // path.join(), path.resolve() and their posix and win32 forms take file path pieces (#2423 review).
 const PATH_FNS = new Set(["join", "resolve"]);
@@ -1752,7 +1752,8 @@ function firstHits(ast) {
     const defines = !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
-      if (takesPath && k === "arguments") { n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
+      if ((n.type === "JSXElement" || n.type === "JSXFragment") && k === "children") { for (const ch of n.children) if (!(ch && ch.type === "JSXExpressionContainer" && plainText(ch.expression) !== null)) push(ch, false); continue; }
+      if (takesPath && k === "arguments") { if (n.arguments[0].type === "ArrayExpression") amd.add(n.arguments[0]); n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
       if (defines && k === "arguments") {
         n.arguments.forEach((a, i) => { const p = !!a && (a.type === "ArrayExpression" ? i < 2 : a.type === "StringLiteral" && i === 0 && n.arguments.length > 1); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
         continue;
@@ -1788,7 +1789,7 @@ function devAliases(ast) {
     if (!n || typeof n !== "object") continue;
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
     if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
-    if (/Function/.test(n.type) && Array.isArray(n.params)) n.params.forEach(bind);
+    if (Array.isArray(n.params)) n.params.forEach(bind);
     if (/Function|Class/.test(n.type) && n.id) bind(n.id);
     if (n.type === "CatchClause") bind(n.param);
     if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) bind(n.local);

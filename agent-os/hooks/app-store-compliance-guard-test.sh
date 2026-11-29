@@ -4676,6 +4676,80 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
   js_case "js-201 a 127.0.0.1 under __DEV__ stays silent" 0 a.ts "export const api = __DEV__ ? 'http://127.0.0.1:3000' : 'https://api.acme.io';"
   js_case "js-202 a double-quoted 127.0.0.1 under __DEV__ stays silent" 0 a.ts 'export const api = __DEV__ ? "http://127.0.0.1:3000" : "https://api.acme.io";'
   js_case "js-203 a one-argument define value fires" src/a.ts:1 a.ts "define('localhost');"
+  # A name a method, constructor or destructured parameter binds is the caller's value, never the file's dev flag.
+  js_case "js-204 a method parameter named like a dev alias fires" src/api.js:3 api.js 'const isDev = __DEV__;
+export const api = {
+  base(isDev) { return isDev ? "http://localhost:3000" : "https://api.acme.io"; },
+};'
+  js_case "js-205 a constructor parameter named like a dev alias fires" src/api.js:3 api.js 'const isDev = __DEV__;
+export class Api {
+  constructor(isDev) { this.base = isDev ? "http://localhost:3000" : "https://api.acme.io"; }
+}'
+  js_case "js-206 a destructured method parameter named like a dev alias fires" src/api.js:3 api.js 'const isDev = process.env.NODE_ENV === "development";
+export const a = {
+  start({ isDev }) { if (isDev) return fetch("http://localhost:8080/api"); },
+};'
+  js_case "js-207 a TS parameter property named like a dev alias fires" src/api.ts:3 api.ts "const isDev = __DEV__;
+export class Api {
+  constructor(public isDev = false) { if (isDev) fetch('http://localhost:3000'); }
+}"
+  js_case "js-208 a dev alias shadowed by array destructuring fires" src/a.js:2 a.js 'const isDev = __DEV__;
+function f() { const [isDev] = [true]; return isDev ? "http://localhost:3000" : "x"; }'
+  js_case "js-209 a dev alias shadowed by a nested function fires" src/a.js:2 a.js 'const isDev = __DEV__;
+function g() { function isDev() { return true; } return isDev ? "http://localhost:3000" : "x"; }'
+  js_case "js-210 a dev alias shadowed by an import fires" src/a.js:3 a.js 'import { isDev } from "./flags";
+function f() { const isDev = __DEV__; return isDev; }
+export const api = isDev ? "http://localhost:3000" : "https://api.acme.io";'
+  js_case "js-211 true === __DEV__ is a dev test" 0 a.ts "export const api = (true === __DEV__) ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-212 a NODE_ENV test written right to left is a dev test" 0 a.ts "export const api = 'development' === process.env.NODE_ENV ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-213 a destructured hostname compared with localhost stays silent" 0 a.ts "const { hostname } = window.location;
+export const local = hostname === 'localhost';"
+  js_case "js-214 a hostname compared with a template localhost stays silent" 0 a.ts 'export const local = window.location.hostname === `localhost`;'
+  js_case "js-215 a hostname compared with a list holding localhost stays silent" 0 a.ts "export const local = window.location.hostname == ['localhost'];"
+  js_case "js-216 a TS parameter property default fires" src/api.ts:1 api.ts "export class Api { constructor(private base = 'http://localhost:3000') {} }"
+  js_case "js-217 an import type source stays silent" 0 api.ts "import type { Api } from 'http://localhost:3000/types.js';
+export const n = 1;"
+  js_case "js-218 an export type source stays silent" 0 api.ts "export type { Api } from 'http://localhost:3000/types.js';"
+  js_case "js-219 a Flow declare module stays silent" 0 api.js "// @flow
+declare module 'staging.acme.io' { declare module.exports: any; }
+export const n = 1;"
+  js_case "js-220 a require of a plain template file name stays silent" 0 a.js 'export default require(`staging.config.js`);'
+  js_case "js-221 a template piece inside path.join stays silent" 0 a.js 'const env = "dev";
+export default require(path.join(__dirname, `${env}.staging.js`));'
+  js_case "js-222 __dirname plus a file stays silent" 0 a.js "export default require(__dirname + '/staging.cfg');"
+  js_case "js-223 a path with an http: piece fires" src/a.js:1 a.js "export default require(base + '/http:/staging.x.js');"
+  js_case "js-224 a define list after the deps fires" src/a.js:1 a.js "define('cfg', ['./dep'], ['staging.acme.io']);"
+  js_case "js-225 a file inside path.resolve stays silent" 0 a.js "export default require(path.resolve(__dirname, './staging.config.js'));"
+  js_case "js-226 an import.meta.glob list stays silent" 0 a.ts "export const m = import.meta.glob(['./env/staging.web.ts', './env/prod.web.ts']);"
+  js_case "js-227 a worker file name passed to new URL stays silent" 0 a.ts "export const w = new URL('staging.worker.js', import.meta.url);"
+  js_case "js-228 a string written as a JSX child stays silent" 0 App.tsx "export const A = () => <Text>{'Open http://localhost:3000'}</Text>;"
+  js_case "js-229 a built string as a JSX child fires" src/App.tsx:1 App.tsx "export const A = () => <Text>{'http://localhost:3000' + path}</Text>;"
+  js_case "js-230 a proxy.conf in src stays silent" 0 proxy.conf.js "module.exports = { '/api': { target: 'http://localhost:3000', secure: false } };"
+  D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/web"
+  printf "module.exports = { '/api': { target: 'http://localhost:3000' } };\n" > "$D/web/proxy.conf.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  sh_at 'web/proxy.conf.js:1' && ok "js-231 a proxy.conf outside src still fires" || bad "js-231 a proxy.conf outside src still fires"
+  rm -rf "$D"
+  D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/packages/web"
+  printf '{"name":"web"}\n' > "$D/packages/web/package.json"
+  printf "module.exports = { devServer: { proxy: 'http://localhost:3000' } };\n" > "$D/packages/web/vite.config.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  ! rr_has 'APPLE-2.1-STAGING-BACKEND' && ok "js-232 a build config at a package root keeps the double-quoted read" || bad "js-232 a build config at a package root keeps the double-quoted read"
+  rm -rf "$D"
+  NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\nexit 1\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
+  D="$(mk_ship 'let api = "https://api.acme.io"')"
+  OUT="$(BABEL_PARSER_DIR="" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
+  ! rr_has 'Note. Single-quoted and template strings' && ok "js-233 with no parser a project with no JS files has no note" || bad "js-233 with no parser a project with no JS files has no note"
+  rm -rf "$D"
+  # A parser folder whose package.json names another package is refused, even when it would load.
+  FAKE="$(mktemp -d)"; printf '{"name":"not-babel","main":"index.js"}\n' > "$FAKE/package.json"
+  printf 'module.exports = require(%s);\n' "\"$BABEL_PARSER_DIR\"" > "$FAKE/index.js"
+  D="$(mk_js api.ts "export const api = 'http://localhost:3000';")"
+  OUT="$(BABEL_PARSER_DIR="$FAKE" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
+  ! rr_has 'APPLE-2.1-STAGING-BACKEND' && ok "js-234 a parser folder that is not @babel/parser is refused" || bad "js-234 a parser folder that is not @babel/parser is refused"
+  OUT="$(PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
+  sh_at 'src/api.ts:1' && ok "js-235 BABEL_PARSER_DIR is used with no global parser" || bad "js-235 BABEL_PARSER_DIR is used with no global parser"
+  rm -rf "$D" "$FAKE" "$NOGLOBAL"
   js_case "js-106 a capacitor origin with a staging path still fires" src/a.js:1 a.js "export const u = 'capacitor://localhost/https://staging.acme.io';"
   # #2423 round 3. More dev-only files read only for double quotes, as on main, and bare hosts that main fires on.
   for cfg in wdio.conf.js karma.conf.js proxy.conf.js webpack.dev.js webpack.local.js config/jest.config.js; do
