@@ -688,6 +688,11 @@ fun x() = mytargetSdkVersion(30)' ''
 tsdk_case "targetSdkVersion(34 + 2) is an expression, not read as 34" 'android { defaultConfig { targetSdkVersion(34 + 2) } buildTypes { release { isMinifyEnabled = true } } }' ''
 tsdk_case "targetSdkVersion(3_6) is not read as 3" 'android { defaultConfig { targetSdkVersion(3_6) } buildTypes { release { isMinifyEnabled = true } } }' ''
 tsdk_case "a tab-spaced targetSdkVersion(35) is read" "android { defaultConfig { targetSdkVersion	(	35	) } buildTypes { release { isMinifyEnabled = true } } }" 35
+tsdk_case "a quoted targetSdkVersion(37) does not hide targetSdk = 35" 'android { defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } } }
+val message = "please targetSdkVersion(37)"' 35
+tsdk_case "a URL string before a real call on the same line keeps the call" 'android { defaultConfig { val url = "https://example.com"; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a /* inside a string does not hide a later call" 'val glob = "src/*"
+android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

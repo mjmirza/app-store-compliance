@@ -3217,15 +3217,18 @@ if [ "$IS_AND" -eq 1 ]; then
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
   # The method call is read only as a whole call, targetSdkVersion(35), after a space, brace or semicolon and
-  # outside // and /* */ comments, so a comment, a string, defaultTargetSdkVersion(30) or (34 + 2) is not a target.
+  # outside // and /* */ comments and string contents, so a comment, a string, mytargetSdkVersion(30) or (34 + 2) is not a target.
   TSDK="$( { grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null
       grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk 'FNR == 1 { inb = 0 }
-        { line = $0; out = ""
-          while (line != "") {
-            if (inb) { i = index(line, "*/"); if (!i) { line = ""; break }; line = substr(line, i + 2); inb = 0; continue }
-            i = index(line, "/*"); j = index(line, "//")
-            if (j && (!i || j < i)) { out = out substr(line, 1, j - 1); line = ""; break }
-            if (i) { out = out substr(line, 1, i - 1) " "; line = substr(line, i + 2); inb = 1 } else { out = out line; line = "" }
+        { out = ""; n = length($0); i = 1; q = ""
+          while (i <= n) {
+            c = substr($0, i, 1); c2 = substr($0, i, 2)
+            if (inb) { if (c2 == "*/") { inb = 0; i += 2 } else i++; continue }
+            if (q != "") { if (c == "\\") { i += 2; continue }; if (c == q) { q = ""; out = out c }; i++; continue }
+            if (c2 == "//") break
+            if (c2 == "/*") { inb = 1; out = out " "; i += 2; continue }
+            if (c == "\"" || c == "'\''") { q = c; out = out c; i++; continue }
+            out = out c; i++
           }
           print out }' 2>/dev/null \
         | grep -oE '(^|[[:space:]{;])targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]'; } \
