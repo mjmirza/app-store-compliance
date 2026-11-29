@@ -99,7 +99,7 @@ bash agent-os/hooks/app-store-compliance-guard-test.sh
 
 ## Cutting a release
 
-1. Set the new version in `VERSION`, in the `version` field of `data/rejection-patterns.json` and `data/regulatory-deadlines.json`, and in `version` and `date-released` of `CITATION.cff`. `python3 scripts/validate.py` fails until all four agree.
+1. Set the new version in `VERSION`, in the `version` field of `data/rejection-patterns.json` and `data/regulatory-deadlines.json`, in `version` and `date-released` of `CITATION.cff`, and in the `version` field of `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`. `python3 scripts/validate.py` fails until all of them agree. Installed plugins only update when that version changes.
 2. Rename `## Unreleased` in `CHANGELOG.md` to the version and date, and start a new empty `## Unreleased` above it.
 3. After the pull request is merged, tag the merge commit `v<version>` and publish a GitHub release whose notes are that changelog section.
 
