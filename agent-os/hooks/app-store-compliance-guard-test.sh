@@ -4089,6 +4089,51 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "let { RevenueCatUI: UI } = require('@revenuecat/purchases-capacitor-ui');\nUI = mock;\nexport { UI as RevenueCatUI };\n" > "$D/src/iap.ts"
 gs_check "subt-207 a barrel binding reassigned before its re-export does not count" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+for (const value of values) {
+  if (!value) continue
+  /R.presentPaywall()/.test(value);
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-208 a regex after continue is not a call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Widget PaywallView() => const Placeholder();
+Widget build() => PaywallView();")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-209 a Dart function named like the widget shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Widget get PaywallView => const Placeholder();
+Widget build() => PaywallView();")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-210 a Dart getter named like the widget shadows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();")"
+printf "export namespace CustomUI {\n  export function presentPaywall() {}\n}\n" > "$D/src/custom.ts"
+printf "%s\nimport * as Preview from './custom';\nexport import RevenueCatUI = Preview.CustomUI;\n" "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-211 an export import alias shadows the star export" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+final text = '\${ /* } */ 'RevenueCatUI.presentPaywall()' }';")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-212 a Dart interpolation comment does not end the interpolation" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { R } from './iap';
+const P = () => <View<Props> />;
+R.presentPaywall();")"
+printf "export { default as R } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-213 a generic JSX tag still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => OriginalTemplatePaywallFooterView(contentCreator: (p) => Text(''));")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-214 a Dart original template footer in a part counts" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+R.presentPaywall();
+})(function () {")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-215 a closing bracket with no opener makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Widget build() => PaywallView();
+final broken = (;")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-216 a Dart part the parser cannot read gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

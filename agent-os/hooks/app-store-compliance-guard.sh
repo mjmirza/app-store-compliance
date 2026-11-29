@@ -2132,6 +2132,9 @@ RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^")
 # A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
 TS_GENERIC = re.compile("<[ 	]*[A-Za-z_$][A-Za-z0-9_$]*[ 	]*(,|=[^=>]|extends[^A-Za-z0-9_$])|<[ 	]*const[ 	]")
 RE_AFTER_KW = {
+    "continue",
+    "break",
+    "debugger",
     "return",
     "typeof",
     "instanceof",
@@ -2272,6 +2275,17 @@ def js_tokens(s, jsx=False):
                 return toks + [BAD]
             continue
         intag = bool(jx) and jx[-1][0] == "tag" and jx[-1][1] == 0
+        if intag and c == "<":
+            d2, j = 0, i
+            while j < n:
+                d2 += 1 if s[j] == "<" else -1 if s[j] == ">" else 0
+                j += 1
+                if d2 == 0:
+                    break
+            if d2:
+                return toks + [BAD]
+            i = j
+            continue
         if c == "/" and intag:
             toks.append(("p", "/", start))
             i += 1
@@ -2595,6 +2609,7 @@ def barrel_provides(toks):
             "class",
             "enum",
             "namespace",
+            "import",
         ):
             e += 1
         if is_(at(toks, e), "p", "*"):
@@ -2766,8 +2781,73 @@ def js_covered(f):
     return False
 
 
+def dart_skip_interp(s, j):
+    # s[j] follows "${". Returns the index after the closing brace, or len(s) + 1.
+    n, depth = len(s), 1
+    while j < n:
+        c = s[j]
+        if s.startswith("//", j):
+            k = s.find("\n", j)
+            j = n if k < 0 else k
+        elif s.startswith("/*", j):
+            j = dart_skip_comment(s, j)
+        elif c in "'\"" or (c == "r" and j + 1 < n and s[j + 1] in "'\""):
+            j = dart_skip_string(s, j)[0]
+        else:
+            depth += 1 if c == "{" else -1 if c == "}" else 0
+            j += 1
+            if depth == 0:
+                return j
+    return n + 1
+
+
+def dart_skip_comment(s, j):
+    n, depth, j = len(s), 1, j + 2
+    while j < n and depth:
+        if s.startswith("/*", j):
+            depth += 1
+            j += 2
+        elif s.startswith("*/", j):
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j if depth == 0 else n + 1
+
+
+def dart_skip_string(s, i):
+    # Returns (index after the string, its text or None when it interpolates). len(s) + 1 when unterminated.
+    n = len(s)
+    raw = s[i] == "r"
+    q0 = i + 1 if raw else i
+    q = s[q0]
+    triple = s.startswith(q * 3, q0)
+    j = q0 + (3 if triple else 1)
+    buf, plain = [], True
+    while j < n:
+        if not raw and s[j] == "\\":
+            j += 2
+            plain = False
+            continue
+        if triple and s.startswith(q * 3, j):
+            return j + 3, "".join(buf) if plain else None
+        if not triple and s[j] == q:
+            return j + 1, "".join(buf) if plain else None
+        if not triple and s[j] == "\n":
+            return n + 1, None
+        if not raw and s.startswith("${", j):
+            plain = False
+            j = dart_skip_interp(s, j + 2)
+            continue
+        if not raw and s[j] == "$":
+            plain = False
+        buf.append(s[j])
+        j += 1
+    return n + 1, None
+
+
 def dart_tokens(s):
-    toks, i, n = [], 0, len(s)
+    toks, i, n, depth = [], 0, len(s), 0
     while i < n:
         c = s[i]
         if c in " \t\r\n\f\v":
@@ -2778,54 +2858,15 @@ def dart_tokens(s):
             i = n if j < 0 else j
             continue
         if s.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if s.startswith("/*", j):
-                    depth += 1
-                    j += 2
-                elif s.startswith("*/", j):
-                    depth -= 1
-                    j += 2
-                else:
-                    j += 1
-            i = j
+            i = dart_skip_comment(s, i)
+            if i > n:
+                return toks + [BAD]
             continue
-        raw = c == "r" and i + 1 < n and s[i + 1] in "'\""
-        if raw or c in "'\"":
-            q0 = i + 1 if raw else i
-            q = s[q0]
-            triple = s.startswith(q * 3, q0)
-            j = q0 + (3 if triple else 1)
-            buf, plain = [], True
-            while j < n:
-                if not raw and s[j] == "\\":
-                    j += 2
-                    plain = False
-                    continue
-                if triple and s.startswith(q * 3, j):
-                    j += 3
-                    break
-                if not triple and (s[j] == q or s[j] == "\n"):
-                    j += 1
-                    break
-                if not raw and s[j] == "$":
-                    plain = False
-                    if s.startswith("${", j):
-                        depth, j = 1, j + 2
-                        while j < n and depth:
-                            if s[j] == "{":
-                                depth += 1
-                            elif s[j] == "}":
-                                depth -= 1
-                            elif s[j] in "'\"":
-                                j, _ = skip_quote(s, j, s[j])
-                                continue
-                            j += 1
-                        continue
-                buf.append(s[j])
-                j += 1
-            toks.append(("str", "".join(buf) if plain else None))
-            i = j
+        if c in "'\"" or (c == "r" and i + 1 < n and s[i + 1] in "'\""):
+            i, v = dart_skip_string(s, i)
+            if i > n:
+                return toks + [BAD]
+            toks.append(("str", v))
             continue
         m = ID.match(s, i)
         if m:
@@ -2837,9 +2878,15 @@ def dart_tokens(s):
             toks.append(("num", m.group()))
             i = m.end()
             continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0:
+                return toks + [BAD]
         toks.append(("p", c))
         i += 1
-    return toks
+    return toks + [BAD] if depth else toks
 
 
 def dart_directives(toks):
@@ -2906,6 +2953,11 @@ def dart_directives(toks):
             nxt = toks[k + 1] if k + 1 < n else None
             typed = prev is not None and (prev in (("p", ">"), ("p", "?")) or (prev[0] == "id" and prev[1] not in DART_KW))
             nn = toks[k + 2] if k + 2 < n else None
+            arrow = prev == ("p", ">") and k > 1 and toks[k - 2] == ("p", "=")
+            if nxt in (("p", "("), ("p", "="), ("p", "{")) and not arrow and prev is not None and (
+                prev in (("id", "get"), ("id", "set"), ("p", ">")) or (prev[0] == "id" and prev[1] not in DART_KW)
+            ):
+                names.add(t[1])
             if nxt == ("p", "=") and nn not in (("p", "="), ("p", ">")):
                 names.add(t[1])
             elif nxt in (("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]"), ("id", "in")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
@@ -2943,15 +2995,40 @@ def dart_used(toks, prefix, allowed):
     return False
 
 
-DART_CACHE = {}
+DART_CACHE, LIB_CACHE = {}, {}
 
 
 def dart_info(p):
-    # Directives of one Dart file, read and tokenized once per run.
+    # Directives of one Dart file, read and tokenized once per run. None when unreadable.
     if p not in DART_CACHE:
         src = read(p)
-        DART_CACHE[p] = None if src is None else dart_directives(dart_tokens(src))
+        t = None if src is None else dart_tokens(src)
+        DART_CACHE[p] = None if t is None or (t and t[-1] is BAD) else dart_directives(t)
     return DART_CACHE[p]
+
+
+def dart_libs(dart_files):
+    # Part real path -> [(library, imports, shadow)], built once per run.
+    key = tuple(dart_files)
+    if key not in LIB_CACHE:
+        index = {}
+        for lib in dart_files:
+            info = dart_info(lib)
+            if info is None or not info[1]:
+                continue
+            imports, parts, _, lnames = info
+            ldir = os.path.dirname(lib)
+            part_paths = [os.path.join(ldir, q) for q in parts]
+            # Every part shares the library scope, so a name any of them declares shadows the import.
+            shadow = set(lnames)
+            for pp in part_paths:
+                pi = dart_info(pp) if os.path.isfile(pp) else None
+                if pi is not None:
+                    shadow |= pi[3]
+            for pp in part_paths:
+                index.setdefault(os.path.realpath(pp), []).append((lib, imports, shadow))
+        LIB_CACHE[key] = index
+    return LIB_CACHE[key]
 
 
 def dart_covered(f, dart_files):
@@ -2959,20 +3036,14 @@ def dart_covered(f, dart_files):
     if s is None:
         return False
     ftoks = dart_tokens(s)
+    if ftoks and ftoks[-1] is BAD:
+        return False
     part_of = dart_directives(ftoks)[2]
     if part_of is None:
         return False
     real = os.path.realpath(f)
-    for lib in dart_files:
+    for lib, imports, shadow in dart_libs(dart_files).get(real, []):
         if os.path.realpath(lib) == real:
-            continue
-        info = dart_info(lib)
-        if info is None or not info[1]:
-            continue
-        imports, parts, _, lnames = info
-        ldir = os.path.dirname(lib)
-        part_paths = [os.path.join(ldir, p) for p in parts]
-        if not any(os.path.realpath(p) == real for p in part_paths):
             continue
         if (
             part_of
@@ -2981,12 +3052,6 @@ def dart_covered(f, dart_files):
             != os.path.realpath(lib)
         ):
             continue
-        # Every part shares the library scope, so a name any of them declares shadows the import.
-        shadow = set(lnames)
-        for pp in part_paths:
-            pi = dart_info(pp) if os.path.isfile(pp) else None
-            if pi is not None:
-                shadow |= pi[3]
         for uri, prefix, show, hide in imports:
             if not uri.startswith(DART_UI):
                 continue
