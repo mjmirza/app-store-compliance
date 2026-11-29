@@ -4313,6 +4313,43 @@ const text = \`\${input.replace(/\`/g, '')}\`;
 R.presentPaywall();")"
 printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
 gs_clear "subt-251 a regex inside a template interpolation still lets a real paywall clear" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+export function inspect(values) {
+  outer: for (const s of values) {
+    if (s) break outer
+    /R.presentPaywall()/.test(s);
+  }
+}")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-252 a regex after a labelled break is not a call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+while (ok) /R.presentPaywall()/.test(s);")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-253 a regex after a while condition is not a call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'package:t/main.dart';
+Future<void> open() async {
+  await RevenueCatUI.presentPaywall();
+}")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'package:t/paywall.dart';\n" > "$D/lib/main.dart"
+gs_clear "subt-254 a Dart part named by a package URI shares the library import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const a = \`\${i++ / 2}\`;
+const q = j++ / 2; if (z) {
+}
+const t = \`RevenueCatUI.presentPaywall()\`;
+// \`")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-255 a division after a postfix increment in an interpolation is not a regex" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI as R } from './iap';
+const a = \`\${i++ / 2}\`; R.presentPaywall(); const b = c / 2;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_clear "subt-256 a postfix division in an interpolation keeps a real call on the same line" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+const t = \`\${count! / total}\`;
+const u = \`RevenueCatUI.presentPaywall()\`;
+// \`")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+gs_check "subt-257 an interpolation regex that never closes makes the file unreadable" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

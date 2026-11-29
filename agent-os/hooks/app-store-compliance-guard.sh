@@ -2194,7 +2194,9 @@ def skip_template(s, i):
                     j = n + 1 if k < 0 else k + 2
                 elif s[j] in "'\"":
                     j = skip_quote(s, j, s[j])[0]
-                elif s[j] == "/" and s[st:j].rstrip()[-1:] in ("", *RE_AFTER_P):
+                elif s[j] == "/" and s[st:j].rstrip().endswith("*/"):
+                    return n + 1
+                elif s[j] == "/" and s[st:j].rstrip()[-1:] in ("", *RE_AFTER_P) and not re.search(r"[A-Za-z0-9_$)\]](\+\+|--)$", s[st:j].rstrip()):
                     k, cls = j + 1, False
                     while k < n and s[k] != "\n" and (cls or s[k] != "/"):
                         if s[k] == "\\":
@@ -2330,6 +2332,7 @@ def js_tokens(s, jsx=False):
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
                 or (p[0] == "id" and p[1] in RE_AFTER_KW)
+                or (p[0] == "id" and len(toks) > 1 and toks[-2][:2] in (("id", "break"), ("id", "continue")))
                 or (p == ("p", ")", p[2]) and len(toks) - 1 in ctrl)
             ):
                 j, cls = i + 1, False
@@ -3029,7 +3032,10 @@ def dart_directives(toks):
             if nxt == ("p", "<"):
                 d2 = 0
                 while q < n:
-                    d2 += 1 if toks[q] == ("p", "<") else -1 if toks[q] == ("p", ">") else 0
+                    w = toks[q]
+                    if not (w[0] == "id" or w in (("p", "<"), ("p", ">"), ("p", ","), ("p", "."), ("p", "?"))):
+                        break
+                    d2 += 1 if w == ("p", "<") else -1 if w == ("p", ">") else 0
                     q += 1
                     if d2 == 0:
                         break
@@ -3084,6 +3090,24 @@ def dart_used(toks, prefix, allowed):
 DART_CACHE, LIB_CACHE = {}, {}
 
 
+def dart_path(base, uri):
+    # The file a part or part of URI names, relative to the file base.
+    if not uri.startswith("package:"):
+        return os.path.join(os.path.dirname(base), uri)
+    name, _, rest = uri[len("package:") :].partition("/")
+    d = os.path.dirname(os.path.abspath(base))
+    while True:
+        spec = os.path.join(d, "pubspec.yaml")
+        if os.path.isfile(spec):
+            src = read(spec) or ""
+            m = re.search(r"(?m)^name:[ \t]*['\"]?([A-Za-z0-9_]+)", src)
+            return os.path.join(d, "lib", rest) if m and m.group(1) == name else ""
+        up = os.path.dirname(d)
+        if up == d:
+            return ""
+        d = up
+
+
 def dart_info(p):
     # Directives of one Dart file, read and tokenized once per run. None when unreadable.
     if p not in DART_CACHE:
@@ -3103,8 +3127,7 @@ def dart_libs(dart_files):
             if info is None or not info[1]:
                 continue
             imports, parts, _, lnames = info
-            ldir = os.path.dirname(lib)
-            part_paths = [os.path.join(ldir, q) for q in parts]
+            part_paths = [x for x in (dart_path(lib, q) for q in parts) if x]
             # Every part shares the library scope, so a name any of them declares shadows the import.
             shadow = set(lnames)
             unknown = False
@@ -3139,7 +3162,7 @@ def dart_covered(f, dart_files):
         if (
             part_of
             and os.path.splitext(part_of)[1] == ".dart"
-            and os.path.realpath(os.path.join(os.path.dirname(f), part_of))
+            and os.path.realpath(dart_path(f, part_of) or f)
             != os.path.realpath(lib)
         ):
             continue
