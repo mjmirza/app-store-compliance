@@ -4476,11 +4476,11 @@ module.exports = p;"
   # #2423 review. A backslash in a file name, and the dev-only configs, stories and test setup files.
   js_case "js-55 a double-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' 'export const a = "http://localhost:3000";'
   js_case "js-56 a single-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' "export const a = 'http://localhost:3000';"
-  js_at "js-57 a single-quoted host in next.config.js env still fires, env values ship in the bundle" next.config.js:1 next.config.js "module.exports = { env: { API: 'http://localhost:3000' } };"
+  js_at "js-57 a double-quoted host in next.config.js env fires, as on main" next.config.js:1 next.config.js "module.exports = { env: { API: \"http://localhost:3000\" } };"
   js_at "js-58 a double-quoted host in next.config.js still fires, as on main" next.config.js:1 next.config.js 'module.exports = { env: { API: "http://localhost:3000" } };'
   js_at "js-59 a single-quoted host in vue.config.js stays silent" 0 vue.config.js "module.exports = { devServer: { proxy: 'http://localhost:8080' } };"
   js_at "js-60 a single-quoted host under devServer in nuxt.config.ts stays silent" 0 nuxt.config.ts "export default { devServer: { url: 'http://localhost:3000' } };"
-  js_at "js-61 a single-quoted host outside devServer in svelte.config.js still fires" svelte.config.js:1 svelte.config.js "export default { kit: { dev: 'http://localhost:5173' } };"
+  js_at "js-61 a double-quoted host outside devServer in svelte.config.js fires, as on main" svelte.config.js:1 svelte.config.js "export default { kit: { dev: \"http://localhost:5173\" } };"
   js_at "js-62 a single-quoted host in .storybook/main.js stays silent" 0 .storybook/main.js "module.exports = { url: 'http://localhost:6006' };"
   js_at "js-63 a single-quoted host in a stories file stays silent" 0 src/Button.stories.tsx "export const u = 'http://localhost:6006';"
   js_at "js-64 a single-quoted host in setupTests.ts stays silent" 0 src/setupTests.ts "global.API = 'http://localhost:3000';"
@@ -4508,29 +4508,29 @@ module.exports = p;"
   js_case "js-84 a host folder after a dir variable in a require() path still fires" src/a.js:1 a.js 'const c = require(`${dir}/staging.acme.io/w.js`);'
   js_case "js-85 a host after a scheme variable and // in an import() template still fires" src/a.js:1 a.js 'const w = import(`${scheme}//staging.acme.io/widget.js`);'
   # #2423 round 2. Framework configs ship values, only devServer and proxy settings are dev-only.
-  js_at "js-86 a staging host in Nuxt runtimeConfig.public fires" nuxt.config.ts:1 nuxt.config.ts "export default defineNuxtConfig({ runtimeConfig: { public: { api: 'https://staging.acme.io' } } });"
-  js_at "js-87 a staging host in Next env fires" next.config.js:1 next.config.js "module.exports = { env: { API: 'https://staging.acme.io' } };"
-  js_at "js-88 a staging host in a Vite define fires" vite.config.ts:1 vite.config.ts "export default { define: { __API__: JSON.stringify('https://staging.acme.io') } };"
+  js_at "js-86 a double-quoted staging host in Nuxt runtimeConfig.public fires, as on main" nuxt.config.ts:1 nuxt.config.ts "export default defineNuxtConfig({ runtimeConfig: { public: { api: \"https://staging.acme.io\" } } });"
+  js_at "js-87 a double-quoted staging host in Next env fires, as on main" next.config.js:1 next.config.js "module.exports = { env: { API: \"https://staging.acme.io\" } };"
+  js_at "js-88 a double-quoted staging host in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default { define: { __API__: JSON.stringify(\"https://staging.acme.io\") } };"
   js_at "js-89 a next.config.js inside app source is scanned in full" src/config/next.config.js:1 src/config/next.config.js "module.exports = { devServer: { proxy: 'https://staging.acme.io' } };"
-  js_at "js-90 a double-quoted devServer proxy in vue.config.js stays silent" 0 vue.config.js 'module.exports = { devServer: { proxy: "http://localhost:3000" } };'
-  js_at "js-91 a Next rewrites destination on localhost still fires" next.config.js:1 next.config.js "module.exports = { async rewrites() { return [{ source: '/api/:p*', destination: 'http://localhost:3000/:p*' }]; } };"
+  js_at "js-90 a double-quoted devServer proxy in vue.config.js fires, as on main" vue.config.js:1 vue.config.js 'module.exports = { devServer: { proxy: "http://localhost:3000" } };'
+  js_at "js-91 a double-quoted Next rewrites destination on localhost fires, as on main" next.config.js:1 next.config.js "module.exports = { async rewrites() { return [{ source: '/api/:p*', destination: \"http://localhost:3000/:p*\" }]; } };"
   js_at "js-92 a Vite server.proxy target stays silent" 0 vite.config.ts "export default { server: { proxy: { '/api': { target: 'http://localhost:8080' } } } };"
   js_at "js-127 a Vite server.host localhost stays silent" 0 vite.config.ts "export default defineConfig({ server: { host: 'localhost', origin: 'http://localhost:5173', hmr: { host: 'localhost' } }, preview: { host: 'localhost' } });"
   js_at "js-128 a vitest jsdom url localhost in a vite config stays silent" 0 vite.config.ts "export default defineConfig({ test: { environment: 'jsdom', environmentOptions: { jsdom: { url: 'http://localhost' } } } });"
-  js_at "js-129 a Vite define staging host still fires beside a skipped server block" vite.config.ts:1 vite.config.ts "export default defineConfig({ server: { host: 'localhost' }, define: { server: JSON.stringify('https://staging.acme.io') } });"
-  js_at "js-130 a nested server under a computed define key still fires" vite.config.ts:1 vite.config.ts "export default { ['define']: { server: JSON.stringify('https://staging.acme.io') } };"
-  js_at "js-131 a server key in a helper object passed to define still fires" vite.config.ts:1 vite.config.ts "const backend = { server: 'https://staging.acme.io' };
+  js_at "js-129 a double-quoted Vite define staging host fires beside a server block, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ server: { host: 'localhost' }, define: { server: JSON.stringify(\"https://staging.acme.io\") } });"
+  js_at "js-130 a double-quoted host under a computed define key fires, as on main" vite.config.ts:1 vite.config.ts "export default { ['define']: { server: JSON.stringify(\"https://staging.acme.io\") } };"
+  js_at "js-131 a double-quoted host in a helper object passed to define fires, as on main" vite.config.ts:1 vite.config.ts "const backend = { server: \"https://staging.acme.io\" };
 export default { define: { __BACKEND__: JSON.stringify(backend) } };"
   js_at "js-132 a Vite server.host localhost in a defineConfig arrow stays silent" 0 vite.config.ts "export default defineConfig(({ mode }) => ({ server: { host: 'localhost' } }));"
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
-  js_at "js-134 a proxy key inside a Vite define still fires" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify('https://staging.acme.io') } });"
-  js_at "js-135 a devServer key passed to DefinePlugin still fires" webpack.config.js:1 webpack.config.js "module.exports = { plugins: [new webpack.DefinePlugin({ devServer: JSON.stringify('https://staging.acme.io') })] };"
+  js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
+  js_at "js-135 a double-quoted host passed to DefinePlugin fires, as on main" webpack.config.js:1 webpack.config.js "module.exports = { plugins: [new webpack.DefinePlugin({ devServer: JSON.stringify(\"https://staging.acme.io\") })] };"
   js_at "js-136 a devServer in an array of configs stays silent" 0 vue.config.js "module.exports = [{ devServer: { proxy: 'http://localhost:8080' } }];"
   js_case "js-137 an import = require() of a staging URL fires" src/api.ts:1 api.ts "import api = require('https://staging.acme.io/api.js');"
   js_case "js-138 a backend call compared with location.hostname still fires" src/a.js:1 a.js "export const ok = location.hostname === await fetch('http://localhost:3000/host').then((r) => r.text());"
   js_case "js-139 a staging URL wrapped in as const still fires" src/api.ts:1 api.ts "export const api = 'https://staging.acme.io' as const;"
-  js_at "js-140 a top-level Nuxt proxy destination still fires" nuxt.config.js:1 nuxt.config.js "export default { axios: { proxy: true }, proxy: { '/api/': 'https://staging.acme.io' } };"
+  js_at "js-140 a double-quoted top-level Nuxt proxy destination fires, as on main" nuxt.config.js:1 nuxt.config.js "export default { axios: { proxy: true }, proxy: { '/api/': \"https://staging.acme.io\" } };"
   js_at "js-141 a devServer in a const a config function returns stays silent" 0 vue.config.js "const config = { devServer: { proxy: 'http://localhost:3000' } };
 module.exports = () => config;"
   js_at "js-142 a devServer in a conditional return stays silent" 0 webpack.config.js "module.exports = (env) => { if (env.prod) { return { mode: 'production' }; } return { devServer: { proxy: 'http://localhost:3000' } }; };"
@@ -4549,13 +4549,14 @@ module.exports = { devServer: { proxy } };"
   js_at "js-152 config.devServer set by assignment stays silent" 0 webpack.config.js "const config = { mode: 'production' };
 config.devServer = { proxy: { '/api': 'https://staging.acme.io' } };
 module.exports = config;"
-  js_at "js-153 a value shared by devServer and the shipped config still fires" vite.config.js:1 vite.config.js "const API = 'https://staging.acme.io';
+  js_at "js-153 a double-quoted value shared by devServer and the shipped config fires, as on main" vite.config.js:1 vite.config.js "const API = \"https://staging.acme.io\";
 export default defineConfig({ server: { proxy: { '/a': API } }, define: { BASE: API } });"
+  js_at "js-154 a single-quoted host in a build config is not read, as on main" 0 next.config.js "module.exports = { env: { API: 'https://staging.acme.io' } };"
   # A parser inside the scanned tree is never trusted, even while a multi-app scan is on one of its apps.
   D="$(mktemp -d)"; NOGLOBAL="$(mktemp -d)"; printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; chmod +x "$NOGLOBAL/npm"
   for a in one two; do mkdir -p "$D/apps/$a/ios/App" "$D/apps/$a/android" "$D/apps/$a/src"; printf '<plist/>' > "$D/apps/$a/ios/App/Info.plist"
     printf '{"name":"%s","dependencies":{"react-native":"0.80.0"}}\n' "$a" > "$D/apps/$a/package.json"
-    printf "export const api = 'https://staging.acme.io';\n" > "$D/apps/$a/src/api.ts"; done
+    printf "export const api = \"https://staging.acme.io\";\n" > "$D/apps/$a/src/api.ts"; done
   plant_parser "$D"
   OUT="$(BABEL_PARSER_DIR="$D/node_modules/@babel/parser" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
   [ ! -e "$D/node_modules/@babel/parser/MARKER" ] && ok "js-146 a parser at the scan root is refused for every app of a multi-app scan" || bad "js-146 a parser at the scan root is refused for every app of a multi-app scan"

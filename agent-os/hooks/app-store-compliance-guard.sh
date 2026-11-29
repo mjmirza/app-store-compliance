@@ -1629,13 +1629,8 @@ JS_STRINGS_JS='const fs = require("fs");
 const [parserPath, pattern, cfgList] = process.argv.slice(1);
 const { parse } = require(parserPath);
 const re = new RegExp(pattern);
-// Build configs at a package root. A string under a top-level devServer key of the exported config never ships.
+// Build configs at a package root keep the double-quoted grep, so a dev setting in one reads exactly as before.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
-const DEV_KEYS = new Set(["devServer"]);
-// In a vite config the top-level server, preview and test settings never ship either. define and the rest are read.
-const VITE_KEYS = new Set(["server", "preview", "test"]);
-const VITE_CFG = /(^|\/)vite[.]config[.][cm]?[jt]s$/;
-const keyName = (k) => !k ? null : k.type === "Identifier" ? k.name : k.type === "StringLiteral" ? k.value : null;
 // A localhost that is no backend. a dev-only branch or a hostname check holding only a localhost,
 // or a Capacitor or Ionic app origin with nothing else that matches.
 const LOCAL = /localhost|127[.]0[.]0[.]1/gi;
@@ -1646,7 +1641,7 @@ const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostn
 const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => !t ? 0 : (t.type === "Identifier" && t.name === "__DEV__") ? 1 : (t.type === "UnaryExpression" && t.operator === "!") ? -devTest(t.argument) : (t.type === "BinaryExpression" && /^={2,3}$/.test(t.operator) && ((envMember(t.left) && plainText(t.right) === "development") || (envMember(t.right) && plainText(t.left) === "development"))) ? 1 : 0;
-const DEVSRV = 1, LOCALOK = 2;
+const LOCALOK = 2;
 // Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
 const litOnly = (o) => !!o && (o.type === "StringLiteral" || (o.type === "TemplateLiteral" && o.expressions.length === 0) || (o.type === "ArrayExpression" && o.elements.length > 0 && o.elements.every(litOnly)));
 const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock|ImportEqualsDeclaration|ExternalModuleReference)$/;
@@ -1692,79 +1687,10 @@ const pathKeys = (n, amd, cont) => n.type === "BinaryExpression" ? (n.operator =
 // Keys whose values continue a file path already seen, so their own first piece need not start with . or /.
 const contKey = (n, k) => k === "arguments" || ((n.type === "TemplateLiteral" || n.type === "BinaryExpression") && k !== "quasis");
 const typeOnly = (n) => (n.type.startsWith("TS") && !TS_CODE.test(n.type)) || FLOW_TYPE.has(n.type) || n.declare === true || n.importKind === "type" || n.exportKind === "type" || (n.type === "TSModuleDeclaration" && n.declare);
-// The exported config object: export default or module.exports of an object, an array of them, a defineConfig() or merge()
-// call, a function returning one, or a top-level const holding one. Only its direct keys are dev settings.
-const unwrapTs = (e) => { while (e && /^TS(As|Satisfies|NonNull)Expression$/.test(e.type)) e = e.expression; return e; };
-const isModExports = (l) => !!l && l.type === "MemberExpression" && !l.computed && l.object.type === "Identifier" && l.object.name === "module" && l.property.type === "Identifier" && l.property.name === "exports";
-function viteTopProps(ast) {
-  const decls = new Map(), roots = [], props = new WeakSet(), assigned = [];
-  for (const st of ast.program.body) {
-    const d = st.type === "ExportNamedDeclaration" ? st.declaration : st;
-    if (d && d.type === "VariableDeclaration") for (const v of d.declarations) if (v.id.type === "Identifier" && v.init) decls.set(v.id.name, v.init);
-    if (d && d.type === "FunctionDeclaration" && d.id) decls.set(d.id.name, d);
-  }
-  // Every value a function can return, through if, switch, try and blocks, never inside a nested function.
-  const returns = (st, acc) => {
-    if (!st || typeof st !== "object") return acc;
-    if (st.type === "ReturnStatement") { if (st.argument) acc.push(st.argument); return acc; }
-    if (/Function|Class/.test(st.type)) return acc;
-    for (const k of ["body", "consequent", "alternate", "block", "handler", "finalizer", "cases"]) {
-      const v = st[k];
-      if (Array.isArray(v)) v.forEach((x) => returns(x, acc)); else if (v && typeof v === "object") returns(v, acc);
-    }
-    return acc;
-  };
-  const fnBody = (f) => { const b = unwrapTs(f.body); return b.type === "BlockStatement" ? returns(b, []) : [b]; };
-  const collect = (e, byName) => {
-    e = unwrapTs(e);
-    if (!e) return;
-    if (e.type === "ObjectExpression") roots.push(e);
-    else if (e.type === "ArrowFunctionExpression" || e.type === "FunctionExpression" || e.type === "FunctionDeclaration") fnBody(e).forEach((r) => collect(r, true));
-    else if (e.type === "ConditionalExpression") { collect(e.consequent, byName); collect(e.alternate, byName); }
-    else if (e.type === "ArrayExpression") e.elements.forEach((x) => collect(x, byName));
-    else if (e.type === "CallExpression" && e.callee.type === "Identifier" && /^(defineConfig|defineNuxtConfig|mergeConfig|merge)$/.test(e.callee.name)) e.arguments.forEach((x) => collect(x, byName));
-    else if (byName && e.type === "Identifier" && decls.has(e.name)) collect(decls.get(e.name), false);
-  };
-  for (const st of ast.program.body) {
-    if (st.type === "ExportDefaultDeclaration") collect(st.declaration, true);
-    else if (st.type === "ExpressionStatement" && st.expression.type === "AssignmentExpression" && st.expression.operator === "=" && isModExports(st.expression.left)) collect(st.expression.right, true);
-  }
-  for (const o of roots) for (const pr of o.properties) if ((pr.type === "ObjectProperty" || pr.type === "ObjectMethod") && !pr.computed) props.add(pr);
-  // config.devServer = ... on an exported config object sets the same top-level key.
-  const rootSet = new Set(roots);
-  for (const st of ast.program.body) {
-    const e = st.type === "ExpressionStatement" ? st.expression : null;
-    if (!e || e.type !== "AssignmentExpression" || e.operator !== "=" || e.left.type !== "MemberExpression" || e.left.computed) continue;
-    const o = e.left.object, owner = o.type === "Identifier" && decls.has(o.name) ? unwrapTs(decls.get(o.name)) : null;
-    if ((owner && rootSet.has(owner)) || isModExports(o)) assigned.push([keyName(e.left.property), e.right]);
-  }
-  return { props, decls, assigned };
-}
-// Top-level declarations reached only from dev settings, so a value the shipped config also uses is still read.
-function devOnlyDecls(ast, top, devKey) {
-  const refs = new Map(), devRefs = new Map(), out = new Set();
-  const walk = (n, inDev, parent, key) => {
-    if (Array.isArray(n)) { n.forEach((c) => walk(c, inDev, parent, key)); return; }
-    if (!n || typeof n.type !== "string") return;
-    if (n.type === "Identifier" && top.decls.has(n.name)) {
-      const decl = parent && ((parent.type === "VariableDeclarator" && key === "id") || (parent.type === "FunctionDeclaration" && key === "id"));
-      const prop = parent && !parent.computed && ((parent.type === "MemberExpression" && key === "property") || (parent.type === "ObjectProperty" && key === "key"));
-      if (!decl && !prop) { refs.set(n.name, (refs.get(n.name) | 0) + 1); if (inDev) devRefs.set(n.name, (devRefs.get(n.name) | 0) + 1); }
-    }
-    const dev = inDev || (top.props.has(n) && devKey(keyName(n.key)));
-    for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) walk(n[k], dev && !(top.props.has(n) && k === "key"), n, k);
-  };
-  walk(ast.program, false, null, null);
-  for (const [k, v] of top.assigned) if (devKey(k)) walk(v, true, null, null);
-  for (const [name, c] of devRefs) if (c === refs.get(name)) out.add(top.decls.get(name));
-  return out;
-}
-function firstHits(ast, isCfg, isVite) {
-  const top = isCfg ? viteTopProps(ast) : { props: new WeakSet(), decls: new Map(), assigned: [] }, viteTop = top.props;
-  const devKey = (k) => DEV_KEYS.has(k) || (isVite && VITE_KEYS.has(k));
+function firstHits(ast) {
   let best = null, dq = null;
   const stack = [ast.program];
-  // Bits a node passes to its children. DEVSRV under a devServer or proxy key, LOCALOK in a dev-only branch.
+  // Bits a node passes to its children. LOCALOK in a dev-only branch.
   const bits = new WeakMap();
   // Nodes inside a module path: the first argument of require(), import() or require.resolve(), and the source
   // of a static import or export. A string there is a piece of a module path unless it is a URL (#2423 review).
@@ -1772,7 +1698,6 @@ function firstHits(ast, isCfg, isVite) {
   let nb = 0, extra = null;
   const push = (v, path, more) => { if (v && typeof v === "object") { if (path) { inPath.add(v); if (more) cont.add(v); } const b = nb | (extra ? extra(v) : 0); if (b) bits.set(v, (bits.get(v) | 0) | b); } stack.push(v); };
   const mark = (v, b) => { if (v && typeof v === "object") bits.set(v, (bits.get(v) | 0) | b); };
-  if (isCfg) { for (const d of devOnlyDecls(ast, top, devKey)) mark(d, DEVSRV); for (const [k, v] of top.assigned) if (devKey(k)) mark(v, DEVSRV); }
   while (stack.length) {
     const n = stack.pop();
     nb = (n && typeof n === "object") ? (bits.get(n) | 0) : 0; extra = null;
@@ -1781,15 +1706,11 @@ function firstHits(ast, isCfg, isVite) {
     let text = null;
     if (n.type === "StringLiteral") text = n.value;
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
-    // The value of a devServer or proxy key in a build config, and both sides of a hostname check.
-    if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed) {
-      const k = keyName(n.key), dev = viteTop.has(n) && devKey(k);
-      if (dev) extra = (v) => v === n.key ? 0 : DEVSRV;
-    }
+    // Both sides of a hostname check.
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { if (litOnly(n.left)) mark(n.left, LOCALOK); if (litOnly(n.right)) mark(n.right, LOCALOK); }
     if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object) && litOnly(n.arguments[0])) mark(n.arguments[0], LOCALOK);
     if (n.type === "ConditionalExpression" || n.type === "IfStatement") { const d = devTest(n.test); if (d) mark(d > 0 ? n.consequent : n.alternate, LOCALOK); }
-    const quiet = text !== null && ((nb & DEVSRV) || ((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
+    const quiet = text !== null && (((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
     if (text !== null && !quiet && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text))) {
       if (best === null || n.start < best.start) best = n;
       if (n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"") && (dq === null || n.start < dq.start)) dq = n;
@@ -1819,42 +1740,42 @@ const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
   let code;
-  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  try { if (CFG.has(f) || fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
   const ts = /\.(ts|tsx|mts|cts)$/.test(f);
   const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
-  const [hit, dq] = firstHits(ast, CFG.has(f), CFG.has(f) && VITE_CFG.test(f));
+  const [hit, dq] = firstHits(ast);
   out.push(f + "\t" + (hit ? hit.loc.start.line : "-") + "\t" + (dq ? dq.loc.start.line : "-"));
 }
 process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
 # The scanned app never supplies the parser, since loading it would run its code. BABEL_PARSER_DIR or the global
 # npm root is used, and APP_STORE_GUARD_TRUST_PROJECT_BABEL=1 opts in to the copy inside the scanned app.
 JS_PARSER_JS='const fs = require("fs"), path = require("path");
-const [mode, where, dir] = process.argv.slice(1);
+const [mode, where, dir, dir2] = process.argv.slice(1);
 let p = "";
 try {
   if (mode === "project") p = require.resolve("@babel/parser", { paths: [where] });
   else if (JSON.parse(fs.readFileSync(path.join(where, "package.json"), "utf8")).name === "@babel/parser") p = require.resolve(path.resolve(where));
-  if (p && mode !== "project") { const real = fs.realpathSync(p), root = fs.realpathSync(dir) + path.sep; if (real.startsWith(root)) p = ""; }
+  if (p && mode !== "project") { const real = fs.realpathSync(p); for (const d of [dir, dir2].filter(Boolean)) if (real.startsWith(fs.realpathSync(d) + path.sep)) p = ""; }
 } catch (e) { p = ""; }
 process.stdout.write(p);'
 js_parser() {  # prints the path of a trusted @babel/parser, or nothing
   local p="" g d r
   d="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
-  # A parser anywhere in the scanned tree is the project's, so the boundary is the root a multi-app scan started at.
+  # A parser in the scanned tree or in the app being scanned (a linked app can sit outside it) is the project's.
   r="$(cd "${PROJECT_ROOT:-$DIR}" 2>/dev/null && pwd -P)" || r="$d"
   if [ "${APP_STORE_GUARD_TRUST_PROJECT_BABEL:-0}" = 1 ]; then
     p="$(cd / && node -e "$JS_PARSER_JS" project "$d" "$d" 2>/dev/null)"
   fi
   if [ -z "$p" ] && [ -n "${BABEL_PARSER_DIR:-}" ] && [ -d "$BABEL_PARSER_DIR" ]; then
-    g="$(cd "$BABEL_PARSER_DIR" && pwd -P)" && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g" "$r" 2>/dev/null)"
+    g="$(cd "$BABEL_PARSER_DIR" && pwd -P)" && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g" "$r" "$d" 2>/dev/null)"
   fi
   if [ -z "$p" ] && command -v npm >/dev/null 2>&1; then
     # npm turns on Node's compile cache, which would leave node-compile-cache in $TMPDIR after the scan.
     g="$(cd / && NODE_DISABLE_COMPILE_CACHE=1 npm root -g 2>/dev/null)"
-    [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$r" 2>/dev/null)"
+    [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$r" "$d" 2>/dev/null)"
   fi
   printf '%s' "$p"
 }
