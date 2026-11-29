@@ -956,6 +956,12 @@ tsdk_case "a slashy string after a plus does not expose a fake call" 'android {
 targetSdkVersion(37)
 /
 }' 35 build.gradle
+tsdk_case "a slashy string after a comma does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def note = String.format("%s", /Upgrade notes:
+targetSdkVersion(37)
+/)
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
