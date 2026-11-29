@@ -4571,6 +4571,19 @@ export default defineConfig({ server: { proxy: { '/a': API } }, define: { BASE: 
   OUT="$(BABEL_PARSER_DIR="$X/node_modules/@babel/parser" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"
   [ ! -e "$X/node_modules/@babel/parser/MARKER" ] && ok "js-155 a parser in a linked app folder outside the scan root is refused" || bad "js-155 a parser in a linked app folder outside the scan root is refused"
   rm -rf "$D" "$X" "$NOGLOBAL"
+  # A parser in a sibling app's linked folder is refused while the other app is scanned, by both lookups.
+  for how in dir global; do
+    D="$(mktemp -d)"; X="$(mktemp -d)"; NOGLOBAL="$(mktemp -d)"
+    mkdir -p "$D/apps/one/ios/App" "$D/apps/one/src" "$X/ios/App" "$X/src"; printf '{"name":"root","workspaces":["apps/*"]}\n' > "$D/package.json"
+    for a in "$D/apps/one" "$X"; do printf '<plist/>' > "$a/ios/App/Info.plist"; printf '{"name":"m","dependencies":{"react-native":"0.80.0"}}\n' > "$a/package.json"
+      printf "export const api = 'https://staging.acme.io';\n" > "$a/src/api.ts"; done
+    plant_parser "$X"; ln -s "$X" "$D/apps/mobile"
+    if [ "$how" = dir ]; then printf '#!/bin/sh\necho /nonexistent\n' > "$NOGLOBAL/npm"; else printf '#!/bin/sh\necho "%s/node_modules"\n' "$X" > "$NOGLOBAL/npm"; fi
+    chmod +x "$NOGLOBAL/npm"
+    if [ "$how" = dir ]; then OUT="$(BABEL_PARSER_DIR="$X/node_modules/@babel/parser" PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"; else OUT="$(PATH="$NOGLOBAL:$PATH" bash "$GUARD" "$D" 2>&1)"; fi
+    [ ! -e "$X/node_modules/@babel/parser/MARKER" ] && ok "js-156 a parser in a sibling app's linked folder is refused ($how)" || bad "js-156 a parser in a sibling app's linked folder is refused ($how)"
+    rm -rf "$D" "$X" "$NOGLOBAL"
+  done
   js_at "js-93 a single-quoted host in a jest.config.js inside app source stays silent" 0 src/config/jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-94 a single-quoted host in a root jest.config.js stays silent" 0 jest.config.js "module.exports = { testURL: 'http://localhost:3000' };"
   js_at "js-95 a single-quoted host in an msw handler under src/mocks stays silent" 0 src/mocks/handlers.ts "export const h = rest.get('http://localhost:3000/user', r);"
@@ -4585,7 +4598,33 @@ export default defineConfig({ server: { proxy: { '/a': API } }, define: { BASE: 
 if (process.env.NODE_ENV === 'development') { api = \"http://localhost:3000\"; }"
   js_case "js-103 a localhost axios baseURL outside a dev guard fires" src/a.js:1 a.js "export const client = axios.create({ baseURL: 'http://localhost:3000' });"
   js_case "js-104 a localhost in the false branch of __DEV__ fires" src/a.js:1 a.js "export const api = __DEV__ ? 'https://api.acme.io' : 'http://localhost:3000';"
-  js_case "js-105 a staging host in the true branch of __DEV__ still fires" src/a.js:1 a.js "export const api = __DEV__ ? 'https://staging.acme.io' : 'https://api.acme.io';"
+  js_case "js-105 a single-quoted staging host in the true branch of __DEV__ is read as main reads it" 0 a.js "export const api = __DEV__ ? 'https://staging.acme.io' : 'https://api.acme.io';"
+  js_case "js-157 a double-quoted staging host in a __DEV__ block fires, as on main" src/a.js:1 a.js "if (__DEV__) { fetch(\"https://staging.acme.io\"); }"
+  js_case "js-158 a single-quoted staging host in a __DEV__ block is read as main reads it" 0 a.js "if (__DEV__) { fetch('https://staging.acme.io'); }"
+  js_case "js-159 a RequireJS text plugin URL fires" src/a.js:1 a.js "require(['text!https://staging.acme.io/template.html'], render);"
+  js_case "js-160 an AMD define dependency path stays silent" 0 a.js "define(['./staging.config'], function (cfg) { return cfg; });"
+  js_case "js-161 a named AMD define dependency path stays silent" 0 a.js "define('app', ['./staging.config'], function (cfg) { return cfg; });"
+  js_case "js-162 a staging URL in a define options object fires" src/a.js:1 a.js "define({ api: 'https://staging.acme.io' });"
+  js_case "js-163 a localhost under NODE_ENV not production stays silent" 0 a.js "export const api = process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-164 a localhost in an if NODE_ENV not production block stays silent" 0 a.js "let api = 'https://api.acme.io';
+if (process.env.NODE_ENV !== 'production') { api = 'http://localhost:3000'; }"
+  js_case "js-165 a localhost in the false branch of NODE_ENV production stays silent" 0 a.js "export const api = process.env.NODE_ENV === 'production' ? 'https://api.acme.io' : 'http://localhost:3000';"
+  js_case "js-166 a localhost under import.meta.env.DEV stays silent" 0 a.ts "export const api = import.meta.env.DEV ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-167 a localhost under import.meta.env.MODE development stays silent" 0 a.ts "export const api = import.meta.env.MODE === 'development' ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-168 a localhost after __DEV__ && stays silent" 0 a.ts "export const api = __DEV__ && 'http://localhost:8081';"
+  js_case "js-169 a localhost under a const bound to __DEV__ stays silent" 0 a.ts "const isDev = __DEV__;
+export const api = isDev ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_at "js-170 a localhost in a root mocks folder stays silent" 0 mocks/handlers.ts "export const h = http.get('http://localhost:3000/user', r);"
+  js_at "js-171 a localhost in a root scripts folder stays silent" 0 scripts/mock-server.js "const port = 4000;
+app.listen(port, () => console.log(\`Mock API at http://localhost:\${port}\`));"
+  js_case "js-172 a localhost in the production branch of NODE_ENV not production fires" src/a.js:1 a.js "export const api = process.env.NODE_ENV !== 'production' ? 'https://api.acme.io' : 'http://localhost:3000';"
+  js_case "js-173 a localhost under a let bound to __DEV__ fires" src/a.ts:2 a.ts "let isDev = __DEV__;
+export const api = isDev ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-174 a dev alias shadowed by a parameter is not trusted" src/a.ts:2 a.ts "const isDev = __DEV__;
+export function api(isDev) { return isDev ? 'http://localhost:3000' : 'https://api.acme.io'; }"
+  js_case "js-175 a localhost after __DEV__ || fires" src/a.ts:1 a.ts "export const api = __DEV__ || 'http://localhost:8081';"
+  js_case "js-176 a localhost under import.meta.env.PROD fires" src/a.ts:1 a.ts "export const api = import.meta.env.PROD ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_at "js-177 a localhost in src/scripts still fires" src/scripts/api.js:1 src/scripts/api.js "export const api = 'http://localhost:3000';"
   js_case "js-106 a capacitor origin with a staging path still fires" src/a.js:1 a.js "export const u = 'capacitor://localhost/https://staging.acme.io';"
   # #2423 round 3. More dev-only files read only for double quotes, as on main, and bare hosts that main fires on.
   for cfg in wdio.conf.js karma.conf.js proxy.conf.js webpack.dev.js webpack.local.js config/jest.config.js; do

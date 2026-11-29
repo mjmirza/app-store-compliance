@@ -1590,9 +1590,9 @@ ship_has() {  # grep_has over the files that ship. Test files are left out when 
 # where line is the first match in any quote style and dq the first double-quoted one ("-" if none),
 # and "file<TAB>?" for a file it could not parse, which then falls back to the double-quoted grep.
 JS_STR_EXT_RE='\.(js|jsx|ts|tsx|mjs|cjs)$'
-# Test files, test folders, stories, test setup and msw mocks never ship. The new quote styles do not count in
+# Test files, test folders, stories, test setup, msw mocks and root dev scripts never ship. The new quote styles do not count in
 # them, so only today's double-quoted strings can fire there, as before (#2402).
-JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook)/|(^|/)src/mocks/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
+JS_NOSHIP_RE='(^|/|[.])(test|spec)[.][cm]?[jt]sx?$|[.]e2e[.][cm]?[jt]sx?$|(^|/)(__tests__|__mocks__|__fixtures__|test|tests|e2e|detox|cypress|playwright|[.]storybook)/|(^|/)mocks/|^scripts/|(^|/)(apps|packages)/[^/]+/scripts/|[.]stories[.]([cm]?[jt]sx?|mdx)$|(^|/)(setupTests|setupJest|(jest|vitest)[.]setup)[.][cm]?[jt]sx?$'
 # Test, lint and style tool configs never ship either, but only at the scan root or a package root (#2423).
 JS_TOOLCFG_RE='^((playwright|jest|vitest|cypress|detox|karma|wdio|eslint|prettier|tailwind|postcss|stylelint|commitlint)[.]config|proxy[.]conf|webpack[.](dev|development|local)([.]config)?|webpack[.]config[.](dev|development|local))[.][cm]?[jt]s$'
 # A jest, vitest, karma or wdio config is a test tool wherever it lives.
@@ -1639,8 +1639,24 @@ const APP_ORIGIN = /^(capacitor|ionic):\/\/localhost/i;
 const appOrigin = (t) => APP_ORIGIN.test(t) && !re.test(t.replace(APP_ORIGIN, ""));
 const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostname") || (a.type === "MemberExpression" && !a.computed && a.property.type === "Identifier" && a.property.name === "hostname"));
 const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
+// import.meta.env, the Vite build flags.
+const metaEnv = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "env" && a.object.type === "MetaProperty";
+const modeMember = (a) => envMember(a) || (!!a && a.type === "MemberExpression" && !a.computed && a.property.name === "MODE" && metaEnv(a.object));
+// Names a file binds once to a dev test, as in const isDev = __DEV__.
+const DEV_ALIAS = new Map();
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
-const devTest = (t) => !t ? 0 : (t.type === "Identifier" && t.name === "__DEV__") ? 1 : (t.type === "UnaryExpression" && t.operator === "!") ? -devTest(t.argument) : (t.type === "BinaryExpression" && /^={2,3}$/.test(t.operator) && ((envMember(t.left) && plainText(t.right) === "development") || (envMember(t.right) && plainText(t.left) === "development"))) ? 1 : 0;
+const devTest = (t) => {
+  if (!t) return 0;
+  if (t.type === "Identifier") return t.name === "__DEV__" ? 1 : (DEV_ALIAS.get(t.name) || 0);
+  if (t.type === "MemberExpression" && !t.computed && metaEnv(t.object)) return t.property.name === "DEV" ? 1 : t.property.name === "PROD" ? -1 : 0;
+  if (t.type === "UnaryExpression" && t.operator === "!") return -devTest(t.argument);
+  if (t.type === "BinaryExpression" && /^[!=]={1,2}$/.test(t.operator)) {
+    const v = modeMember(t.left) ? plainText(t.right) : modeMember(t.right) ? plainText(t.left) : null;
+    const d = v === "development" ? 1 : v === "production" ? -1 : 0;
+    return t.operator[0] === "!" ? -d : d;
+  }
+  return 0;
+};
 const LOCALOK = 2;
 // Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
 const litOnly = (o) => !!o && (o.type === "StringLiteral" || (o.type === "TemplateLiteral" && o.expressions.length === 0) || (o.type === "ArrayExpression" && o.elements.length > 0 && o.elements.every(litOnly)));
@@ -1710,8 +1726,11 @@ function firstHits(ast) {
     if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { if (litOnly(n.left)) mark(n.left, LOCALOK); if (litOnly(n.right)) mark(n.right, LOCALOK); }
     if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object) && litOnly(n.arguments[0])) mark(n.arguments[0], LOCALOK);
     if (n.type === "ConditionalExpression" || n.type === "IfStatement") { const d = devTest(n.test); if (d) mark(d > 0 ? n.consequent : n.alternate, LOCALOK); }
+    if (n.type === "LogicalExpression") { const d = devTest(n.left); if ((n.operator === "&&" && d > 0) || (n.operator === "||" && d < 0)) mark(n.right, LOCALOK); }
     const quiet = text !== null && (((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
-    if (text !== null && !quiet && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text))) {
+    // In a dev-only branch a string counts only when double-quoted, the way main reads it.
+    const dqLit = n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"");
+    if (text !== null && !quiet && (!(nb & LOCALOK) || dqLit) && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text.replace(/^[^!]*!/, "")))) {
       if (best === null || n.start < best.start) best = n;
       if (n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"") && (dq === null || n.start < dq.start)) dq = n;
     }
@@ -1721,9 +1740,15 @@ function firstHits(ast) {
     const resolvesPath = !!c && c.type === "MemberExpression" && c.object.type === "Identifier" && c.object.name === "require" && (c.computed ? plainText(c.property) === "resolve" : c.property.type === "Identifier" && c.property.name === "resolve");
     const loadsModule = !!c && (c.type === "Import" || (c.type === "Identifier" && c.name === "require") || resolvesPath);
     const takesPath = !loadsModule && pathCall(n) && modLike(n.arguments[0]);
+    // AMD define([deps], f) and define("id", [deps], f) name modules in their first two string or array arguments.
+    const defines = !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
       if (takesPath && k === "arguments") { n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
+      if (defines && k === "arguments") {
+        n.arguments.forEach((a, i) => { const p = i < 2 && !!a && (a.type === "ArrayExpression" || a.type === "StringLiteral"); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
+        continue;
+      }
       if (loadsModule && k === "arguments") {
         const a0 = n.arguments[0];
         if (a0 && a0.type === "ArrayExpression" && c.type === "Identifier") amd.add(a0);
@@ -1736,6 +1761,21 @@ function firstHits(ast) {
   }
   return [best, dq];
 }
+// Collects const names bound to a dev test. A name bound more than once in the file, by a declaration or a
+// parameter, is not trusted.
+function devAliases(ast) {
+  DEV_ALIAS.clear(); const count = new Map(), cand = new Map(), st = [ast];
+  const bind = (id) => { if (id && id.type === "Identifier") count.set(id.name, (count.get(id.name) || 0) + 1); };
+  while (st.length) {
+    const n = st.pop();
+    if (!n || typeof n !== "object") continue;
+    if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
+    if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); const v = n.kind === "const" && d.id.type === "Identifier" ? devTest(d.init) : 0; if (v) cand.set(d.id.name, v); }
+    if (/Function/.test(n.type) && Array.isArray(n.params)) n.params.forEach(bind);
+    for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);
+  }
+  for (const [k, v] of cand) if (count.get(k) === 1) DEV_ALIAS.set(k, v);
+}
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
@@ -1746,6 +1786,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
+  devAliases(ast);
   const [hit, dq] = firstHits(ast);
   out.push(f + "\t" + (hit ? hit.loc.start.line : "-") + "\t" + (dq ? dq.loc.start.line : "-"));
 }
@@ -1753,19 +1794,21 @@ process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
 # The scanned app never supplies the parser, since loading it would run its code. BABEL_PARSER_DIR or the global
 # npm root is used, and APP_STORE_GUARD_TRUST_PROJECT_BABEL=1 opts in to the copy inside the scanned app.
 JS_PARSER_JS='const fs = require("fs"), path = require("path");
-const [mode, where, dir, dir2] = process.argv.slice(1);
+const [mode, where, ...dirs] = process.argv.slice(1);
 let p = "";
 try {
   if (mode === "project") p = require.resolve("@babel/parser", { paths: [where] });
   else if (JSON.parse(fs.readFileSync(path.join(where, "package.json"), "utf8")).name === "@babel/parser") p = require.resolve(path.resolve(where));
-  if (p && mode !== "project") { const real = fs.realpathSync(p); for (const d of [dir, dir2].filter(Boolean)) if (real.startsWith(fs.realpathSync(d) + path.sep)) p = ""; }
+  if (p && mode !== "project") { const real = fs.realpathSync(p); for (const d of dirs.join("\n").split("\n").filter(Boolean)) { let rd; try { rd = fs.realpathSync(d); } catch (e) { continue; } if (real === rd || real.startsWith(rd + path.sep)) p = ""; } }
 } catch (e) { p = ""; }
 process.stdout.write(p);'
 js_parser() {  # prints the path of a trusted @babel/parser, or nothing
   local p="" g d r
   d="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
-  # A parser in the scanned tree or in the app being scanned (a linked app can sit outside it) is the project's.
+  # A parser in the scanned tree or in any app of the scan (a linked app can sit outside it) is the project's.
   r="$(cd "${PROJECT_ROOT:-$DIR}" 2>/dev/null && pwd -P)" || r="$d"
+  r="$r
+${ALL_APP_ROOTS:-}"
   if [ "${APP_STORE_GUARD_TRUST_PROJECT_BABEL:-0}" = 1 ]; then
     p="$(cd / && node -e "$JS_PARSER_JS" project "$d" "$d" 2>/dev/null)"
   fi
@@ -4212,6 +4255,7 @@ echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
 rule_pack_line
 ROOTS="$(app_roots)"
+ALL_APP_ROOTS="$ROOTS"
 if [ -n "$ROOTS" ]; then
   PROJECT_ROOT="${DIR%/}"
   echo "Apps. $(printf '%s\n' "$ROOTS" | grep -c .) app roots, each scanned on its own"
