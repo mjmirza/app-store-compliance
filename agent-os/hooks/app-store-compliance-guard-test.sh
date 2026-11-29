@@ -4667,9 +4667,9 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
   [ -z "$(find "$H" -type f 2>/dev/null | grep _logs)" ] && ok "js-193 the global parser lookup writes no npm log" || bad "js-193 the global parser lookup writes no npm log"
   rm -rf "$D" "$H"
   js_case "js-194 a define value with no deps fires" src/a.ts:1 a.ts "define('apiHost', 'localhost');"
-  js_case "js-195 __DEV__ === true is a dev test" 0 a.ts "if (__DEV__ === true) { fetch('http://localhost:3000'); }"
-  js_case "js-196 PROD === false is a dev test" 0 a.ts "if (import.meta.env.PROD === false) { fetch('http://localhost:3000'); }"
-  js_case "js-197 __DEV__ !== false is a dev test" 0 a.ts "if (__DEV__ !== false) { fetch('http://localhost:3000'); }"
+  js_case "js-195 __DEV__ === true is a dev test" 0 a.ts 'if (__DEV__ === true) { fetch("http://localhost:3000"); }'
+  js_case "js-196 PROD === false is a dev test" 0 a.ts 'if (import.meta.env.PROD === false) { fetch("http://localhost:3000"); }'
+  js_case "js-197 __DEV__ !== false is a dev test" 0 a.ts 'if (__DEV__ !== false) { fetch("http://localhost:3000"); }'
   js_case "js-198 __DEV__ === false is not a dev test" src/a.ts:1 a.ts "if (__DEV__ === false) { fetch('http://localhost:3000'); }"
   js_case "js-199 a __DEV__ the app binds itself is not the dev flag" src/a.ts:1 a.ts "function send(__DEV__ = true) { if (__DEV__) fetch('http://localhost:3000'); } send();"
   js_case "js-200 a single-quoted 127.0.0.1 fires" src/a.ts:1 a.ts "export const api = 'http://127.0.0.1:3000';"
@@ -4700,30 +4700,43 @@ function g() { function isDev() { return true; } return isDev ? "http://localhos
   js_case "js-210 a dev alias shadowed by an import fires" src/a.js:3 a.js 'import { isDev } from "./flags";
 function f() { const isDev = __DEV__; return isDev; }
 export const api = isDev ? "http://localhost:3000" : "https://api.acme.io";'
-  js_case "js-211 true === __DEV__ is a dev test" 0 a.ts "export const api = (true === __DEV__) ? 'http://localhost:3000' : 'https://api.acme.io';"
-  js_case "js-212 a NODE_ENV test written right to left is a dev test" 0 a.ts "export const api = 'development' === process.env.NODE_ENV ? 'http://localhost:3000' : 'https://api.acme.io';"
-  js_case "js-213 a destructured hostname compared with localhost stays silent" 0 a.ts "const { hostname } = window.location;
-export const local = hostname === 'localhost';"
+  js_case "js-211 true === __DEV__ is a dev test" 0 a.ts 'export const api = (true === __DEV__) ? "http://localhost:3000" : "https://api.acme.io";'
+  js_case "js-212 a NODE_ENV test written right to left is a dev test" 0 a.ts 'export const api = "development" === process.env.NODE_ENV ? "http://localhost:3000" : "https://api.acme.io";'
+  js_case "js-213 a destructured hostname compared with localhost stays silent" 0 a.ts 'const { hostname } = window.location;
+export const local = hostname === "localhost";'
   js_case "js-214 a hostname compared with a template localhost stays silent" 0 a.ts 'export const local = window.location.hostname === `localhost`;'
-  js_case "js-215 a hostname compared with a list holding localhost stays silent" 0 a.ts "export const local = window.location.hostname == ['localhost'];"
+  js_case "js-215 a hostname compared with a list holding localhost stays silent" 0 a.ts 'export const local = window.location.hostname == ["localhost"];'
   js_case "js-216 a TS parameter property default fires" src/api.ts:1 api.ts "export class Api { constructor(private base = 'http://localhost:3000') {} }"
-  js_case "js-217 an import type source stays silent" 0 api.ts "import type { Api } from 'http://localhost:3000/types.js';
-export const n = 1;"
-  js_case "js-218 an export type source stays silent" 0 api.ts "export type { Api } from 'http://localhost:3000/types.js';"
-  js_case "js-219 a Flow declare module stays silent" 0 api.js "// @flow
-declare module 'staging.acme.io' { declare module.exports: any; }
-export const n = 1;"
+  js_case "js-217 an import type source stays silent" 0 api.ts 'import type { Api } from "http://localhost:3000/types.js";
+export const n = 1;'
+  js_case "js-218 an export type source stays silent" 0 api.ts 'export type { Api } from "http://localhost:3000/types.js";'
+  js_case "js-219 a Flow declare module stays silent" 0 api.js '// @flow
+declare module "staging.acme.io" { declare module.exports: any; }
+export const n = 1;'
   js_case "js-220 a require of a plain template file name stays silent" 0 a.js 'export default require(`staging.config.js`);'
   js_case "js-221 a template piece inside path.join stays silent" 0 a.js 'const env = "dev";
 export default require(path.join(__dirname, `${env}.staging.js`));'
-  js_case "js-222 __dirname plus a file stays silent" 0 a.js "export default require(__dirname + '/staging.cfg');"
+  js_case "js-222 __dirname plus a file stays silent" 0 a.js 'export default require(__dirname + "/staging.cfg");'
   js_case "js-223 a path with an http: piece fires" src/a.js:1 a.js "export default require(base + '/http:/staging.x.js');"
   js_case "js-224 a define list after the deps fires" src/a.js:1 a.js "define('cfg', ['./dep'], ['staging.acme.io']);"
-  js_case "js-225 a file inside path.resolve stays silent" 0 a.js "export default require(path.resolve(__dirname, './staging.config.js'));"
-  js_case "js-226 an import.meta.glob list stays silent" 0 a.ts "export const m = import.meta.glob(['./env/staging.web.ts', './env/prod.web.ts']);"
-  js_case "js-227 a worker file name passed to new URL stays silent" 0 a.ts "export const w = new URL('staging.worker.js', import.meta.url);"
-  js_case "js-228 a string written as a JSX child stays silent" 0 App.tsx "export const A = () => <Text>{'Open http://localhost:3000'}</Text>;"
+  js_case "js-225 a file inside path.resolve stays silent" 0 a.js 'export default require(path.resolve(__dirname, "./staging.config.js"));'
+  js_case "js-226 an import.meta.glob list stays silent" 0 a.ts 'export const m = import.meta.glob(["./env/staging.web.ts", "./env/prod.web.ts"]);'
+  js_case "js-227 a worker file name passed to new URL stays silent" 0 a.ts 'export const w = new URL("staging.worker.js", import.meta.url);'
+  js_case "js-228 a string written as a JSX child stays silent" 0 App.tsx 'export const A = () => <Text>{"Open http://localhost:3000"}</Text>;'
   js_case "js-229 a built string as a JSX child fires" src/App.tsx:1 App.tsx "export const A = () => <Text>{'http://localhost:3000' + path}</Text>;"
+  js_case "js-236 a URL written as a JSX child fires, a component can fetch its children" src/App.tsx:2 App.tsx 'function Request({ children }) { fetch(children); return null; }
+export const App = () => <Request>{"http://localhost:3000"}</Request>;'
+  js_case "js-237 a dev alias shadowed by an enum fires" src/api.ts:4 api.ts 'const isDev = __DEV__;
+function send() {
+  enum isDev { Enabled }
+  if (isDev) fetch("http://localhost:3000");
+}'
+  js_case "js-238 a NODE_ENV test on a process the file binds fires" src/api.js:2 api.js 'export function send(process = { env: { NODE_ENV: "development" } }) {
+  if (process.env.NODE_ENV === "development") fetch("http://localhost:3000");
+}'
+  js_case "js-239 an accessibility hint that quotes a host stays silent" 0 Help.tsx 'export const Help = () => <Text accessibilityHint="Open http://localhost:3000 in your browser">Local setup</Text>;'
+  js_case "js-240 a URL in a JSX title attribute still fires" src/A.tsx:1 A.tsx 'export const A = () => <Link title="http://localhost:3000" />;'
+  js_case "js-241 a host in another JSX attribute still fires" src/A.tsx:1 A.tsx "export const A = () => <Text accessibilityHint={'x'} data-host='staging.acme.io' />;"
   js_case "js-230 a proxy.conf in src stays silent" 0 proxy.conf.js "module.exports = { '/api': { target: 'http://localhost:3000', secure: false } };"
   D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/web"
   printf "module.exports = { '/api': { target: 'http://localhost:3000' } };\n" > "$D/web/proxy.conf.js"

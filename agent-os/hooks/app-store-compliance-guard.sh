@@ -1638,13 +1638,13 @@ const localOnly = (t) => { LOCAL.lastIndex = 0; return !re.test(t.replace(LOCAL,
 const APP_ORIGIN = /^(capacitor|ionic):\/\/localhost/i;
 const appOrigin = (t) => APP_ORIGIN.test(t) && !re.test(t.replace(APP_ORIGIN, ""));
 const hostnameRef = (a) => !!a && ((a.type === "Identifier" && a.name === "hostname") || (a.type === "MemberExpression" && !a.computed && a.property.type === "Identifier" && a.property.name === "hostname"));
-const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process";
+const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "NODE_ENV" && a.object.type === "MemberExpression" && !a.object.computed && a.object.property.name === "env" && a.object.object.type === "Identifier" && a.object.object.name === "process" && !PROCESS_BOUND;
 // import.meta.env, the Vite build flags.
 const metaEnv = (a) => !!a && a.type === "MemberExpression" && !a.computed && a.property.name === "env" && a.object.type === "MetaProperty";
 const modeMember = (a) => envMember(a);
 // Names a file binds once to a dev test, as in const isDev = __DEV__.
 const DEV_ALIAS = new Map();
-let DEV_BOUND = false;
+let DEV_BOUND = false, PROCESS_BOUND = false;
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => {
   if (!t) return 0;
@@ -1664,6 +1664,7 @@ const devTest = (t) => {
   return 0;
 };
 const LOCALOK = 2;
+const TEXT_ATTR = /^(accessibility(Label|Hint)|aria-(label|description)|title|placeholder|alt)$/;
 // Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
 const litOnly = (o) => !!o && (o.type === "StringLiteral" || (o.type === "TemplateLiteral" && o.expressions.length === 0) || (o.type === "ArrayExpression" && o.elements.length > 0 && o.elements.every(litOnly)));
 const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock|ImportEqualsDeclaration|ExternalModuleReference)$/;
@@ -1752,7 +1753,8 @@ function firstHits(ast) {
     const defines = !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
-      if ((n.type === "JSXElement" || n.type === "JSXFragment") && k === "children") { for (const ch of n.children) if (!(ch && ch.type === "JSXExpressionContainer" && plainText(ch.expression) !== null)) push(ch, false); continue; }
+      if (n.type === "JSXAttribute" && k === "value" && n.name.type === "JSXIdentifier" && TEXT_ATTR.test(n.name.name) && plainText(n.value) !== null && !URL_LIKE.test(plainText(n.value).trim())) continue;
+      if ((n.type === "JSXElement" || n.type === "JSXFragment") && k === "children") { for (const ch of n.children) if (!(ch && ch.type === "JSXExpressionContainer" && plainText(ch.expression) !== null && !URL_LIKE.test(plainText(ch.expression).trim()))) push(ch, false); continue; }
       if (takesPath && k === "arguments") { if (n.arguments[0].type === "ArrayExpression") amd.add(n.arguments[0]); n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
       if (defines && k === "arguments") {
         n.arguments.forEach((a, i) => { const p = !!a && (a.type === "ArrayExpression" ? i < 2 : a.type === "StringLiteral" && i === 0 && n.arguments.length > 1); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
@@ -1790,12 +1792,12 @@ function devAliases(ast) {
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
     if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
     if (Array.isArray(n.params)) n.params.forEach(bind);
-    if (/Function|Class/.test(n.type) && n.id) bind(n.id);
+    if ((/Function|Class/.test(n.type) || /^TS(Enum|Module)Declaration$/.test(n.type)) && n.id) bind(n.id);
     if (n.type === "CatchClause") bind(n.param);
     if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) bind(n.local);
     for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);
   }
-  DEV_BOUND = (count.get("__DEV__") || 0) > 0;
+  DEV_BOUND = (count.get("__DEV__") || 0) > 0; PROCESS_BOUND = (count.get("process") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
 const out = [];
