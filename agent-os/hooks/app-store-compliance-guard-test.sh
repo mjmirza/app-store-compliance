@@ -6667,6 +6667,18 @@ ln -s "$P/src" "$P/mobile"
 OUT="$(cd "$P/mobile" && bash "$GUARD" . 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && ok "2431-94 src/dist-dev reached through a symlink is still source" || bad "2431-94 src/dist-dev reached through a symlink is still source"
 rm -rf "$P"
+# A marker is still found when the host has enough native files that grep runs in several batches.
+D="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$D/Native/Host.swift"
+LONG="$(printf 'a%.0s' $(seq 1 240))"; L="$D/Native/vendor/$LONG/$LONG/$LONG"; mkdir -p "$L"; i=0
+while [ "$i" -lt 1500 ]; do : > "$L/$i.mm"; i=$((i+1)); done
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-95 a marker is found across several grep batches" || ok "2431-95 a marker is found across several grep batches"
+rm -rf "$D"
+# A native source file that is a symlink out of the project is not read, so its marker does not pool the host.
+D="$(mktemp -d)"; X="$(mktemp -d)"; mk_rn_brownfield "$D"; printf 'import React\n' > "$X/Host.swift"; ln -s "$X/Host.swift" "$D/Native/Host.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-96 a symlinked native file outside the project is not read" || bad "2431-96 a symlinked native file outside the project is not read"
+rm -rf "$D" "$X"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
