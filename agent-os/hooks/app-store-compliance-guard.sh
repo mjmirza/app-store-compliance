@@ -1681,8 +1681,13 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 # Build output and tool caches never ship, so app discovery and the source list both skip them (#2431).
 # dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
 OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \))
-output_path() {  # 0 if a path from find sits in a pruned build or cache folder, a symlink to one included
-  case "/${1#"$DIR"}/" in */grafana-data/*|*/graphify-out/*|*/.superpowers/*|*/.next/*) return 0 ;; */src/dist-dev/*) return 1 ;; */dist-dev/*) return 0 ;; esac
+output_path() {  # 0 if any folder in a path from find is a pruned build or cache folder, a symlink to one included
+  local rest="${1#"$DIR"}" part prev=""
+  while [ -n "$rest" ]; do
+    rest="${rest#/}"; part="${rest%%/*}"; [ "$part" = "$rest" ] && rest="" || rest="${rest#*/}"
+    case "$part" in grafana-data|graphify-out|.superpowers|.next) return 0 ;; dist-dev) [ "$prev" = src ] || return 0 ;; esac
+    prev="$part"
+  done
   return 1
 }
 find_app() {  # find_app <maxdepth> <find name expression...>
@@ -2191,7 +2196,7 @@ JS_TEST_RE='[.](test|spec)[.][jt]sx?$'
 # A glob or context import (import.meta.glob, require.context) can bundle a test file unnamed, so it keeps them too.
 TEST_IMPORTERS="$({ grep -E '[.]([cm]?[jt]sx?|html?|vue|svelte|astro)$' "$FILELIST" 2>/dev/null | grep -vE "$JS_TEST_RE"
   find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name build -o -name dist -o -name DerivedData -o -name vendor \
-    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test -o -name e2e \) -prune \) \
+    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test -o -name e2e "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o -type f \( -name '*.vue' -o -name '*.svelte' -o -name '*.astro' -o -name '*.html' -o -name '*.htm' -o -name '*.mjs' -o -name '*.cjs' \) -print 2>/dev/null; } \
   | tr '\n' '\0' | xargs -0 grep -EIl -e "['\"\`][^'\"\`]*[.](test|spec)([.][cm]?[jt]sx?)?([?#][^'\"\`]*)?['\"\`]" -e "=[[:space:]]*[^[:space:]>='\"\`]*[.](test|spec)[.][cm]?[jt]sx?([?#][^[:space:]>]*)?([[:space:]>]|$)" -e 'import[.]meta[.]glob|require[.]context' 2>/dev/null || true)"
 # Expo Router bundles every file under app/ as a route, test files included, so those stay.
@@ -2206,7 +2211,7 @@ NOSHIP_RE='(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|__e2e__
 # package.json ships only when code imports or requires it. Any path naming package.json counts, an
 # extensionless one through a relative or alias path. Vue, Svelte, Astro and .mjs files are not in the source list, so they are found here too.
 { grep -v '/package[.]json$' "$FILELIST" 2>/dev/null
-  find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name build -o -name dist -o -name DerivedData -o -name vendor \) -prune \) \
+  find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name build -o -name dist -o -name DerivedData -o -name vendor "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o -type f \( -name '*.vue' -o -name '*.svelte' -o -name '*.astro' -o -name '*.mjs' -o -name '*.cjs' \) -print 2>/dev/null; } \
   | tr '\n' '\0' | xargs -0 grep -IlE "['\"\`]([^'\"\`]*package[.]json|[^'\"\`]*/package)([?][^'\"\`]*)?['\"\`]" 2>/dev/null | grep . >/dev/null \
   || NOSHIP_RE="$NOSHIP_RE|(^|/)package[.]json\$"
@@ -3525,7 +3530,7 @@ if [ "$IS_WEB" -eq 1 ]; then
     fi
   fi
   if nolock_has 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'; then
-    if ! grep_has 'consentTracking|disableTracking|optOutTracking|trackingPreferences'; then
+    if ! nolock_has 'consentTracking|disableTracking|optOutTracking|trackingPreferences'; then
       finding high "WEB-TRACKING-TECHNOLOGIES" "Third-party tracking technologies loaded without consent" "Load third-party tracking scripts and pixels conditionally only after receiving explicit user cookie consent." nolock 'gtag|fbq|google-analytics|trackingPixel|analytics\.js|hotjar'
     fi
   fi
