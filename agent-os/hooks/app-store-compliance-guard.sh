@@ -3220,15 +3220,15 @@ if [ "$IS_AND" -eq 1 ]; then
   # whole call at a line start or after { or ;, outside comments and strings, so text or (34 + 2) is not read.
   TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
-  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { inb = 0; tq = ""; q = ""; gd = 0; nq = ""; cont = 0 }
+  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { kts = (FILENAME ~ /[.]kts$/); inb = 0; tq = ""; q = ""; gd = 0; nq = ""; cont = 0 }
         { out = ""; n = length($0); i = 1; lc = ""
-          if (!(cont || q == "/" || q == "$/")) { q = ""; gd = 0; nq = "" }
+          if (!(cont || gd > 0 || q == "/" || q == "$/")) { q = ""; gd = 0; nq = "" }
           cont = 0
           while (i <= n) {
             c = substr($0, i, 1); c2 = substr($0, i, 2); c3 = substr($0, i, 3)
-            if (inb) { if (c2 == "*/") { inb--; i += 2 } else if (c2 == "/*") { inb++; i += 2 } else i++; continue }
-            if (tq != "") { if (c == "\\") { i += 2; continue }; if (c3 == tq) { tq = ""; out = out " "; lc = "s"; i += 3 } else i++; continue }
-            if (q == "$/") { if (c2 == "/$") { q = ""; out = out " "; lc = "s"; i += 2 } else i++; continue }
+            if (inb) { if (c2 == "*/") { inb--; i += 2 } else if (kts && c2 == "/*") { inb++; i += 2 } else i++; continue }
+            if (tq != "") { if (!kts && c == "\\") { i += 2; continue }; if (c3 == tq) { tq = ""; out = out " "; lc = "s"; i += 3 } else i++; continue }
+            if (q == "$/") { if (c2 == "$$" || c2 == "$/") { i += 2 } else if (c2 == "/$") { q = ""; out = out " "; lc = "s"; i += 2 } else i++; continue }
             if (q != "") {
               if (gd > 0) {
                 if (nq != "") { if (c == "\\") { i += 2; continue }; if (c == nq) nq = ""; i++; continue }
@@ -3242,9 +3242,9 @@ if [ "$IS_AND" -eq 1 ]; then
             }
             if (c2 == "//") break
             if (c2 == "/*") { inb = 1; out = out " "; i += 2; continue }
-            if (c3 == "\"\"\"" || c3 == SQ SQ SQ) { tq = c3; out = out " "; i += 3; continue }
+            if (c3 == "\"\"\"" || (!kts && c3 == SQ SQ SQ)) { tq = c3; out = out " "; i += 3; continue }
             if (c == "\"" || c == SQ) { q = c; out = out " "; i++; continue }
-            if ((c == "/" || c2 == "$/") && (lc == "" || lc == "[" || lc ~ /[=(,:~!&|?]/)) { if (c2 == "$/") { q = "$/"; i += 2 } else { q = "/"; i++ }; out = out " "; continue }
+            if (!kts && (c == "/" || c2 == "$/") && (lc == "[" || lc ~ /[=(,:~?&|]/ || out ~ /(^|[^A-Za-z0-9_])(return|case|assert|in)[[:space:]]*$/)) { if (c2 == "$/") { q = "$/"; i += 2 } else { q = "/"; i++ }; out = out " "; continue }
             out = out c; if (c !~ /[[:space:]]/) lc = c; i++
           }
           if (q != "" && substr($0, n, 1) == "\\") cont = 1
