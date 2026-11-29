@@ -6686,6 +6686,33 @@ for MK in 'import ReactiveSwift' '#import <Flutter/FlutterXh>' '#import <Capacit
   grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-97 a near miss ($MK) keeps the native app apart" || bad "2431-97 a near miss ($MK) keeps the native app apart"
   rm -rf "$D"
 done
+# A marker inside a pruned folder (vendored packages, build output, caches) does not pool the native app.
+for PD in Pods node_modules build grafana-data graphify-out .superpowers .next dist-dev; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD/pkg"; printf 'import React\n' > "$D/Native/$PD/pkg/Host.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-98 a marker under $PD keeps the native app apart" || bad "2431-98 a marker under $PD keeps the native app apart"
+  rm -rf "$D"
+done
+# A plist, an Xcode project or an app build.gradle that sits only in a pruned folder does not make a native app.
+for PD in Pods node_modules build; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD/x"; mv "$D/Native/Info.plist" "$D/Native/$PD/x/Info.plist"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an Info.plist only under $PD is not a native app" || ok "2431-99 an Info.plist only under $PD is not a native app"
+  rm -rf "$D"
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/$PD"; mv "$D/Native/Native.xcodeproj" "$D/Native/$PD/Native.xcodeproj"; mkdir -p "$D/Native/Native.xcworkspace"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an Xcode app project only under $PD is not a native app" || ok "2431-99 an Xcode app project only under $PD is not a native app"
+  rm -rf "$D"
+done
+for PD in node_modules build; do
+  D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/Native/app/src/main" "$D/Native/$PD/app"; printf "include ':app'\n" > "$D/Native/settings.gradle"
+  printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$D/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$D/app.json"
+  printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradle"; printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+  printf 'apply plugin: "com.android.application"\n' > "$D/Native/$PD/app/build.gradle"; printf '<manifest package="c.d"/>\n' > "$D/Native/app/src/main/AndroidManifest.xml"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-99 an app build.gradle only under $PD is not a native app" || ok "2431-99 an app build.gradle only under $PD is not a native app"
+  rm -rf "$D"
+done
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
