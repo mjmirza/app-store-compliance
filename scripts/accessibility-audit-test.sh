@@ -1413,6 +1413,32 @@ else
   bad "Objective-C comments do not nest, so code after the first close is read. Output:"; echo "$OUT"
 fi
 
+mkdir -p "$CODEVIEW_DIR/return-regex"
+cat << 'EOF' > "$CODEVIEW_DIR/return-regex/V.swift"
+func f() -> Regex<Substring> {
+  return /"""/
+}
+func g() { withAnimation { } }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/return-regex" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a regex after return holding three quotes does not hide later code"
+else
+  bad "a regex after return holding three quotes does not hide later code. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-adjacent"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-adjacent/V.m"
+id hint = @"""quoted";
+[animator withAnimation];
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-adjacent" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "Objective-C has no triple-quoted string"
+else
+  bad "Objective-C has no triple-quoted string. Output:"; echo "$OUT"
+fi
+
 rm -rf "$CODEVIEW_DIR"
 
 echo ""

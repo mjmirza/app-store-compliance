@@ -280,6 +280,7 @@ def swift_code_only(content):
     return "".join(out)
 
 _REGEX_AFTER = set("(,=:[{;!&|?^~+-*%<>")
+_REGEX_WORD = re.compile(r"(?<![\w])(return|in|case|where|if|guard|while|else|try|await|throw|yield)$")
 
 
 def motion_code(content, objc=False):
@@ -293,9 +294,13 @@ def motion_code(content, objc=False):
             if out[k] != "\n":
                 out[k] = " "
 
+    nl = [-1]
+
     def line_end(j):
-        k = content.find("\n", j)
-        return n if k == -1 else k
+        if nl[0] < j:
+            k = content.find("\n", j)
+            nl[0] = n if k == -1 else k
+        return nl[0]
 
     # ["c", depth] is code (depth None at top level), ["s", close, esc, multi] a string body.
     stack = [["c", None]]
@@ -362,7 +367,7 @@ def motion_code(content, objc=False):
                 blank(q + 1, end)
                 i = min(n, end + 1 + hashes)
             elif q < n and content[q] == '"':
-                multi = content.startswith('"""', q)
+                multi = not objc and content.startswith('"""', q)
                 close = ('"""' if multi else '"') + "#" * hashes
                 stack.append(["s", close, "\\" + "#" * hashes, multi])
                 i = q + (3 if multi else 1)
@@ -375,7 +380,9 @@ def motion_code(content, objc=False):
             j, e = i + 1, line_end(i)
             while j < e and content[j] != "/":
                 j += 2 if content[j] == "\\" else 1
-            if (p < 0 or content[p] == "\n" or content[p] in _REGEX_AFTER) and j < e:
+            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER
+            word = _REGEX_WORD.search(content, max(0, p - 7), p + 1)
+            if j < e and (starts or word or '"' in content[i + 1 : j]):
                 blank(i + 1, j)
                 i = j + 1
             else:
