@@ -3391,9 +3391,9 @@ def id_kind(s):
     if not (t[0] in LB + ":$<" or t.startswith(BS + LP)):
         return ""
     name = NONAME.sub("", t).lower()
-    if name in SELF_IDS or name.split(".")[-1] in SELF_LAST:
+    if name in SELF_IDS:
         return "self"
-    return "generic" if name in GENERIC_IDS else "other"
+    return "generic" if name in GENERIC_IDS or name.split(".")[-1] in SELF_LAST else "other"
 
 
 def prefix_like(s, k):
@@ -3437,7 +3437,13 @@ def del_kind(ss):
     if not low:
         return ""
     if low[-1] in DEL_WORDS:
-        return "strong"
+        k = 0
+        while k < len(ss) - 1 and prefix_like(ss[k], k):
+            k += 1
+        head = ss[k:-1]
+        if not head or (len(head) == 1 and head[0].lower() in ACCT_COLL | ACCT_LAST):
+            return "strong"
+        return acct_kind(head)
     if len(low) >= 2 and low[-2] in DEL_WORDS:
         kind = id_kind(ss[-1])
         if kind:
@@ -3555,7 +3561,7 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
-def real_delete(t, b, before=(), send_lines=(), nxt="", lead=""):
+def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
     whole = t + NL + nxt
@@ -3590,18 +3596,32 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead=""):
             ok = True
         elif v:
             vr = rx("~b" + re.escape(v.group(1)) + "~b")
-            ok = any(vr.search(x) for x in send_lines)
+            redo = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*[A-Za-z]*[Mm]ethod~s*=" + LP + "?!=" + RP)
+            # Sent after the method is set, with no later method change in between.
+            sent = [k for k, x in send_lines if k > j and vr.search(x)]
+            ok = bool(sent) and not any(j < k < sent[0] for k, x in later if redo.search(x))
         else:
             ok = False
         if ok:
-            for x in (t,) + tuple(before):
+            # Only the request construction counts, never another url literal nearby.
+            if v:
+                own = rx("~b" + re.escape(v.group(1)) + "~b")
+                srcs = [t] + [x for x in before if own.search(x)]
+            else:
+                srcs = [t]
+            for x in srcs:
                 best = better(best, hit(x, post, True))
     return best, True
 
 
+DEADIF = rx("~bif~s*~" + LP + "?~s*<?false|0|NO>>~s*~" + RP + "?~s*<?~" + LB + "|$>>|^~s*#if~s+<?0|false>>~b")
+# A library call that sends the request it is handed. An app helper may drop the method.
+LIBSEND = rx("~bfetch~s*~" + LP + "|~baxios<?~.[a-z]+>>?~s*~" + LP + "|~bAF~.request~s*~" + LP + "|~bAlamofire~.request~s*~" + LP + "|~bky<?~.[a-z]+>>?~s*~" + LP + "|~bdio~.<?request|delete>>~s*~" + LP + "|~$~.ajax~s*~" + LP)
+
+
 def open_send(text):
     # A send call whose argument list is still open at the end of text.
-    for m in reversed(list(SEND.finditer(text))):
+    for m in reversed(list(LIBSEND.finditer(text))):
         rest = text[m.end() :]
         if rest.count(LP) - rest.count(RP) + (1 if m.group(0).rstrip().endswith(LP) else 0) > 0:
             return True
@@ -3615,7 +3635,8 @@ def real_lines(lines, region):
     for j in region:
         if SEND.search(bl[j]):
             # A send spans its argument list, which may run on to the next lines.
-            sends.append(NL.join(bl[j : j + 4]))
+            sends.append((j, NL.join(bl[j : j + 4])))
+    later = [(j, bl[j]) for j in region]
     out = []
     for n, j in enumerate(region):
         before = []
@@ -3626,7 +3647,7 @@ def real_lines(lines, region):
         t = code(lines[j])
         nxt = NL.join(code(lines[q]) for q in range(j + 1, min(len(lines), j + 4)))
         lead = NL.join(bl[k] for k in reversed(before))
-        kind, wide = real_delete(t, bl[j][: len(t)], [code(lines[k]) for k in before], sends, nxt, lead)
+        kind, wide = real_delete(t, bl[j][: len(t)], [code(lines[k]) for k in before], sends, nxt, lead, j, later)
         if kind:
             out.append((j, kind, [j] + before if wide else [j]))
     return out
@@ -4265,7 +4286,8 @@ def main():
 
     def is_entry(p, u):
         name, j, col, kind = u[0], u[1], u[2], u[3]
-        if name in ENTRYNAMES:
+        # A JS root component is a function. Elsewhere only a type with the entry name counts.
+        if name in ENTRYNAMES and (kind == "type" or p.endswith(JS_EXT)):
             return True
         if kind == "type":
             head = " ".join(src[p][max(0, j - 3) : j + 1])
@@ -4426,6 +4448,17 @@ def main():
             seen_one = True
         return seen_one
 
+    def reassigned(q, k, f, arg):
+        # The name is assigned in f before line k to a value that is not the user id.
+        if not f:
+            return False
+        pat = rx("~b" + re.escape(arg) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP + "~s*" + LP + ".*" + RP + "$")
+        for kk in range(f[2], k + 1):
+            m = pat.search(scrub(nocom[q][kk]))
+            if m and not self_expr(m.group(1)):
+                return True
+        return False
+
     def self_flow(name, idx, depth, seen):
         # Some Release call of name passes the id of the signed in user as argument idx,
         # directly, through a local set to it, or through a parameter of its caller.
@@ -4446,11 +4479,12 @@ def main():
                 a = al[idx].strip()
                 lm = LABELED.match(a)
                 a = a[lm.end() :].strip() if lm else a
-                if self_expr(a):
+                f = enclosing_fn(q, k, m.start())
+                # A local named like the user id but set to something else is not the user id.
+                if self_expr(a) and not (IDENT.fullmatch(a) and reassigned(q, k, f, a)):
                     return True
                 if not IDENT.fullmatch(a):
                     continue
-                f = enclosing_fn(q, k, m.start())
                 if self_value(q, k, f, a):
                     return True
                 if f and a in f[1] and self_flow(f[0], f[1].index(a), depth + 1, seen):
@@ -4465,6 +4499,7 @@ def main():
                 ss = segs(x)
                 if acct_kind(ss) or del_kind(ss):
                     slots.extend(re.findall(LB + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + RB, x))
+                    slots.extend(re.findall(re.escape(BS + LP) + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + re.escape(RP), x))
         if not slots:
             return False
         f = enclosing_fn(p, j, len(clean[p][j]))
@@ -4476,6 +4511,16 @@ def main():
             if head is None and f and sl in f[1] and self_flow(f[0], f[1].index(sl), 0, set()):
                 return True
         return False
+
+    def dead_lines(p, region):
+        # Lines inside an if false or #if 0 branch. They never run in any build.
+        out = set()
+        for j in region:
+            c = clean[p][j]
+            m = DEADIF.search(c)
+            if m:
+                out.update(block(src[p], j, m.start())[0])
+        return out
 
     def proven():
         # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
@@ -4490,7 +4535,7 @@ def main():
                 t = NL.join(clean[p][who[1][0] : who[1][0] + 8])
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
-            skip = debug_lines(p) | nested(p, region)
+            skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
             for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip]):
                 if kind == "strong":
                     return True

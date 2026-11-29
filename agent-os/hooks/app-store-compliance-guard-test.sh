@@ -660,7 +660,7 @@ dw_case "df-4 a deletion through a closure that cannot be followed still reports
 dw_case "df-5 a deletion switch arm that opens a mailto constant is flagged" fire \
   App/Router.swift 'enum Route { case deleteAccount, faq }\nfunc go(_ r: Route) {\n  switch r {\n  case .deleteAccount:\n    UIApplication.shared.open(Links.support)\n  case .faq:\n    break\n  }\n}\n' \
   App/Links.swift 'enum Links {\n  static let support = URL(string: "mailto:help@acme.example.io")!\n}\n'
-dw_case "df-6 a real deletion through an API client ignores an unrelated support link" quiet \
+dw_case "df-6 a DELETE method passed through an API client helper is not a proven send" fire \
   App/AccountViewModel.swift 'final class AccountViewModel {\n  private let api: APIClient\n  var user: User?\n  func deleteAccount() async {\n    do {\n      try await api.deleteUser(id: user?.id ?? "")\n    } catch {\n      showError = true\n    }\n  }\n}\n' \
   App/APIClient.swift 'final class APIClient {\n  func deleteUser(id: String) async throws {\n    try await send(path: "/users/" + id, method: "DELETE")\n  }\n  func send(path: String, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: base))\n  }\n}\n' \
   App/SupportView.swift 'let contact = Link("Contact us", destination: URL(string: "mailto:help@acme.example.io")!)\n' \
@@ -729,12 +729,12 @@ fl_case "fl-a2 an API client method with no definition is unsure" "UNSURE" \
 fl_case "fl-a3 constructing an app type whose file holds a mailto is weak" "WEAK App/D.swift 2" \
   App/S.swift 'func deleteAccount() { present(DeleteAccountView()) }\n' \
   App/D.swift 'struct DeleteAccountView {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
-fl_case "fl-d a local let is not resolved to a same named property elsewhere" "CLEAN" \
+fl_case "fl-d a method handed to an app helper that drops it is not a proven deletion" "UNSURE" \
   App/Acct.swift 'func deleteAccount() async throws {\n  let url = URL(string: base + "/users/me")!\n  try await api.send(url, method: "DELETE")\n}\n' \
   App/Api.swift 'final class Api {\n  func send(_ u: URL, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: u))\n  }\n}\n' \
   App/SupportView.swift 'struct SupportView {\n  let url = URL(string: "mailto:help@acme.io")!\n}\n' \
   App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
-dw_case "fl-d a local let is not resolved to a same named property elsewhere" quiet \
+dw_case "fl-d a method handed to an app helper that drops it still reports" fire \
   App/Acct.swift 'func deleteAccount() async throws {\n  let url = URL(string: base + "/users/me")!\n  try await api.send(url, method: "DELETE")\n}\n' \
   App/Api.swift 'final class Api {\n  func send(_ u: URL, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: u))\n  }\n}\n' \
   App/SupportView.swift 'struct SupportView {\n  let url = URL(string: "mailto:help@acme.io")!\n}\n' \
@@ -1167,6 +1167,38 @@ fl_case "rs-37 a Retrofit method with its parameters on later lines is followed"
   App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
 fl_case "rs-38 a local that only falls back to the user id is not proof" "UNSURE" \
   App/S.swift 'func deleteAccount() {\n  let id = friend.id ?? userId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-39 an account url literal beside a device request is not the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  let accountURL = URL(string: "https://api.x.io/users/me")!\n  var req = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-40 a request sent before its method is set to DELETE is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  _ = try await URLSession.shared.data(for: req)\n  req.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-40b a DELETE method overwritten before the send is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  req.httpMethod = "GET"\n  _ = try await URLSession.shared.data(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-41 an app helper handed a DELETE method is not a proven send" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await send(URL(string: "https://api.x.io/users/me")!, method: "DELETE")\n}\n' \
+  App/H.swift 'func send(_ url: URL, method: String) async throws {\n  _ = try await URLSession.shared.data(for: URLRequest(url: url))\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42 a userId parameter called with another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  wipe(userId: "other-user")\n}\nfunc wipe(userId: String) {\n  api.delete("/users/\\(userId)")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42b a POST deleteAccount under another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.post("/users/other-user/deleteAccount")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42c a local named userId set to a friend is not the user id" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val userId = friend.id\n  api.deleteUser(userId)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-43 a function named like an entry type is not an entry point" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/M.swift 'func MainActivity() {\n  deleteAccount()\n}\n'
+fl_case "rs-44 a deletion inside if false never runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  if false {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-44b a deletion beside an unrelated if false still counts" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  if false {\n    print("x")\n  }\n  api.delete("/users/me")\n}\n' \
   "$BTN" "$BTNC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
