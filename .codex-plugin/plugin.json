@@ -1,0 +1,38 @@
+{
+  "name": "app-store-compliance",
+  "version": "2.5.4",
+  "description": "Pre-submission App Store and Google Play compliance audit: runs the guard, walks the checklist, and produces a severity-ranked fix plan before you upload.",
+  "author": {
+    "name": "Mirza Iqbal",
+    "url": "https://github.com/mjmirza"
+  },
+  "homepage": "https://github.com/mjmirza/app-store-compliance",
+  "repository": "https://github.com/mjmirza/app-store-compliance",
+  "license": "LicenseRef-OpenRoots-ORA-2.3",
+  "keywords": [
+    "app-store",
+    "google-play",
+    "compliance",
+    "mobile",
+    "ios",
+    "android",
+    "rejection",
+    "pre-submission",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "App Store Compliance",
+    "shortDescription": "Catch App Store and Play rejection causes before upload",
+    "longDescription": "Agent skills for the App Store Compliance Playbook. Run the automated guard against an iOS or Android project, audit store listing metadata, walk the human checks the scanner cannot see, and produce a severity-ranked fix plan mapped to Apple App Store Review Guidelines and Google Play policy. Ships the machine-readable rejection taxonomy, structured references, and the pre-submission checklist. Does not guarantee approval.",
+    "category": "Coding",
+    "developerName": "Mirza Iqbal",
+    "websiteUrl": "https://github.com/mjmirza/app-store-compliance",
+    "logo": "./assets/plugin-logo.png",
+    "defaultPrompt": [
+      "Run an App Store compliance audit on this project before I submit.",
+      "Scan this iOS app for App Store rejection risks and give me a ranked fix plan.",
+      "Check this Android app against Google Play policy and the pre-submission checklist."
+    ]
+  }
+}

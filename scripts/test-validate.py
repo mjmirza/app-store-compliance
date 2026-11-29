@@ -5,6 +5,7 @@ entry names its source and the day it was last read."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -159,6 +160,50 @@ class TestVersionsAgree(unittest.TestCase):
     def test_real_version_matches(self):
         with open(os.path.join(ROOT, "VERSION")) as f:
             rc, out = self.run_with(f.read())
+        self.assertEqual(rc, 0, out)
+
+    def test_plugin_manifest_versions_are_checked(self):
+        rc, out = self.run_with("9.9.9\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(".claude-plugin/plugin.json says version", out)
+        self.assertIn(".codex-plugin/plugin.json says version", out)
+
+
+class TestSkillDocsAgree(unittest.TestCase):
+    """The classic skill and the plugin skill must point at the same docs."""
+
+    def run_copy(self, edit):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "repo")
+            shutil.copytree(ROOT, dst, ignore=shutil.ignore_patterns(".git", "node_modules"))
+            edit(dst)
+            env = {k: v for k, v in os.environ.items() if k not in ("DEADLINES_FILE", "VERSION_FILE")}
+            cmd = [sys.executable, os.path.join(dst, "scripts", "validate.py")]
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    def drop_doc(self, rel, doc):
+        def edit(dst):
+            path = os.path.join(dst, rel)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn(doc, text)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.replace(doc, "the docs"))
+        return edit
+
+    def test_doc_missing_from_plugin_skill_fails(self):
+        rc, out = self.run_copy(self.drop_doc("skills/app-store-compliance/SKILL.md", "docs/PLATFORM-MECHANICS-2026.md"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("agent-os/skill/SKILL.md names docs/PLATFORM-MECHANICS-2026.md", out)
+
+    def test_doc_missing_from_classic_command_fails(self):
+        rc, out = self.run_copy(self.drop_doc("agent-os/commands/app-store-audit.md", "docs/MISTAKE-PATTERNS.md"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("skills/app-store-audit/SKILL.md names docs/MISTAKE-PATTERNS.md", out)
+
+    def test_unchanged_copy_passes(self):
+        rc, out = self.run_copy(lambda dst: None)
         self.assertEqual(rc, 0, out)
 
 
