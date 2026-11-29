@@ -2177,6 +2177,7 @@ done < <(find_app 6 -name 'build.gradle.kts' -o -name 'build.gradle' -o -name 'l
 }
 
 scan_tree() {
+  set_output_prune   # every pass, including the pooled one, prunes relative to its own root
 
 # ----- build a source file list, excluding vendor dirs -----
 # Directories are pruned by name, and only below the project root (-mindepth 1). The old full-path
@@ -4070,7 +4071,6 @@ EOF2
     fi
     DIR="$ROOT"
     [ -L "${DIR%/}" ] && DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"   # a linked app (issue #657) is walked through its target
-    set_output_prune
     echo "App. $ROOT"
     scan_tree
     flush_findings
