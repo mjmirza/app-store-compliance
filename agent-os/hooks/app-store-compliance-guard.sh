@@ -1629,7 +1629,7 @@ JS_STRINGS_JS='const fs = require("fs");
 const [parserPath, pattern, cfgList] = process.argv.slice(1);
 const { parse } = require(parserPath);
 const re = new RegExp(pattern);
-// Build configs at a package root. A string under their devServer or proxy settings never ships.
+// Build configs at a package root. A string under a top-level devServer or proxy key of the exported config never ships.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
 const DEV_KEYS = new Set(["devServer", "proxy"]);
 // In a vite config the top-level server, preview and test settings never ship either. define and the rest are read.
@@ -1647,7 +1647,9 @@ const envMember = (a) => !!a && a.type === "MemberExpression" && !a.computed && 
 // 1 when the test is true only in a dev build, -1 when it is false only there, else 0.
 const devTest = (t) => !t ? 0 : (t.type === "Identifier" && t.name === "__DEV__") ? 1 : (t.type === "UnaryExpression" && t.operator === "!") ? -devTest(t.argument) : (t.type === "BinaryExpression" && /^={2,3}$/.test(t.operator) && ((envMember(t.left) && plainText(t.right) === "development") || (envMember(t.right) && plainText(t.left) === "development"))) ? 1 : 0;
 const DEVSRV = 1, LOCALOK = 2;
-const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock)$/;
+// Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
+const litOnly = (o) => !!o && (o.type === "StringLiteral" || (o.type === "TemplateLiteral" && o.expressions.length === 0) || (o.type === "ArrayExpression" && o.elements.length > 0 && o.elements.every(litOnly)));
+const TS_CODE = /^TS(AsExpression|SatisfiesExpression|NonNullExpression|TypeAssertion|InstantiationExpression|ParameterProperty|EnumDeclaration|EnumBody|EnumMember|ExportAssignment|ModuleDeclaration|ModuleBlock|ImportEqualsDeclaration|ExternalModuleReference)$/;
 const FLOW_TYPE = new Set(["TypeAlias", "OpaqueType", "InterfaceDeclaration", "TypeAnnotation", "TypeParameterDeclaration", "TypeParameterInstantiation", "DeclareModule", "DeclareModuleExports", "DeclareVariable", "DeclareFunction", "DeclareClass", "DeclareTypeAlias", "DeclareOpaqueType", "DeclareInterface", "DeclareExportDeclaration", "DeclareExportAllDeclaration"]);
 const SKIP_KEYS = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
 // The text of a string literal or of a template literal with no ${...}, else null.
@@ -1690,8 +1692,8 @@ const pathKeys = (n, amd, cont) => n.type === "BinaryExpression" ? (n.operator =
 // Keys whose values continue a file path already seen, so their own first piece need not start with . or /.
 const contKey = (n, k) => k === "arguments" || ((n.type === "TemplateLiteral" || n.type === "BinaryExpression") && k !== "quasis");
 const typeOnly = (n) => (n.type.startsWith("TS") && !TS_CODE.test(n.type)) || FLOW_TYPE.has(n.type) || n.declare === true || n.importKind === "type" || n.exportKind === "type" || (n.type === "TSModuleDeclaration" && n.declare);
-// The exported Vite config object: export default or module.exports of an object, a defineConfig() call, a function
-// returning one, or a top-level const holding one. Only its direct keys are dev settings. Unknown shapes skip nothing.
+// The exported config object: export default or module.exports of an object, an array of them, a defineConfig() or merge()
+// call, a function returning one, or a top-level const holding one. Only its direct keys are dev settings.
 const unwrapTs = (e) => { while (e && /^TS(As|Satisfies|NonNull)Expression$/.test(e.type)) e = e.expression; return e; };
 const isModExports = (l) => !!l && l.type === "MemberExpression" && !l.computed && l.object.type === "Identifier" && l.object.name === "module" && l.property.type === "Identifier" && l.property.name === "exports";
 function viteTopProps(ast) {
@@ -1706,7 +1708,8 @@ function viteTopProps(ast) {
     if (!e) return;
     if (e.type === "ObjectExpression") roots.push(e);
     else if (e.type === "ArrowFunctionExpression" || e.type === "FunctionExpression") fnBody(e).forEach((r) => collect(r, false));
-    else if (e.type === "CallExpression" && e.callee.type === "Identifier" && e.callee.name === "defineConfig" && e.arguments.length === 1) collect(e.arguments[0], false);
+    else if (e.type === "ArrayExpression") e.elements.forEach((x) => collect(x, byName));
+    else if (e.type === "CallExpression" && e.callee.type === "Identifier" && /^(defineConfig|defineNuxtConfig|mergeConfig|merge)$/.test(e.callee.name)) e.arguments.forEach((x) => collect(x, byName));
     else if (byName && e.type === "Identifier" && decls.has(e.name)) collect(decls.get(e.name), false);
   };
   for (const st of ast.program.body) {
@@ -1717,7 +1720,7 @@ function viteTopProps(ast) {
   return props;
 }
 function firstHits(ast, isCfg, isVite) {
-  const viteTop = isVite ? viteTopProps(ast) : new WeakSet();
+  const viteTop = isCfg ? viteTopProps(ast) : new WeakSet();
   let best = null, dq = null;
   const stack = [ast.program];
   // Bits a node passes to its children. DEVSRV under a devServer or proxy key, LOCALOK in a dev-only branch.
@@ -1738,11 +1741,11 @@ function firstHits(ast, isCfg, isVite) {
     else if (n.type === "TemplateElement") text = n.value.cooked == null ? n.value.raw : n.value.cooked;
     // The value of a devServer or proxy key in a build config, and both sides of a hostname check.
     if (isCfg && (n.type === "ObjectProperty" || n.type === "ObjectMethod") && !n.computed) {
-      const k = keyName(n.key), dev = DEV_KEYS.has(k) || (viteTop.has(n) && VITE_KEYS.has(k));
+      const k = keyName(n.key), dev = viteTop.has(n) && (DEV_KEYS.has(k) || (isVite && VITE_KEYS.has(k)));
       if (dev) extra = (v) => v === n.key ? 0 : DEVSRV;
     }
-    if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { mark(n.left, LOCALOK); mark(n.right, LOCALOK); }
-    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object)) mark(n.arguments[0], LOCALOK);
+    if (n.type === "BinaryExpression" && /^[!=]={1,2}$/.test(n.operator) && (hostnameRef(n.left) || hostnameRef(n.right))) { if (litOnly(n.left)) mark(n.left, LOCALOK); if (litOnly(n.right)) mark(n.right, LOCALOK); }
+    if (n.type === "CallExpression" && n.callee.type === "MemberExpression" && !n.callee.computed && n.callee.property.name === "includes" && hostnameRef(n.callee.object) && litOnly(n.arguments[0])) mark(n.arguments[0], LOCALOK);
     if (n.type === "ConditionalExpression" || n.type === "IfStatement") { const d = devTest(n.test); if (d) mark(d > 0 ? n.consequent : n.alternate, LOCALOK); }
     const quiet = text !== null && ((nb & DEVSRV) || ((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
     if (text !== null && !quiet && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text))) {
