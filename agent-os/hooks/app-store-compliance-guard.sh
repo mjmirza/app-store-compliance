@@ -1678,12 +1678,15 @@ XPLAT_IAP='in_app_purchase|purchases_flutter|flutter_inapp_purchase|react-native
 
 # Vendored trees never decide the platform, and the prune applies only below the project root, so a project
 # that itself sits under a folder named build or test is still detected. Same SIGPIPE-safe grep as the source scan.
+# Build output and tool caches never ship, so app discovery and the source list both skip them (#2431).
+# dist-dev keeps a real src/dist-dev source folder, the same exception dist has.
+OUTPUT_PRUNE=(-o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \))
 find_app() {  # find_app <maxdepth> <find name expression...>
   local depth="$1"; shift
   find "$DIR" -mindepth 1 -maxdepth "$depth" \
     \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
       -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage -o -name .pub-cache \
-      ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
+      "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
     -o \( "$@" \) -print 2>/dev/null
 }
 NESTED_PRUNE=()
@@ -2166,7 +2169,7 @@ find "$DIR" -mindepth 1 \
     -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
     -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
     -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
-    -o -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o -name dist-dev \
+    "${OUTPUT_PRUNE[@]}" \
     ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
   -o -type f \( \
   -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' \
