@@ -3410,6 +3410,8 @@ def blank(s, kts):
                 put(s[i + 1], False)
             i += 2
             continue
+        if not kts and c == "$" and kind == '"""' and len(top) == 1:
+            top.append("gstring")  # a Groovy GString ends at its first three quotes
         dollars, opener, tick = (top[1], top[2], top[3]) if len(top) > 2 else (1, "${", "$`")
         if kts and kind != "'" and dend - i == dollars and s[dend : dend + 1] == "`":
             j = s.find("`", i + dollars + 1)
@@ -3434,7 +3436,7 @@ def blank(s, kts):
                         qend += 1
                 j = qend
             # Kotlin ends a raw string at the last quote of a run, Groovy too for a run of four or five.
-            if not kts and len(close) == 3 and j - i not in (4, 5):
+            if not kts and len(close) == 3 and (len(top) == 2 or j - i not in (4, 5)):
                 j = i + 3
             stack.pop()
             # The closing quote reads as a name, so a member dot before a quoted name never reaches past it.
@@ -3450,11 +3452,11 @@ def blank(s, kts):
 
 
 def member(s, i):
-    """True after a member dot, a Groovy .& method pointer or .@ field, even on the line before."""
+    """True after a member dot, a Groovy .& or :: method pointer or .@ field, even on the line before."""
     j = i - 1
     while j >= 0 and s[j].isspace():
         j -= 1
-    return j >= 0 and (s[j] == "." or (s[j] in "&@" and j > 0 and s[j - 1] == "."))
+    return j >= 0 and (s[j] == "." or (s[j] in "&@" and j > 0 and s[j - 1] == ".") or s[j - 1 : j + 1] == "::")
 
 
 def android_only(s):

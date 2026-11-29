@@ -1582,6 +1582,32 @@ tsdk_case "an upper-case name like a keyword stays an operand before division" '
         def q = fraction / 2
     }
 }' 35 build.gradle
+tsdk_case "a Groovy GString closes at the first three quotes of a run of four" 'android {
+    defaultConfig {
+        logger."""life${'"''"'}cycle""""ok"; targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy GString with a dollar name closes at the first three quotes" 'android {
+    defaultConfig {
+        def p = "cycle"
+        logger."""life$p""""ok"; targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy method reference call is not the target" 'class Preview { int targetSdkVersion(int n) { n } }
+android {
+    defaultConfig {
+        targetSdkVersion(35)
+        def preview = new Preview()
+        preview::
+            targetSdkVersion(37)
+    }
+}' 35 build.gradle
+tsdk_case "a colon in a ternary on the line before still reads the call" 'android {
+    defaultConfig {
+        def x = true ? 1 :
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
