@@ -3756,6 +3756,12 @@ printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart '
 printf "part of 'main.dart';\n" > "$D/lib/other.dart"
 printf "part of 'unrelated.dart';\n" > "$D/lib/unrelated.dart"
 gs_check "subt-132 a Dart part file whose own library has no RevenueCat import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'missing.dart';
+await RevenueCatUI.presentPaywall();")"
+mv "$D/lib/paywall.dart" "$D/lib/a.dart"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'data.dart';\n" > "$D/lib/main.dart"
+printf "part of 'main.dart';\n" > "$D/lib/data.dart"
+gs_check "subt-133 a part directive for data.dart does not cover a file named a.dart" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1

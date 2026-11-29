@@ -2113,7 +2113,7 @@ rc_indirect_import_covers() {  # $1 the paywall file, $2 its comment-stripped co
         [ "$m" = "$f" ] && continue
         ms="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$m" 2>/dev/null)" || ms="$(cat "$m" 2>/dev/null)"
         grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$ms" || continue
-        printf '%s\n' "$ms" | grep -Eq "part[[:space:]]*['\"][^'\"]*/?${base//./\\.}['\"]" && return 0
+        printf '%s\n' "$ms" | grep -Eq "part[[:space:]]*['\"]([^'\"]*/)?${base//./\\.}['\"]" && return 0
       done < <(grep -E '[.]dart$' "$FILELIST")
       ;;
     *.js|*.jsx|*.mjs|*.cjs|*.ts|*.tsx|*.mts|*.cts)
