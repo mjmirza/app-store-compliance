@@ -6510,6 +6510,55 @@ printf '#import <RCTAppDelegate.h>\n@interface AppDelegate : RCTAppDelegate\n@en
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q "^App[.] $D/Native\$" <<< "$OUT" && bad "2431-79 an Objective-C RCTAppDelegate host stays in the root scan" || ok "2431-79 an Objective-C RCTAppDelegate host stays in the root scan"
 rm -rf "$D"
+# An RN host whose only React marker sits in a header, a Gradle script, a Podfile or the project file stays with the root.
+mk_rn_brownfield() {  # $1 dir
+  mkdir -p "$1/ios/Main.xcodeproj" "$1/ios/Main" "$1/Native/Native.xcodeproj"
+  printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$1/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$1/app.json"
+  printf 'productType = "com.apple.product-type.application";\n' > "$1/ios/Main.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$1/ios/Main/Info.plist"
+  printf 'productType = "com.apple.product-type.application";\n' > "$1/Native/Native.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$1/Native/Info.plist"
+}
+for K in h gradle podfile pbxproj; do
+  D="$(mktemp -d)"; mk_rn_brownfield "$D"
+  case "$K" in
+    h) printf '#import <React/RCTBridge.h>\n' > "$D/Native/Bridge.h" ;;
+    gradle) printf 'dependencies { implementation "com.facebook.react:react-native:+" }\n' > "$D/Native/extra.gradle" ;;
+    podfile) printf "pod 'React-Core'\n" > "$D/Native/Podfile" ;;
+    pbxproj) printf '/* React-Core */\n' >> "$D/Native/Native.xcodeproj/project.pbxproj" ;;
+  esac
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q '^Apps[.] ' <<< "$OUT" && bad "2431-80 a React marker in a $K file keeps the host with the root" || ok "2431-80 a React marker in a $K file keeps the host with the root"
+  rm -rf "$D"
+done
+# A Pods Info.plist does not give an Android app below the root an iOS side.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main" "$D/Native/app/src/main" "$D/Native/app/Pods/X"
+printf '{"name":"r","dependencies":{"react-native":"0.76.0"}}\n' > "$D/package.json"; printf '{"name":"R","displayName":"R"}\n' > "$D/app.json"
+printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradle"; printf '<manifest package="a.b"/>\n' > "$D/android/app/src/main/AndroidManifest.xml"
+printf 'apply plugin: "com.android.application"\n' > "$D/Native/app/build.gradle"; printf '<manifest package="c.d"/>\n' > "$D/Native/app/src/main/AndroidManifest.xml"
+printf '<plist><dict></dict></plist>' > "$D/Native/app/Pods/X/Info.plist"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-81 a Pods Info.plist does not keep an Android app with an Android-only root" || bad "2431-81 a Pods Info.plist does not keep an Android app with an Android-only root"
+rm -rf "$D"
+# A manifest under build does not give an iOS app below the root an Android side.
+D="$(mktemp -d)"; mk_rn_brownfield "$D"; mkdir -p "$D/Native/build/gen"; printf '<manifest package="c.d"/>\n' > "$D/Native/build/gen/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-82 a build manifest does not keep an iOS app with an iOS-only root" || bad "2431-82 a build manifest does not keep an iOS app with an iOS-only root"
+rm -rf "$D"
+# A link inside src/dist-dev is a real app, since src/dist-dev is source.
+P="$(mktemp -d)"; R="$P/R"; X="$(mktemp -d)"; mkdir -p "$R/web/src/dist-dev" "$X/App.xcodeproj" "$X/App"
+printf 'export const ok = 1;\n' > "$R/web/src/index.ts"
+printf 'productType = "com.apple.product-type.application";\n' > "$X/App.xcodeproj/project.pbxproj"; printf '<plist><dict></dict></plist>' > "$X/App/Info.plist"
+ln -s "$X" "$R/web/src/dist-dev/mobile"
+OUT="$(bash "$GUARD" "$R" 2>&1)"
+grep -q '^Apps[.] 2 app roots' <<< "$OUT" && ok "2431-83 a linked app inside src/dist-dev is scanned on its own" || bad "2431-83 a linked app inside src/dist-dev is scanned on its own"
+rm -rf "$P" "$X"
+# A lockfile stays out even where Expo Router keeps every file, in a project folder named app.
+P="$(mktemp -d)"; D="$P/app"; mkdir -p "$D/app" "$D/ios/App"; printf '<plist/>' > "$D/ios/App/Info.plist"
+printf '{"name":"t","dependencies":{"expo":"52.0.0","expo-router":"4.0.0","react-native":"0.76.0"}}\n' > "$D/package.json"
+printf '{"expo":{"name":"a"}}\n' > "$D/app.json"; printf 'export default function Home() { return null }\n' > "$D/app/index.tsx"
+printf '{"packages":{"node_modules/a":{"funding":{"url":"https://example.com/fund"}}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'BOTH-PLACEHOLDER' <<< "$OUT" && bad "2431-84 a lockfile stays out of an Expo Router project named app" || ok "2431-84 a lockfile stays out of an Expo Router project named app"
+rm -rf "$P"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
