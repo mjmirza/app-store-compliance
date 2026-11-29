@@ -2174,7 +2174,7 @@ def skip_quote(s, i, q):
     return j + 1, "".join(buf)
 
 
-def skip_template(s, i):
+def skip_template(s, i, jsx=False):
     # s[i] is a backtick. Returns the index after its closing backtick.
     n, j = len(s), i + 1
     while j < n:
@@ -2184,7 +2184,7 @@ def skip_template(s, i):
             return j + 1
         elif s.startswith("${", j):
             # The interpolation is code: lex it with the full lexer, which stops at its closing brace.
-            r = js_tokens(s, False, j + 2, True)
+            r = js_tokens(s, jsx, j + 2, True)
             if not isinstance(r, int):
                 return n + 1
             j = r
@@ -2268,7 +2268,7 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
             continue
         if c == "`":
             toks.append(("tpl", None, start))
-            i = skip_template(s, i)
+            i = skip_template(s, i, jsx)
             if i > n:
                 return toks + [BAD]
             continue
@@ -2308,7 +2308,7 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
             if not postfix and not nonnull and (
                 p is None
                 or (p[0] == "p" and p[1] in RE_AFTER_P)
-                or (p[0] == "id" and p[1] in RE_AFTER_KW)
+                or (p[0] == "id" and p[1] in RE_AFTER_KW and not (len(toks) > 1 and toks[-2][:2] == ("p", ".")))
                 or (p[0] == "id" and not p[2] and len(toks) > 1 and toks[-2][:2] in (("id", "break"), ("id", "continue")))
                 or (p == ("p", ")", p[2]) and len(toks) - 1 in ctrl)
             ):
@@ -2460,6 +2460,8 @@ def parse_imports(toks):
                 and is_(at(toks, j + 2), "id", "require")
                 and is_(at(toks, j + 3), "p", "(")
                 and is_(at(toks, j + 4), "str")
+                and is_(at(toks, j + 5), "p", ")")
+                and not chained(at(toks, j + 6))
             ):
                 out.append((at(toks, j + 4)[1], "ns", None, name, (k, j + 6)))
                 continue
@@ -2516,6 +2518,7 @@ def parse_imports(toks):
             and is_(at(toks, j + 2), "p", "(")
             and is_(at(toks, j + 3), "str")
             and is_(at(toks, j + 4), "p", ")")
+            and not chained(at(toks, j + 5))
         ):
             spec, rng = at(toks, j + 3)[1], (k, j + 5)
             if pat is None:
@@ -2739,6 +2742,11 @@ def common(provs):
         if all(q.get(k) == v for q in provs[1:]):
             out[k] = v
     return out
+
+
+def chained(t):
+    # A token after require(...) that selects or calls into the module instead of binding it.
+    return t is not None and t[:2] in (("p", "."), ("p", "["), ("p", "("), ("p", "?"))
 
 
 def member_dot(toks, k):
@@ -3047,6 +3055,8 @@ def dart_directives(toks):
             ):
                 names.add(t[1])
             if nxt == ("p", "=") and nn not in (("p", "="), ("p", ">")):
+                names.add(t[1])
+            elif prev == ("p", ",") and nxt == ("p", ";"):
                 names.add(t[1])
             elif nxt in (("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]"), ("id", "in")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
                 names.add(t[1])

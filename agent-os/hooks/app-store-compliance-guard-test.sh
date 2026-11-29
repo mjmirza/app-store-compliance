@@ -4403,6 +4403,33 @@ RevenueCatUI.presentPaywall();")"
 printf "export const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap.ios.ts"
 printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.native.ts"
 gs_check "subt-266 React Native reads the .ios barrel before .native" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "export const keep = 1;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+printf "import { RevenueCatUI } from './iap';\nconst a = \`\${f(<T>Don't</T>)}\`;\n// ')}\nconst t = \`RevenueCatUI.presentPaywall()\`;\n// \`\n" > "$D/src/paywall.tsx"
+gs_check "subt-267 JSX text inside an interpolation in a .tsx file is not code" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import { UI } from './iap';
+const settings = { default: 100 }, total = 100;
+const ratio = settings.default / total; const pattern = /(UI.presentPaywall())/;")"
+printf "export { default as UI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"
+gs_check "subt-268 a keyword used as a property name is followed by division" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "const { RevenueCatUI: R } = require('./iap').preview;
+R.presentPaywall();")"
+printf "%s\nexport { preview } from './preview';\n" "$CAPUI" > "$D/src/iap.ts"
+printf "export const preview = { RevenueCatUI: { presentPaywall() {} } };\n" > "$D/src/preview.ts"
+gs_check "subt-269 a property selected after require is not the barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+class FakeUI { void presentPaywall() {} }
+class Preview {
+  final FakeUI ignored, RevenueCatUI;
+  Preview(this.ignored, this.RevenueCatUI);
+  void open() => RevenueCatUI.presentPaywall();
+}")"
+printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_check "subt-270 a later Dart field declarator shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "export const keep = 1;")"
+printf '%s\n' "$CAPUI" > "$D/src/iap.ts"
+printf "import { RevenueCatUI as R } from './iap';\nconst html = \`\${render(<span>Preview</span>)}\`;\nR.presentPaywall();\n" > "$D/src/paywall.tsx"
+gs_clear "subt-271 JSX inside an interpolation in a .tsx file keeps a real call" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
