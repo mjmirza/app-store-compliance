@@ -3218,6 +3218,7 @@ if [ "$IS_AND" -eq 1 ]; then
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
   # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one, and only inside
   # android { }, as a whole call at a line start or after { or ;, outside comments, strings and templates (needs python3).
+  # python3 -I keeps a module in the scanned project from loading in place of the standard library.
   TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -z "$TSDK" ] && command -v python3 >/dev/null 2>&1; then
@@ -3451,12 +3452,29 @@ def blank(s, kts):
     return "".join(out)
 
 
-def member(s, i):
-    """True after a member dot, a Groovy .& or :: method pointer or .@ field, even on the line before."""
-    j = i - 1
+def back(s, j):
+    """The index of the last non-space character at or before j."""
     while j >= 0 and s[j].isspace():
         j -= 1
-    return j >= 0 and (s[j] == "." or (s[j] in "&@" and j > 0 and s[j - 1] == ".") or s[j - 1 : j + 1] == "::")
+    return j
+
+
+def member(s, i):
+    """True after a member dot, a Groovy .& or :: method pointer, or a dot then @ or <type arguments>."""
+    j = back(s, i - 1)
+    if j > 0 and s[j] == "&" and s[j - 1] == "." or s[j - 1 : j + 1] == "::":
+        return True
+    if j >= 0 and s[j] == ">":
+        depth, k = 0, j
+        while k >= max(0, j - 1000):
+            depth += (s[k] == ">") - (s[k] == "<")
+            if depth == 0:
+                break
+            k -= 1
+        j = back(s, k - 1) if depth == 0 else -1
+    elif j >= 0 and s[j] == "@":
+        j = back(s, j - 1)
+    return j >= 0 and s[j] == "."
 
 
 def android_only(s):
@@ -3521,7 +3539,7 @@ for path in sys.argv[1:]:
 if best is not None:
     print(best)
 TSDKPY
-    TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$TSDK_PY" 2>/dev/null | sort -n | tail -1)"
+    TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -I -c "$TSDK_PY" 2>/dev/null | sort -n | tail -1)"
   fi
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'

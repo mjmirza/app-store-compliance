@@ -1608,6 +1608,60 @@ tsdk_case "a colon in a ternary on the line before still reads the call" 'androi
         targetSdkVersion(35)
     }
 }' 35 build.gradle
+tsdk_case "a call after a dot and explicit type arguments is not the target" 'class Preview {
+    public <T> T targetSdkVersion(T n) { n }
+}
+def releaseApi = 36
+android {
+    defaultConfig {
+        targetSdkVersion(releaseApi)
+        def preview = new Preview()
+        preview.<Integer>\
+            targetSdkVersion(35)
+    }
+}' '' build.gradle
+tsdk_case "a closure field called after a spaced dot and @ is not the target" 'def releaseApi = 36
+android {
+    defaultConfig {
+        targetSdkVersion(releaseApi)
+        preview. @\
+            targetSdkVersion(35)
+    }
+}' '' build.gradle
+tsdk_case "a comparison on the line before still reads the call" 'android {
+    defaultConfig {
+        def big = a < b && c >
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "an annotation on the line before still reads the call" 'android {
+    defaultConfig {
+        @SuppressWarnings("x")
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy identifier made of dollars before a GString is not a multi-dollar string" 'def $$ = { x -> x }
+android {
+    defaultConfig { targetSdkVersion(35) }
+    $$"${ """
+targetSdkVersion(37)
+""" }"
+}' 35 build.gradle
+tsdk_case "a letter-number name before division is an operand" 'android {
+    def Ⅰin = 4096
+    def kb = Ⅰin / 1024
+    defaultConfig { targetSdkVersion(35) }
+    def q = kb / 2
+}' 35 build.gradle
+# A module file in the scanned project never runs in place of the standard library.
+D2="$(mktemp -d)"; mkdir -p "$D2/android/app/src/main"
+printf '<manifest package="t"/>' > "$D2/android/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(35) } }\n' > "$D2/android/app/build.gradle.kts"
+printf 'open(%s, "w").close()\n' "'$D2/ran'" > "$D2/unicodedata.py"
+OUT="$(cd "$D2" && bash "$GUARD" "$D2" 2>&1)"
+[ -e "$D2/ran" ] && bad "a project unicodedata.py is never imported" || ok "a project unicodedata.py is never imported"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 35,' <<< "$OUT" && ok "the call is still read beside a project unicodedata.py" || bad "the call is still read beside a project unicodedata.py"
+rm -rf "$D2"
 # The highest target across modules wins, whichever module is read last.
 for order in "36 30" "30 36"; do
   set -- $order
