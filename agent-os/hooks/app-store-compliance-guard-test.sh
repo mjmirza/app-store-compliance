@@ -960,6 +960,65 @@ fl_case "rs-3 a users id path reached only with a friend id is unsure" "UNSURE" 
 fl_case "rs-4 a delete on the signed in user under an api version prefix is a real deletion" "CLEAN" \
   App/S.swift 'func deleteAccount() {\n  api.delete("https://x.io/api/v1/users/me")\n  api.delete("/users/" + userId)\n}\n' \
   "$BTN" "$BTNC"
+for pfx in "https://x.io/api" "https://x.io/rest" "https://x.io/v2"; do
+  fl_case "rs-4b a delete on the signed in user under $pfx alone is a real deletion" "CLEAN" \
+    App/S.swift 'func deleteAccount() {\n  api.delete("'"$pfx"'/users/me")\n}\n' \
+    "$BTN" "$BTNC"
+done
+fl_case "rs-5 a delete only under #if DEBUG is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-6 a delete only in a nested helper nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  func wipe() {\n    api.delete("/users/me")\n  }\n  print("bye")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-6b a delete in a nested helper the deletion calls is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  func wipe() {\n    api.delete("/users/me")\n  }\n  wipe()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-7 a deletion call inside a string is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("currentUser.delete()")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-8 a DELETE request that is never sent is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9 a same named method on another type gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  Keychain.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9b a same named method on a variable typed as another type gives no proof" "UNSURE" \
+  App/S.swift 'let keychain = Keychain()\nfunc deleteAccount() {\n  keychain.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9c the method on the type the call names gives proof" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  OldApi.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-10 naming the signed in user does not clear deleting another user by id" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val userId = auth.uid\n  api.deleteUser(friend.id)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-10b passing the signed in user id deletes the account" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-10c an id the caller never passed in is not the signed in user" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() = repo.wipe(userId)\n' \
+  App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun wipe(id: String) {\n    val other = friend.id\n    api.deleteUser(other)\n  }\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-11 a stored function reference nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/H.swift 'let deleteHandler = deleteAccount\n'
+fl_case "rs-11b a function handed to a control is a use" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/H.swift 'let deleteButton = Button("Delete", action: deleteAccount)\n'
+dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
+  "$BTN" "$BTNC"
+dw_case "rs-12b a bare deactivate endpoint still counts" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Close.swift 'func close() { api.post("/deactivate") }\n' \
+  "$BTN" "$BTNC"
 # A use site file, and the file defining the deletion, are read in full. A weak path anywhere in them is followed.
 fl_case "wf-1 a Swift switch default next to the deletion case is weak" "WEAK App/Mail.swift 2" \
   App/V.swift 'func onPick(i: Int) {\n  switch i {\n  case 0: Task { try? await Acct.deleteAccount() }\n  default: openMail()\n  }\n}\n' \

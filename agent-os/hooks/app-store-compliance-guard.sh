@@ -3186,6 +3186,8 @@ SDK = [
     rx("~b<?Admin>>?DeleteUserCommand~b|~badminDeleteUser~s*~" + LP),
     rx("~b<?auth0|cognito|cognitoUser|management~s*~.~s*users>>[A-Za-z]*~s*~.~s*<?deleteUser|delete>>~s*~" + LP),
 ]
+# A call that sends a request. A method option alone on a request nobody sends deletes nothing.
+SEND = rx("URLSession|~.data~s*~" + LP + "~s*for|dataTask|~.upload~s*~" + LP + "|~b<?fetch|axios|send|execute|enqueue|perform|request>>~s*~" + LP + "|~.resume~s*~" + LP + "|~bAF~.|Alamofire|HttpClient|OkHttp")
 # A verb call that takes the path as an argument, and a method option that names the verb.
 ARGCALL = rx(LP + "@DELETE|@POST|~.~s*delete|~.~s*post" + RP + "~s*~" + LP)
 METHOD_DEL = rx("[Mm]ethod~s*[:=]~s*<?" + Q + "DELETE" + Q + "|<?HTTPMethod>>?~.delete~b>>")
@@ -3501,10 +3503,10 @@ def hit(text, post, slash):
     return best
 
 
-def real_delete(line, before=()):
+def real_delete(line, before=(), sends=False):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     t = code(line)
-    if any(r.search(t) for r in SDK):
+    if any(r.search(scrub(t)) for r in SDK):
         return "strong"
     best = ""
     for m in ARGCALL.finditer(t):
@@ -3512,23 +3514,28 @@ def real_delete(line, before=()):
         post = verb.lower().endswith("post")
         best = better(best, hit(args(t, m.end()), post, not verb.startswith("@")))
     for pat, post in ((METHOD_DEL, False), (METHOD_POST, True)):
-        if pat.search(t):
+        m = pat.search(t)
+        # A method set on a request counts only when the request is handed to a call or sent nearby.
+        if m and (sends or pdepth(t, m.start()) > 0):
             for x in (t,) + tuple(before):
                 best = better(best, hit(x, post, True))
     return best
 
 
-def real_in(lines, region):
-    # A method option may name the verb a few lines after the path, with no other call between.
-    best = ""
+def real_lines(lines, region):
+    # Each line of the region with its kind, so a users id path can be checked against its own call.
+    sends = any(SEND.search(code(lines[j])) for j in region)
+    out = []
     for n, j in enumerate(region):
         before = []
         for k in reversed(region[max(0, n - 3) : n]):
             if VERB.search(code(lines[k])):
                 break
-            before.append(code(lines[k]))
-        best = better(best, real_delete(lines[j], before))
-    return best
+            before.append(k)
+        kind = real_delete(lines[j], [code(lines[k]) for k in before], sends)
+        if kind:
+            out.append((j, kind, [j] + before))
+    return out
 
 
 def pdepth(c, k):
@@ -3851,15 +3858,12 @@ def main():
             for m in TYPEDEF.finditer(c):
                 apptypes.add(m.group(1))
                 typefiles.setdefault(m.group(1), set()).add(p)
-    state = {"unsure": skipped, "real": False, "generic": False, "selfref": False}
-    frontier, called, defined = set(), [], set()
+    state = {"unsure": skipped}
+    frontier, called, defined, ev, called_at = set(), [], set(), [], []
 
-    def evidence(p, region):
-        kind = real_in(nocom[p], region)
-        state["real"] = state["real"] or kind == "strong"
-        state["generic"] = state["generic"] or kind == "generic"
-        if any(SELFREF.search(scrub(nocom[p][j])) for j in region):
-            state["selfref"] = True
+    def evidence(p, region, who=None):
+        # Weighed once everything is reached. who is the name and head of a definition found by name.
+        ev.append((p, list(region), who))
 
     def harvest(p, region, scoped):
         # Names a region uses. A local declared before its first use, or an argument label, is never chased elsewhere.
@@ -3884,6 +3888,7 @@ def main():
                 if name in own:
                     continue
                 called.append((name, root, lit))
+                called_at.append((name, root, p, j))
                 platform = root == "?" or root in FW_ROOTS or (
                     root is not None and root[0].isupper() and root not in apptypes
                 )
@@ -4173,6 +4178,104 @@ def main():
                 reach_memo[kw] = False
         return got
 
+    def nested(p, region):
+        # Lines of a function declared inside the region after its own head. They run only when called.
+        out, head, rs = set(), False, set(region)
+        for j in region:
+            m = None if j in out else (FUNCKW.search(clean[p][j]) or JSFN.search(clean[p][j]))
+            if not m:
+                continue
+            if head:
+                out.update(q for q in block(src[p], j, m.start())[0] if q in rs)
+            head = True
+        return out
+
+    def owner_type(p, d):
+        # The type a definition sits in, by the nearest enclosing type declaration.
+        i, col = d
+        m = TYPEDEF.search(clean[p][i][:col])
+        if m:
+            return m.group(1)
+        ind = indent(src[p][i])
+        for k in range(i - 1, -1, -1):
+            m = TYPEDEF.search(clean[p][k])
+            if m and indent(src[p][k]) < ind:
+                return m.group(1)
+        return None
+
+    def typed_as(root):
+        # Types a variable is declared or built as. Empty when unknown.
+        pats = (rx("~b" + re.escape(root) + "~s*:~s*" + LP + "[A-Z][A-Za-z0-9_]*" + RP),
+                rx("~b" + re.escape(root) + "~s*=~s*" + LP + "[A-Z][A-Za-z0-9_]*" + RP + "~s*~" + LP))
+        out = set()
+        for q, k in where.get(root, []):
+            for pat in pats:
+                out.update(m.group(1) for m in pat.finditer(clean[q][k]))
+        return out
+
+    def callee_ok(name, p, d, region):
+        # A definition found by name gives proof only when a call outside it can land there.
+        rs, owner = set(region), owner_type(p, d)
+        for nm, rt, q, j in called_at:
+            if nm != name or (q == p and j in rs):
+                continue
+            if not rt or rt in ("?", "self", "this", "super"):
+                return True
+            types = {rt} if rt[0].isupper() else typed_as(rt)
+            if not types or owner in types:
+                return True
+        # Nothing outside calls it, so it never runs. A helper declared and never called proves nothing.
+        return False
+
+    def enclosing_fn(q, k, col):
+        # The function whose body holds column col of line k, with its parameter names.
+        for kk in range(k, max(-1, k - 300), -1):
+            for m in list(FUNCKW.finditer(clean[q][kk])) + list(JSFN.finditer(clean[q][kk])):
+                if kk == k and m.start() >= col:
+                    continue
+                if k not in block(src[q], kk, m.start())[0]:
+                    continue
+                t = clean[q][kk]
+                op = t.find(LP, m.end(1))
+                return m.group(1), set(IDENT.findall(args(t, op + 1))) if op >= 0 else set()
+        return None
+
+    def self_flow(name, depth, seen):
+        # Some Release call of name passes the id of the signed in user, directly or through a parameter of its caller.
+        if depth > 4 or name in seen:
+            return False
+        seen.add(name)
+        pat = rx("~b" + re.escape(name) + "~s*[?!]?~s*~" + LP)
+        for q, k in where.get(name, []):
+            if TESTPATH.search(q) or k in debug_lines(q):
+                continue
+            c = clean[q][k]
+            if def_at(src[q], clean[q], k, fn_pats(re.escape(name)), q.endswith(JS_EXT)):
+                continue
+            for m in pat.finditer(c):
+                a = args(c, m.end())
+                if SELFREF.search(a):
+                    return True
+                f = enclosing_fn(q, k, m.start())
+                if f and set(IDENT.findall(a)) & f[1] and self_flow(f[0], depth + 1, seen):
+                    return True
+        return False
+
+    def proven():
+        # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
+        for p, region, who in ev:
+            if who is not None and not callee_ok(who[0], p, who[1], region):
+                continue
+            skip = debug_lines(p) | nested(p, region)
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip]):
+                if kind == "strong":
+                    return True
+                if who is None and any(SELFREF.search(scrub(nocom[p][k])) for k in near):
+                    return True
+                if who is not None and self_flow(who[0], 0, set()):
+                    return True
+        return False
+
     def release_use(p, i, col):
         # A use counts only when a Release build can reach it. Unclear reachability never counts.
         if i in debug_lines(p):
@@ -4198,6 +4301,11 @@ def main():
                 if decl_ref(cc, m, cc[: m.start()]):
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
+                    continue
+                # A bare reference such as let h = deleteAccount is no use. A call, or a value handed to a call, is.
+                tail, head = cc[m.end() :].lstrip(), cc[: m.start()].rstrip()
+                if not (tail[:1] == LP or tail[:2] in ("?" + LP, "!" + LP) or pdepth(cc, m.start()) > 0
+                        or head.endswith(("::", "=" + LB, "?", ":", "&&", "||", ","))):
                     continue
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
@@ -4324,7 +4432,7 @@ def main():
                 region = list(range(k, region[0])) + region
                 state["unsure"] = state["unsure"] or not ok
                 reached.extend((p, j) for j in region)
-                evidence(p, region)
+                evidence(p, region, (name, d))
                 harvest(p, region, scoped)
         held.update(p for p, j in reached)
         for p, j in reached:
@@ -4343,7 +4451,10 @@ def main():
                 return
             # CLEAN needs a real deletion call in what the deletion reaches, not just nothing weak found.
             # A users id path counts only when the deletion also names the signed in user.
-            real = state["real"] or (state["generic"] and state["selfref"])
+            try:
+                real = proven()
+            except Budget:
+                real = False
             print("CLEAN" if real and not state["unsure"] else "UNSURE")
             return
     print("UNSURE")
@@ -4353,6 +4464,8 @@ main()
 DELPY
   )" "$FILELIST" 2>/dev/null || echo UNSURE
   }
+  # An account, user or me path ending in deactivate, a bare /deactivate, or a deactivateAccount style call.
+  DEL_ACCT_DEACT_RE='(accounts?|users?|me|profile|self|members?)/deactivate|["'"'"'`]/?(api/)?(v[0-9]+/)?deactivate["'"'"'`?/]|deactivate(Account|User|Me|Profile)'
   if grep_has 'deleteAccount|delete account'; then
     # The deleting file, then the code the deletion calls across files, then an account deactivation endpoint or a deletion mailto.
     # Where the calls cannot be followed, any mailto: or deactivate counts, as before.
@@ -4362,7 +4475,7 @@ DELPY
       DEL_FOLLOW="$(del_follow | head -1)"
       case "$DEL_FOLLOW" in WEAK*) DEL_WEAK="$(printf '%s\n' "$DEL_FOLLOW" | cut -f2)"; DEL_N="$(printf '%s\n' "$DEL_FOLLOW" | cut -f3)" ;; esac
     fi
-    [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e '/deactivate|deactivate(Account|User)' 2>/dev/null | while IFS= read -r f; do grep -E '/deactivate|deactivate(Account|User)' "$f" | grep -vqE '[Dd]evices?/deactivate' && echo "$f"; done | head -1)"
+    [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_ACCT_DEACT_RE" 2>/dev/null | head -1)"
     [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e '([Dd]elet|[Rr]emov|[Aa]ccount).*mailto:|mailto:[^\"]*([Dd]elet|[Rr]emov|[Aa]ccount)' 2>/dev/null | head -1)"
     if [ -z "$DEL_WEAK" ] && [ "$DEL_FOLLOW" != CLEAN ]; then
       DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
