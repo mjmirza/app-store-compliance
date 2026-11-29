@@ -1664,6 +1664,8 @@ const devTest = (t) => {
   return 0;
 };
 const LOCALOK = 2;
+const attrValue = (v) => v && v.type === "JSXExpressionContainer" ? v.expression : v;
+const prose = (t) => /\s/.test(t.trim()) && !URL_LIKE.test(t.trim());
 const TEXT_ATTR = /^(accessibility(Label|Hint)|aria-(label|description)|title|placeholder|alt)$/;
 // Only a literal host is exempt in a hostname check, never an expression that could itself call a backend.
 const litOnly = (o) => !!o && (o.type === "StringLiteral" || (o.type === "TemplateLiteral" && o.expressions.length === 0) || (o.type === "ArrayExpression" && o.elements.length > 0 && o.elements.every(litOnly)));
@@ -1739,7 +1741,7 @@ function firstHits(ast) {
     const quiet = text !== null && (((nb & LOCALOK) && localOnly(text)) || appOrigin(text));
     // In a dev-only branch a string counts only when double-quoted, the way main reads it.
     const dqLit = n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"");
-    if (text !== null && !quiet && (!(nb & LOCALOK) || dqLit) && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text.replace(/^[^!]*!/, "")))) {
+    if (text !== null && !quiet && (!(nb & LOCALOK) || dqLit) && (dqLit || !prose(text)) && re.test(text) && (!inPath.has(n) || URL_LIKE.test(text.replace(/^[^!]*!/, "")))) {
       if (best === null || n.start < best.start) best = n;
       if (n.type === "StringLiteral" && n.extra && String(n.extra.raw).startsWith("\"") && (dq === null || n.start < dq.start)) dq = n;
     }
@@ -1753,8 +1755,8 @@ function firstHits(ast) {
     const defines = !!c && c.type === "Identifier" && c.name === "define";
     for (const k of Object.keys(n)) {
       if (SKIP_KEYS.has(k) || k === "directives") continue;
-      if (n.type === "JSXAttribute" && k === "value" && n.name.type === "JSXIdentifier" && TEXT_ATTR.test(n.name.name) && plainText(n.value) !== null && !URL_LIKE.test(plainText(n.value).trim())) continue;
-      if ((n.type === "JSXElement" || n.type === "JSXFragment") && k === "children") { for (const ch of n.children) if (!(ch && ch.type === "JSXExpressionContainer" && plainText(ch.expression) !== null && !URL_LIKE.test(plainText(ch.expression).trim()))) push(ch, false); continue; }
+      if (n.type === "JSXAttribute" && k === "value" && n.name.type === "JSXIdentifier" && TEXT_ATTR.test(n.name.name) && plainText(attrValue(n.value)) !== null && prose(plainText(attrValue(n.value)))) continue;
+      if ((n.type === "JSXElement" || n.type === "JSXFragment") && k === "children") { for (const ch of n.children) if (!(ch && ch.type === "JSXExpressionContainer" && plainText(ch.expression) !== null && prose(plainText(ch.expression)))) push(ch, false); continue; }
       if (takesPath && k === "arguments") { if (n.arguments[0].type === "ArrayExpression") amd.add(n.arguments[0]); n.arguments.forEach((a, i) => push(a, i === 0)); continue; }
       if (defines && k === "arguments") {
         n.arguments.forEach((a, i) => { const p = !!a && (a.type === "ArrayExpression" ? i < 2 : a.type === "StringLiteral" && i === 0 && n.arguments.length > 1); if (p && a.type === "ArrayExpression") amd.add(a); push(a, p); });
@@ -1792,7 +1794,7 @@ function devAliases(ast) {
     if (Array.isArray(n)) { for (const c of n) st.push(c); continue; }
     if (n.type === "VariableDeclaration") for (const d of n.declarations) { bind(d.id); if (n.kind === "const" && d.id.type === "Identifier" && d.init) cand.set(d.id.name, d.init); }
     if (Array.isArray(n.params)) n.params.forEach(bind);
-    if ((/Function|Class/.test(n.type) || /^TS(Enum|Module)Declaration$/.test(n.type)) && n.id) bind(n.id);
+    if ((/Function|Class/.test(n.type) || /^TS(Enum|Module|ImportEquals)Declaration$/.test(n.type)) && n.id) bind(n.id);
     if (n.type === "CatchClause") bind(n.param);
     if (/^Import(Default|Namespace)?Specifier$/.test(n.type)) bind(n.local);
     for (const k of Object.keys(n)) if (!SKIP_KEYS.has(k)) st.push(n[k]);

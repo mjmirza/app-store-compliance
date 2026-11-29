@@ -4514,7 +4514,7 @@ module.exports = p;"
   js_at "js-89 a next.config.js inside app source is scanned in full" src/config/next.config.js:1 src/config/next.config.js "module.exports = { devServer: { proxy: 'https://staging.acme.io' } };"
   js_at "js-90 a double-quoted devServer proxy in vue.config.js fires, as on main" vue.config.js:1 vue.config.js 'module.exports = { devServer: { proxy: "http://localhost:3000" } };'
   js_at "js-91 a double-quoted Next rewrites destination on localhost fires, as on main" next.config.js:1 next.config.js "module.exports = { async rewrites() { return [{ source: '/api/:p*', destination: \"http://localhost:3000/:p*\" }]; } };"
-  js_at "js-92 a Vite server.proxy target stays silent" 0 vite.config.ts "export default { server: { proxy: { '/api': { target: 'http://localhost:8080' } } } };"
+  js_at "js-92 a single-quoted Vite server.proxy target is not read, as on main" 0 vite.config.ts "export default { server: { proxy: { '/api': { target: 'http://localhost:8080' } } } };"
   js_at "js-127 a Vite server.host localhost stays silent" 0 vite.config.ts "export default defineConfig({ server: { host: 'localhost', origin: 'http://localhost:5173', hmr: { host: 'localhost' } }, preview: { host: 'localhost' } });"
   js_at "js-128 a vitest jsdom url localhost in a vite config stays silent" 0 vite.config.ts "export default defineConfig({ test: { environment: 'jsdom', environmentOptions: { jsdom: { url: 'http://localhost' } } } });"
   js_at "js-129 a double-quoted Vite define staging host fires beside a server block, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ server: { host: 'localhost' }, define: { server: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -4531,7 +4531,7 @@ export default config;"
   js_case "js-138 a backend call compared with location.hostname still fires" src/a.js:1 a.js "export const ok = location.hostname === await fetch('http://localhost:3000/host').then((r) => r.text());"
   js_case "js-139 a staging URL wrapped in as const still fires" src/api.ts:1 api.ts "export const api = 'https://staging.acme.io' as const;"
   js_at "js-140 a double-quoted top-level Nuxt proxy destination fires, as on main" nuxt.config.js:1 nuxt.config.js "export default { axios: { proxy: true }, proxy: { '/api/': \"https://staging.acme.io\" } };"
-  js_at "js-141 a devServer in a const a config function returns stays silent" 0 vue.config.js "const config = { devServer: { proxy: 'http://localhost:3000' } };
+  js_at "js-141 a single-quoted devServer in a build config is not read, as on main" 0 vue.config.js "const config = { devServer: { proxy: 'http://localhost:3000' } };
 module.exports = () => config;"
   js_at "js-142 a devServer in a conditional return stays silent" 0 webpack.config.js "module.exports = (env) => { if (env.prod) { return { mode: 'production' }; } return { devServer: { proxy: 'http://localhost:3000' } }; };"
   js_at "js-143 a devServer returned by a function declaration stays silent" 0 webpack.config.js "function config() { return { devServer: { proxy: 'http://localhost:3000' } }; }
@@ -4735,8 +4735,24 @@ function send() {
   if (process.env.NODE_ENV === "development") fetch("http://localhost:3000");
 }'
   js_case "js-239 an accessibility hint that quotes a host stays silent" 0 Help.tsx 'export const Help = () => <Text accessibilityHint="Open http://localhost:3000 in your browser">Local setup</Text>;'
+  js_case "js-239b an accessibility hint in braces that quotes a host stays silent" 0 Help.tsx 'export const Help = () => <Text accessibilityHint={"Open http://localhost:3000 in your browser"}>Local setup</Text>;'
+  js_case "js-239c a bare host in an accessibility hint still fires" src/Help.tsx:1 Help.tsx 'export const Help = () => <Text accessibilityHint="staging.acme.io">x</Text>;'
   js_case "js-240 a URL in a JSX title attribute still fires" src/A.tsx:1 A.tsx 'export const A = () => <Link title="http://localhost:3000" />;'
-  js_case "js-241 a host in another JSX attribute still fires" src/A.tsx:1 A.tsx "export const A = () => <Text accessibilityHint={'x'} data-host='staging.acme.io' />;"
+  js_case "js-241 double-quoted text in another JSX attribute still fires" src/A.tsx:1 A.tsx 'export const A = () => <Text accessibilityHint="x" data-cmd="open http://localhost:3000" />;'
+  js_case "js-242 a dev alias shadowed by an import-equals alias fires" src/api.ts:5 api.ts 'const isDev = __DEV__;
+namespace Flags { export const Enabled = true; }
+namespace Client {
+  import isDev = Flags.Enabled;
+  export function send() { if (isDev) fetch("http://localhost:3000"); }
+}'
+  js_case "js-243 a NODE_ENV test on an imported-equals process fires" src/api.ts:2 api.ts 'import process = require("./runtime");
+if (process.env.NODE_ENV === "development") fetch("http://localhost:3000");'
+  js_case "js-244 a bare host written as a JSX child fires, a component can build a URL from it" src/App.tsx:2 App.tsx 'function Request({ children }) { fetch("https://" + children); return null; }
+export const App = () => <Request>{"staging.acme.io"}</Request>;'
+  js_case "js-245 single-quoted help text that quotes a host stays silent" 0 Help.ts "import { Alert } from 'react-native';
+export function showHelp() { Alert.alert('Local setup', 'Open http://localhost:3000 in your browser'); }"
+  js_case "js-246 double-quoted help text that quotes a host fires, as on main" src/Help.ts:1 Help.ts 'export function showHelp() { Alert.alert("Local setup", "Open http://localhost:3000 in your browser"); }'
+  js_case "js-247 a single-quoted host with a stray space still fires" src/a.ts:1 a.ts "export const api = ' staging.acme.io ';"
   js_case "js-230 a proxy.conf in src stays silent" 0 proxy.conf.js "module.exports = { '/api': { target: 'http://localhost:3000', secure: false } };"
   D="$(mk_js api.ts "export const api = 'https://api.acme.io';")"; mkdir -p "$D/web"
   printf "module.exports = { '/api': { target: 'http://localhost:3000' } };\n" > "$D/web/proxy.conf.js"
