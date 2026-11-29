@@ -1315,6 +1315,35 @@ else
 fi
 rm -rf "$CONTEXT_DIR"
 
+# The Reduce Motion check must read code, not comments or string literals.
+CODEVIEW_DIR="$(mktemp -d)"
+mkdir -p "$CODEVIEW_DIR/comments" "$CODEVIEW_DIR/animation"
+cat << 'EOF' > "$CODEVIEW_DIR/comments/V.swift"
+import SwiftUI
+// Use withAnimation for the transition later.
+let hint = "UIView.animate is available in UIKit"
+struct V: View { var body: some View { Text("Hi") } }
+EOF
+cat << 'EOF' > "$CODEVIEW_DIR/animation/V.swift"
+import SwiftUI
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/comments" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "an animation named only in a comment or string is not a Reduce Motion finding"
+else
+  bad "Reduce Motion read a comment or string. Output:"; echo "$OUT"
+fi
+
+OUT=$($AUDIT "$CODEVIEW_DIR/animation" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a real withAnimation call is still reported"
+else
+  bad "a real withAnimation call was not reported. Output:"; echo "$OUT"
+fi
+
+rm -rf "$CODEVIEW_DIR"
+
 echo ""
 echo "Accessibility Compliance test suite complete: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

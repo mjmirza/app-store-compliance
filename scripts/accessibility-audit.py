@@ -592,8 +592,9 @@ def run_rule_scan(rule_id, ios_files, android_files):
             except Exception:
                 continue
 
-            if "withAnimation" in content or "UIView.animate" in content:
-                if "isReduceMotionEnabled" not in content and "accessibilityReduceMotion" not in content:
+            code = swift_code_only(content)
+            if "withAnimation" in code or "UIView.animate" in code:
+                if "isReduceMotionEnabled" not in code and "accessibilityReduceMotion" not in code:
                     findings.append({
                         "file": f,
                         "line": 1,
