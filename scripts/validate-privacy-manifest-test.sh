@@ -183,6 +183,61 @@ else
   bad "a blank reason beside a valid one"
 fi
 
+# 21 an integer for NSPrivacyCollectedDataTypeLinked is a critical bad value, a Boolean is required
+write_manifest "$T/i21.xcprivacy" false '<array/>' '<array><dict>
+<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+<key>NSPrivacyCollectedDataTypeLinked</key><integer>0</integer>
+<key>NSPrivacyCollectedDataTypeTracking</key><false/>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+OUT="$($V "$T/i21.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyCollectedDataTypeLinked must be a Boolean' <<<"$OUT" \
+  && ok "an integer collected-type linked flag is a critical bad value" || bad "an integer collected-type linked flag"
+
+# 22 an integer for NSPrivacyCollectedDataTypeTracking is a critical bad value, a Boolean is required
+write_manifest "$T/i22.xcprivacy" false '<array/>' '<array><dict>
+<key>NSPrivacyCollectedDataType</key><string>NSPrivacyCollectedDataTypeDeviceID</string>
+<key>NSPrivacyCollectedDataTypeLinked</key><false/>
+<key>NSPrivacyCollectedDataTypeTracking</key><integer>1</integer>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+OUT="$($V "$T/i22.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyCollectedDataTypeTracking must be a Boolean' <<<"$OUT" \
+  && ok "an integer collected-type tracking flag is a critical bad value" || bad "an integer collected-type tracking flag"
+
+# 23 a number for NSPrivacyCollectedDataType is a critical bad value
+write_manifest "$T/i23.xcprivacy" false '<array/>' '<array><dict>
+<key>NSPrivacyCollectedDataType</key><integer>42</integer>
+<key>NSPrivacyCollectedDataTypeLinked</key><false/>
+<key>NSPrivacyCollectedDataTypeTracking</key><false/>
+<key>NSPrivacyCollectedDataTypePurposes</key><array><string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string></array>
+</dict></array>'
+OUT="$($V "$T/i23.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyCollectedDataType must be a non-empty string' <<<"$OUT" \
+  && ok "a numeric collected data type is a critical bad value" || bad "a numeric collected data type"
+
+# 24 a non-string tracking domain beside a valid one is a critical bad value, even with tracking off
+write_manifest "$T/i24.xcprivacy" false '<array><string>att.attr.appsflyersdk.com</string><false/></array>' '<array/>'
+OUT="$($V "$T/i24.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyTrackingDomains' <<<"$OUT" \
+  && ok "a non-string tracking domain beside a valid one is a critical bad value" || bad "a non-string tracking domain beside a valid one"
+
+# 25 a non-string reason beside a valid one is a critical bad value, and the valid reason still counts
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>NSPrivacyAccessedAPICategoryUserDefaults</string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string><integer>1</integer></array></dict></array></dict></plist>' > "$T/i25.xcprivacy"
+OUT="$($V "$T/i25.xcprivacy" 2>&1)"; RC=$?
+if [ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-BAD-VALUE\t.*NSPrivacyAccessedAPITypeReasons' <<<"$OUT" \
+    && ! grep -q 'APPLE-MANIFEST-API-NO-REASON' <<<"$OUT"; then
+  ok "a non-string reason beside a valid one is a critical bad value only"
+else
+  bad "a non-string reason beside a valid one"
+fi
+
+# 26 a whitespace-only accessed API category is missing, even with a valid reason
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array><dict><key>NSPrivacyAccessedAPIType</key><string>   </string><key>NSPrivacyAccessedAPITypeReasons</key><array><string>CA92.1</string></array></dict></array></dict></plist>' > "$T/i26.xcprivacy"
+OUT="$($V "$T/i26.xcprivacy" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q $'^critical\tAPPLE-MANIFEST-API-TYPE-MISSING' <<<"$OUT" \
+  && ok "a whitespace-only accessed API category is a critical missing type" || bad "a whitespace-only accessed API category"
+
 echo ""
 echo "validate-privacy-manifest-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
