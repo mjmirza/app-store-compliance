@@ -1271,6 +1271,15 @@ tsdk_case "a slashy string after a closed list starts a new statement" 'android 
 targetSdkVersion(37)
 /
 }' 35 build.gradle
+tsdk_case "a slashy string in a closure passed as an argument starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    tasks.register("notes", {
+        logger.lifecycle("Preparing")
+        /Upgrade notes:
+targetSdkVersion(37)
+/
+    })
+}' 35 build.gradle
 tsdk_case "a word that starts a line ends the new statement" 'android {
     defaultConfig { targetSdkVersion(35) }
     def half = 4
@@ -1312,6 +1321,72 @@ tsdk_case "a non-ASCII digit inside a name keeps it one word" 'android {
     targetSdkVersion(37)
     */
 }' 35 build.gradle
+tsdk_case "a division on a new line with no closing slash after it is division" 'android {
+    def kb = 4096
+        / 1024
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a backslash line continuation keeps a division" 'android {
+    def kb = 4096 \
+        / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a slashy string in a parenthesized closure starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = ({
+        println "notes"
+        /Upgrade notes:
+targetSdkVersion(37)
+/
+    })()
+}' 35 build.gradle
+tsdk_case "a slashy string right inside a template is blanked" 'android {
+    logger.lifecycle "${ /"/ }"
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a combining mark inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def ma'"$(printf '\xcc\x88')"'in = 4096
+    def kb = ma'"$(printf '\xcc\x88')"'in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a Kotlin multi-dollar raw string keeps a single-dollar brace literal" 'android {
+    val marker = $$"""Use ${ to start an expression"""
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin multi-dollar string reads its own interpolation" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val m = $$"cost $${ "; targetSdkVersion(37) " } total"
+}' 35
+tsdk_case "a block comment inside an expression ends at its close" 'android {
+    def x = 1 + /* note */ 2
+    defaultConfig { targetSdkVersion(35) }
+    /* see
+    the notes */
+}' 35 build.gradle
+tsdk_case "a closure argument closes before a division in parentheses" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def r = compute({ it }
+        / 2)
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+# The highest target across modules wins, whichever module is read last.
+for order in "36 30" "30 36"; do
+  set -- $order
+  rm -f "$D/android/app/build.gradle" "$D/android/app/build.gradle.kts"; mkdir -p "$D/android/lib"
+  printf 'android {\n    defaultConfig { targetSdkVersion(%s) }\n}\n' "$1" > "$D/android/app/build.gradle"
+  printf 'android {\n    defaultConfig { targetSdkVersion(%s) }\n}\n' "$2" > "$D/android/lib/build.gradle"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "the highest call across modules wins ($order)" || ok "the highest call across modules wins ($order)"
+  rm -rf "$D/android/lib"
+done
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

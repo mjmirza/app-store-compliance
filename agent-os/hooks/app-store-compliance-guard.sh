@@ -3224,6 +3224,7 @@ if [ "$IS_AND" -eq 1 ]; then
     IFS= read -r -d '' TSDK_PY <<'TSDKPY' || :
 import re
 import sys
+import unicodedata
 
 # Prints the highest targetSdkVersion(N) written as code inside android { } of the given Gradle files.
 # Strings, templates and comments are blanked by a stack lexer, Kotlin rules in .kts, Groovy in .gradle.
@@ -3232,18 +3233,27 @@ CALL = re.compile(
 )
 SLASHY_AFTER = set("=([,:~?&|!+-*{;^%<>")
 SLASHY_KW = {"return", "case", "assert", "in", "else"}
-WORD = re.compile(r"(?:[^\W\d]|\$)[\w$]*")
+# A Java identifier part, the way Groovy and Kotlin read a name.
+PART = {"Mn", "Mc", "Pc", "Sc", "Nd", "Nl", "Cf"}
+
+
+def name_end(s, i):
+    j, n = i + 1, len(s)
+    while j < n and (s[j].isalnum() or unicodedata.category(s[j]) in PART):
+        j += 1
+    return j
 
 
 def blank(s, kts):
     out = []
     n = len(s)
     i = 0
-    # Code frames carry template brace depth and paren depth, string frames carry their kind.
-    stack = [["code", 0, 0]]
+    # Code frames carry template brace depth and open brackets, string frames carry their kind.
+    stack = [["code", 0, []]]
     last = ""  # last significant code character, across lines
     word = ""  # the code word that ended at last, so a slashy opener never rescans the text
-    nl = False  # a newline since last, which ends a Groovy statement outside parentheses
+    nl = False  # a newline since last, which ends a Groovy statement unless ( or [ is innermost
+    last_slash = s.rfind("/")  # Groovy lexes a slashy string only when a closing slash follows
 
     def put(ch, keep):
         out.append(ch if keep or ch == "\n" else " ")
@@ -3279,6 +3289,20 @@ def blank(s, kts):
                 last, word = "i", ""
                 i += 2
                 continue
+            if c == "\\" and s.startswith("\n", i + 1):
+                put(c, len(stack) == 1)
+                put("\n", True)
+                i += 2
+                continue
+            k = 0
+            while kts and i + k < n and s[i + k] == "$":
+                k += 1
+            if k >= 2 and s.startswith('"', i + k):
+                w = 3 if s.startswith('"""', i + k) else 1
+                stack.append(['"' * w, k])
+                out.append(" " * (k + w))
+                i += k + w
+                continue
             if kts and c == "`":
                 j = s.find("`", i + 1)
                 e = s.find("\n", i + 1)
@@ -3299,9 +3323,10 @@ def blank(s, kts):
             elif (
                 not kts
                 and c == "/"
+                and i < last_slash
                 and (
                     not last
-                    or (nl and top[2] == 0)
+                    or (nl and top[2][-1:] in ([], ["{"]))
                     or last in SLASHY_AFTER
                     or word in SLASHY_KW
                 )
@@ -3312,10 +3337,10 @@ def blank(s, kts):
                 out.append(" " * w)
                 i += w
                 continue
-            if c in "([":
-                top[2] += 1
-            elif c in ")]":
-                top[2] = max(0, top[2] - 1)
+            if c in "([{":
+                top[2].append(c)
+            elif c in ")]}" and top[2]:
+                top[2].pop()
             if c == "{":
                 top[1] += 1
             elif c == "}":
@@ -3326,14 +3351,14 @@ def blank(s, kts):
                     continue
                 top[1] -= 1
             inside = len(stack) > 1
-            m = WORD.match(s, i) if (c.isalpha() or c in "_$") else None
-            if m:
-                for ch in m.group():
+            if c.isalpha() or c in "_$":
+                j = name_end(s, i)
+                for ch in s[i:j]:
                     put(ch, not inside)
                 after_dot = last == "."
-                last, word = m.group()[-1], ("" if after_dot else m.group())
+                last, word = s[j - 1], ("" if after_dot else s[i:j])
                 nl = False
-                i = m.end()
+                i = j
                 continue
             put(c, not inside)
             if c == "\n":
@@ -3363,10 +3388,12 @@ def blank(s, kts):
                 put(s[i + 1], False)
             i += 2
             continue
-        if interp and kind != "'" and s.startswith("${", i):
-            stack.append(["code", 0, 0])
-            out.append("  ")
-            i += 2
+        dollars = top[1] if len(top) > 1 else 1
+        if interp and kind != "'" and s.startswith("$" * dollars + "{", i):
+            stack.append(["code", 0, []])
+            out.append(" " * (dollars + 1))
+            i += dollars + 1
+            last, word, nl = "{", "", False
             continue
         close = "/$" if kind == "$/" else kind
         if s.startswith(close, i):
