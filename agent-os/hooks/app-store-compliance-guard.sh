@@ -3216,11 +3216,23 @@ if [ "$IS_AND" -eq 1 ]; then
   # android/app/build.gradle was never read. Play rejects new apps and updates below API 36 since 31 August 2026.
   # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
   # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
-  # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one. It must be a
-  # whole call at a line start or after { or ;, outside comments and strings, so text or (34 + 2) is not read.
+  # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one, and only inside
+  # android { }, as a whole call at a line start or after { or ;, outside comments and strings.
   TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
-  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'FNR == 1 { kts = (FILENAME ~ /[.]kts$/); inb = 0; tq = ""; q = ""; gd = 0; nq = ""; cont = 0 }
+  [ -n "$TSDK" ] || TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v SQ="'" 'function andr(s,   o, n, i, c) {
+          o = ""; n = length(s)
+          for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (substr(s, i, 7) == "android" && (i == 1 || substr(s, i - 1, 1) !~ /[A-Za-z0-9_.]/) && substr(s, i + 7, 1) !~ /[A-Za-z0-9_]/) { pend = 1; o = o "       "; i += 6; continue }
+            if (c == "{") { d++; if (pend && !ad) ad = d; pend = 0; o = o c; continue }
+            if (c !~ /[[:space:]]/) pend = 0
+            if (c == "}") { o = o c; if (ad && d == ad) ad = 0; if (d > 0) d--; continue }
+            o = o ((ad || c == ";") ? c : " ")
+          }
+          return o
+        }
+        FNR == 1 { kts = (FILENAME ~ /[.]kts$/); d = 0; ad = 0; pend = 0; inb = 0; tq = ""; q = ""; gd = 0; nq = ""; cont = 0 }
         { out = ""; n = length($0); i = 1; lc = ""
           if (!(cont || gd > 0 || q == "/" || q == "$/")) { q = ""; gd = 0; nq = "" }
           cont = 0
@@ -3248,7 +3260,7 @@ if [ "$IS_AND" -eq 1 ]; then
             out = out c; if (c !~ /[[:space:]]/) lc = c; i++
           }
           if (q != "" && substr($0, n, 1) == "\\") cont = 1
-          print out }' 2>/dev/null \
+          print andr(out) }' 2>/dev/null \
         | grep -oE '(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' \
     | grep -oE '[0-9]+' | sort -n | tail -1)"
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then

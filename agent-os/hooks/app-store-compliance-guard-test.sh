@@ -758,6 +758,27 @@ tsdk_case "a multi-line Kotlin template does not expose a fake call" 'android { 
 val example = "${
     "sample"
 }; targetSdkVersion(37)"' 35
+tsdk_case "a call outside the android block is not read" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+targetSdkVersion(37)' 35
+tsdk_case "a slashy string opened on the next line does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+def example =
+    /Upgrade example:
+targetSdkVersion(37)
+/' 35 build.gradle
+tsdk_case "a slashy string ending in an escaped slash does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+def example = /Windows path \\/
+targetSdkVersion(37)
+/' 35 build.gradle
+tsdk_case "a raw string nested in a template does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+val example = """${"""
+targetSdkVersion(37)
+"""}"""' 35
+tsdk_case "dollar-slashy interpolation does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }
+def example = $/${'"'"'/$'"'"'}
+targetSdkVersion(37)
+/$' 35 build.gradle
+tsdk_case "a comment in a template expression does not expose a fake call" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+val example = "${ /* } */ "x; targetSdkVersion(37)" }"' 35
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
