@@ -866,6 +866,41 @@ tsdk_case "a closure result divided by a number is not a slashy string" 'android
     }
     buildTypes { release { minifyEnabled true } }
 }' '' build.gradle
+tsdk_case "a postfix increment divided by a number is not a slashy string" 'android {
+    def counter = 0
+    def kb = counter++ / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "a call result divided by a number is not a slashy string" 'android {
+    def kb = file("libs.jar").length() / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "an index result divided by a number is not a slashy string" 'android {
+    def sizes = [4096]
+    def kb = sizes[0] / 2
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "a dollar-slashy command argument does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    logger.lifecycle $/Upgrade instructions:
+targetSdkVersion(37)
+/$
+}' 35 build.gradle
 rm -rf "$D"
 
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent

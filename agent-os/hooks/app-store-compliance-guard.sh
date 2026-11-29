@@ -3273,6 +3273,12 @@ def blank(s, kts):
                     put(ch, False)
                 i = j
                 continue
+            if s.startswith("++", i) or s.startswith("--", i):
+                put(c, len(stack) == 1)
+                put(c, len(stack) == 1)
+                last, word = "i", ""
+                i += 2
+                continue
             kind = None
             if s.startswith('"""', i):
                 kind, w = '"""', 3
@@ -3280,15 +3286,7 @@ def blank(s, kts):
                 kind, w = "'''", 3
             elif c == '"' or c == "'":
                 kind, w = c, 1
-            elif (
-                not kts
-                and s.startswith("$/", i)
-                and (
-                    not last
-                    or last in SLASHY_AFTER
-                    or word in SLASHY_KW
-                )
-            ):
+            elif not kts and s.startswith("$/", i):
                 kind, w = "$/", 2
             elif (
                 not kts
