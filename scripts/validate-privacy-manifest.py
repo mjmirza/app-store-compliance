@@ -44,11 +44,22 @@ def _validate(d, path, out):
         out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
                         "NSPrivacyTracking must be a Boolean (TN3181)."))
         tracking = bool(tracking)
-    domains = d.get("NSPrivacyTrackingDomains", [])
-    if not isinstance(domains, list) or any(not isinstance(x, str) for x in domains):
+    raw_domains = d.get("NSPrivacyTrackingDomains", [])
+    if not isinstance(raw_domains, list):
         out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
                         "NSPrivacyTrackingDomains must be an array of strings (TN3181)."))
-        domains = [x for x in domains if isinstance(x, str)] if isinstance(domains, list) else []
+        domains = []
+    else:
+        domains = []
+        bad_domain = False
+        for x in raw_domains:
+            if not isinstance(x, str) or not x.strip():
+                bad_domain = True
+            else:
+                domains.append(x.strip())
+        if bad_domain:
+            out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
+                            "NSPrivacyTrackingDomains must contain only non-empty domain strings (TN3181)."))
 
     # ITMS-91064, both directions are documented as invalid (TN3181 and the privacy manifest reference)
     if tracking and not domains:
@@ -71,12 +82,22 @@ def _validate(d, path, out):
             out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
                             f"NSPrivacyCollectedDataTypes entry {i} is not a dictionary."))
             continue
-        label = entry.get("NSPrivacyCollectedDataType", f"entry {i}")
+        raw_dtype = entry.get("NSPrivacyCollectedDataType")
+        label = raw_dtype if isinstance(raw_dtype, str) and raw_dtype.strip() else f"entry {i}"
         # every key is required per collected type (privacy manifest reference), an invalid manifest blocks upload
         for key in REQUIRED_ON_TYPE:
             if key not in entry:
                 out.append(_rec(path, "critical", "APPLE-MANIFEST-TYPE-INCOMPLETE",
                                 f"collected data type {label} is missing {key}."))
+        if "NSPrivacyCollectedDataType" in entry and (
+            not isinstance(raw_dtype, str) or not raw_dtype.strip()
+        ):
+            out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
+                            f"collected data type {label} NSPrivacyCollectedDataType must be a non-empty string."))
+        for bool_key in ("NSPrivacyCollectedDataTypeLinked", "NSPrivacyCollectedDataTypeTracking"):
+            if bool_key in entry and not isinstance(entry[bool_key], bool):
+                out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
+                                f"{label} {bool_key} must be a Boolean."))
         purposes = entry.get("NSPrivacyCollectedDataTypePurposes", [])
         if not isinstance(purposes, list):
             out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
@@ -93,7 +114,7 @@ def _validate(d, path, out):
             out.append(_rec(path, "critical", "APPLE-MANIFEST-NO-PURPOSE",
                             f"{label} declares no purposes; at least one is required."))
         # internally contradictory, but not a documented upload rejection, so it surfaces without blocking
-        if entry.get("NSPrivacyCollectedDataTypeTracking") and not tracking:
+        if entry.get("NSPrivacyCollectedDataTypeTracking") is True and not tracking:
             out.append(_rec(path, "high", "APPLE-MANIFEST-TRACKING-CONTRADICTION",
                             f"{label} is marked used for tracking but NSPrivacyTracking is false."))
 
@@ -113,13 +134,24 @@ def _validate(d, path, out):
                                 f"NSPrivacyAccessedAPITypes entry {i} is not a dictionary."))
                 continue
             api_type = api.get("NSPrivacyAccessedAPIType")
-            if not isinstance(api_type, str) or not api_type:
+            if not isinstance(api_type, str) or not api_type.strip():
                 out.append(_rec(path, "critical", "APPLE-MANIFEST-API-TYPE-MISSING",
                                 f"NSPrivacyAccessedAPITypes entry {i} has no NSPrivacyAccessedAPIType category string (TN3181)."))
-                api_type = api_type or "?"
+                api_type = api_type.strip() if isinstance(api_type, str) and api_type.strip() else "?"
             reasons = api.get("NSPrivacyAccessedAPITypeReasons")
-            # TN3181. a missing key or an empty array is an invalid manifest, the upload is rejected by email
-            if not isinstance(reasons, list) or not reasons:
+            # TN3181. a missing key, an empty array, or non-string/blank reasons is an invalid manifest
+            valid_reasons = []
+            if isinstance(reasons, list):
+                bad_reason = False
+                for r in reasons:
+                    if not isinstance(r, str) or not r.strip():
+                        bad_reason = True
+                    else:
+                        valid_reasons.append(r.strip())
+                if bad_reason:
+                    out.append(_rec(path, "critical", "APPLE-MANIFEST-BAD-VALUE",
+                                    f"accessed API {api_type} NSPrivacyAccessedAPITypeReasons must contain only non-empty strings."))
+            if not isinstance(reasons, list) or not valid_reasons:
                 out.append(_rec(path, "critical", "APPLE-MANIFEST-API-NO-REASON",
                                 f"accessed API {api_type} declares no reason codes."))
 

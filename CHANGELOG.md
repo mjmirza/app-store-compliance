@@ -7,6 +7,14 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` no longer fires when the RevenueCatUI import sits one indirection away from the paywall call. The check required the import and the paywall call to share one file, so two real layouts raised a wrong finding even though the app does show the RevenueCat terms footer: a TypeScript barrel file that re-exports the package (`export * from '@revenuecat/purchases-capacitor-ui'`) with the paywall used in a file that imports from the barrel, and a Flutter app that imports `purchases_ui_flutter` in `main.dart` and calls `presentPaywall` from a `part` file. A barrel re-export is now followed exactly one level, and a Dart `part` file shares its library's imports when the library lists it with `part 'paywall.dart'`. The import must bind a RevenueCat UI name the barrel really exports and the file must use it, such as `RevenueCatUI.presentPaywall()`. A name the barrel or the Dart library declares itself, a prefixed Dart import used without its prefix, and re-export text inside a string or comment do not count. This reading needs `python3`; without it the finding reports as before. A two-level barrel chain and an own `PaywallView` in a file without the import still fire. Contributed by @viwe-monai (#2439, #2434).
+||||||| 942dddc
+### Added
+
+- The repo installs as an agent plugin. `/plugin install app-store-compliance --marketplace mjmirza/app-store-compliance` in Claude Code adds the guard hook and the `app-store-compliance` and `app-store-audit` skills, and `codex plugin marketplace add mjmirza/app-store-compliance` then `codex plugin add app-store-compliance@app-store-compliance-marketplace` adds the two skills to Codex. The skills read `data/`, `references/`, `docs/` and `scripts/` from the installed copy. `scripts/install.sh` is unchanged. `validate.py` now fails when `.claude-plugin/plugin.json` or `.codex-plugin/plugin.json` names a version other than `VERSION`, since both tools only update an installed plugin when its version changes, and when the classic skill and the plugin skill name different `docs/` files. Contributed by @GamerDubz (#2440).
+
+### Fixed
+
+- `scripts/validate-privacy-manifest.py` now rejects values Apple treats as an invalid manifest. A blank or whitespace-only tracking domain, collected data type, accessed API category or required reason, a collected data type or required reason that is not a string, and a `NSPrivacyCollectedDataTypeLinked` or `NSPrivacyCollectedDataTypeTracking` flag that is not a Boolean each report `APPLE-MANIFEST-BAD-VALUE` or `APPLE-MANIFEST-API-TYPE-MISSING` as critical. Before, a blank string beside a valid one, or a string `true` for a Boolean, passed. Contributed by @baoxiaohanly-cmd (#2438).
 
 ## 2.5.4 (2026-11-28)
 
