@@ -2781,7 +2781,8 @@ RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooter
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
 # One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
-# a Dart part file shares the imports of the library that names it.
+# a Dart part file shares the imports of the library that names it. The barrel may be a file or a folder index,
+# in .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts. The last four are not in the source list.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
 import os
 import re
@@ -3916,8 +3917,24 @@ def main():
 
 sys.exit(main())
 RCPY
+# .mjs, .cjs, .mts and .cts are outside the source list. The resolver reads a barrel in one of them
+# from disk, so the UI import has to count here or that barrel is never followed.
+rc_ui_import_seen() {
+  impl_has "$RC_UI_IMPORT_RE" && return 0
+  local hit
+  hit="$(find "$DIR" -mindepth 1 \
+    \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
+      -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
+      -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
+      -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
+      "${OUTPUT_PRUNE[@]}" \
+      ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
+    -o -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.mts' -o -name '*.cts' \) \
+      -exec grep -EIl -e "$RC_UI_IMPORT_RE" {} + 2>/dev/null || true)"
+  [ -n "$hit" ]
+}
 revenuecat_paywall_present() {
-  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1
   impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s cands=""
   while IFS= read -r f; do

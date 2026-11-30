@@ -7,6 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
+- `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` follows a RevenueCat UI barrel written as `.mjs`, `.cjs`, `.mts` or `.cts`, a file or a folder `index`, the same way it follows `.js`, `.jsx`, `.ts` and `.tsx`. Those four extensions are not in the source list, so an import that lived only in the barrel never reached the one-level resolver. A barrel in one of them that does not re-export the UI package still fires (#2455).
 
 ## 2.5.5 (2026-11-30)
 

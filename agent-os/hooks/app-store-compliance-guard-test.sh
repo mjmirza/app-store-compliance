@@ -6463,6 +6463,32 @@ void open(Holder holder) {
 printf "import 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\nimport 'model.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
 printf "class FakeUi { void presentPaywall() {} }\nclass Holder { Holder(this.RevenueCatUI); final FakeUi RevenueCatUI; }\n" > "$D/lib/model.dart"
 gs_check "subt-278 a Dart object pattern variable shadows RevenueCatUI" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# issue #2455. Same one-level barrel as subt-127, in the extensions the source list does not read.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.mjs"
+gs_clear "subt-281 a Capacitor paywall behind a .mjs barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.cjs"
+gs_clear "subt-282 a Capacitor paywall behind a .cjs barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.cts"
+gs_clear "subt-283 a Capacitor paywall behind a .cts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src/iap"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/index.mts"
+gs_clear "subt-284 a Capacitor paywall behind an .mts folder index stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { helper } from './helpers';
+export const PaywallView = () => helper;")"
+printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/helpers.mjs"
+gs_check "subt-285 a .mjs barrel that imports the UI package without re-exporting it is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
+gs_clear "subt-286 a Dart PaywallFooterView in a part file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
