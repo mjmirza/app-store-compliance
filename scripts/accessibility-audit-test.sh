@@ -1441,7 +1441,7 @@ fi
 
 rm -rf "$CODEVIEW_DIR"
 
-# 2454 before and after fixtures. Each one fails on the raw text read before #2444, or on a misread regex.
+# 2454 Reduce Motion pins. The first ones fail on the raw text read before #2444, the operator ones keep main's answer.
 RM_DIR="$(mktemp -d)"
 rm_case() {  # rm_case NAME FILE WANT, WANT finding or clean, the source on stdin
   mkdir -p "$RM_DIR/$1"; cat > "$RM_DIR/$1/$2"
@@ -1461,10 +1461,6 @@ EOF
 rm_case hint-regex V.swift finding << 'EOF' && ok "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code" || bad "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code"
 let r = /"/; withAnimation { }
 let key = "isReduceMotionEnabled"
-EOF
-rm_case op-regex V.swift finding << 'EOF' && ok "2454-4 a regex after a custom Swift operator does not hide a later animation" || bad "2454-4 a regex after a custom Swift operator does not hide a later animation"
-let m = text ≈ /\/*x/
-func g() { withAnimation { } }
 EOF
 rm_case ident-division V.swift clean << 'EOF' && ok "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment" || bad "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment"
 let t = x ≈ y

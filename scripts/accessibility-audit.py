@@ -281,54 +281,13 @@ def swift_code_only(content):
 
 _REGEX_AFTER = set("(,=:[{;!&|?^~+-*%<>")
 _REGEX_WORD = re.compile(r"(?<![\w])(return|in|case|where|if|guard|while|else|try|await|throw|yield)$")
-# Non-ASCII Swift operator-head ranges (The Swift Programming Language, Lexical Structure, Operators).
-# They never belong to an identifier, so a slash after one starts an operand, a regex, not a division.
-_SWIFT_OP_HEAD = (
-    (0xA1, 0xA7), (0xA9, 0xA9), (0xAB, 0xAC), (0xAE, 0xAE), (0xB0, 0xB1), (0xB6, 0xB6), (0xBB, 0xBB),
-    (0xBF, 0xBF), (0xD7, 0xD7), (0xF7, 0xF7), (0x2016, 0x2017), (0x2020, 0x2027), (0x2030, 0x203E),
-    (0x2041, 0x2053), (0x2055, 0x205E), (0x2190, 0x23FF), (0x2500, 0x2775), (0x2794, 0x2BFF),
-    (0x2E00, 0x2E7F), (0x3001, 0x3003), (0x3008, 0x3020), (0x3030, 0x3030),
-)
 
 
-# Any operator declaration may hold a slash, however it is split, so such a file keeps the old reading.
-_OPERATOR_WORD = re.compile(r"(?<![\w])operator(?![\w])")
-
-
-def _swift_operator_char(ch):
-    o = ord(ch)
-    return any(a <= o <= b for a, b in _SWIFT_OP_HEAD)
-
-
-SCAN_ROOT = []
-
-
-def swift_operator_free(files):
-    # Every Swift file on disk under the root counts, vendor and Pods included, since the build compiles them.
-    # One use of the word operator, or any read or walk error, keeps the old reading for every file.
-    paths = [f for f in files if f.endswith(".swift")]
-    if SCAN_ROOT:
-        errors = []
-        for d, _, names in os.walk(SCAN_ROOT[0], onerror=errors.append):
-            paths += [os.path.join(d, n) for n in names if n.endswith(".swift")]
-        if errors:
-            return False
-    for f in paths:
-        try:
-            with open(f, encoding="utf-8", errors="ignore") as fh:
-                if _OPERATOR_WORD.search(fh.read()):
-                    return False
-        except OSError:
-            return False
-    return True
-
-
-def motion_code(content, objc=False, op_free=False):
+def motion_code(content, objc=False):
     """Blank comments and string contents but keep Swift interpolations, so only code is read.
     Objective-C comments do not nest, and a character literal never opens a string."""
     out = list(content)
     n = len(content)
-    op_rule = op_free and not objc and not _OPERATOR_WORD.search(content)
 
     def blank(a, b):
         for k in range(a, b):
@@ -421,8 +380,7 @@ def motion_code(content, objc=False, op_free=False):
             j, e = i + 1, line_end(i)
             while j < e and content[j] != "/":
                 j += 2 if content[j] == "\\" else 1
-            # A slash touching an operator character joins that operator token, so only a spaced slash opens a regex.
-            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or (op_rule and p < i - 1 and _swift_operator_char(content[p]))
+            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER
             word = _REGEX_WORD.search(content, max(0, p - 7), p + 1)
             if j < e and (starts or word or '"' in content[i + 1 : j]):
                 blank(i + 1, j)
@@ -745,7 +703,6 @@ def run_rule_scan(rule_id, ios_files, android_files):
 
     elif rule_id == "APPLE-ACCESSIBILITY-REDUCEMOTION":
         # Find transition, withAnimation or UIView.animate without checking reduce motion
-        op_free = swift_operator_free(ios_files)
         for f in ios_files:
             if not (f.endswith(".swift") or f.endswith(".m")):
                 continue
@@ -754,7 +711,7 @@ def run_rule_scan(rule_id, ios_files, android_files):
             except Exception:
                 continue
 
-            code = motion_code(content, objc=f.endswith(".m"), op_free=op_free)
+            code = motion_code(content, objc=f.endswith(".m"))
             if "withAnimation" in code or "UIView.animate" in code:
                 if "isReduceMotionEnabled" not in code and "accessibilityReduceMotion" not in code:
                     findings.append({
@@ -1100,7 +1057,6 @@ def main():
         return 0
 
     ios_files, android_files = scan_files(args.directory)
-    SCAN_ROOT[:] = [args.directory]
 
     if args.rule and args.rule not in RULE_META:
         print(

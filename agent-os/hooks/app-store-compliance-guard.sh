@@ -2784,7 +2784,6 @@ RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooter
 # One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
 # a Dart part file shares the imports of the library that names it.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
-import json
 import os
 import re
 import sys
@@ -3396,8 +3395,7 @@ def resolve_js(dirn, spec):
         if b.endswith(jsx):
             bases.append(b[: -len(jsx)])
     mode = os.environ.get("RC_JS_PLATFORM", "")
-    pkg = os.path.join(b, "package.json")
-    for group in (bases, [] if os.path.isfile(pkg) else [os.path.join(b, "index")]):
+    for group in (bases, [] if os.path.isfile(os.path.join(b, "package.json")) else [os.path.join(b, "index")]):
         picks = []
         for ext in JS_SRC_EXT:
             files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
@@ -3411,146 +3409,7 @@ def resolve_js(dirn, spec):
                 picks += files
         if picks:
             return picks
-        if group is bases and os.path.isfile(pkg):
-            return resolve_main(b, pkg)
     return []
-
-
-ENTRY_FIELDS = {
-    "module", "exports", "browser", "react-native", "types", "typings", "source", "jsnext:main",
-    "es2015", "es2017", "esnext", "esm", "unpkg", "jsdelivr", "svelte", "style", "deno", "bun", "imports",
-}
-
-
-def resolve_main(b, pkg):
-    # A folder import loads its package.json main field, followed only while it stays inside that folder.
-    try:
-        with open(pkg, encoding="utf-8") as fh:
-            data = json.load(fh)
-        main = data.get("main")
-    except (OSError, ValueError, AttributeError):
-        return []
-    # A bundler may load another entry field instead of main, so any of them gives no clearance.
-    if any(k in data for k in ENTRY_FIELDS):
-        return []
-    m = os.path.normpath(os.path.join(b, main)) if isinstance(main, str) and main else ""
-    if not m.startswith(b + os.sep):
-        return []
-    # An exact file wins. Otherwise Node's candidates, its index files, and the bundler extensions must name
-    # exactly one file, or two could load and nothing counts. That file must sit inside the folder.
-    if os.path.isfile(m):
-        found = [m]
-    else:
-        node = (".js", ".json", ".node")
-        stems = [m] + [m[: -len(e)] for e in JS_EXT if m.endswith(e)]
-        cands = [m + e for e in node] + [os.path.join(m, "index" + e) for e in node]
-        cands += [s + e for s in stems for e in JS_SRC_EXT] + [os.path.join(m, "index" + e) for e in JS_SRC_EXT]
-        found, seen = [], set()
-        for c in cands:
-            r = os.path.realpath(c)
-            if os.path.isfile(c) and r not in seen:
-                seen.add(r)
-                found.append(c)
-    if len(found) != 1 or not found[0].endswith(JS_EXT) or not within(found[0], b):
-        return []
-    # A bundler may pick another file. a platform or other variant beside it, a link on the way, or resolver config.
-    if variant_sibling(found[0]) or linked_between(found[0], b) or bundler_config(b):
-        return []
-    return found
-
-
-VARIANT_RE = re.compile(r"\.[A-Za-z0-9_-]+\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$")
-
-
-def variant_sibling(path):
-    d, name = os.path.split(path)
-    stem = name.split(".", 1)[0]
-    try:
-        names = os.listdir(d)
-    except OSError:
-        return True
-    return any(n != name and n.startswith(stem + ".") and VARIANT_RE.search(n[len(stem):]) for n in names)
-
-
-def linked_between(path, folder):
-    p = path
-    while True:
-        if os.path.islink(p):
-            return True
-        if p == folder or os.path.dirname(p) == p:
-            return os.path.islink(folder)
-        p = os.path.dirname(p)
-
-
-ALL_FILES = []
-BUNDLER_PREFIXES = (".babelrc", "babel.config.", "metro.config.", "webpack.config.", "vite.config.", "rollup.config.",
-                    "esbuild.config.", "esbuild.", "rspack.config.", "rsbuild.config.", "next.config.", "nuxt.config.",
-                    "astro.config.", "svelte.config.", "vue.config.", "remix.config.", "craco.config.", ".parcelrc",
-                    "snowpack.config.", "bunfig.toml", ".swcrc", "farm.config.", "tsup.config.")
-PKG_RESOLVE_KEYS = ("babel", "browser", "react-native", "alias", "imports")
-
-
-def config_name_hit(d, n):
-    # One file name. Bundler config by name, tsconfig with any path setting, a package.json that remaps files.
-    f = os.path.join(d, n)
-    if n.startswith(BUNDLER_PREFIXES):
-        return True
-    if n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
-        s = read(f)
-        return s is None or any(k in s for k in ('"paths"', '"baseUrl"', '"extends"', '"rootDirs"'))
-    if n == "package.json":
-        try:
-            with open(f, encoding="utf-8") as fh:
-                data = json.load(fh)
-            return not isinstance(data, dict) or any(k in data for k in PKG_RESOLVE_KEYS)
-        except (OSError, ValueError):
-            return True
-    return False
-
-
-def tree_hit(top):
-    # The whole tree below top, outside node_modules. A linked folder or a walk error counts as config.
-    errors = []
-    for d, dirs, names in os.walk(top, onerror=errors.append):
-        dirs[:] = [x for x in dirs if x != "node_modules"]
-        if any(os.path.islink(os.path.join(d, x)) for x in dirs):
-            return True
-        if any(config_name_hit(d, n) for n in names):
-            return True
-    return bool(errors)
-
-
-def bundler_config(start):
-    # The scanned top root and the app folder whole, and every folder above start up to the filesystem root.
-    root, app = os.environ.get("RC_ROOT", ""), os.environ.get("RC_APP", "")
-    hit = not root or not os.path.isdir(root) or not app or not os.path.isdir(app)
-    if not hit:
-        hit = tree_hit(root) or (os.path.realpath(app) != os.path.realpath(root) and tree_hit(app))
-    p = os.path.realpath(start)
-    while not hit:
-        try:
-            hit = any(config_name_hit(p, n) for n in os.listdir(p))
-        except OSError:
-            hit = True
-        if os.path.dirname(p) == p:
-            break
-        p = os.path.dirname(p)
-    return hit
-
-
-def within(path, folder):
-    # Containment by file identity, so a case-insensitive volume that spells the folder differently still matches.
-    p = os.path.dirname(os.path.realpath(path))
-    while True:
-        try:
-            if os.path.samefile(p, folder):
-                return True
-        except OSError:
-            return False
-        up = os.path.dirname(p)
-        if up == p:
-            return False
-        p = up
 
 
 TOK_CACHE, PROV_CACHE = {}, {}
@@ -4036,7 +3895,6 @@ def main():
             files = [x.rstrip("\n") for x in fh if x.strip()]
     except OSError:
         return 0
-    ALL_FILES[:] = files
     dart_files = [x for x in files if x.endswith(".dart")]
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
@@ -4059,15 +3917,8 @@ def main():
 
 sys.exit(main())
 RCPY
-rc_module_barrel_import() {  # 0 when a .mjs, .cjs, .mts or .cts file, which the source list leaves out, names the UI package
-  local f
-  while IFS= read -r f; do grep -Eq -e "$RC_UI_IMPORT_RE" "$f" 2>/dev/null && return 0; :; done \
-    < <(find_app 12 -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.mts' -o -name '*.cts' \))
-  return 1
-}
 revenuecat_paywall_present() {
-  { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
-  impl_has "$RC_UI_IMPORT_RE" || rc_module_barrel_import || return 1
+  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
   impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s cands=""
   while IFS= read -r f; do
@@ -4085,7 +3936,7 @@ revenuecat_paywall_present() {
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
   local plat=""
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
-  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" RC_ROOT="${SCAN_TOP:-$DIR}" RC_APP="$DIR" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
@@ -8575,7 +8426,6 @@ print_deadlines() {
 
 echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
-SCAN_TOP="$(cd "$DIR" 2>/dev/null && pwd -P)" || SCAN_TOP="${DIR%/}"   # the top scanned root, kept when a multi-app scan moves DIR
 rule_pack_line
 ROOTS="$(app_roots)"
 ALL_APP_ROOTS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -n "$r" ] && (cd "$r" 2>/dev/null && pwd -P); done)"
