@@ -448,7 +448,7 @@ def plugin_source(guard):
         OPENCODE_HEADER
         + 'import { spawnSync } from "node:child_process";\n'
         + 'import { existsSync } from "node:fs";\n\n'
-        "const wslInitText = /WslRegisterDistribution|0x8007019e|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)/i;\n"
+        "const wslInitText = /WslRegisterDistribution|0x8007019e|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)|error: (0x80370102|WSL 2 requires an update to its kernel component)/i;\n"
         "const pathDirs = (s) => {\n"
         "  const out = []; let cur = \"\", quoted = false;\n"
         "  for (const ch of s) {\n"
@@ -460,14 +460,18 @@ def plugin_source(guard):
         "  return out;\n"
         "};\n"
         "const folderKey = (d) => d.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\").toLowerCase();\n"
-        "const bashCommand = () => {\n"
+        "const isGitBin = (k) => /\\/git(\\/usr)?\\/bin$/.test(k);\n"
+        "const bashCommand = (directory) => {\n"
         "  if (process.platform !== \"win32\") return \"bash\";\n"
+        "  // Windows looks in the current folder before PATH, so a project bash.exe there is passed over\n"
+        "  const here = [directory, process.cwd()].filter(Boolean).filter((d) => !isGitBin(folderKey(d)));\n"
+        "  const shadowed = here.some((d) => existsSync(d + \"/bash.exe\"));\n"
         "  const launchers = [folderKey((process.env.SystemRoot || process.env.windir || \"C:/Windows\") + \"/System32\")];\n"
         "  if (process.env.LOCALAPPDATA) launchers.push(folderKey(process.env.LOCALAPPDATA + \"/Microsoft/WindowsApps\"));\n"
         "  for (const raw of pathDirs(process.env.PATH || process.env.Path || \"\")) {\n"
         "    const d = raw.trim();\n"
-        "    if (!d || !existsSync(d + \"/bash.exe\")) continue;\n"
-        "    if (!launchers.includes(folderKey(d))) return \"bash\";\n"
+        "    if (!d || here.some((h) => folderKey(h) === folderKey(d)) || !existsSync(d + \"/bash.exe\")) continue;\n"
+        "    if (!launchers.includes(folderKey(d))) return shadowed ? d + \"/bash.exe\" : \"bash\";\n"
         "    break;\n"
         "  }\n"
         "  const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
@@ -492,12 +496,12 @@ def plugin_source(guard):
         "    const seen = (globalThis.__appStoreComplianceSeen ||= new WeakSet());\n"
         "    if (seen.has(output)) return;\n"
         "    seen.add(output);\n"
-        '    const r = spawnSync(bashCommand(), [' + json.dumps(guard) + "], {\n"
+        '    const r = spawnSync(bashCommand(directory), [' + json.dumps(guard) + "], {\n"
         '      input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: directory }),\n'
         '      encoding: "utf8", timeout: 120000, cwd: directory,\n'
         "    });\n"
         '    if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || "") || "Blocked by the App Store compliance guard.");\n'
-        '    const wslInit = process.platform === \"win32\" && r.status === 1 && wslInitText.test((r.stdout || "") + (r.stderr || ""));\n'
+        '    const wslInit = process.platform === \"win32\" && r.status === 1 && wslInitText.test(((r.stdout || "") + (r.stderr || "")).split(String.fromCharCode(0)).join(""));\n'
         "    if (r.error || wslInit || (r.status !== 0 && r.status !== 1)) {\n"
         '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : wslInit ? "the WSL launcher failed to start instead of running the guard" : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
         '      if (/fastlane|eas |xcrun|altool|notarytool|transporter|gradle|bundletool|xcodebuild|flutter|expo|capacitor|cap |cordova|ionic|unity|dotnet|tauri|npm|pnpm|yarn|bun |make|turbo|nx |lerna/i.test(command.replace(/[\\\\\\x27"`]/g, "").replace(/\\s+/g, " "))) throw new Error(why);\n'
@@ -1239,9 +1243,15 @@ BACKSLASH = chr(92)
 
 WSL_INIT_FAILURE = re.compile(
     r"WslRegisterDistribution|0x8007019e|wsl\.dll|Windows Subsystem for Linux "
-    r"(has no installed distributions|optional component is not enabled|instance has terminated)",
+    r"(has no installed distributions|optional component is not enabled|instance has terminated)"
+    r"|error: (0x80370102|WSL 2 requires an update to its kernel component)",
     re.I,
 )
+
+
+def _wsl_init_failed(out):
+    # wsl.exe can print UTF-16, which reads as text with a NUL after each letter
+    return bool(WSL_INIT_FAILURE.search(out.replace(chr(0), "")))
 
 
 def _folder_key(path):
@@ -1264,18 +1274,53 @@ def _on_windows():
     return os.name == "nt"
 
 
-def bash_executable(which=None, isfile=None, environ=None, name=None):
-    """The bash that runs guard hook commands. Plain "bash", as before, unless on
-    Windows the first bash on PATH is the WSL launcher or there is none. Then an
-    installed Git Bash from the standard install folders, if one exists (#2445)."""
+def _path_dirs(value):
+    out, cur, quoted = [], "", False
+    for ch in value:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == ";" and not quoted:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [d.strip() for d in out if d.strip()]
+
+
+def _is_git_bin(folder):
+    key = _folder_key(folder)
+    return key.endswith("/git/bin") or key.endswith("/git/usr/bin")
+
+
+def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None):
+    """Plain "bash" unless on Windows it would be the WSL launcher, or a non Git Bash
+    bash.exe in the current folder, which Windows runs before PATH (#2445, #2457)."""
     if (name if name is not None else os.name) != "nt":
         return "bash"
     which = shutil.which if which is None else which
     isfile = os.path.isfile if isfile is None else isfile
     environ = os.environ if environ is None else environ
+    cwds = [os.getcwd()] if cwds is None else [c for c in cwds if c]
+    cwd_keys = {_folder_key(c) for c in cwds}
+    shadowed = any(
+        isfile(os.path.join(c, "bash.exe")) and not _is_git_bin(c) for c in cwds
+    )
     found = which("bash")
-    if found and not _is_wsl_launcher(found, environ):
+    found_dir = _folder_key(found).rsplit("/", 1)[0] if found else None
+    if found_dir in cwd_keys and not _is_git_bin(found_dir):
+        shadowed = True
+    if found and not shadowed and not _is_wsl_launcher(found, environ):
         return "bash"
+    if shadowed:
+        for d in _path_dirs(environ.get("PATH") or environ.get("Path") or ""):
+            if _folder_key(d) in cwd_keys:
+                continue
+            p = os.path.join(d, "bash.exe")
+            if isfile(p):
+                if _is_wsl_launcher(p, environ):
+                    break
+                return p
     candidates = []
     for var in ("ProgramFiles", "ProgramFiles(x86)"):
         base = environ.get(var)
@@ -1297,7 +1342,7 @@ def run_hook(cmd_line, payload, cwd, tool=None):
         for k, v in os.environ.items()
         if k not in ("CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR", "AUGMENT_PROJECT_DIR")
     }
-    argv = [cmd_line] if tool == "auggie" else [bash_executable(), "-c", cmd_line]
+    argv = [cmd_line] if tool == "auggie" else [bash_executable(cwds=[os.getcwd(), cwd]), "-c", cmd_line]
     try:
         r = subprocess.run(
             argv, input=json.dumps(payload), capture_output=True, text=True,
@@ -1306,7 +1351,7 @@ def run_hook(cmd_line, payload, cwd, tool=None):
     except OSError as e:
         return 126, str(e)
     out = (r.stdout + r.stderr).strip()
-    if r.returncode == 1 and _on_windows() and WSL_INIT_FAILURE.search(out):
+    if r.returncode == 1 and _on_windows() and _wsl_init_failed(out):
         # the WSL launcher failing to start is an interpreter failure (126),
         # not a guard that let the command through with exit 1 (#2445)
         return 126, out

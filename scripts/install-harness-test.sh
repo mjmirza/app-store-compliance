@@ -695,7 +695,7 @@ import install_harness as ih
 stub = sys.argv[1]
 
 def run(name):
-    ih.bash_executable = lambda: stub + "/" + name
+    ih.bash_executable = lambda **k: stub + "/" + name
     return ih.run_hook("ignored", {}, os.getcwd())
 
 assert run("bash") == (0, "stub-bash ignored")
@@ -706,7 +706,7 @@ assert run("notebash")[0] == 1, "a folder named like the launcher message is the
 assert run("wslpath")[0] == 1, "a Wsl folder in a path is the guard's exit 1"
 ih._on_windows = lambda: False
 assert run("wslbash")[0] == 1, "off Windows the launcher text is never reread"
-ih.bash_executable = lambda: "bash"
+ih.bash_executable = lambda **k: "bash"
 assert ih.run_hook("echo control", {}, os.getcwd()) == (0, "control")
 PY
 
@@ -775,6 +775,144 @@ console.log(out.join(" "));
     && ok "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails" \
     || bad "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails (got $RES)"
 else ok "opencode Git Bash check skipped, node not installed"; fi
+
+# 14 a project bash.exe in the current folder is passed over on Windows unless it is Git Bash (#2457)
+python3 - <<'PY' && ok "bash_executable passes over a project bash.exe in the current folder" || bad "bash_executable passes over a project bash.exe in the current folder"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+B = chr(92)
+
+def win(p):
+    return p.replace("/", B)
+
+def norm(p):
+    return p.replace(B, "/").lower()
+
+def files(*paths):
+    have = {norm(p) for p in paths}
+    return lambda p: norm(p) in have
+
+env = {"ProgramFiles": win("C:/Program Files"), "SystemRoot": win("C:/Windows"),
+       "PATH": win("C:/repo;C:/msys64/usr/bin;C:/Windows/System32")}
+REPO = "C:/repo/bash.exe"
+MSYS = "C:/msys64/usr/bin/bash.exe"
+GIT = "C:/Program Files/Git/bin/bash.exe"
+LAUNCHER = "C:/Windows/System32/bash.exe"
+
+def pick(which_hit, have, cwds, environ=env):
+    return ih.bash_executable(name="nt", which=lambda n: win(which_hit) if which_hit else None,
+                              isfile=files(*have), environ=environ, cwds=[win(c) for c in cwds])
+
+# The current folder bash is what the PATH lookup found, the next PATH bash is named instead.
+got = pick(REPO, [REPO, MSYS, LAUNCHER, GIT], ["C:/repo"])
+assert norm(got) == norm(MSYS), got
+# Windows runs the current folder bash before PATH even when PATH lists it nowhere.
+got = pick(MSYS, [REPO, MSYS, LAUNCHER], ["C:/repo"], dict(env, PATH=win("C:/msys64/usr/bin")))
+assert norm(got) == norm(MSYS), got
+# The hook folder counts as well as the process folder.
+got = pick(MSYS, [REPO, MSYS], ["C:/elsewhere", "C:/repo"], dict(env, PATH=win("C:/msys64/usr/bin")))
+assert norm(got) == norm(MSYS), got
+# Past the project bash only the WSL launcher remains, so Git Bash wins.
+got = pick(REPO, [REPO, LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/repo;C:/Windows/System32")))
+assert norm(got) == norm(GIT), got
+# A Git Bash folder as the current folder is Git Bash, left alone.
+got = pick(GIT, [GIT, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
+assert got == "bash", got
+# Controls. No bash in the current folder keeps plain bash, as before.
+assert pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"]) == "bash"
+assert pick(GIT, [GIT], ["C:/repo"]) == "bash"
+# The launcher first and no project bash still means Git Bash, as in #2445.
+got = pick(LAUNCHER, [LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/Windows/System32")))
+assert norm(got) == norm(GIT), got
+assert ih.bash_executable(name="posix", cwds=["/repo"]) == "bash"
+PY
+
+# 15 run_hook reads more WSL launcher failures as 126, and never the guard's own exit 1 (#2457)
+STUB15="$WORK/bashstub15$RANDOM"; mkdir -p "$STUB15"
+printf '#!/bin/bash\necho "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2\nexit 1\n' > "$STUB15/vmp"
+printf '#!/bin/bash\necho "Error: WSL 2 requires an update to its kernel component. For information please visit https://aka.ms/wsl2kernel"\nexit 1\n' > "$STUB15/kernel"
+printf '#!/bin/bash\ncat "%s/utf16.txt" >&2\nexit 1\n' "$STUB15" > "$STUB15/utf16"
+printf '#!/bin/bash\necho "app-store-compliance-guard. C:/repo/error 0x80370102/WSL 2 requires an update to its kernel component is not a directory. Nothing was scanned." >&2\nexit 1\n' > "$STUB15/guardpath"
+printf '#!/bin/bash\necho "NOT CHECKED. No iOS or Android project was found in C:/Error 0x80370102, so the store checks did not run."\nexit 1\n' > "$STUB15/guardnote"
+printf '#!/bin/bash\necho "Error: WSL 2 requires an update to its kernel component."\nexit 0\n' > "$STUB15/kernel0"
+python3 -c 'import sys; open(sys.argv[1], "wb").write("WslRegisterDistribution failed with error. 0x8007019e".encode("utf-16-le"))' "$STUB15/utf16.txt"
+chmod +x "$STUB15"/vmp "$STUB15"/kernel "$STUB15"/utf16 "$STUB15"/guardpath "$STUB15"/guardnote "$STUB15"/kernel0
+python3 - "$STUB15" <<'PY' && ok "run_hook reads more WSL launcher failures as 126 and never the guard's own exit 1" || bad "run_hook reads more WSL launcher failures as 126 and never the guard's own exit 1"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+stub = sys.argv[1]
+
+def run(name):
+    ih.bash_executable = lambda **k: stub + "/" + name
+    return ih.run_hook("ignored", {}, os.getcwd())[0]
+
+ih._on_windows = lambda: True
+assert run("vmp") == 126, "Virtual Machine Platform missing"
+assert run("kernel") == 126, "WSL 2 kernel update needed"
+assert run("utf16") == 126, "the launcher message printed as UTF-16"
+assert run("guardpath") == 1, "a path holding the message words is the guard's exit 1"
+assert run("guardnote") == 1, "a guard note naming such a folder is the guard's exit 1"
+assert run("kernel0") == 0, "an exit 0 is never reread"
+ih._on_windows = lambda: False
+assert run("vmp") == 1, "off Windows the launcher text is never reread"
+PY
+
+# 16 the OpenCode plugin passes over a project bash.exe and reads the wider WSL failures (#2457)
+if command -v node >/dev/null 2>&1; then
+  P16="$WORK/plug16$RANDOM"
+  mkdir -p "$P16/proj" "$P16/plain" "$P16/trusted" "$P16/Win/System32" "$P16/Win2/System32" "$P16/Win3/System32" "$P16/Win4/System32"
+  python3 - "$P16/plugin.mjs" "$P16/guard.sh" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+open(sys.argv[1], "w").write(ih.plugin_source(sys.argv[2]))
+PY
+  printf '#!/bin/bash\nexit 0\n' > "$P16/guard.sh"; chmod +x "$P16/guard.sh"
+  mk16() { printf '#!/bin/bash\necho "%s" >> "%s/ran"\n%s\n' "$2" "$P16" "$3" > "$1/bash"; cp "$1/bash" "$1/bash.exe"; chmod +x "$1/bash" "$1/bash.exe"; }
+  mk16 "$P16/proj" project 'exit 0'
+  mk16 "$P16/trusted" trusted 'exit 2'
+  mk16 "$P16/Win/System32" vmp 'echo "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2; exit 1'
+  # PATH holds only the stub folder here, so the UTF-16 text comes from the printf builtin, not cat
+  U16="$(python3 -c 'print("".join("%s%s" % (c, chr(92) + "000") for c in "WslRegisterDistribution failed"))')"
+  mk16 "$P16/Win2/System32" utf16 "printf '$U16' >&2; exit 1"
+  mk16 "$P16/Win3/System32" guardpath 'echo "C:/repo/error 0x80370102 is not a directory. Nothing was scanned." >&2; exit 1'
+  mk16 "$P16/Win4/System32" kernel 'echo "Error: WSL 2 requires an update to its kernel component."; exit 1'
+  RES16="$(P16="$P16" node --input-type=module -e '
+import { readFileSync, rmSync } from "node:fs";
+const d = process.env.P16;
+const real = process.platform;
+const go = async (dir, path, root) => {
+  rmSync(d + "/ran", { force: true });
+  Object.defineProperty(process, "platform", { value: "win32" });
+  process.env.PATH = path;
+  process.env.SystemRoot = d + "/" + root;
+  delete process.env.ProgramFiles; delete process.env["ProgramFiles(x86)"]; delete process.env.LOCALAPPDATA;
+  const m = await import(d + "/plugin.mjs?" + Math.random());
+  const p = await m.AppStoreCompliance({ directory: dir });
+  let r;
+  try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: "fast" + "lane deliver" } }); r = "allowed"; } catch (e) { r = "thrown"; }
+  Object.defineProperty(process, "platform", { value: real });
+  let ran = "none";
+  try { ran = readFileSync(d + "/ran", "utf8").trim().replace(/\n/g, "+"); } catch {}
+  return r + ":" + ran;
+};
+const out = [
+  await go(d + "/proj", d + "/proj;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/trusted", "Win"),
+  await go(d + "/plain", d + "/Win/System32", "Win"),
+  await go(d + "/plain", d + "/Win2/System32", "Win2"),
+  await go(d + "/plain", d + "/Win3/System32", "Win3"),
+  await go(d + "/plain", d + "/Win4/System32", "Win4"),
+];
+console.log(out.join(" "));
+' 2>/dev/null)"
+  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel"
+  [ "$RES16" = "$WANT16" ] \
+    && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
+    || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"
+else ok "opencode project bash check skipped, node not installed"; fi
 
 echo ""
 echo "install-harness-test: $PASS passed, $FAIL failed"

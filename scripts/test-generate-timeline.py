@@ -247,20 +247,49 @@ class TestWarningTextAsUtf8(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
         self.assertIn("改".encode("utf-8"), result.stdout)
 
-    def test_import_leaves_the_importer_streams_alone(self):
-        code = (
-            "import importlib.util, sys\n"
-            "before = sys.stdout.encoding\n"
-            "spec = importlib.util.spec_from_file_location('gt', sys.argv[1])\n"
-            "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
-            "print(before == sys.stdout.encoding, sys.stdout.encoding)\n"
-        )
-        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+    # Report each stream's encoding and error handler before and after importing a file.
+    STREAMS_CODE = (
+        "import importlib.util, sys\n"
+        "def state():\n"
+        "    return [(s.encoding, s.errors) for s in (sys.stdout, sys.stderr)]\n"
+        "before = state()\n"
+        "spec = importlib.util.spec_from_file_location('gt', sys.argv[1])\n"
+        "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+        "sys.__stderr__.write(repr([before, state()]))\n"
+    )
+
+    def _streams_around_import(self, path):
+        import ast
+
+        # cp1252 with replace on stdout, and Python always gives stderr backslashreplace
+        env = dict(os.environ, PYTHONIOENCODING="cp1252:replace")
         result = subprocess.run(
-            [sys.executable, "-c", code, self.SCRIPT], capture_output=True, env=env
+            [sys.executable, "-c", self.STREAMS_CODE, path], capture_output=True, env=env
         )
         self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
-        self.assertEqual(result.stdout.split()[0], b"True")
+        return ast.literal_eval(result.stderr.decode("ascii"))
+
+    def test_import_leaves_the_importer_streams_alone(self):
+        before, after = self._streams_around_import(self.SCRIPT)
+        self.assertEqual(before[0], ("cp1252", "replace"))
+        self.assertEqual(before[1][1], "backslashreplace")
+        self.assertEqual(after[0], before[0], "stdout encoding or error handler changed on import")
+        self.assertEqual(after[1], before[1], "stderr encoding or error handler changed on import")
+
+    def test_the_import_check_catches_a_reconfigure_at_import(self):
+        # Control. A copy that switches the streams to UTF-8 on import must be caught,
+        # or the test above would pass whatever the script did.
+        import tempfile
+
+        with open(self.SCRIPT, encoding="utf-8") as f:
+            source = f.read()
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = os.path.join(tmp, "gt_reconfigured.py")
+            with open(copy, "w", encoding="utf-8") as f:
+                f.write(source + "\nuse_utf8_streams()\n")
+            before, after = self._streams_around_import(copy)
+        self.assertNotEqual(after[0], before[0])
+        self.assertNotEqual(after[1], before[1])
 
 
 if __name__ == "__main__":
