@@ -4286,8 +4286,1713 @@ ENTPY
   if grep_has "SKProduct|Product\\.purchase|StoreKit|$XPLAT_IAP"; then
     grep_has "$RESTORE_RE" || finding high "APPLE-RESTORE-PURCHASES-MISSING" "In-app purchases without a Restore Purchases control" "Add a visible Restore Purchases control. Required for non consumables." src "SKProduct|Product\\.purchase|StoreKit|$XPLAT_IAP"
   fi
+  del_follow() {  # follows the deleting code into the functions and constants it uses. WEAK<tab>file<tab>line, CLEAN or UNSURE
+    command -v python3 >/dev/null 2>&1 || { echo UNSURE; return; }
+    python3 -c "$(cat <<'DELPY'
+import os
+import re
+import sys
+
+LP, RP, LB, RB, DQ, SQ, BS = (
+    chr(40),
+    chr(41),
+    chr(123),
+    chr(125),
+    chr(34),
+    chr(39),
+    chr(92),
+)
+NL, TAB, LS, RS, BQ = chr(10), chr(9), chr(91), chr(93), chr(96)
+MAX_HOPS, MAX_NAMES, MAX_BYTES, MAX_LINE = 6, 3000, 40000000, 20000
+
+
+def rx(s):
+    # Tilde stands for a backslash, the angle pair for a group.
+    return re.compile(s.replace("~", BS).replace("<?", LP + "?:").replace(">>", RP))
+
+
+TRIG = re.compile("deleteAccount|delete account")
+WEAK = re.compile("mailto:|deactivate")
+LAYOUT = rx("NSLayoutConstraint~s*~.~s*deactivate")
+STR = rx(
+    DQ + "<?~~.|[^" + DQ + "~~]>>*" + DQ + "|" + SQ + "<?~~.|[^" + SQ + "~~]>>*" + SQ
+)
+IDENT = re.compile("[A-Za-z_][A-Za-z0-9_]*")
+STOP = set(
+    """func fun function def fn let var val const static final private public protected internal
+open override async await try catch throw throws return if else guard switch case default for while do in
+self this super new nil null true false void Void String Int Bool Double Float URL some any is as
+import class struct enum interface protocol extension object record data where get set willSet didSet
+print println console log error Error Task DispatchQueue main shared""".split()
+)
+TYPEKW = set(
+    "class struct enum interface protocol extension object record data typealias".split()
+)
+# Words that look like a call but are syntax, and words that open a definition.
+CTRL = set(
+    """if else elif while for switch when guard return throw try await catch do case match yield
+not and or in is as typeof sizeof assert function init constructor selector available""".split()
+)
+DEFKW = set(
+    "func fun function def fn sub class struct enum interface protocol extension object record typealias".split()
+)
+# Calls that are clearly the platform, never app code that could hide a mailto or a deactivate.
+BUILTIN = set(
+    """fetch print println require setTimeout setInterval clearTimeout parseInt parseFloat alert
+encodeURIComponent decodeURIComponent precondition fatalError withAnimation len str int float list
+dict range isinstance launch withContext runBlocking coroutineScope error async""".split()
+)
+FW_ROOTS = set(
+    "firebase axios supabase window document navigator console process globalThis localStorage sessionStorage".split()
+)
+STD_MEMBERS = set(
+    """map filter reduce forEach compactMap flatMap sorted sort first last contains append insert
+removeAll push pop slice splice join joined split trim replace lowercased uppercased toLowerCase
+toUpperCase toString includes indexOf startsWith endsWith hasPrefix hasSuffix then finally json
+text resume cancel sink store encode decode navigate goBack dismiss""".split()
+)
+HTTP = set("get post put patch delete request".split())
+ACCT_SDK = set([("user", "delete"), ("currentUser", "delete")])
+JS_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte")
+MODS = "<?[A-Za-z_@][A-Za-z0-9_<>?,.~[~]]*~s+>>*"
+GEN = "<?<[^>]*>~s*>>?"
+REC = "<?[A-Za-z_][A-Za-z0-9_<>?,.]*~.>>?"
+CALL = re.compile(LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+TYPEDEF = rx(
+    "~b<?class|struct|enum|interface|protocol|object|record|typealias|extension>>~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP
+)
+LOCAL = rx("~b<?let|var|val|const>>~s+<?mut~s+>>?" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+HOOK = rx("^use[A-Z]")
+# A real account deletion call. CLEAN needs one of these in the code the deletion reaches.
+Q = LS + DQ + SQ + BQ + RS
+SDK = [
+    rx("~b<?user|currentUser>>~s*[!?]*~s*~.~s*delete~s*~" + LP + "~s*~" + RP),
+    rx("~bauth~s*~.~s*admin~s*~.~s*deleteUser~s*~" + LP),
+    rx("~b<?Admin>>?DeleteUserCommand~b|~badminDeleteUser~s*~" + LP),
+    rx("~b<?auth0|cognito|cognitoUser|management~s*~.~s*users>>[A-Za-z]*~s*~.~s*<?deleteUser|delete>>~s*~" + LP),
+]
+# A call that sends a request. A method option alone on a request nobody sends deletes nothing.
+SEND = rx("~.<?data|upload|download|bytes>>~s*~" + LP + "~s*<?for|with>>?|~b<?fetch|send|execute|enqueue|perform|request>>~s*~" + LP + "|~.resume~s*~" + LP + "|~bAF~.request|~baxios~s*~" + LP)
+# A verb call that takes the path as an argument, and a method option that names the verb.
+ARGCALL = rx(LP + "@DELETE|@POST|~.~s*delete|~.~s*post" + RP + "~s*~" + LP)
+METHOD_DEL = rx("[Mm]ethod~s*[:=]~s*<?" + Q + "DELETE" + Q + "|<?HTTPMethod>>?~.delete~b>>")
+METHOD_POST = rx("[Mm]ethod~s*[:=]~s*<?" + Q + "POST" + Q + "|<?HTTPMethod>>?~.post~b>>")
+VERB = rx("~.~s*<?get|post|put|patch|delete|request>>~s*~" + LP + "|@<?GET|POST|PUT|PATCH|DELETE|HTTP>>~b|[Mm]ethod~s*[:=]")
+LIT = rx(DQ + "[^" + DQ + "]*" + DQ + "|" + SQ + "[^" + SQ + "]*" + SQ + "|" + BQ + "[^" + BQ + "]*" + BQ)
+JOIN = rx("~s*~+~s*")
+JOIN_NAME = rx("~s*~+" + LS + "^,;" + RS + "*~+~s*")
+TAIL = rx("~s*~+")
+HEXID = rx(LS + "0-9a-fA-F-" + RS + LB + "8," + RB)
+QCUT = rx(LS + "?#" + RS)
+SEP = rx(LS + "-_" + RS)
+NAMEREF = rx("~s*~+~s*" + LP + "[A-Za-z_][A-Za-z0-9_.?!]*" + RP)
+NONAME = rx("[^A-Za-z0-9_.]")
+PREFIX = rx("v~d+<?~.~d+>>?|api|rest")
+# Ids that name the signed in user, and the bare id a path parameter usually carries.
+SELF_IDS = set("me self current currentuser user.id auth.uid".split())
+SELF_LAST = set("userid uid currentuserid".split())
+GENERIC_IDS = set("id x".split())
+SELFREF = rx("~b<?userId|uid|currentUser|currentUserId>>~b|~buser~s*[?!]?~s*~.~s*id~b|~bauth~s*~.~s*uid~b")
+ACCT_LAST = set("me account user profile".split())
+ACCT_COLL = set("users accounts user account".split())
+ID_ALIAS = set("me current self".split())
+DEL_WORDS = set("deleteaccount deleteuser deleteme deleteprofile accountdelete userdelete".split())
+NEST_EXT = (".swift", ".kt", ".kts", ".rs", ".scala")
+GETTER = rx("^~s*get~s*<?~" + LP + "~s*~" + RP + ">>?~s*" + LS + "=~" + LB + RS)
+ENUMCASE = rx("~bcase~s+<?[A-Za-z_][A-Za-z0-9_]*~s*,~s*>>*$")
+IMPORTISH = rx("^~s*<?import~b|export~s*~" + LB + "|from~b>>|~b<?const|let|var|val>>~s*" + LS + "~" + LB + "~" + LS + LP + RS)
+OBJC_DEF = rx("^~s*[-+]~s*~" + LP)
+WORDS_ONLY = rx("~s*<?[A-Za-z_@][A-Za-z0-9_]*~s+>>*")
+SIG_TAIL = rx("<?:|->|throws~b|rethrows~b|async~b>>")
+NOT_TYPE = set("await return try throw yield defer go new delete".split())
+TESTPATH = rx("<?^|/>><?Tests?|tests?|__tests__|specs?|UITests|androidTest>>/|[._-]<?test|spec>>~.[A-Za-z]+$|Tests?~.<?swift|kt|java|m>>$")
+# A use is reached in Release only through a type something references, back to an app entry point.
+TYPEDECL2 = rx("~b<?class|struct|enum|actor|object|extension>>~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+JSCOMP = rx(
+    "^~s*<?export~s+>>?<?default~s+>>?<?<?async~s+>>?function~s+|<?const|let|var>>~s+>>" + LP + "[A-Z][A-Za-z0-9_]*" + RP
+)
+ENTRYBASE = rx(
+    "<?:|extends>>~s*[^" + LB + "=]*~b<?App|UIApplicationDelegate|UIWindowSceneDelegate|NSApplicationDelegate"
+    + "|Application|ComponentActivity|AppCompatActivity|FragmentActivity|Activity|Fragment|Service"
+    + "|BroadcastReceiver|FlutterActivity>>~b"
+)
+ENTRYNAMES = set("AppDelegate SceneDelegate App MainActivity MainApplication".split())
+# Every named function is a unit that needs a chain of references back to an entry point, like a type.
+FUNCKW = rx("~b<?func|fun|function|def|fn|sub>>~s+~*?~s*" + GEN + REC + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP)
+GOFUNC = rx("~bfunc~s*~" + LP + "[^" + RP + "]*~" + RP + "~s*" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP)
+JSFN = rx(
+    "~b<?const|let|var>>~s+" + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP + "~s*<?:[^=]*>>?=~s*<?async~s*>>?"
+    + "<?function~b|~" + LP + "[^=;]*=>|[A-Za-z_$][A-Za-z0-9_$]*~s*=>|<?React~.>>?<?useCallback|useMemo>>~s*~" + LP + "|~" + LP + "~s*$>>"
+)
+METHODHEAD = rx("^~s*" + LP + MODS + RP + LP + "[A-Za-z_$][A-Za-z0-9_$]*" + RP + "~s*" + GEN + "~" + LP)
+ARROWHEAD = rx("^~s*" + LP + MODS + RP + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "~s*" + GEN + "~" + LP + "[^;]*~" + RP + "[^;=]*=>")
+SWIFTVAR = rx("~bvar~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "~s*:[^=" + LB + "]*~" + LB)
+# Members the framework itself calls once their type is reached. Anything else must be referenced.
+LIFE_SWIFT = set(
+    """body viewDidLoad viewWillAppear viewDidAppear viewWillDisappear viewDidDisappear loadView
+awakeFromNib application scene sceneDidBecomeActive sceneWillEnterForeground""".split()
+)
+LIFE_JS = set("render constructor componentDidMount componentDidUpdate componentWillUnmount".split())
+OVERRIDE = rx("~boverride~b|@Override~b|@override~b")
+EXPORTREF = rx("^~s*<?export~s+default~s+[A-Za-z_$][A-Za-z0-9_$]*~s*;?~s*$|module~.exports~b|exports~.[A-Za-z_$][A-Za-z0-9_$]*~s*=>>")
+WORK_MAX = 20000
+# Languages the follower does not parse. A call that may land in one is never vouched for.
+UNPARSED_EXT = (".m", ".mm", ".h", ".hpp", ".c", ".cc", ".cpp", ".cxx")
+BRIDGE = rx("~b<?NativeModules|TurboModuleRegistry|requireNativeComponent|MethodChannel|EventChannel|JNIEnv|external~s+fun>>~b")
+JSIMPORT = rx("<?~bfrom|~bimport|~brequire~s*~" + LP + ">>~s*" + LS + DQ + SQ + RS + LP + "~.~.?/[^" + DQ + SQ + "]+" + RP + LS + DQ + SQ + RS)
+JS_TRY = ("", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".dart", "/index.ts", "/index.tsx", "/index.js", "/index.jsx")
+DEFHEAD_KW = "~b<?func|fun|function|def|fn>>~s+"
+NSHEAD = rx("^~s*<?namespace|module>>~b")
+FAR = 10 ** 9
+OPAQUE = object()
+VALUE_TAIL = ("=", ":", LP, ",", LS, "??", "||", "&&")
+VALUE_WORD = rx("<?^|~W>><?default|return|exports|yield>>$")
+DECLGAP = rx("[A-Za-z0-9_~s*" + LP + RP + "]*")
+
+
+class Budget(Exception):
+    pass
+
+
+MAINATTR = rx("@<?main|UIApplicationMain|NSApplicationMain>>~b")
+DEVIF = rx("~bif~s*~" + LP + "~s*<?__DEV__|kDebugMode>>~s*~" + RP)
+DEVAND = rx("~b<?__DEV__|kDebugMode>>~s*&&")
+SIM = "targetEnvironment" + LP + "simulator" + RP
+
+
+def dbg_mentions(cond):
+    # Any condition naming DEBUG or the simulator, in any combination, is a debug only branch.
+    c = cond.replace(" ", "")
+    return "DEBUG" in c or SIM in c
+
+
+def dbg_exact(cond):
+    # Only a bare DEBUG or simulator check has an else branch a Release build surely runs.
+    return cond.replace(" ", "") in ("DEBUG", SIM)
+
+
+# A JS, Dart or Android debug flag. Any statement or expression naming one never counts.
+DEVFLAG = rx("~b<?__DEV__|kDebugMode|kReleaseMode|kProfileMode|NODE_ENV>>~b|~bBuildConfig~s*~.~s*DEBUG~b|~bimport~.meta~.env~.DEV~b")
+BARE_IF = rx("^~s*<?~" + RB + "~s*>>?<?else~s+>>?if~s*~" + LP)
+DEV_CONT = ("=", "+", ",", LP, "?", ":", "&&", "||", "=>")
+
+
+def dev_extent(cl, j, lvl=0):
+    # Line j and the lines its expression or block runs on to, plus the statement a braceless if guards.
+    if lvl > 40:
+        raise Budget()
+    out, depth, q = [], 0, j
+    while q < len(cl) and q < j + 600:
+        out.append(q)
+        for ch in cl[q]:
+            if ch in LP + LS + LB:
+                depth += 1
+            elif ch in RP + RS + RB:
+                depth -= 1
+        s = cl[q].rstrip()
+        if depth <= 0 and s.strip() and not s.endswith(DEV_CONT):
+            break
+        q += 1
+    last = cl[out[-1]].rstrip()
+    if len(out) == 1 and BARE_IF.match(cl[j]) and last.endswith(RP):
+        nq = next_code(cl, j)
+        if nq is not None:
+            out.extend(dev_extent(cl, nq, lvl + 1))
+    return out
+
+
+LABEL = rx(LS + LP + "," + RS + "~s*" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + ":" + LP + "?!:" + RP)
+
+
+def code(line):
+    # The line without a trailing slash comment, strings kept.
+    q, k = None, 0
+    while k < len(line):
+        ch = line[k]
+        if q:
+            if ch == BS:
+                k += 1
+            elif ch == q:
+                q = None
+        elif ch in DQ + SQ + BQ:
+            q = ch
+        elif line.startswith("//", k):
+            return line[:k]
+        k += 1
+    return line
+
+
+def uncomment(text, nest):
+    # The text with every comment blanked and every newline kept, so line numbers still match.
+    out, k, q, depth, n = [], 0, None, 0, len(text)
+    while k < n:
+        ch = text[k]
+        if depth:
+            if text.startswith("*/", k):
+                depth, k = depth - 1, k + 2
+                out.append("  ")
+            elif nest and text.startswith("/*", k):
+                depth, k = depth + 1, k + 2
+                out.append("  ")
+            else:
+                out.append(NL if ch == NL else " ")
+                k += 1
+            continue
+        if q:
+            out.append(ch)
+            if ch == BS and k + 1 < n:
+                out.append(text[k + 1])
+                k += 2
+                continue
+            if ch == q or (ch == NL and q != BQ):
+                q = None
+            k += 1
+            continue
+        if text.startswith("//", k):
+            e = text.find(NL, k)
+            e = n if e < 0 else e
+            out.append(" " * (e - k))
+            k = e
+        elif text.startswith("/*", k):
+            depth, k = 1, k + 2
+            out.append("  ")
+        else:
+            if ch in DQ + SQ + BQ:
+                q = ch
+            out.append(ch)
+            k += 1
+    return "".join(out)
+
+
+def id_kind(s):
+    # What an id segment names. self is the signed in account, generic an unnamed id, other someone else.
+    t = s.strip()
+    if not t:
+        return ""
+    if t.lower() in ID_ALIAS:
+        return "self"
+    if t.isdigit() or HEXID.fullmatch(t):
+        return "other"
+    if not (t[0] in LB + ":$<" or t.startswith(BS + LP)):
+        return ""
+    name = NONAME.sub("", t).lower()
+    if name in SELF_IDS:
+        return "self"
+    return "generic" if name in GENERIC_IDS or name.split(".")[-1] in SELF_LAST else "other"
+
+
+def prefix_like(s, k):
+    # A scheme, host, version or api segment, or a base url placeholder in first place.
+    if PREFIX.fullmatch(s.lower()) or "." in s or s.endswith(":"):
+        return True
+    return k == 0 and s[0] in LB + "$<"
+
+
+def segs(path):
+    return [s for s in QCUT.split(path, 1)[0].split("/") if s]
+
+
+def acct_kind(ss):
+    # The path is the account or user itself, under nothing but a host, version or api prefix.
+    k = 0
+    while k < len(ss) - 1 and prefix_like(ss[k], k):
+        k += 1
+    raw = ss[k:]
+    rest = [s.lower() for s in raw]
+    if len(rest) == 1 and rest[0] in ACCT_LAST:
+        return "strong"
+    if len(rest) != 2:
+        return ""
+    if rest[0] == "me" and rest[1] in ACCT_LAST:
+        return "strong"
+    if rest[0] in ACCT_COLL or rest[0] == "profile":
+        if rest[1] == "me":
+            return "strong"
+        kind = id_kind(raw[1])
+        if kind == "self":
+            return "strong"
+        if kind == "generic" and rest[0] in ACCT_COLL:
+            return "generic"
+    return ""
+
+
+def del_kind(ss):
+    # A delete path whose delete word applies to the account or user.
+    low = [SEP.sub("", s.lower()) for s in ss]
+    if not low:
+        return ""
+    if low[-1] in DEL_WORDS:
+        k = 0
+        while k < len(ss) - 1 and prefix_like(ss[k], k):
+            k += 1
+        head = ss[k:-1]
+        if not head or (len(head) == 1 and head[0].lower() in ACCT_COLL | ACCT_LAST):
+            return "strong"
+        return acct_kind(head)
+    if len(low) >= 2 and low[-2] in DEL_WORDS:
+        kind = id_kind(ss[-1])
+        if kind:
+            return {"self": "strong", "generic": "generic"}.get(kind, "")
+    if low[-1] == "delete":
+        return acct_kind(ss[:-1])
+    if "delete" in low[:-1]:
+        k = len(low) - 1 - low[::-1].index("delete")
+        p = 0
+        while p < k and prefix_like(ss[p], p):
+            p += 1
+        head = ss[p:k]
+        if head and not (len(head) == 1 and head[0].lower() in ACCT_COLL | ACCT_LAST) and acct_kind(head) != "strong":
+            return ""
+        return acct_kind(ss[k + 1 :]) if len(ss) - k - 1 <= 2 else ""
+    return ""
+
+
+def slot(gap):
+    m = NAMEREF.match(gap)
+    return LB + (m.group(1) if m else "x") + RB
+
+
+def paths(text):
+    # Each string literal joined to what it is concatenated with. A name in the join becomes a slot.
+    ms, out, cur = list(LIT.finditer(text)), [], None
+    for n, m in enumerate(ms):
+        body = m.group(0)[1:-1]
+        gap = text[ms[n - 1].end() : m.start()] if n else ""
+        if cur is not None and JOIN.fullmatch(gap):
+            cur += body
+        elif cur is not None and JOIN_NAME.fullmatch(gap):
+            cur += slot(gap) + body
+        else:
+            if cur is not None:
+                out.append(cur)
+            cur = body
+        nxt = ms[n + 1].start() if n + 1 < len(ms) else len(text)
+        rest = text[m.end() : nxt]
+        if TAIL.match(rest) and not JOIN.fullmatch(rest) and not JOIN_NAME.fullmatch(rest):
+            cur += slot(rest)
+    if cur is not None:
+        out.append(cur)
+    return out
+
+
+path_strings = paths
+
+
+def args(t, k):
+    # The argument text of the call whose open paren sits just before column k.
+    depth = 1
+    for j in range(k, len(t)):
+        if t[j] == LP:
+            depth += 1
+        elif t[j] == RP:
+            depth -= 1
+            if depth == 0:
+                return t[k:j]
+    return t[k:]
+
+
+def better(a, b):
+    return "strong" if "strong" in (a, b) else (a or b)
+
+
+def hit(text, post, slash):
+    best = ""
+    for p in paths(text):
+        if slash and "/" not in p:
+            continue
+        ss = segs(p)
+        best = better(best, del_kind(ss) if post else acct_kind(ss))
+    return best
+
+
+def blank(t):
+    # The line with every string body turned to spaces, columns kept.
+    out, q, k = [], None, 0
+    while k < len(t):
+        ch = t[k]
+        if q:
+            if ch == NL and q != BQ:
+                # Only a template literal runs on past the end of a line.
+                q = None
+                out.append(ch)
+                k += 1
+                continue
+            if ch == BS and k + 1 < len(t):
+                out.append("  " if t[k + 1] != NL else " " + NL)
+                k += 2
+                continue
+            out.append(ch if ch in (q, NL) else " ")
+            if ch == q:
+                q = None
+        else:
+            if ch in DQ + SQ + BQ:
+                q = ch
+            out.append(ch)
+        k += 1
+    return "".join(out)
+
+
+def first_arg(text, k):
+    # The first argument of the call whose open paren sits just before column k, label removed.
+    a = top_args(args(text, k))[0].strip()
+    m = LABELED.match(a)
+    return a[m.end() :].strip() if m else a
+
+
+def self_expr(a):
+    # The whole expression is the id of the signed in user, at most with a fallback to an empty string or a bang.
+    a = TAILFALL.sub("", a.strip()).rstrip("!").strip()
+    m = SELFREF.match(a)
+    return bool(m) and m.end() == len(a)
+
+
+def blank_all(lines):
+    # Every line with string bodies turned to spaces, quote state carried across lines for templates.
+    out = blank(NL.join(lines)).split(NL)
+    return out if len(out) == len(lines) else [blank(x) for x in lines]
+
+
+def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
+    # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
+    # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
+    whole = t + NL + nxt
+    if SDK[0].search(b):
+        return "strong", False
+    for r in SDK[1:]:
+        m = r.search(b)
+        if not m:
+            continue
+        # An admin delete names the user it deletes first. A command built from an options object never qualifies.
+        a = first_arg(whole, m.end()) if t[m.end() - 1 : m.end()] == LP else whole[m.end() :]
+        if self_expr(a):
+            return "strong", False
+    best = ""
+    for m in ARGCALL.finditer(b):
+        verb = m.group(1)
+        post = verb.lower().endswith("post")
+        best = better(best, hit(args(t, m.end()), post, not verb.startswith("@")))
+    if best:
+        return best, False
+    for pat, post in ((METHOD_DEL, False), (METHOD_POST, True)):
+        m = next((x for x in pat.finditer(t) if b[x.start()] == t[x.start()]), None)
+        if not m:
+            continue
+        # The request is sent by a send call already open at the method, or by a send naming its variable.
+        # A Retrofit HTTP annotation sends itself. Anything else proves nothing.
+        ctx = lead + NL + b[: m.start()]
+        v = REQVAR.search(b[: m.end()]) or DECLVAR.search(ctx)
+        if b.lstrip().startswith("@HTTP"):
+            ok = True
+        elif open_send(ctx):
+            ok = True
+        elif v:
+            vr = rx("~b" + re.escape(v.group(1)) + "~b")
+            redo = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*[A-Za-z]*[Mm]ethod~s*=" + LP + "?!=" + RP)
+            # Sent after the method is set, with no later method change in between.
+            sent = [k for k, x in send_lines if k > j and vr.search(x)]
+            fresh = rx("~b" + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
+            urlchg = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*<?url|URL>>~s*=" + LP + "?!=" + RP)
+            ok = bool(sent) and not any(j < k < sent[0] for k, x in later if redo.search(x) or fresh.search(x))
+            ok = ok and not any(urlchg.search(x) for k, x in later)
+        else:
+            ok = False
+        if ok:
+            # Only the request construction counts, never another url literal nearby.
+            if v:
+                own = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP)
+                touch = rx("~b" + re.escape(v.group(1)) + "<?~s*~.~s*<?url|URL>>>>?~s*=" + LP + "?!=" + RP)
+                mine = [x for x in before if own.search(x)]
+                # One plain construction, nothing else assigning the request or its url.
+                srcs = [t] + mine if len(mine) == 1 and len([x for x in before if touch.search(x)]) == 1 else [t]
+            else:
+                srcs = [t]
+            for x in srcs:
+                best = better(best, hit(x, post, True))
+    return best, True
+
+
+DEADIF = rx("~bif~s*~" + LP + "?~s*<?false|0|NO>>~s*~" + RP + "?~s*<?~" + LB + "|$>>")
+DEADPP = rx("^#if~s+<?0|false>>~s*$")
+DEADWORD = rx("~b<?false|0>>~b")
+EXITLINE = rx("^~s*<?return|throw>>~b[^;]*;?~s*$")
+# A library call that sends the request it is handed. An app helper may drop the method.
+LIBSEND = rx("~bfetch~s*~" + LP + "|~baxios<?~.[a-z]+>>?~s*~" + LP + "|~bAF~.request~s*~" + LP + "|~bAlamofire~.request~s*~" + LP + "|~bky<?~.[a-z]+>>?~s*~" + LP + "|~bdio~.<?request|delete>>~s*~" + LP + "|~$~.ajax~s*~" + LP)
+
+
+def open_send(text):
+    # A send call whose argument list is still open at the end of text.
+    for m in reversed(list(LIBSEND.finditer(text))):
+        rest = text[m.end() :]
+        if rest.count(LP) - rest.count(RP) + (1 if m.group(0).rstrip().endswith(LP) else 0) > 0:
+            return True
+    return False
+
+
+def real_lines(lines, region, full=None):
+    # Each line of the region with its kind and the lines its path came from.
+    bl = blank_all(lines)
+    sends = []
+    for j in region:
+        if SEND.search(bl[j]):
+            # A send spans its argument list, which may run on to the next lines.
+            sends.append((j, NL.join(bl[j : j + 4])))
+    later = [(j, bl[j]) for j in (full if full is not None else region)]
+    out = []
+    for n, j in enumerate(region):
+        before = []
+        for k in reversed(region[max(0, n - 3) : n]):
+            if VERB.search(code(lines[k])):
+                break
+            before.append(k)
+        t = code(lines[j])
+        nxt = NL.join(code(lines[q]) for q in range(j + 1, min(len(lines), j + 4)))
+        lead = NL.join(bl[k] for k in reversed(before))
+        kind, wide = real_delete(t, bl[j][: len(t)], [code(lines[k]) for k in before], sends, nxt, lead, j, later)
+        if kind:
+            out.append((j, kind, [j] + before if wide else [j]))
+    return out
+
+
+TAILFALL = rx("~s*~?~?~s*" + LP + DQ + DQ + "|" + SQ + SQ + RP + "~s*$")
+DECLVAR = rx("~b<?const|let|var|val>>~s+" + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "[^=" + NL + "]*=" + LP + "?!=" + RP + "[^" + NL + "]*$")
+
+
+# A Swift label or a Kotlin named argument in front of an argument value, and the request a method is set on.
+LABELED = rx("^[A-Za-z_][A-Za-z0-9_]*~s*<?:|=>>" + LP + "?!=" + RP)
+REQVAR = rx(LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + "~s*~.~s*[A-Za-z]*[Mm]ethod~s*=" + LP + "?!=" + RP + "[^=]*$")
+
+
+def params_of(t, op):
+    # The parameter names, in order, of the declaration whose open paren is at column op.
+    out = []
+    for a in top_args(args(t, op + 1)):
+        a = ANNOT.sub(" ", a)
+        head = a.split(":", 1)[0] if ":" in a else a.split("=", 1)[0]
+        ids = [x for x in IDENT.findall(head) if x not in ("_", "val", "var", "let", "inout", "final")]
+        out.append(ids[-1] if ":" in a and ids else (ids[0] if ids else ""))
+    return out
+
+
+def top_args(a):
+    # The arguments of a call, split at its own commas.
+    out, depth, cur = [], 0, ""
+    for ch in a:
+        if ch in LP + "[" + LB:
+            depth += 1
+        elif ch in RP + "]" + RB:
+            depth -= 1
+        if ch == "," and depth == 0:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    return out + [cur]
+
+
+ANNOT = rx("@[A-Za-z_][A-Za-z0-9_.]*<?~s*~" + LP + "[^" + RP + "]*~" + RP + ">>?")
+
+
+def opener(text):
+    # The bracket still open at the end of text and its column, or an empty string.
+    stack = []
+    for k, ch in enumerate(text):
+        if ch in LP + LB + LS:
+            stack.append((ch, k))
+        elif ch in RP + RB + RS and stack:
+            stack.pop()
+    return stack[-1] if stack else ("", -1)
+
+
+def handed(cc, m, ctx=""):
+    # A name that is called, handed to a call, or rendered as a JSX tag. A bare stored reference runs nothing.
+    tail, head = cc[m.end() :].lstrip(), cc[: m.start()].rstrip()
+    if tail[:1] == LP or tail[:2] in ("?" + LP, "!" + LP) or head.endswith(("::", "<")):
+        return True
+    # Inside an argument list, or a JSX attribute brace, possibly opened on an earlier line.
+    before = ctx + NL + cc[: m.start()]
+    o, k = opener(before)
+    lead = before[:k].rstrip()
+    if o == LP:
+        # A call or a constructor, not a grouping parenthesis.
+        return bool(lead) and (lead[-1].isalnum() or lead[-1] in "_" + RP + RS + ">?!")
+    if o == LB:
+        return lead.endswith("=")
+    return False
+
+
+def pdepth(c, k):
+    return c[:k].count(LP) - c[:k].count(RP)
+
+
+def scrub(line):
+    s = STR.sub(DQ + DQ, line)
+    i = s.find("//")
+    return s if i < 0 else s[:i]
+
+
+def indent(line):
+    return len(line) - len(line.lstrip())
+
+
+def is_label(text):
+    t = text.strip()
+    return t.endswith(":") and (
+        t.startswith("case ") or t.startswith("case.") or t.startswith("default")
+    )
+
+
+def block(lines, i, col):
+    # Lines of the brace block opened from column col of line i, a switch arm, an indented block, or line i.
+    depth, started, out = 0, False, []
+    for j in range(i, min(len(lines), i + 600)):
+        text = scrub(lines[j])[col if j == i else 0 :]
+        out.append(j)
+        for ch in text:
+            if ch == LB:
+                depth, started = depth + 1, True
+            elif ch == RB:
+                depth -= 1
+                if depth < 0 and not started:
+                    return [i], True
+                if started and depth == 0:
+                    return out, True
+        if not started:
+            nxt = lines[j + 1].strip() if j + 1 < len(lines) else ""
+            if not nxt.startswith(LB):
+                break
+    if started:
+        return out, False
+    head = scrub(lines[i])
+    if is_label(head):
+        out, depth = [i], 0
+        for j in range(i + 1, min(len(lines), i + 600)):
+            text = scrub(lines[j])
+            if depth == 0 and (is_label(text) or text.strip().startswith(RB)):
+                return out, True
+            depth += text.count(LB) - text.count(RB)
+            out.append(j)
+        return out, False
+    if head.rstrip().endswith(":"):
+        ind, out = indent(lines[i]), [i]
+        for j in range(i + 1, min(len(lines), i + 600)):
+            if lines[j].strip() and indent(lines[j]) <= ind:
+                break
+            out.append(j)
+        return out, True
+    return [i], True
+
+
+def fn_pats(n):
+    # The last pattern is the method head that body_def follows to its brace.
+    return [
+        rx("~b<?func|fun|function|def|fn|sub>>~s+" + GEN + REC + n + "~b"),
+        rx("^~s*" + MODS + n + "~s*" + GEN + "~" + LP + "[^;]*~" + RP + "[^;=]*=>"),
+        rx(
+            "~b"
+            + n
+            + "~s*[:=]~s*<?async~s*>>?<?function~b|~"
+            + LP
+            + "[^=;]*=>|[A-Za-z_][A-Za-z0-9_]*~s*=>|~"
+            + LB
+            + ">>"
+        ),
+        rx("^~s*" + LP + MODS + RP + n + "~s*" + GEN + "~" + LP),
+    ]
+
+
+def body_def(lines, cl, i, head, js):
+    # A method head whose brace body opens on the same line, the next line, or after a multi line parameter list.
+    m = head.search(cl[i])
+    if not m:
+        return None
+    words = m.group(1).split()
+    if any(w in CTRL for w in words) or (not words and not js):
+        return None
+    depth, j, col = 0, i, m.end() - 1
+    while j < len(lines) and j < i + 10:
+        text = cl[j]
+        k = col if j == i else 0
+        while k < len(text):
+            ch = text[k]
+            if ch == LP:
+                depth += 1
+            elif ch == RP:
+                depth -= 1
+                if depth == 0:
+                    rest = text[k + 1 :]
+                    cut = rest.find(LB)
+                    tail = rest if cut < 0 else rest[:cut]
+                    if any(x in tail for x in ";=" + LP + RP + RB):
+                        return None
+                    if cut >= 0:
+                        return j, k + 1 + cut
+                    for q in range(j + 1, min(len(lines), j + 3)):
+                        s = cl[q].strip()
+                        if not s:
+                            continue
+                        return (q, cl[q].find(LB)) if s.startswith(LB) else None
+                    return None
+            elif ch in ";" + LB + RB:
+                return None
+            k += 1
+        j += 1
+    return None
+
+
+def def_at(lines, cl, i, pats, js):
+    m = pats[0].search(cl[i])
+    if m:
+        return i, m.start()
+    d = body_def(lines, cl, i, pats[-1], js)
+    if d:
+        return d
+    for pat in pats[1:-1]:
+        m = pat.search(cl[i])
+        if m and pdepth(cl[i], m.start()) <= 0:
+            return i, m.start()
+    return None
+
+
+def val_defs(n):
+    return [
+        rx(
+            "~b<?let|var|val|const|final|static|readonly|case>>~b[^=]*?~b"
+            + n
+            + "~b~s*<?:[^=]*>>?="
+            + LP
+            + "?!="
+            + RP
+        ),
+        rx("~b<?let|var|val>>~s+" + n + "~s*:[^=]*~" + LB),
+        rx("~b<?self|this>>~s*~.~s*" + n + "~s*=" + LP + "?!=" + RP),
+        rx("^~s*" + n + "~s*[:=]" + LP + "?!=" + RP + "~s*~S"),
+        rx("^~s*" + n + "~s*[:=]~s*$"),
+    ]
+
+
+def typed_decl(n):
+    # A typed declaration with no value on its line, such as a Kotlin val read through a getter.
+    return rx("~b<?let|var|val|const>>~s+" + n + "~s*:" + LS + "^=~" + LB + RS + "*$")
+
+
+def skip_back(c, j):
+    # From a closing paren or bracket at j, the index just before its opener.
+    depth = 0
+    while j >= 0:
+        if c[j] in RP + RS:
+            depth += 1
+        elif c[j] in LP + LS:
+            depth -= 1
+            if depth == 0:
+                return j - 1
+        j -= 1
+    return -1
+
+
+def receiver(c, k):
+    # Leftmost name of the dotted chain ending at column k. None means a bare call, ? an unnamed receiver.
+    root = None
+    while True:
+        j = k
+        if j < 0 or c[j] != ".":
+            return root
+        j -= 1
+        if j >= 0 and c[j] in "?!":
+            j -= 1
+        while j >= 0 and c[j] in RP + RS:
+            j = skip_back(c, j)
+            if j >= 0 and c[j] in "?!":
+                j -= 1
+        e = j + 1
+        while j >= 0 and (c[j].isalnum() or c[j] == "_"):
+            j -= 1
+        ident = c[j + 1 : e]
+        if not ident:
+            return "?"
+        root, k = ident, j
+
+
+def calls(c):
+    out = []
+    for m in CALL.finditer(c):
+        name, q = m.group(1), m.end()
+        if q < len(c) and c[q] in "?!":
+            q += 1
+        while q < len(c) and c[q] == " ":
+            q += 1
+        if q >= len(c) or c[q] != LP:
+            continue
+        s = m.start()
+        if s > 0 and (c[s - 1] in chr(35) + chr(64) or c[s - 1].isalnum() or c[s - 1] == "_"):
+            continue
+        if name in CTRL or name.startswith("__"):
+            continue
+        w = re.search("([A-Za-z_]+)[ " + TAB + "]+$", c[max(0, s - 40) : s])
+        if w and (w.start() > 0 or s <= 40) and w.group(1) in DEFKW:
+            continue
+        r = q + 1
+        while r < len(c) and c[r] == " ":
+            r += 1
+        out.append((name, receiver(c, s - 1), r < len(c) and c[r] == DQ))
+    return out
+
+
+def allowed(name, root, lit, apptypes):
+    # A call that needs no definition in the app because it is clearly the platform.
+    if HOOK.search(name):
+        return True
+    if root is None or root in ("self", "this", "super"):
+        return name in BUILTIN or (name[0].isupper() and name not in apptypes)
+    if root == "?" or root in FW_ROOTS or (root, name) in ACCT_SDK:
+        return True
+    if root[0].isupper() and root not in apptypes:
+        return True
+    return (name in HTTP and lit) or name in STD_MEMBERS
+
+
+def next_code(cl, j):
+    for q in range(j + 1, min(len(cl), j + 6)):
+        if cl[q].strip():
+            return q
+    return None
+
+
+def cont(cl, j):
+    # Line j and the lines it runs on to until its brackets close. None when it never ends.
+    out, depth = [], 0
+    for q in range(j, min(len(cl), j + 30)):
+        t = cl[q]
+        out.append(q)
+        depth += sum(t.count(ch) for ch in LP + LS + LB) - sum(t.count(ch) for ch in RP + RS + RB)
+        s = t.rstrip()
+        if s.strip() and depth <= 0 and not s.endswith(("=", "+", ",", LP, "?", ":")):
+            return out
+    return None
+
+
+def value_lines(cl, i, col):
+    # The lines that hold the value a declaration names. None when no value can be found.
+    if not cl[i][col:].rstrip().endswith("="):
+        return []
+    q = next_code(cl, i)
+    if q is None:
+        return None
+    return cont(cl, q)
+
+
+def getter_lines(cl, i):
+    q = next_code(cl, i)
+    if q is None or not GETTER.match(cl[q]):
+        return []
+    s = cl[q].rstrip()
+    if s.endswith("="):
+        r = next_code(cl, q)
+        rest = cont(cl, r) if r is not None else None
+        return None if rest is None else [q] + rest
+    return cont(cl, q)
+
+
+def decl_ref(c, m, before):
+    # An occurrence that declares the entry point rather than using it.
+    if ENUMCASE.search(before) or is_label(c) or IMPORTISH.search(c):
+        return True
+    if OBJC_DEF.match(before):
+        return True
+    rest = c[m.end() :].lstrip()
+    if not rest.startswith(LP) or not WORDS_ONLY.fullmatch(before):
+        return False
+    after = c[m.end() :].lstrip()[len(args(rest, 1)) + 2 :].lstrip()
+    if SIG_TAIL.match(after):
+        return True
+    words = set(before.split())
+    return after.startswith(";") and bool(words) and not (words & NOT_TYPE)
+
+
+def main():
+    try:
+        with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+            paths = [p for p in fh.read().split(NL) if p]
+    except OSError:
+        print("UNSURE")
+        return
+    src, clean, nocom, where, total, apptypes, typefiles = {}, {}, {}, {}, 0, set(), {}
+    skipped = False
+    for p in paths:
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        total += len(text)
+        if total > MAX_BYTES:
+            print("UNSURE")
+            return
+        if max((len(x) for x in text.split(NL)), default=0) > MAX_LINE:
+            # A minified file cannot be followed, so nothing reached through it is vouched for.
+            skipped = True
+            continue
+        src[p] = text.split(NL)
+        nocom[p] = uncomment(text, p.endswith(NEST_EXT)).split(NL)
+        clean[p] = [scrub(x) for x in src[p]]
+        for i, c in enumerate(clean[p]):
+            for t in set(IDENT.findall(c)):
+                where.setdefault(t, []).append((p, i))
+            for m in TYPEDEF.finditer(c):
+                apptypes.add(m.group(1))
+                typefiles.setdefault(m.group(1), set()).add(p)
+    state = {"unsure": skipped}
+    frontier, called, defined, ev, called_at = set(), [], set(), [], []
+
+    def evidence(p, region, who=None):
+        # Weighed once everything is reached. who is the name and head of a definition found by name.
+        ev.append((p, list(region), who))
+
+    def harvest(p, region, scoped):
+        # Names a region uses. A local declared before its first use, or an argument label, is never chased elsewhere.
+        own = {}
+        if scoped:
+            for j in region[1:]:
+                for m in LOCAL.finditer(clean[p][j]):
+                    own.setdefault(m.group(1), j)
+            first = {}
+            for j in region[1:]:
+                for t in IDENT.findall(clean[p][j]):
+                    first.setdefault(t, j)
+            for t, d in list(own.items()):
+                if first.get(t, d) < d:
+                    del own[t]
+        for j in region:
+            c = clean[p][j]
+            labels = set(m.start(1) for m in LABEL.finditer(c))
+            for m in IDENT.finditer(c):
+                t = m.group(0)
+                member = c[: m.start()].rstrip().endswith(".")
+                if t not in STOP and (t not in own or member) and m.start() not in labels:
+                    frontier.add(t)
+            for name, root, lit in calls(c):
+                if name in own:
+                    continue
+                called.append((name, root, lit))
+                called_at.append((name, root, p, j))
+                platform = root == "?" or root in FW_ROOTS or (
+                    root is not None and root[0].isupper() and root not in apptypes
+                )
+                if name in STOP and not name[0].isupper() and not platform:
+                    frontier.add(name)
+
+    anchored, seen, entry, own, entry_defs = False, set(), set(), {}, {}
+    for p, lines in src.items():
+        js = p.endswith(JS_EXT)
+        for i, line in enumerate(lines):
+            if not TRIG.search(line):
+                continue
+            # A deleting function, or a switch arm labelled with the deletion, is where the path starts.
+            fn = is_label(clean[p][i]) and "deleteAccount" in clean[p][i]
+            if fn:
+                entry.update(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t)
+            anchored = anchored or fn
+            names = set(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t) if fn else set()
+            for t in IDENT.findall(clean[p][i]):
+                if "deleteAccount" in t and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
+                    anchored = fn = True
+                    entry.add(t)
+                    names.add(t)
+                    entry_defs[t] = entry_defs.get(t, 0) + 1
+            region, ok = block(lines, i, 0)
+            if fn:
+                own.setdefault(p, set()).update(region)
+            state["unsure"] = state["unsure"] or not ok
+            evidence(p, region, (None, names))
+            harvest(p, region, fn)
+    if not anchored:
+        print("UNSURE")
+        return
+    dbg_memo, reach_memo, enc_memo, units_memo, scl_memo, work = {}, {}, {}, {}, {}, [0]
+    depth_memo = {}
+
+    def spend():
+        # A global work budget. Past it nothing is vouched for, so the verdict is UNSURE.
+        work[0] += 1
+        if work[0] > WORK_MAX:
+            raise Budget()
+
+    def scl(p):
+        if p not in scl_memo:
+            scl_memo[p] = [scrub(x) for x in nocom[p]]
+        return scl_memo[p]
+
+    def debug_lines(p):
+        # Lines a Release build may never run. Debug and simulator conditions, previews, dev only branches.
+        if p in dbg_memo:
+            return dbg_memo[p]
+        out, stack, lines, cl = set(), [], nocom[p], scl(p)
+        for j, raw in enumerate(lines):
+            t = raw.strip()
+            # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
+            if t.startswith("#if"):
+                cond = t[3:]
+                hit = dbg_mentions(cond)
+                stack.append([hit, not hit or dbg_exact(cond)])
+            elif t.startswith("#elseif") and stack:
+                cond, f = t[7:], stack[-1]
+                f[0] = dbg_mentions(cond) or not f[1]
+                f[1] = f[1] and (not dbg_mentions(cond) or dbg_exact(cond))
+            elif t.startswith("#else") and stack:
+                stack[-1][0] = not stack[-1][1]
+            elif t.startswith("#endif") and stack:
+                stack.pop()
+            elif any(f[0] for f in stack):
+                out.add(j)
+            if DEVFLAG.search(cl[j]):
+                out.update(dev_extent(cl, j))
+            heads = []
+            if t.startswith("#Preview"):
+                heads.append(raw.find("#Preview"))
+            m = TYPEDECL2.search(cl[j])
+            if m and "PreviewProvider" in raw:
+                heads.append(m.start())
+            m = DEVIF.search(cl[j])
+            if m:
+                heads.append(m.start())
+            if DEVAND.search(cl[j]):
+                out.add(j)
+            if t.startswith("@Preview"):
+                for q in range(j, min(len(lines), j + 4)):
+                    if "fun " in lines[q]:
+                        out.update(block(lines, q, lines[q].find("fun "))[0])
+                        break
+            for col in heads:
+                out.update(block(lines, j, col)[0])
+        dbg_memo[p] = out
+        return out
+
+    def span(p, j, col):
+        # The lines a declaration opened at column col of line j covers, and whether its end was found.
+        region, ok = block(nocom[p], j, col)
+        if len(region) == 1 and scl(p)[j].rstrip().endswith(("=", "=>", LP)):
+            more = cont(scl(p), j)
+            region, ok = (more, ok) if more is not None else ([j], False)
+        return set(region), ok
+
+    def units_on(p, j):
+        # Every type, component, function or computed property declared on line j.
+        if (p, j) in units_memo:
+            return units_memo[(p, j)]
+        c, js, out = scl(p)[j], p.endswith(JS_EXT), []
+        pats = [(TYPEDECL2, "type"), (FUNCKW, "func"), (GOFUNC, "func")]
+        if js:
+            pats += [(JSCOMP, "type"), (JSFN, "func")]
+        if p.endswith(".swift"):
+            pats.append((SWIFTVAR, "var"))
+        for pat, kind in pats:
+            for m in pat.finditer(c):
+                region, ok = span(p, j, m.start())
+                out.append((m.group(1), j, m.start(), kind, region, ok, brace_end(p, j, m.start(), region)))
+        m = METHODHEAD.match(c)
+        words = set(m.group(1).split()) if m else set()
+        if m and m.group(2) not in CTRL and not words & (CTRL | NOT_TYPE):
+            d = body_def(nocom[p], scl(p), j, METHODHEAD, js)
+            if d:
+                region, ok = block(nocom[p], d[0], d[1])
+                region = set(range(j, d[0])) | set(region)
+                out.append((m.group(2), j, m.start(2), "func", region, ok, brace_end(p, d[0], d[1], region)))
+            elif words:
+                a = ARROWHEAD.match(c)
+                if a:
+                    r = cont(scl(p), j)
+                    region = set(r or [j])
+                    out.append((a.group(2), j, a.start(2), "func", region, r is not None, (max(region), FAR)))
+        # One unit per name, so a head two patterns both match is never its own parent.
+        uniq = []
+        for u in out:
+            if all(x[0] != u[0] for x in uniq):
+                uniq.append(u)
+        units_memo[(p, j)] = uniq
+        return uniq
+
+    def brace_end(p, j, col, region):
+        # Where the brace body opened after column col of line j closes, past any parameter list.
+        # A unit with no brace body ends with its last line.
+        cl, depth, par, last = scl(p), 0, 0, max(region) if region else j
+        for q in range(j, min(len(cl), last + 1)):
+            t = cl[q]
+            for k in range(col if q == j else 0, len(t)):
+                ch = t[k]
+                if ch == LP and not depth:
+                    par += 1
+                elif ch == RP and not depth:
+                    par = max(0, par - 1)
+                elif ch == LB and not par:
+                    depth += 1
+                elif ch == RB and depth:
+                    depth -= 1
+                    if not depth:
+                        return (q, k)
+        return (last, FAR)
+
+    def brace_rows(p):
+        # Per line, the open braces at its start. Each is its opener text, the code just before the brace.
+        if p in depth_memo:
+            return depth_memo[p]
+        cl, stack, rows, prev = scl(p), [], [], ""
+        for t in cl:
+            rows.append(tuple(stack))
+            for k, ch in enumerate(t):
+                if ch == LB:
+                    stack.append(t[:k].strip() or prev)
+                elif ch == RB and stack:
+                    stack.pop()
+            if t.strip():
+                prev = t.strip()
+        depth_memo[p] = rows
+        return rows
+
+    def held_by_value(p, i, col):
+        # True when the innermost open brace is a value, an object literal or a stored closure, not code.
+        stack, t, cl = list(brace_rows(p)[i]), scl(p)[i], scl(p)
+        prev = next((cl[q].strip() for q in range(i - 1, -1, -1) if cl[q].strip()), "")
+        for k, ch in enumerate(t[:col]):
+            if ch == LB:
+                stack.append(t[:k].strip() or prev)
+            elif ch == RB and stack:
+                stack.pop()
+        stack = [h for h in stack if not NSHEAD.match(h)]
+        if not stack:
+            return False
+        h = stack[-1]
+        if h.count(LP) > h.count(RP):
+            # A closure handed to a call as an argument is code, like a trailing closure.
+            return False
+        return h == "" or h.endswith(VALUE_TAIL) or bool(VALUE_WORD.search(h))
+
+    def enclosing(p, i, col=FAR):
+        # The innermost unit whose body holds column col of line i, by brace position, not by line.
+        # None at the top level. OPAQUE when braces hold the position but no unit was understood.
+        key = (p, i, col)
+        if key in enc_memo:
+            return enc_memo[key]
+        spend()
+        res, pos = None, (i, col)
+        for j in range(i, max(-1, i - 4000), -1):
+            for u in sorted(units_on(p, j), key=lambda x: -x[2]):
+                if (u[1], u[2]) < pos <= u[6]:
+                    res = u
+                    break
+            if res:
+                break
+        if res is None and held_by_value(p, i, min(col, len(scl(p)[i]))):
+            res = OPAQUE
+        enc_memo[key] = res
+        return res
+
+    def is_entry(p, u):
+        name, j, col, kind = u[0], u[1], u[2], u[3]
+        # A JS root component is a function. Elsewhere only a type with the entry name counts.
+        if name in ENTRYNAMES and (kind == "type" or p.endswith(JS_EXT)):
+            return True
+        if kind == "type":
+            head = " ".join(src[p][max(0, j - 3) : j + 1])
+            return bool(MAINATTR.search(head) or ENTRYBASE.search(scrub(src[p][j])))
+        return kind == "func" and name == "main" and enclosing(p, j, col) is None
+
+    def overrides(p, j):
+        if OVERRIDE.search(scl(p)[j]):
+            return True
+        k = j - 1
+        while k >= 0 and k > j - 4 and nocom[p][k].strip().startswith("@"):
+            if OVERRIDE.search(scl(p)[k]):
+                return True
+            k -= 1
+        return False
+
+    def preds(p, u):
+        # What makes unit u run. Each reference outside it, and for a framework called member, its type.
+        name, j, col, kind, region = u[:5]
+        out = []
+        if kind in ("func", "var"):
+            par = enclosing(p, j, col)
+            life = LIFE_SWIFT if p.endswith(".swift") else LIFE_JS if p.endswith(JS_EXT) else set()
+            if isinstance(par, tuple) and par[3] == "type" and (name in life or overrides(p, j)):
+                out.append((p, par))
+        pat = rx("~b" + re.escape(name) + "~b")
+        for q, k in where.get(name, []):
+            spend()
+            if TESTPATH.search(q) or k in debug_lines(q) or k in dead_file(q):
+                continue
+            c = scl(q)[k]
+            if IMPORTISH.search(c) or EXPORTREF.search(c):
+                continue
+            for m in pat.finditer(c):
+                if q == p and (j, col) < (k, m.start()) <= u[6]:
+                    continue
+                if any(x[0] == name and x[2] <= m.start() and DECLGAP.fullmatch(c[x[2] : m.start()]) for x in units_on(q, k)):
+                    continue
+                if kind == "func" and not handed(c, m, NL.join(scl(q)[max(0, k - 6) : k])):
+                    continue
+                out.append((q, enclosing(q, k, m.start())))
+        return out
+
+    def reach(p, u):
+        # A unit counts when a chain of references leads to an app entry point or to top level code.
+        # Searched once over the reference graph. A unit found unreachable stays unreachable for the run.
+        k0 = (p, u[1], u[2])
+        if k0 in reach_memo:
+            return reach_memo[k0]
+        todo, met, got = [(p, u)], {k0}, False
+        while todo and not got:
+            q, v = todo.pop()
+            spend()
+            if not v[5]:
+                continue
+            if is_entry(q, v):
+                got = True
+                break
+            for r, w in preds(q, v):
+                if w is OPAQUE:
+                    state["unsure"] = True
+                    continue
+                if w is None:
+                    got = True
+                    break
+                kw = (r, w[1], w[2])
+                if reach_memo.get(kw) is True:
+                    got = True
+                    break
+                if kw in met or kw in reach_memo:
+                    continue
+                met.add(kw)
+                todo.append((r, w))
+        if got:
+            reach_memo[k0] = True
+        else:
+            for kw in met:
+                reach_memo[kw] = False
+        return got
+
+    def nested(p, region):
+        # Lines of a function declared inside the region after its own head. They run only when called.
+        out, head, rs = set(), False, set(region)
+        for j in region:
+            m = None if j in out else (FUNCKW.search(clean[p][j]) or JSFN.search(clean[p][j]))
+            if not m:
+                continue
+            if head:
+                out.update(q for q in block(src[p], j, m.start())[0] if q in rs)
+            head = True
+        return out
+
+    def owner_type(p, d):
+        # The type a definition sits in, by the nearest enclosing type declaration.
+        i, col = d
+        m = TYPEDEF.search(clean[p][i][:col])
+        if m:
+            return m.group(1)
+        ind = indent(src[p][i])
+        for k in range(i - 1, -1, -1):
+            m = TYPEDEF.search(clean[p][k])
+            if m and indent(src[p][k]) < ind:
+                return m.group(1)
+        return None
+
+    def typed_as(root):
+        # Types a variable is declared or built as. Empty when unknown.
+        pats = (rx("~b" + re.escape(root) + "~s*:~s*" + LP + "[A-Z][A-Za-z0-9_]*" + RP),
+                rx("~b" + re.escape(root) + "~s*=~s*" + LP + "[A-Z][A-Za-z0-9_]*" + RP + "~s*~" + LP))
+        out = set()
+        for q, k in where.get(root, []):
+            for pat in pats:
+                out.update(m.group(1) for m in pat.finditer(clean[q][k]))
+        return out
+
+    def callee_ok(name, p, d, region):
+        # A definition found by name gives proof only when a call outside it can land there.
+        rs, owner = set(region), owner_type(p, d)
+        for nm, rt, q, j in called_at:
+            if nm != name or (q == p and j in rs):
+                continue
+            if not release_use(q, j, max(0, clean[q][j].find(nm))):
+                continue
+            if not rt or rt in ("?", "self", "this", "super"):
+                return True
+            types = {rt} if rt[0].isupper() else typed_as(rt)
+            if not types or owner in types:
+                return True
+        # Nothing outside calls it, so it never runs. A helper declared and never called proves nothing.
+        return False
+
+    def enclosing_fn(q, k, col):
+        # The function whose body holds column col of line k, with its parameter names in order.
+        for kk in range(k, max(-1, k - 300), -1):
+            for m in list(FUNCKW.finditer(clean[q][kk])) + list(JSFN.finditer(clean[q][kk])):
+                if kk == k and m.start() >= col:
+                    continue
+                if k not in block(src[q], kk, m.start())[0]:
+                    continue
+                t = NL.join(clean[q][kk : kk + 8])
+                op = t.find(LP, m.end(1))
+                return m.group(1), params_of(t, op) if op >= 0 else [], kk
+        return None
+
+    def self_value(q, k, f, arg):
+        # A local of function f, set before line k to the id of the signed in user and to nothing else.
+        if not f:
+            return False
+        pat = rx("~b" + re.escape(arg) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP + "~s*" + LP + ".*" + RP + "$")
+        dbg, seen_one = debug_lines(q), False
+        for kk in range(f[2], k + 1):
+            m = pat.search(scrub(nocom[q][kk]))
+            if not m:
+                continue
+            # A declaration under a debug branch, or any value that is not the user id, means the id is unclear.
+            if kk in dbg or not self_expr(m.group(1)):
+                return False
+            seen_one = True
+        return seen_one
+
+    def reassigned(q, k, f, arg):
+        # The name is assigned in f before line k to a value that is not the user id.
+        if not f:
+            return False
+        pat = rx("~b" + re.escape(arg) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP + "~s*" + LP + ".*" + RP + "$")
+        for kk in range(f[2], k + 1):
+            m = pat.search(scrub(nocom[q][kk]))
+            if m and not self_expr(m.group(1)):
+                return True
+        return False
+
+    def self_flow(name, idx, depth, seen):
+        # Some Release call of name passes the id of the signed in user as argument idx,
+        # directly, through a local set to it, or through a parameter of its caller.
+        if depth > 4 or (name, idx) in seen:
+            return False
+        seen.add((name, idx))
+        pat = rx("~b" + re.escape(name) + "~s*[?!]?~s*~" + LP)
+        for q, k in where.get(name, []):
+            if TESTPATH.search(q) or k in debug_lines(q):
+                continue
+            c = clean[q][k]
+            if def_at(src[q], clean[q], k, fn_pats(re.escape(name)), q.endswith(JS_EXT)):
+                continue
+            for m in pat.finditer(c):
+                al = top_args(args(c, m.end()))
+                if idx >= len(al) or not release_use(q, k, m.start()):
+                    continue
+                a = al[idx].strip()
+                lm = LABELED.match(a)
+                a = a[lm.end() :].strip() if lm else a
+                f = enclosing_fn(q, k, m.start())
+                # A local named like the user id but set to something else is not the user id.
+                if self_expr(a) and not (IDENT.fullmatch(a) and reassigned(q, k, f, a)):
+                    return True
+                if not IDENT.fullmatch(a):
+                    continue
+                if self_value(q, k, f, a):
+                    return True
+                if f and a in f[1] and self_flow(f[0], f[1].index(a), depth + 1, seen):
+                    return True
+        return False
+
+    def slot_ok(p, j, near, head, fname):
+        # The id slot of the users path on line j is the signed in user, by a local or by the caller.
+        slots = []
+        for k in near:
+            for x in path_strings(code(nocom[p][k])):
+                ss = segs(x)
+                if acct_kind(ss) or del_kind(ss):
+                    slots.extend(re.findall(LB + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + RB, x))
+                    slots.extend(re.findall(re.escape(BS + LP) + LP + "[A-Za-z_][A-Za-z0-9_]*" + RP + re.escape(RP), x))
+        if not slots:
+            return False
+        f = enclosing_fn(p, j, len(clean[p][j]))
+        for sl in slots:
+            if self_value(p, j, f, sl):
+                return True
+            if head is not None and sl in head and self_flow(fname, head.index(sl), 0, set()):
+                return True
+            if head is None and f and sl in f[1] and self_flow(f[0], f[1].index(sl), 0, set()):
+                return True
+        return False
+
+    dead_memo = {}
+
+    def dead_file(p):
+        # Lines that may never run. Any #if naming false or 0, any if false block and its whole line,
+        # and any text between triple quotes. Wider than exact on purpose, so doubt fires the finding.
+        if p in dead_memo:
+            return dead_memo[p]
+        out, stack, inside = set(), [], False
+        for j, raw in enumerate(nocom[p]):
+            t = raw.strip()
+            if raw.count(DQ * 3):
+                out.add(j)
+                if raw.count(DQ * 3) % 2:
+                    inside = not inside
+            elif inside:
+                out.add(j)
+            if t.startswith("#if"):
+                bare = bool(DEADPP.match(t))
+                stack.append("dead" if bare else ("all" if DEADWORD.search(t[3:]) else ""))
+                if stack[-1]:
+                    out.add(j)
+            elif t.startswith("#el") and stack:
+                stack[-1] = "" if stack[-1] == "dead" else stack[-1]
+                out.add(j)
+            elif t.startswith("#endif") and stack:
+                stack.pop()
+            elif any(stack):
+                out.add(j)
+            m = DEADIF.search(clean[p][j])
+            if m:
+                out.update(block(src[p], j, m.start())[0])
+                out.add(j)
+            c = clean[p][j]
+            if EXITLINE.match(c) and pdepth(c, len(c)) == 0 and c.count(LB) <= c.count(RB) and c.count("[") <= c.count("]"):
+                ind = indent(src[p][j])
+                for q in range(j + 1, len(src[p])):
+                    if not src[p][q].strip():
+                        continue
+                    if indent(src[p][q]) < ind or src[p][q].strip().startswith((RB, "case ", "default", "#endif", "#else")):
+                        break
+                    out.add(q)
+        dead_memo[p] = out
+        return out
+
+    def dead_at(p, i, col):
+        return i in dead_file(p)
+
+    def dead_lines(p, region):
+        return dead_file(p) & set(region)
+
+    def proven():
+        # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
+        for p, region, who in ev:
+            # An anchor counts only for a deleting function some Release code uses. Any other anchor proves nothing.
+            if who[0] is None and not (who[1] & live_entry):
+                continue
+            if who[0] is None and any(entry_defs.get(n, 0) > 1 for n in who[1]):
+                continue
+            if who[0] is not None and not callee_ok(who[0], p, who[1], region):
+                continue
+            head = None
+            if who[0] is not None:
+                t = NL.join(clean[p][who[1][0] : who[1][0] + 8])
+                op = t.find(LP, who[1][1])
+                head = params_of(t, op) if op >= 0 else []
+            skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region):
+                if kind == "strong":
+                    return True
+                if slot_ok(p, j, near, head, who[0]):
+                    return True
+        return False
+
+    def release_use(p, i, col):
+        # A use counts only when a Release build can reach it. Unclear reachability never counts.
+        if i in debug_lines(p) or dead_at(p, i, col):
+            return False
+        enc = enclosing(p, i, col)
+        if enc is OPAQUE:
+            state["unsure"] = True
+            return False
+        if enc is None:
+            return True
+        return reach(p, enc)
+
+    # The entry point must be used somewhere, as a call or an action handed to a control. A dead one proves nothing.
+    # Every file holding a use, or the deletion itself, is read in full, so no branch around the use is skipped.
+    used, full = False, set(own)
+    live_entry = set()
+    for name in sorted(entry):
+        pat = rx("~b" + re.escape(name) + "~b")
+        for p, i in where.get(name, []):
+            if i in own.get(p, ()) or TESTPATH.search(p):
+                continue
+            cc = scrub(nocom[p][i])
+            for m in pat.finditer(cc):
+                if decl_ref(cc, m, cc[: m.start()]):
+                    continue
+                if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
+                    continue
+                if not handed(cc, m, NL.join(scrub(nocom[p][x]) for x in range(max(0, i - 6), i))):
+                    continue
+                # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
+                full.add(p)
+                try:
+                    live = release_use(p, i, m.start())
+                except Budget:
+                    print("UNSURE")
+                    return
+                if not live:
+                    continue
+                used = True
+                live_entry.add(name)
+                full.add(p)
+                break
+    early = []
+    for p in sorted(full):
+        # Scoped, so a name declared in the file resolves to the file itself, which is read anyway.
+        region = [0] + list(range(len(src[p])))
+        early.extend((p, j) for j in region)
+        harvest(p, region, True)
+    # Nothing weak reached is still reported, but a deletion nothing uses is never called clean.
+    state["unsure"] = state["unsure"] or not used
+    held = set(full)
+    ios = any(q.endswith((".swift",) + UNPARSED_EXT) for q in full)
+
+    def settle(held, seen, called):
+        # Every file the deletion reaches, the files holding the types it names, and the files those import.
+        # A weak token anywhere in them is weak. A name that may land in code this does not parse is unsure.
+        files = set(held)
+        for t in seen:
+            files.update(q for q in typefiles.get(t, ()) if not TESTPATH.search(q))
+        for q in sorted(files):
+            if q.endswith(JS_EXT + (".dart",)):
+                for m in JSIMPORT.finditer(" ".join(nocom[q])):
+                    base = os.path.normpath(os.path.join(os.path.dirname(q), m.group(1)))
+                    hits = [base + e for e in JS_TRY if base + e in src]
+                    if hits:
+                        files.add(hits[0])
+                    elif not os.path.exists(base) and not any(os.path.exists(base + e) for e in JS_TRY):
+                        state["unsure"] = True
+        names = set(seen)
+        for nm, rt, lit in called:
+            names.add(nm)
+            if rt and rt not in ("?", "self", "this", "super"):
+                names.add(rt)
+        for t in names:
+            for q, k in where.get(t, []):
+                if q.endswith(UNPARSED_EXT) or (ios and q.endswith(".java")):
+                    state["unsure"] = True
+        for nm, rt, lit in called:
+            if nm in defined:
+                continue
+            head = rx(DEFHEAD_KW + re.escape(nm) + "~b")
+            if any(head.search(clean[q][k]) for q, k in where.get(nm, []) if not q.endswith(UNPARSED_EXT)):
+                state["unsure"] = True
+        for q in sorted(files):
+            for j, line in enumerate(nocom[q]):
+                if BRIDGE.search(line):
+                    state["unsure"] = True
+                if WEAK.search(LAYOUT.sub(" ", line)):
+                    return q, j
+        return None
+
+    for hop in range(MAX_HOPS):
+        names = sorted(t for t in frontier if t not in seen)
+        seen.update(names)
+        if len(seen) > MAX_NAMES:
+            print("UNSURE")
+            return
+        frontier.clear()
+        reached, early = early, []
+        for name in names:
+            n = re.escape(name)
+            vpats, fpats = val_defs(n), fn_pats(n)
+            closure = rx(
+                "~b<?let|var|val|lateinit var>>~s+"
+                + n
+                + "~s*:[^=~"
+                + LB
+                + "]*" + LP + "?:->|=>" + RP + "[^=~"
+                + LB
+                + "]*$"
+            )
+            bound = rx("~b" + n + "~s*[:=]")
+            for p, i in where.get(name, []):
+                c = clean[p][i]
+                lead = rx("~b" + n + "~b").split(c, 1)[0].split()
+                if lead and lead[-1] in TYPEKW:
+                    continue
+                if closure.search(c):
+                    state["unsure"] = True
+                    continue
+                if bound.search(c) and "mailto:" in src[p][i]:
+                    reached.append((p, i))
+                d = def_at(src[p], clean[p], i, fpats, p.endswith(JS_EXT))
+                scoped = d is not None
+                extra = []
+                if not d:
+                    for pat in vpats:
+                        m = pat.search(c)
+                        if m:
+                            d = (i, m.start())
+                            extra = value_lines(clean[p], i, m.start())
+                            break
+                if not d:
+                    m = typed_decl(n).search(c)
+                    if m:
+                        extra = getter_lines(clean[p], i)
+                        if extra != []:
+                            d = (i, m.start())
+                if extra is None:
+                    # A value that cannot be found is never vouched for.
+                    state["unsure"] = True
+                    extra = []
+                if not d:
+                    continue
+                defined.add(name)
+                region, ok = block(src[p], d[0], d[1])
+                region = region + [q for q in extra if q not in region]
+                if d[0] != i:
+                    region = list(range(i, d[0])) + region
+                k = region[0]
+                while k > 0 and k > region[0] - 5 and src[p][k - 1].strip().startswith("@"):
+                    k -= 1
+                region = list(range(k, region[0])) + region
+                state["unsure"] = state["unsure"] or not ok
+                reached.extend((p, j) for j in region)
+                evidence(p, region, (name, d))
+                harvest(p, region, scoped)
+        held.update(p for p, j in reached)
+        for p, j in reached:
+            if WEAK.search(LAYOUT.sub(" ", src[p][j])):
+                print("WEAK" + TAB + p + TAB + str(j + 1))
+                return
+        if not (frontier - seen):
+            if any(
+                nm not in defined and not allowed(nm, rt, lit, apptypes)
+                for nm, rt, lit in called
+            ):
+                state["unsure"] = True
+            weak = settle(held, seen, called)
+            if weak:
+                print("WEAK" + TAB + weak[0] + TAB + str(weak[1] + 1))
+                return
+            # CLEAN needs a real deletion call in what the deletion reaches, not just nothing weak found.
+            # A users id path counts only when the deletion also names the signed in user.
+            try:
+                real = proven()
+            except Budget:
+                real = False
+            print("CLEAN" if real and not state["unsure"] else "UNSURE")
+            return
+    print("UNSURE")
+
+
+main()
+DELPY
+  )" "$FILELIST" 2>/dev/null || echo UNSURE
+  }
+  # An account, user or me path ending in deactivate, a bare /deactivate, or a deactivateAccount style call.
+  DEL_ACCT_DEACT_RE='(accounts?|users?|me|profile|self|members?)/deactivate|["'"'"'`]/?(api/)?(v[0-9]+/)?deactivate["'"'"'`?/]|deactivate(Account|User|Me|Profile)'
   if grep_has 'deleteAccount|delete account'; then
-    grep_has 'mailto:|deactivate' && finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." src 'mailto:|deactivate'
+    # The deleting file, then the code the deletion calls across files, then an account deactivation endpoint or a deletion mailto.
+    # Where the calls cannot be followed, any mailto: or deactivate counts, as before.
+    DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'deleteAccount|delete account' 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
+    DEL_N=""; DEL_FOLLOW=""
+    if [ -z "$DEL_WEAK" ]; then
+      DEL_FOLLOW="$(del_follow | head -1)"
+      case "$DEL_FOLLOW" in WEAK*) DEL_WEAK="$(printf '%s\n' "$DEL_FOLLOW" | cut -f2)"; DEL_N="$(printf '%s\n' "$DEL_FOLLOW" | cut -f3)" ;; esac
+    fi
+    [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_ACCT_DEACT_RE" 2>/dev/null | head -1)"
+    [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e '([Dd]elet|[Rr]emov|[Aa]ccount).*mailto:|mailto:[^\"]*([Dd]elet|[Rr]emov|[Aa]ccount)' 2>/dev/null | head -1)"
+    if [ -z "$DEL_WEAK" ] && [ "$DEL_FOLLOW" != CLEAN ]; then
+      DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
+    fi
+    if [ -n "$DEL_WEAK" ]; then
+      [ -n "$DEL_N" ] || DEL_N="$(grep -En -m1 -e 'mailto:|deactivate' "$DEL_WEAK" 2>/dev/null | cut -d: -f1)"
+      finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}${DEL_N:+:$DEL_N}"
+    fi
   fi
   if grep_has 'fixed-odds|betting'; then
     finding critical "APPLE-GAMBLING-BRAZIL-LICENSE" "Fixed-odds or betting keyword detected in sources" "Provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in App Review Info, set age rating to A18, and submit a new version to trigger verification (Apple policy May 8, 2026)." src 'fixed-odds|betting'
