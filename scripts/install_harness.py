@@ -446,7 +446,27 @@ def container(lay, data):
 def plugin_source(guard):
     return (
         OPENCODE_HEADER
-        + 'import { spawnSync } from "node:child_process";\n\n'
+        + 'import { spawnSync } from "node:child_process";\n'
+        + 'import { existsSync } from "node:fs";\n\n'
+        "const bashCommand = () => {\n"
+        '  if (process.platform === "win32") {\n'
+        "    const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
+        '    if (process.env.LOCALAPPDATA) bases.push(process.env.LOCALAPPDATA + "/Programs");\n'
+        "    for (const b of bases) {\n"
+        '      if (!b) continue;\n'
+        '      for (const sub of ["Git/bin", "Git/usr/bin"]) {\n'
+        '        const p = b + "/" + sub + "/bash.exe";\n'
+        "        if (existsSync(p)) return p;\n"
+        "      }\n"
+        "    }\n"
+        '    for (const d of (process.env.PATH || process.env.Path || "").split(";")) {\n'
+        '      if (!d || !/git/i.test(d) || /system32/i.test(d)) continue;\n'
+        '      const p = d.replace(/\\\\+$/, "") + "/bash.exe";\n'
+        "      if (existsSync(p)) return p;\n"
+        "    }\n"
+        "  }\n"
+        '  return "bash";\n'
+        "};\n\n"
         "export const AppStoreCompliance = async ({ directory }) => ({\n"
         '  "tool.execute.before": async (input, output) => {\n'
         '    if (input.tool !== "bash") return;\n'
@@ -456,13 +476,14 @@ def plugin_source(guard):
         "    const seen = (globalThis.__appStoreComplianceSeen ||= new WeakSet());\n"
         "    if (seen.has(output)) return;\n"
         "    seen.add(output);\n"
-        '    const r = spawnSync("bash", [' + json.dumps(guard) + "], {\n"
+        '    const r = spawnSync(bashCommand(), [' + json.dumps(guard) + "], {\n"
         '      input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: directory }),\n'
         '      encoding: "utf8", timeout: 120000, cwd: directory,\n'
         "    });\n"
         '    if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || "") || "Blocked by the App Store compliance guard.");\n'
-        '    if (r.error || (r.status !== 0 && r.status !== 1)) {\n'
-        '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
+        '    const wslInit = /WslRegisterDistribution|0x8007019e|Windows Subsystem for Linux/i.test((r.stdout || "") + (r.stderr || ""));\n'
+        "    if (r.error || wslInit || (r.status !== 0 && r.status !== 1)) {\n"
+        '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : wslInit ? "the WSL launcher failed to start instead of running the guard" : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
         '      if (/fastlane|eas |xcrun|altool|notarytool|transporter|gradle|bundletool|xcodebuild|flutter|expo|capacitor|cap |cordova|ionic|unity|dotnet|tauri|npm|pnpm|yarn|bun |make|turbo|nx |lerna/i.test(command.replace(/[\\\\\\x27"`]/g, "").replace(/\\s+/g, " "))) throw new Error(why);\n'
         '      console.error(why);\n'
         '    }\n'
@@ -1198,13 +1219,49 @@ def sample_app():
     return d
 
 
+WSL_INIT_FAILURES = (
+    "WslRegisterDistribution",
+    "0x8007019e",
+    "Windows Subsystem for Linux",
+    "wsl.dll",
+)
+
+
+def bash_executable(which=None, isfile=None, environ=None, name=None):
+    """The bash that runs guard hook commands. On Windows a bare `bash` can resolve
+    to the WSL launcher even when Git Bash is installed, so prefer an explicit Git
+    Bash executable. Anywhere else, and when no Git Bash is found, plain "bash"."""
+    if (name if name is not None else os.name) != "nt":
+        return "bash"
+    which = shutil.which if which is None else which
+    isfile = os.path.isfile if isfile is None else isfile
+    environ = os.environ if environ is None else environ
+    candidates = []
+    found = which("bash")
+    if found:
+        candidates.append(found)
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = environ.get(var)
+        if base:
+            candidates.append(os.path.join(base, "Git", "bin", "bash.exe"))
+            candidates.append(os.path.join(base, "Git", "usr", "bin", "bash.exe"))
+    local = environ.get("LOCALAPPDATA")
+    if local:
+        candidates.append(os.path.join(local, "Programs", "Git", "bin", "bash.exe"))
+    for c in candidates:
+        norm = c.replace("/", "\\").lower()
+        if "\\git\\" in norm and "system32" not in norm and isfile(c):
+            return c
+    return "bash"
+
+
 def run_hook(cmd_line, payload, cwd, tool=None):
     env = {
         k: v
         for k, v in os.environ.items()
         if k not in ("CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR", "AUGMENT_PROJECT_DIR")
     }
-    argv = [cmd_line] if tool == "auggie" else ["bash", "-c", cmd_line]
+    argv = [cmd_line] if tool == "auggie" else [bash_executable(), "-c", cmd_line]
     try:
         r = subprocess.run(
             argv, input=json.dumps(payload), capture_output=True, text=True,
@@ -1212,7 +1269,12 @@ def run_hook(cmd_line, payload, cwd, tool=None):
         )
     except OSError as e:
         return 126, str(e)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode == 1 and any(s in out for s in WSL_INIT_FAILURES):
+        # the WSL launcher failing to start is an interpreter failure (126),
+        # not a guard that let the command through with exit 1 (#2445)
+        return 126, out
+    return r.returncode, out
 
 
 def run_plugin(plugin, command, cwd):
@@ -1416,7 +1478,7 @@ def check_hooks(tool, lay, guard, app, repo_dir):
 def prove(line, tool, style, app, run_dir):
     """Feeds a submit command and an ordinary one to the registered command, in the tool's own payload shape."""
     label = {"vscode": " for VS Code", "copilot": " for Copilot"}.get(style, "")
-    rc, _ = run_hook(line, payload_for(tool, style, SUBMIT, app), run_dir, tool)
+    rc, out = run_hook(line, payload_for(tool, style, SUBMIT, app), run_dir, tool)
     if rc == 2:
         ok(
             "the registered command blocks a submit command in this tool's own payload shape"
@@ -1429,6 +1491,7 @@ def prove(line, tool, style, app, run_dir):
             + " (exit "
             + str(rc)
             + ", expected 2)"
+            + (": " + out if out else "")
         )
     rc, out = run_hook(line, payload_for(tool, style, "ls -la", app), run_dir, tool)
     if rc == 0 and not out:
@@ -1440,6 +1503,7 @@ def prove(line, tool, style, app, run_dir):
             + " (exit "
             + str(rc)
             + ")"
+            + (": " + out if out else "")
         )
 
 
@@ -1457,7 +1521,12 @@ def prove_ps(line, tool, app, run_dir):
     if r.returncode == 2:
         ok("the Windows powershell handler blocks a submit command")
     else:
-        fail("the Windows powershell handler did not block a submit command (exit " + str(r.returncode) + ")")
+        fail(
+            "the Windows powershell handler did not block a submit command (exit "
+            + str(r.returncode)
+            + ")"
+            + (": " + (r.stdout + r.stderr).strip() if (r.stdout + r.stderr).strip() else "")
+        )
 
 
 def uninstall(tool, lay, guard, dry):

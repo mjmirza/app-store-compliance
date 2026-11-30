@@ -641,6 +641,87 @@ OUT="$(run --tool)"; RC=$?
 OUT="$(run --tool gemini --dry-run)"; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$H/.gemini" ] && [ ! -e "$H/.agents" ] && ok "--dry-run writes nothing" || bad "--dry-run writes nothing (rc=$RC)"
 
+# 11 the hook runner resolves Git Bash explicitly on Windows, not the WSL launcher (#2445)
+python3 - <<'PY' && ok "bash_executable prefers Git Bash over the WSL launcher on Windows" || bad "bash_executable prefers Git Bash over the WSL launcher on Windows"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+
+def norm(p):
+    return p.replace("/", "\\").lower()
+
+# Windows with the WSL launcher first in PATH: the explicit Git Bash wins.
+got = ih.bash_executable(
+    name="nt",
+    which=lambda n: "C:\\Windows\\System32\\bash.exe",
+    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
+    environ={"ProgramFiles": "C:\\Program Files"},
+)
+assert norm(got) == "c:\\program files\\git\\bin\\bash.exe", got
+
+# Windows with Git Bash first in PATH: used as-is.
+got = ih.bash_executable(
+    name="nt",
+    which=lambda n: "C:\\Program Files\\Git\\bin\\bash.exe",
+    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
+    environ={},
+)
+assert norm(got) == "c:\\program files\\git\\bin\\bash.exe", got
+
+# Windows without Git Bash anywhere: unchanged behaviour.
+got = ih.bash_executable(
+    name="nt",
+    which=lambda n: "C:\\Windows\\System32\\bash.exe",
+    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
+    environ={},
+)
+assert got == "bash", got
+
+# Not Windows: unchanged behaviour.
+assert ih.bash_executable(name="posix") == "bash"
+PY
+
+# 12 run_hook runs the resolved executable, a WSL init failure is not a guard result, and the plugin resolves bash (#2445)
+STUB="$WORK/bashstub$RANDOM"; mkdir -p "$STUB"
+cat > "$STUB/bash" <<'SH'
+#!/usr/bin/env bash
+if [ "$2" = "wsl-init" ]; then printf '%s\n' "WslRegisterDistribution failed with error: 0x8007019e" >&2; exit 1; fi
+echo "stub-bash $2"
+SH
+cat > "$STUB/wslbash" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "The Windows Subsystem for Linux optional component is not enabled" >&2
+exit 1
+SH
+chmod +x "$STUB/bash" "$STUB/wslbash"
+python3 - "$STUB/bash" "$STUB/wslbash" <<'PY' && ok "run_hook runs the resolved bash and reads a WSL init failure as 126" || bad "run_hook runs the resolved bash and reads a WSL init failure as 126"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+stub, wslstub = sys.argv[1], sys.argv[2]
+ih.bash_executable = lambda: stub
+rc, out = ih.run_hook("ignored", {}, os.getcwd())
+assert rc == 0, rc
+assert out == "stub-bash ignored", out
+# a WSL launcher init failure is an interpreter failure, not a guard exit code
+ih.bash_executable = lambda: wslstub
+rc, out = ih.run_hook("ignored", {}, os.getcwd())
+assert rc == 126, (rc, out)
+# control: the real bash still runs a real command
+ih.bash_executable = lambda: "bash"
+rc, out = ih.run_hook("echo control", {}, os.getcwd())
+assert rc == 0 and out == "control", (rc, out)
+PY
+python3 - <<'PY' && ok "the generated OpenCode plugin resolves bash before spawnSync" || bad "the generated OpenCode plugin resolves bash before spawnSync"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+src = ih.plugin_source("g.sh")
+assert "spawnSync(bashCommand()" in src, "the plugin still spawns a bare bash"
+assert "win32" in src and "Git" in src, "the plugin has no Git Bash resolution"
+assert "Windows Subsystem for Linux" in src, "the plugin cannot tell a WSL init failure from a guard result"
+PY
+
 echo ""
 echo "install-harness-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
