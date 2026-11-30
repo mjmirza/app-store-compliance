@@ -10570,6 +10570,261 @@ NL=$'\n'; mkdir -p "$D/Native/e$NL$X"; : > "$D/Native/e$NL$X/m.swift${NL}t.mm"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-100 a newline in a file name does not read outside the project" || bad "2431-100 a newline in a file name does not read outside the project"
 rm -rf "$D" "$X"
+# GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK reads only a merged release manifest (#2415).
+T3_NS='xmlns:android="http://schemas.android.com/apk/res/android"'
+T3_LAUNCH='<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+# $1 dir, $2 merged path below app/build/intermediates or "", $3 targetSdk, $4 application attrs, $5 application body
+mk_tier3() {
+  mkdir -p "$1/app/src/main"
+  printf 'apply plugin: "com.android.application"\nandroid { defaultConfig { targetSdkVersion %s } }\n' "$3" > "$1/app/build.gradle"
+  printf '<manifest %s package="a.b"><application><activity android:name=".Main" android:screenOrientation="portrait">%s</activity></application></manifest>\n' "$T3_NS" "$T3_LAUNCH" > "$1/app/src/main/AndroidManifest.xml"
+  if [ -n "$2" ]; then
+    mkdir -p "$1/app/build/intermediates/$2"
+    printf '<manifest %s package="a.b"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="%s"/><application %s>%s</application></manifest>\n' "$T3_NS" "$3" "$4" "$5" > "$1/app/build/intermediates/$2/AndroidManifest.xml"
+  fi
+}
+t3_case() {  # $1 fire or silent, $2 label, then the mk_tier3 arguments after the dir
+  local want="$1" label="$2" d; shift 2; d="$(mktemp -d)"; mk_tier3 "$d" "$@"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_ACT_PORT="<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+T3_ACT_NORES="<activity android:name=\".Main\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+T3_ACT_FREE="<activity android:name=\".Main\">$T3_LAUNCH</activity>"
+T3_OPT='<property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true"/>'
+t3_case fire   "SDK 35 launcher with a portrait lock is reported" merged_manifests/release 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 35 launcher with resizeableActivity false is reported" merged_manifests/release 35 "" "$T3_ACT_NORES"
+t3_case fire   "SDK 35 application resizeableActivity false is reported" merged_manifests/release 35 'android:resizeableActivity="false"' "$T3_ACT_FREE"
+t3_case fire   "the newer merged_manifest variant task path is read" merged_manifest/release/processReleaseMainManifest 35 "" "$T3_ACT_PORT"
+t3_case fire   "a flavor release variant is read" merged_manifests/prodRelease 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 36 lock with the activity opt-out property is reported" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case fire   "SDK 36 lock with the application opt-out property is reported" merged_manifests/release 36 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "SDK 36 lock without the opt-out property stays silent" merged_manifests/release 36 "" "$T3_ACT_PORT"
+t3_case silent "SDK 36 opt-out set to false stays silent" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"false\"/>$T3_LAUNCH</activity>"
+t3_case silent "SDK 37 lock with the opt-out property stays silent" merged_manifests/release 37 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "a sources-only project reports nothing" "" 35 "" ""
+t3_case silent "a debug-only merged manifest reports nothing" merged_manifests/debug 35 "" "$T3_ACT_PORT"
+t3_case silent "a merged orientation that frees the lock stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"fullSensor\">$T3_LAUNCH</activity>"
+t3_case silent "a merged launcher replaced to disabled stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"false\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a library supportsPictureInPicture true frees resizeableActivity false" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"true\">$T3_LAUNCH</activity>"
+t3_case silent "an application resizeableActivity resource abstains" merged_manifests/release 35 'android:resizeableActivity="@bool/can_resize"' "$T3_ACT_FREE"
+t3_case silent "a screenOrientation placeholder abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"\${orientation}\">$T3_LAUNCH</activity>"
+t3_case silent "a screenOrientation theme reference abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"?attr/orient\">$T3_LAUNCH</activity>"
+t3_case silent "an enabled resource on a locked launcher abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"@bool/on\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a supportsPictureInPicture resource abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"@bool/pip\">$T3_LAUNCH</activity>"
+t3_case silent "an SDK 36 opt-out value placeholder abstains" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"\${optout}\"/>$T3_LAUNCH</activity>"
+t3_case fire   "SDK 36 application opt-out true wins over an activity false" merged_manifests/release 36 "" "$T3_OPT<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"false\"/>$T3_LAUNCH</activity>"
+t3_case silent "a placeholder orientation with resizeableActivity false abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"\${orientation}\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+t3_case silent "a theme orientation with resizeableActivity false abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"?attr/orient\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+t3_case silent "supportsPictureInPicture True frees resizeableActivity false" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"True\">$T3_LAUNCH</activity>"
+t3_case silent "enabled False on a locked launcher stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"False\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case fire   "resizeableActivity FALSE with whitespace is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\" FALSE \">$T3_LAUNCH</activity>"
+t3_case silent "a supportsPictureInPicture resource with whitespace abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\" @bool/pip \">$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out resource with whitespace abstains at SDK 36" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\" @bool/optout \"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out resource with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"@bool/optout\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out placeholder with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"\${optout}\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out theme reference with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"?attr/optout\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "a launcher alias retargeted to a resizable activity stays silent" merged_manifests/release 35 "" "<activity android:name=\".Locked\" android:screenOrientation=\"portrait\"/><activity android:name=\".Free\"/><activity-alias android:name=\".Start\" android:targetActivity=\".Free\">$T3_LAUNCH</activity-alias>"
+t3_case silent "a locked activity that is not a launcher stays silent" merged_manifests/release 35 "" "$T3_ACT_FREE<activity android:name=\".Player\" android:screenOrientation=\"landscape\"/>"
+t3_case silent "a game is left to the separate games bar" merged_manifests/release 35 'android:appCategory="game"' "$T3_ACT_PORT"
+# A library merged manifest keeps its own target SDK, so only application modules are judged.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+mkdir -p "$D/library/build/intermediates/merged_manifest/release/processReleaseManifest"
+printf 'plugins { id "com.android.library" }\nandroid { defaultConfig { targetSdkVersion 35 } }\n' > "$D/library/build.gradle"
+printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/library/build/intermediates/merged_manifest/release/processReleaseManifest/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a locked library beside a free app stays silent" || ok "2415 a locked library beside a free app stays silent"
+printf '<manifest %s package="a.b"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/app/build/intermediates/merged_manifests/release/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a locked app beside a library is reported" || bad "2415 a locked app beside a library is reported"
+rm -rf "$D"
+# The orientation lock stays a manual check, so a lock prints a note and never a finding.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK' <<< "$OUT" && bad "2415 the orientation lock never raises a finding" || ok "2415 the orientation lock never raises a finding"
+rm -rf "$D"
+# A module whose manifest sits outside src/ is still judged by its merged value.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+mkdir -p "$D/app/manifest"; mv "$D/app/src/main/AndroidManifest.xml" "$D/app/manifest/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a module manifest outside src freed in the merged manifest stays silent" || ok "2415 a module manifest outside src freed in the merged manifest stays silent"
+rm -rf "$D"
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'manifest at app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
+rm -rf "$D"
+# A module that cannot be classified with certainty as an application is skipped (#2415).
+t3_gradle() {  # $1 fire or silent, $2 label, $3 app build.gradle body, $4 optional libs.versions.toml body
+  local want="$1" label="$2" d; d="$(mktemp -d)"
+  mk_tier3 "$d" merged_manifests/release 35 "" "$T3_ACT_PORT"
+  printf '%s\n' "$3" > "$d/app/build.gradle"
+  printf 'include(":app")\n' > "$d/settings.gradle"
+  if [ -n "${4:-}" ]; then mkdir -p "$d/gradle"; printf '%s\n' "$4" > "$d/gradle/libs.versions.toml"; fi
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_CAT_HEAD='[versions]
+agp = "8.5.0"
+
+[plugins]'
+t3_gradle fire   "a commented former library plugin does not hide an app" '// Previously com.android.library
+apply plugin: "com.android.application"'
+t3_gradle silent "a commented former application plugin does not make a library report" '// was com.android.application
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "a block-commented application plugin does not count" '/* id "com.android.application" */
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an application plugin marked apply false does not count" 'plugins { id("com.android.application") version "8.5.0" apply false }'
+t3_gradle fire   "alias androidApplication resolves to the app plugin" 'plugins { alias(libs.plugins.androidApplication) }' "$T3_CAT_HEAD
+androidApplication = { id = \"com.android.application\", version.ref = \"agp\" }"
+t3_gradle fire   "alias android.application resolves through a dashed catalog key" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = \"com.android.application:8.5.0\""
+t3_gradle fire   "a custom-named alias resolves to the app plugin" 'plugins { alias(libs.plugins.appPlugin) }' "$T3_CAT_HEAD
+appPlugin = { id = \"com.android.application\", version = \"8.5.0\" }"
+t3_gradle silent "a library alias is skipped" 'plugins { alias(libs.plugins.android.library) }' "$T3_CAT_HEAD
+android-library = { id = \"com.android.library\", version.ref = \"agp\" }"
+t3_gradle silent "an alias with no catalog is skipped" 'plugins { alias(libs.plugins.android.application) }'
+t3_gradle silent "an alias missing from the catalog is skipped" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+kotlin-android = { id = \"org.jetbrains.kotlin.android\", version = \"2.0.0\" }"
+t3_gradle fire   "a line-commented library plugin id does not hide an app" '// id "com.android.library"
+apply plugin: "com.android.application"'
+t3_gradle silent "a line-commented application plugin does not make a library report" '// apply plugin: "com.android.application"
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an unresolved alias beside the app plugin leaves the module unclassified" 'apply plugin: "com.android.application"
+apply plugin: "kotlin-android"
+plugins { alias(libs.plugins.convention.feature) }'
+t3_gradle silent "an application plugin with apply false on the next line is uncertain" 'plugins {
+    id("com.android.application")
+        .apply(false)
+}'
+t3_gradle silent "an application plugin inside a nested block comment does not count" '/* outer /* inner */ id("com.android.application") */
+plugins { id("myorg.android.lib") }'
+t3_gradle silent "an application plugin inside a string after the plugins block does not count" 'plugins { id("myorg.android.lib") }
+val example = """id("com.android.application")"""'
+t3_gradle silent "a string expression inside the plugins block is uncertain" 'plugins { id("com.android." + "application") }'
+t3_gradle fire   "a multiline Kotlin plugins block with the app plugin is reported" 'plugins {
+    id("com.android.application")
+    kotlin("android")
+}'
+t3_gradle fire   "a Groovy plugins block with the app plugin is reported" "plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}"
+t3_gradle fire   "a nested block comment inside the plugins block is removed whole" 'plugins {
+    id("com.android.application")
+    /* was /* old */ id("com.android.library") */
+}'
+t3_gradle silent "an unterminated block comment is uncertain" 'plugins { id("com.android.application") }
+/* open /* inner */'
+t3_gradle silent "an apply plugin line inside a Groovy slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = /
+apply plugin: "com.android.application"
+/'
+t3_gradle silent "an apply plugin line inside a Groovy dollar-slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = $/
+apply plugin: "com.android.application"
+/$'
+# Kotlin has no slashy strings, so a division in build.gradle.kts stays classified.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval half = 4 / 2\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
+rm -rf "$D"
+t3_gradle silent "a dollar-slashy string opened with a slash pair stays uncertain" 'plugins { id "com.android.dynamic-feature" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
+t3_gradle silent "an apply plugin argument that is a variable is uncertain" 'def example = "com.android.application"
+def S0 = "com.android.library"
+apply plugin: S0'
+t3_gradle silent "a backslash in a triple-quoted string is uncertain" 'apply plugin: "com.android.application"
+def note = """a\"""
+apply plugin: "com.android.library"
+"""'
+t3_gradle silent "a unicode escape outside strings is uncertain" 'plugins { id "myorg.android.lib" }
+def x = \u0022
+apply plugin: "com.android.application"
+\u0022'
+t3_gradle silent "another Android plugin beside the app plugin is uncertain" 'plugins {
+    id "com.android.application"
+    id "com.android.dynamic-feature"
+}'
+t3_gradle silent "two catalog keys naming one alias with different ids are uncertain" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = { id = \"com.android.library\", version.ref = \"agp\" }
+android_application = { id = \"com.android.application\", version.ref = \"agp\" }"
+# An apply call the reader does not recognise, here the Kotlin typed form, leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\napply<LibraryPlugin>()\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 an unrecognised apply call beside the app plugin is uncertain" || ok "2415 an unrecognised apply call beside the app plugin is uncertain"
+rm -rf "$D"
+# The default catalog is read only at the settings root, and only when settings does not redefine catalogs.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+printf 'plugins { alias(libs.plugins.appPlugin) }\n' > "$D/app/build.gradle"; printf 'include(":app")\n' > "$D/settings.gradle"
+mkdir -p "$D/app/gradle"; printf '[plugins]\nappPlugin = { id = "com.android.application", version = "8.5.0" }\n' > "$D/app/gradle/libs.versions.toml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a catalog outside the settings root is not used" || ok "2415 a catalog outside the settings root is not used"
+mkdir -p "$D/gradle"; mv "$D/app/gradle/libs.versions.toml" "$D/gradle/libs.versions.toml"
+printf 'include(":app")\ndependencyResolutionManagement { versionCatalogs { libs { from(files("other.toml")) } } }\n' > "$D/settings.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a settings file that redefines catalogs is uncertain" || ok "2415 a settings file that redefines catalogs is uncertain"
+rm -rf "$D"
+t3_gradle silent "a dollar-slashy string beside a non-Android plugin stays uncertain" 'plugins { id "myorg.android.lib" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
+t3_gradle silent "an apply plugin line guarded by an unbraced if is uncertain" 'plugins { id "myorg.android.lib" }
+if (false)
+    apply plugin: "com.android.application"'
+# Kotlin control flow such as when also leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval flavour = when (1) { 1 -> "a"; else -> "b" }\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
+rm -rf "$D"
+t3_gradle silent "an apply plugin wrapped in false and is uncertain" 'plugins { id "myorg.android.lib" }
+false && (
+apply(plugin: "com.android.application")
+)'
+t3_gradle silent "an apply plugin wrapped in true or is uncertain" 'plugins { id "myorg.android.lib" }
+true || (
+apply plugin: "com.android.application"
+)'
+t3_gradle silent "an apply plugin line inside brackets is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = [
+apply plugin: "com.android.application"
+]'
+t3_gradle silent "an apply plugin line after an early return is uncertain" 'plugins { id "myorg.android.lib" }
+return
+apply plugin: "com.android.application"'
+t3_gradle silent "an apply plugin line continuing an expression is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = 1 +
+apply plugin: "com.android.application"'
+# A triple-quoted string nested in a template closes early, so any triple quote is uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"
+printf '%s\n' 'plugins { id("java-library") }' 'val example = """${' '    """' 'apply(plugin = "com.android.application")' '"""' '}"""' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a nested triple-quoted template is uncertain" || ok "2415 a nested triple-quoted template is uncertain"
+rm -rf "$D"
+# A merged manifest under two build folders is not classified by the outer module.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+N="$D/app/build/intermediates/staged/lib"; mkdir -p "$N/build/intermediates/merged_manifests/release"
+printf 'plugins { id "com.android.library" }\n' > "$N/build.gradle"
+printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$N/build/intermediates/merged_manifests/release/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
+rm -rf "$D"
+t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
