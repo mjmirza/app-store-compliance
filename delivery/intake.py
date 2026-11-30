@@ -8,7 +8,8 @@ WORLDWIDE = "worldwide"
 WORLDWIDE_LABEL = "全世界"
 BASE = ("first", "price", "regions", "purchases", "publication")
 DECLARATIONS = ("ads", "data", "age", "rights", "encryption", "app_access", "support", "public_support")
-DISTRIBUTION = ("tester_group", "delivery_method")
+DISTRIBUTION = ("tester_group", "tester_roster", "delivery_method")
+REUSABLE = {"price", "regions", "publication", "supported_devices", "support", "public_support", "delivery_method"}
 DEVICE_KEYS = ("iphone", "ipad", "android_phone", "android_tablet", "mac")
 OPTION_LABELS = {PENDING: "未定", "na": "該当なし"}
 
@@ -68,9 +69,11 @@ def questions(release):
         if platform == "ios":
             groups = groups[:2]
         yield question("tester_group", "テストする人", "例　指名済みのテスターだけに案内", (*groups, *NA), "testing")
+        yield question("tester_roster", "テスターの確定状況", "指名済み・クローズドテストの場合は、既存の宛先リストを照合",
+                       (("confirmed", "対象アカウントを照合済み"), *NA), "testing")
         yield question("delivery_method", "参加リンクの届け方", "例　確認済みテスター宛てのメールに参加リンクとビルド番号を記載",
                        (("email", "確認済み宛先へメール"), ("direct", "端末で開ける既存の連絡経路"), *NA), "testing")
-        yield question("test_plan", "実機QAの端末と必須操作", "例　Android QA: PDFを開く, 再起動後に表示（1端末につき1行）",
+        yield question("test_plan", "実機QAの端末と操作", "例　Android QA: PDFを開く, 再起動後に表示（1端末につき1行）",
                        group="devices")
     devices = {"ios": (("iphone", "iPhone"), ("ipad", "iPad")),
                "android": (("android_phone", "Androidスマートフォン"), ("android_tablet", "Androidタブレット")),
@@ -80,7 +83,13 @@ def questions(release):
 
 
 def identity(target):
-    return {key: target.get(key) for key in ("bundle", "store_id", "provider")}
+    keys = ("bundle", "store_id", "provider")
+    console_ids = ("play_console_developer_id", "play_console_app_id")
+    return {**{key: target.get(key) for key in keys}, **{key: target[key] for key in console_ids if key in target}}
+
+
+def registration_matches(release, target):
+    return release.get("registration_identity", identity(target)) == identity(target)
 
 
 def plan_text(plan):
@@ -89,6 +98,8 @@ def plan_text(plan):
 
 def prefill(release, target):
     current = release.get("intake", {})
+    if not registration_matches(release, target):
+        return {}, {}
     valid_scope = current.get("identity") == identity(target)
     values = current.get("answers", {}).copy() if valid_scope else {}
     for key in ("first", "purchases"):
@@ -121,7 +132,12 @@ def checklist(release, target):
             state = "undecided"
         else:
             state = "saved" if saved else "prefilled"
-        fields.append({**item, "value": value, "state": state})
+        field = {**item, "value": value, "state": state}
+        if state == "changed":
+            field["previous"] = saved["submitted"].get(key, "")
+        if reused := saved.get("reused_from", {}).get(key):
+            field["reused_from"] = reused
+        fields.append(field)
     inputs = [identity(target), saved, values]
     if release.get("region_scope") == WORLDWIDE:
         inputs.append(release.get("regions", []))
@@ -137,7 +153,7 @@ def parse_plan(value):
         names = [operation.strip() for operation in operations.split(",")]
         if (not separator or not device or device in plan or any(not name for name in names)
                 or len(names) != len(set(names))):
-            raise ValueError("実機QAは「端末の表示名: 必須操作, 必須操作」の形式で1端末ずつ入力してください。")
+            raise ValueError("実機QAは「端末の表示名: 操作, 操作」の形式で1端末ずつ入力してください。")
         plan[device] = names
     return plan
 
@@ -146,7 +162,8 @@ def save_answers(release, target, answers, timestamp):
     fields = {item["key"]: item for item in questions(release)}
     if not isinstance(answers, dict) or not answers or answers.keys() - fields.keys():
         raise ValueError("開始時の確認リストに表示された項目を指定してください。")
-    values, _ = prefill(release, target)
+    values, previous = prefill(release, target)
+    reused = previous.get("reused_from", {}).copy()
     for key, value in answers.items():
         if not isinstance(value, str) or len(value) > (2048 if key == "test_plan" else 180):
             raise ValueError("開始時の回答の形式を確認してください。")
@@ -155,6 +172,7 @@ def save_answers(release, target, answers, timestamp):
             value = WORLDWIDE_LABEL
         if value == values.get(key):
             continue
+        reused.pop(key, None)
         options = {item["value"] for item in fields[key]["options"]}
         if key == "test_plan" and value == "na":
             release.pop(key, None)
@@ -198,7 +216,7 @@ def save_answers(release, target, answers, timestamp):
             value = plan_text(release[key])
         values[key] = value
     release["intake"] = {
-        "identity": identity(target), "saved_at": timestamp,
+        "identity": identity(target), "saved_at": timestamp, "reused_from": reused,
         "submitted": {key: values.get(key, "") for key in fields},
         "answers": {key: value for key, value in values.items()
                     if key in fields and (key not in (*BASE, "test_plan") or value in (PENDING, "na"))},
@@ -210,6 +228,16 @@ def unresolved(report, keys):
             if item["key"] in keys and item["state"] in ("missing", "undecided", "changed")]
 
 
+def open_questions(report):
+    fields = {item["key"]: item for item in report["fields"]}
+    group = fields.get("tester_group", {}).get("value")
+    inactive = {"tester_roster"} if group not in {"invited", "closed"} else set()
+    if group == "na":
+        inactive.add("delivery_method")
+    return [field for key, field in fields.items() if key not in inactive and (
+        field["state"] in {"missing", "undecided", "changed"} or key == "tester_roster" and field["value"] == "na")]
+
+
 def summary_rows(report):
     rows = []
     for item in report["fields"]:
@@ -217,6 +245,6 @@ def summary_rows(report):
         value = item["value"]
         display = labels.get(value, OPTION_LABELS.get(value, value)) or "未記入"
         if item["state"] == "changed":
-            display += "（登録設定が変更されました）"
+            display += f"（変更前 {labels.get(item['previous'], item['previous']) or '未記入'}）"
         rows.append((item["title"], display))
     return rows

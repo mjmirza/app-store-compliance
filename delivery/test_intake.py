@@ -170,6 +170,28 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(rows["store_probe_verified"]["state"], "pass")
         self.assertTrue(rows["store_probe_verified"]["observed_at"])
 
+    def test_preflight_reads_apple_territory_configuration_without_overwriting_release_regions(self):
+        with patch("preflight.Apple") as ctor:
+            adapter = ctor.return_value
+            adapter.status.return_value = {"state": "registration_required", "app": "123"}
+            adapter.configured_territories.return_value = ["JPN", "USA"]
+            result = self.call("preflight", store=True)["preflight"]
+            adapter.configured_territories.assert_called_once_with()
+            self.call("approval-packet", action="submit", baseline=True)
+            adapter.configured_territories.side_effect = StoreError("Forbidden", status=403)
+            retry = self.call("preflight", store=True)["preflight"]
+        conditions = {row["key"]: row for row in result["store_conditions"]}
+        self.assertEqual(conditions["apple_territories"]["value"], ["JPN", "USA"])
+        self.assertTrue(conditions["apple_territories"]["observed_at"])
+        self.assertEqual(conditions["regions"]["value"], "unknown")
+        retry_rows = {row["key"]: row for row in retry["store_conditions"]}
+        self.assertIn("unavailable_since", retry_rows["apple_territories"])
+        self.assertEqual(retry_rows["apple_territories"]["value"], ["JPN", "USA"])
+        self.assertEqual(self.call("status")["regions"], ["JP"])
+        packet = self.call("approval-packet", action="submit", baseline=False)["approval_packet"]
+        self.assertTrue(any("再取得不可" in value for change in packet["changes"]
+                            for row in change["values"] for value in row["after"]))
+
     def test_device_inventory_keeps_connection_and_readability_distinct(self):
         target = {"platform": "android"}
         for sample, outcome in [((0, 1, 0), "unreadable"), ((0, 0, 1), "disconnected"), ((1, 1, 0), "connected")]:
@@ -203,6 +225,138 @@ class IntakeTests(unittest.TestCase):
         self.assertEqual(plan["steps"][0]["category"], "owner_action")
         self.assertEqual(plan["steps"][0]["code"], "test_approval")
         self.assertNotIn("command", plan["steps"][0])
+
+    def test_confirmed_policy_reused_by_selection_without_copying_build_facts(self):
+        self.save({"price": "free", "publication": "automatic", "age": "children"})
+        earlier = self.release_id
+        self.settings.update(build="111")
+        self.settings.pop("price")
+        self.settings.pop("publication")
+        self.register()
+        with patch("storegate.audit_source"), patch("storegate.audit_build_preflight"):
+            report = self.call("intake", answers_json=None, revision=None, reuse_from=earlier,
+                               reuse=["price", "publication"])["intake"]
+        fields = self.fields(report)
+        self.assertEqual(fields["publication"]["value"], "automatic")
+        self.assertEqual(fields["publication"]["reused_from"], earlier)
+        self.assertEqual(fields["age"]["state"], "missing")
+        self.assertEqual(self.fields(self.register())["publication"]["value"], "automatic")
+        with self.assertRaisesRegex(ValueError, "確認済みの項目"):
+            self.call("intake", answers_json=None, revision=None, reuse_from=earlier, reuse=["age"])
+
+    def test_play_production_conditions_are_reused_but_track_declarations_are_scoped(self):
+        source = "https://play.google.com/console/developers/12/app/34/app-dashboard"
+        self.settings.update(platform="android", track="alpha", build="110")
+        self.bind_play_console()
+        self.register()
+        self.call("record-store-conditions", source=source, values_json=json.dumps({
+            "production_access": "closed_test_required", "minimum_testers": 12, "minimum_days": 14,
+            "opted_in_testers": 0, "regions": ["JP"],
+            "declarations": {"data_safety": "draft", "child_law_attestation": "pending"}}))
+        self.settings.update(track="production")
+        self.register()
+        result = self.call("status")
+        conditions = {item["key"]: item for item in result["store_conditions"]}
+        self.assertEqual(conditions["opted_in_testers"]["value"], 0)
+        self.assertEqual(conditions["regions"]["value"], "unknown")
+        self.assertEqual(conditions["declarations"]["value"], "unknown")
+        self.assertEqual(conditions["minimum_days"]["source"], source)
+        self.assertIn("production_access", {item["name"] for item in result["checks"]})
+        self.call("record-store-conditions", source=source, values_json='{"production_access":"unknown"}')
+        refreshed = {item["key"]: item for item in self.call("preflight", store=False)["preflight"]["store_conditions"]}
+        self.assertIn("unavailable_since", refreshed["production_access"])
+        self.assertEqual(refreshed["production_access"]["value"], "closed_test_required")
+        self.call("record-store-conditions", source=source, values_json='{"production_access":"granted"}')
+        self.assertNotIn("production_access", {item["name"] for item in self.call("status")["checks"]})
+
+    def test_first_play_production_access_is_never_inferred_from_missing_history(self):
+        self.settings.update(platform="android", track="production", build="110")
+        self.bind_play_console()
+        self.register()
+        status = self.call("status")
+        access = next((row for row in status["checks"] if row["name"] == "production_access"), {})
+        self.assertEqual(access.get("state"), "pending")
+        self.assertEqual(access.get("value"), "unknown")
+        self.assertIn("Play Console", access["message"])
+        self.call("record-store-conditions", source="https://play.google.com/console/u/0/developers/12/app/34/app-dashboard",
+                  values_json='{"production_access":"not_required"}')
+        self.assertNotIn("production_access", {item["name"] for item in self.call("status")["checks"]})
+
+    def test_apple_store_conditions_reject_another_app_url(self):
+        with self.assertRaisesRegex(ValueError, "アプリID"):
+            self.call("record-store-conditions", source="https://appstoreconnect.apple.com/apps/456/distribution/ios/version/inflight",
+                      values_json='{"regions":["JP"]}')
+
+    def test_play_store_conditions_reject_account_only_url_for_app_observation(self):
+        self.settings.update(platform="android", track="production", build="110")
+        self.bind_play_console()
+        self.register()
+        with self.assertRaisesRegex(ValueError, "対象アプリ"):
+            self.call("record-store-conditions", source="https://play.google.com/console/developers/12/app-list",
+                      values_json='{"production_access":"granted"}')
+
+    def test_kickoff_groups_selected_platforms_without_asking_known_answers_again(self):
+        self.save({"age": "children", "publication": "automatic"})
+        ios = self.release_id
+        self.settings.update(platform="android", track="alpha", build="110")
+        self.register()
+        alpha = self.release_id
+        self.save({"tester_group": "closed", "delivery_method": "direct"})
+        self.settings.update(track="production", build="109")
+        self.register()
+        with patch("storegate.probe_store") as store:
+            result = self.call("kickoff", ids=[alpha, ios, ios], store=False)
+        store.assert_not_called()
+        self.assertEqual(result["platforms"], ["android", "ios"])
+        self.assertEqual([row["id"] for row in result["releases"]], [alpha, ios])
+        ios_questions = {field["key"] for field in result["releases"][1]["open_questions"]}
+        self.assertIn("rights", ios_questions)
+        self.assertNotIn("age", ios_questions)
+        self.assertNotIn("publication", ios_questions)
+        alpha_questions = {field["key"] for field in result["releases"][0]["open_questions"]}
+        self.assertIn("tester_roster", alpha_questions)
+        self.assertNotIn("delivery_method", alpha_questions)
+
+    def test_kickoff_never_probes_changed_store_registration(self):
+        profile = json.loads(self.profile_file.read_text())
+        profile["targets"]["ios"]["store_id"] = "999"
+        self.profile_file.write_text(json.dumps(profile))
+        self.call("register", file=self.profile_file)
+        with patch("storegate.probe_store") as adapter:
+            row = self.call("kickoff", ids=[self.release_id], store=True)["releases"][0]
+        adapter.assert_not_called()
+        self.assertIn("再登録", row["preflight"]["error"])
+        self.assertEqual(row["open_questions"], [])
+
+    def test_play_access_rejects_other_console_app_and_requires_bound_target(self):
+        self.settings.update(platform="android", track="production", build="110")
+        self.register()
+        with self.assertRaisesRegex(ValueError, "Console.*ID"):
+            self.call("record-store-conditions", source="https://play.google.com/console/developers/12/app/34/app-dashboard",
+                      values_json='{"production_access":"not_required"}')
+        self.bind_play_console()
+        self.register()
+        for path in ("developers/99/app/34", "developers/12/app/99"):
+            with self.assertRaisesRegex(ValueError, "対象アプリ"):
+                self.call("record-store-conditions", source=f"https://play.google.com/console/{path}/app-dashboard",
+                          values_json='{"production_access":"not_required"}')
+
+    def bind_play_console(self):
+        profile = json.loads(self.profile_file.read_text())
+        profile["targets"]["android"].update(play_console_developer_id="12", play_console_app_id="34")
+        self.profile_file.write_text(json.dumps(profile))
+        self.call("register", file=self.profile_file)
+
+    def test_region_readback_reports_unplanned_storefronts_without_replacing_plan(self):
+        self.settings.update(regions=["JP"], publication="automatic")
+        self.register()
+        self.call("record-store-conditions", source="https://appstoreconnect.apple.com/apps/123/distribution/ios/version/inflight",
+                  values_json='{"regions":["JP","BR"]}')
+        result = self.call("status")
+        row = next((item for item in result["checks"] if item["name"] == "store_regions"), {})
+        self.assertEqual(row.get("state"), "blocked")
+        self.assertEqual(row.get("unexpected"), ["BR"])
+        self.assertEqual(result["regions"], ["JP"])
 
     @staticmethod
     def fields(intake):

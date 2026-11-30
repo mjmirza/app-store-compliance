@@ -48,6 +48,7 @@ struct ReleaseReadbacks: Decodable, Sendable {
         var title: String {
             switch kind {
             case "device": "端末 · \(subject)"
+            case "running_app": "起動中アプリ · \(subject)"
             case "test_store": "ストア · テスト配信"
             default: "ストア · 本番配信"
             }
@@ -64,6 +65,14 @@ struct ReleaseApprovalPacket: Decodable, Sendable {
         let id: String
         let title: String
         let labels: [String]
+        let values: [ValueChange]?
+
+        struct ValueChange: Decodable, Identifiable, Sendable {
+            var id: String { label }
+            let label: String
+            let before: [String]
+            let after: [String]
+        }
     }
 
     struct Section: Decodable, Identifiable, Sendable {
@@ -122,7 +131,7 @@ struct ResumePane: View {
             if step.state != "complete" {
                 if let impact = step.impact { Text(impact).font(.callout) }
                 Text(step.resume_when).foregroundStyle(.secondary)
-                if let command = step.command, ["draft", "review-draft"].contains(command.first ?? ""), step.category == "runnable" {
+                if let command = step.command, ["qa", "draft", "review-draft"].contains(command.first ?? ""), step.category == "runnable" {
                     Button(step.title) { run(command) }
                 }
             }
@@ -141,7 +150,20 @@ struct ApprovalPacketBody: View {
                 Text("比較元から変更なし")
             } else {
                 ForEach(packet.changes) { change in
-                    LabeledContent(change.title, value: change.labels.joined(separator: "、"))
+                    DisclosureGroup {
+                        ForEach(change.values ?? []) { value in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(value.label).font(.headline)
+                                Text("変更前: \(value.before.isEmpty ? "未設定" : value.before.joined(separator: "\n"))")
+                                Text("変更後: \(value.after.isEmpty ? "未設定" : value.after.joined(separator: "\n"))")
+                            }
+                            .textSelection(.enabled)
+                            .padding(.vertical, 4)
+                        }
+                    } label: {
+                        LabeledContent(change.title, value: change.labels.joined(separator: "、"))
+                    }
+                    .storeGateCheckID("packet-change-\(change.id)")
                 }
             }
         }

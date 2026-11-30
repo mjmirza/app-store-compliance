@@ -21,6 +21,8 @@ struct TestObservation: Decodable, Identifiable, Sendable {
     let outcome: String
     let source: TestSource
     let note: String
+    let severity: String?
+    let identityUnconfirmed: Bool?
     let os: String?
     let version: String?
     let build: String?
@@ -28,13 +30,18 @@ struct TestObservation: Decodable, Identifiable, Sendable {
     let installationSource: TestSource?
 
     enum CodingKeys: String, CodingKey {
-        case id, stage, device, operation, time, outcome, source, note, os, version, build
+        case id, stage, device, operation, time, outcome, source, note, severity, os, version, build
         case buildSource = "build_source"
         case installationSource = "installation_source"
+        case identityUnconfirmed = "identity_unconfirmed"
     }
 
-    var result: String { outcome == "pass" ? "確認済み" : "要確認" }
-    var symbol: String { outcome == "pass" ? "checkmark.circle" : "exclamationmark.triangle" }
+    var result: String {
+        if identityUnconfirmed == true { return "版の不一致後に再確認が必要" }
+        if let severity { return ["critical": "問題を確認 · 重大", "high": "問題を確認 · 高", "medium": "問題を確認 · 中"][severity] ?? "要確認" }
+        return ["pass": "確認済み", "waiting": "反映待ち"][outcome] ?? "要確認"
+    }
+    var symbol: String { identityUnconfirmed == true ? "exclamationmark.triangle" : ["pass": "checkmark.circle", "waiting": "hourglass"][outcome] ?? "exclamationmark.triangle" }
 
     var buildDetails: String? {
         guard let version, let build else { return nil }
@@ -123,8 +130,8 @@ struct TestingPane: View {
                     Button("端末向け案内をコピー") {
                         NSPasteboard.general.clearContents()
                         let directions = isTestFlight
-                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドをインストールしてください。"
-                            : "テスト端末でリンクを開き、登録済みのGoogleアカウントで参加してからインストールしてください。"
+                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドを選びます。更新後はアプリを開き直し、設定画面の版・ビルドを確認してください。"
+                            : "テスト端末でリンクを開き、登録済みのGoogleアカウントで参加してください。参加画面の案内からPlayストアを開きます。入手できない場合は表示内容を控え、反映後に同じアカウントで参加リンクを開き直してください。"
                         let text = "\(app) \(version)（ビルド \(build)）\n\(testing.channel)\n\(directions)\n\(invite)"
                         copied = NSPasteboard.general.setString(text, forType: .string)
                     }
@@ -208,6 +215,7 @@ private struct TestEntrySheet: View {
     @State private var device: String
     @State private var source: TestSource
     @State private var outcome: String
+    @State private var severity: String
     @State private var operation: String
     @State private var os: String
     @State private var version: String
@@ -230,6 +238,7 @@ private struct TestEntrySheet: View {
         _device = State(initialValue: entry?.device ?? (stage == .qa ? installedDevices.first ?? "" : ""))
         _source = State(initialValue: entry?.source ?? stage?.sources.first ?? .tester)
         _outcome = State(initialValue: entry?.outcome ?? "pass")
+        _severity = State(initialValue: entry?.severity ?? "")
         _operation = State(initialValue: entry?.operation ?? "")
         _os = State(initialValue: entry?.os ?? "")
         _version = State(initialValue: entry?.version ?? "")
@@ -257,6 +266,15 @@ private struct TestEntrySheet: View {
                     Picker("結果", selection: $outcome) {
                         Text("確認済み").tag("pass")
                         Text("要確認").tag("blocked")
+                        if stage == .availability { Text("ストアの反映待ち").tag("waiting") }
+                    }
+                    if stage == .qa && outcome == "blocked" {
+                        Picker("実際に観測した問題", selection: $severity) {
+                            Text("未確定").tag("")
+                            Text("中").tag("medium")
+                            Text("高").tag("high")
+                            Text("重大").tag("critical")
+                        }
                     }
                     if stage != .distribution {
                         Picker("確認方法", selection: $source) {
@@ -315,6 +333,7 @@ private struct TestEntrySheet: View {
         var result = ["record-test", releaseID, stage.rawValue, "--outcome", outcome, "--source", source.rawValue,
                       "--note=\(trim(note))"]
         var fields = [("device", device), ("operation", operation)]
+        if stage == .qa && outcome == "blocked" && !severity.isEmpty { fields.append(("severity", severity)) }
         if stage == .installation {
             fields += [("os", os), ("version", version), ("build", build)]
             if !trim(build).isEmpty { result += ["--build-source", buildSource.rawValue] }

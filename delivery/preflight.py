@@ -226,17 +226,27 @@ def device_choices(report):
 
 
 def probe_store(target, release):
+    source = "play_api" if target["platform"] == "android" else "app_store_connect_api"
+    observations = {}
     try:
         if target["platform"] == "android":
-            Google(target).status(release)
+            remote = Google(target).status(release)
             message = "Play APIで対象アプリIDとトラックを照会できました。"
         else:
-            remote = Apple(target).status(release)
+            adapter = Apple(target)
+            remote = adapter.status(release)
+            try:
+                territories = adapter.configured_territories()
+                observations["apple_territories"] = territories if isinstance(territories, list) else "unknown"
+            except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
+                observations["apple_territories"] = "unknown"
             if remote["state"] == "registration_required":
-                return row("store_probe", "APIの読み取り結果", "pending",
-                           "App Store ConnectのアプリとBundle IDを確認しました。対象版のレコードを管理画面で確認してください。")
+                return {**row("store_probe", "APIの読み取り結果", "pending",
+                           "App Store ConnectのアプリとBundle IDを確認しました。対象版のレコードを管理画面で確認してください。"),
+                        "source": source, "outcome": "version_missing", "remote": remote, **observations}
             message = "App Store Connectのアプリ、Bundle ID、対象版を照会できました。"
-        return {**row("store_probe", "APIの読み取り結果", "pass", message), "outcome": "verified"}
+        return {**row("store_probe", "APIの読み取り結果", "pass", message), "outcome": "verified",
+                "source": source, "remote": remote, **observations}
     except StoreError as exc:
         messages = {
             401: "認証を確認できません。認証ランナーで認証を更新してください。",
@@ -245,6 +255,7 @@ def probe_store(target, release):
         }
         outcome = {401: "sign_in_required", 403: "access_required", 404: "target_unconfirmed"}.get(exc.status, "unconfirmed")
         return {**row("store_probe", "APIの読み取り結果", "blocked", messages.get(exc.status, str(exc))),
-                "outcome": outcome}
+                "outcome": outcome, "source": source}
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
-        return row("store_probe", "APIの読み取り結果", "blocked", "ストア応答を確認できません。公式画面で対象を照合してください。")
+        return {**row("store_probe", "APIの読み取り結果", "blocked", "ストア応答を確認できません。公式画面で対象を照合してください。"),
+                "source": source, "outcome": "unconfirmed"}

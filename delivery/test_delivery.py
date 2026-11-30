@@ -51,7 +51,7 @@ class MockStore:
             raise self.error
         self.remote["state"] = "in_review"
 
-    def reconciled(self, action, before, remote, release):
+    def reconciled(self, action, before, remote, release, operation):
         return remote["state"] == "in_review" and remote["build"] == release["build"]
 
 
@@ -381,6 +381,93 @@ class DeliveryTests(unittest.TestCase):
             dispatch_store(db, release, "store-status", adapter, state)
             self.assertEqual(db.execute("SELECT state FROM operations").fetchone()["state"], "received")
             self.assertEqual(adapter.calls, 1)
+
+    def test_saved_authorization_only_applies_to_current_operation(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "111", "regions": ["JP"], "publication": "automatic"}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track")}
+            state.update(checks=[{"name": "qa", "state": "pending", "category": "additional_qa"}], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "submit", adapter, state, {})
+            dispatch_store(db, release, "submit", adapter, state, {}, plan["confirmation"], save_approval=True)
+            self.assertEqual(adapter.calls, 0)
+            self.assertEqual(dispatch_store(db, release, "publish", adapter, state, {}, use_approval=True)["state"],
+                             "confirmation_required")
+            changed = dispatch_store(db, {**release, "regions": ["JP", "US"]}, "submit", adapter, state, {}, use_approval=True)
+            self.assertEqual(changed["state"], "approval_changed")
+            self.assertIn("regions", changed["changed_inputs"])
+            self.assertEqual(adapter.calls, 0)
+            self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_received_approval_cannot_be_replayed_after_store_readback_regresses(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "1", "publication": "manual"}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track")}
+            state.update(checks=[], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "publish", adapter, state, {})
+            dispatch_store(db, release, "publish", adapter, state, {}, plan["confirmation"], save_approval=True)
+            self.assertEqual(dispatch_store(db, release, "publish", adapter, state, {}, use_approval=True)["state"], "received")
+            adapter.remote["state"] = "draft"
+            result = dispatch_store(db, release, "publish", adapter, state, {}, use_approval=True)
+            self.assertEqual(result["state"], "reconciliation_required")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_apple_submit_effect_includes_matching_automatic_release(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        release = {"build": "111", "publication": "automatic"}
+        remote = {"build": "111", "build_state": "VALID", "release_type": "AFTER_APPROVAL", "version_id": "one",
+                  "state": "PREPARE_FOR_SUBMISSION"}
+        apple.app = "123"
+        with patch.object(apple, "localizations", return_value={}), patch.object(apple, "review_draft", return_value="one"), \
+             patch.object(apple, "configured_territories", return_value=["JPN"]), \
+             patch.object(apple, "price_schedule", return_value={"base_territory": "JPN", "prices": [{"territory": "JPN", "price": "0"}]}, create=True):
+            operation = apple.describe("submit", release, remote)
+            self.assertIn("自動公開", operation["effect"])
+            self.assertEqual(operation["store_territories"], ["JPN"])
+            self.assertEqual(operation["store_price_schedule"]["prices"][0]["price"], "0")
+            with self.assertRaisesRegex(StoreError, "公開方式"):
+                apple.describe("submit", release, {**remote, "release_type": "MANUAL"})
+            with self.assertRaisesRegex(StoreError, "手動公開"):
+                apple.describe("publish", release, remote)
+        apple.client.assert_not_called()
+
+    def test_apple_prices_read_all_pages_and_included_customer_prices(self):
+        apple = Apple.__new__(Apple)
+        apple.app = "123"
+        apple.client = Mock()
+        apple.client.request.return_value = {"data": {"type": "appPriceSchedules", "id": "123",
+            "relationships": {"baseTerritory": {"data": {"type": "territories", "id": "JPN"}}}}}
+        def pages(path, params):
+            for territory, currency, amount in ([ ("JPN", "JPY", "0") ] if path.endswith("manualPrices") else
+                                                [("USA", "USD", "0"), ("CAN", "CAD", "1.29")]):
+                yield {"data": [{"type": "appPrices", "attributes": {"startDate": None, "endDate": None},
+                                 "relationships": {"territory": {"data": {"type": "territories", "id": territory}},
+                                                   "appPricePoint": {"data": {"type": "appPricePoints", "id": territory}}}}],
+                       "included": [{"type": "territories", "id": territory, "attributes": {"currency": currency}},
+                                    {"type": "appPricePoints", "id": territory, "attributes": {"customerPrice": amount}}]}
+        apple.client.pages.side_effect = pages
+        schedule = apple.price_schedule(["JPN", "USA", "CAN"])
+        self.assertEqual(schedule["base_territory"], "JPN")
+        self.assertEqual({entry["territory"]: entry["price"] for entry in schedule["prices"]}, {"JPN": "0", "USA": "0", "CAN": "1.29"})
+        with self.assertRaises(StoreError):
+            apple.price_schedule(["AUS"])
+
+    def test_apple_reconciles_exact_review_submission_only(self):
+        apple = Apple.__new__(Apple)
+        apple.client = Mock()
+        before = {"app": "123", "version_id": "version", "platform": "IOS", "build": "111"}
+        remote = {**before, "state": "IN_REVIEW"}
+        operation = {"submission_id": "expected"}
+        apple.client.request.return_value = {"data": {"id": "different", "attributes": {"platform": "IOS", "state": "IN_REVIEW"}}}
+        self.assertFalse(apple.reconciled("submit", before, remote, {"build": "111"}, operation))
+        apple.client.request.return_value["data"]["id"] = "expected"
+        apple.client.elements.return_value = [{"relationships": {"appStoreVersion": {"data": {"type": "appStoreVersions", "id": "version"}}}}]
+        self.assertTrue(apple.reconciled("submit", before, remote, {"build": "111"}, operation))
 
     def test_explicit_flutter_android_scope_skips_native_apple_directories(self):
         with tempfile.TemporaryDirectory() as folder:

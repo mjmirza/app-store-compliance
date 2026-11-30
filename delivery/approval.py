@@ -18,7 +18,7 @@ ALIASES = {"name": ("name", "title", "app_name"),
            "privacy_url": ("privacy_url", "privacy_policy_url"),
            "terms_url": ("terms_url", "eula_url", "license_agreement_url")}
 STATE = {"pass": "確認済み", "blocked": "要対応", "pending": "未確認", "stale": "再確認",
-         "not_checked": "検査未完了"}
+         "not_checked": "検査未完了", "waiting": "反映待ち"}
 SOURCE = {"store": "ストア管理画面", "device": "端末で直接確認", "tester": "テスター報告"}
 
 
@@ -83,13 +83,17 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
                     for key, value in fields.items()]
     image_rows = [(f"{image['locale']} · {image['slot']} · {image['order']}枚目",
                    f"{Path(image['path']).name}\nSHA-256 {image['sha256']}") for image in state["images"]]
-    listed_checks = [(CHECK_LABELS.get(item["name"], item["name"]), STATE.get(item["state"], item["state"]))
+    listed_checks = [(CHECK_LABELS.get(item["name"], item["name"]), STATE.get(item["state"], item["state"])
+                      + (" · 追加QA" if item.get("category") == "additional_qa" else ""))
                      for item in state["checks"] if item["name"] != "publication"]
     attestations = [(CHECK_LABELS[name], f"{STATE.get(checks[name]['state'], '未確認')}\n{checks[name]['message']}")
                     for name in ("declarations", "device", "storefront", "qa") if name in checks]
     for test in (state.get("testing"), *linked_testing):
         if not test:
             continue
+        for decision in test.get("qa_decisions", []):
+            attestations.append((f"{test['channel']} · {decision['device']} · {decision['operation']}",
+                                 f"追加QAを保留（未実施）\n{decision['note']}"))
         for name, observations in test["stages"].items():
             for item in observations:
                 label = " · ".join(filter(None, (test["channel"], TEST_LABELS[name], item["device"], item["operation"])))
@@ -98,17 +102,37 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
                     build = item.get("build") or "ビルド未確認"
                     build_source = SOURCE.get(item.get("build_source"), "確認元未記録")
                     observed = f" · 版 {item.get('version') or '未確認'} · ビルド {build}（{build_source}）"
-                attestations.append((label, f"{STATE[item['outcome']]} · {SOURCE[item['source']]}{observed}"))
-    for device, receipt in sorted(readbacks.get("devices", {}).items()):
-        identity = f"版 {receipt.get('version') or '未確認'} · ビルド {receipt.get('build') or '未確認'}"
-        attestations.append((f"接続端末の照合 · {device}", f"{receipt['source']} · {identity}\n{receipt['message']}"))
-        attestations.append(("照会日時", receipt["observed_at"]))
+                severity = {"critical": "重大", "high": "高", "medium": "中"}.get(item.get("severity"))
+                status = STATE[item["outcome"]] + (f"（{severity}）" if severity else "")
+                attestations.append((label, f"{status} · {SOURCE[item['source']]}{observed}"))
+    for kind, title in (("devices", "インストール情報"), ("running_apps", "起動中アプリ")):
+        for device, receipt in sorted(readbacks.get(kind, {}).items()):
+            identity = f"版 {receipt.get('version') or '未確認'} · ビルド {receipt.get('build') or '未確認'}"
+            attestations.append((f"{title} · {device}", f"{receipt['source']} · {identity}\n{receipt['message']}"))
+            attestations.append(("照会日時", receipt["observed_at"]))
+    for item in checks.get("source", {}).get("findings", []):
+        decision = item.get("resolution") or item.get("confirmed_issue") or {}
+        details = [item.get("title"), decision.get("outcome"), decision.get("note"), decision.get("evidence"),
+                   decision.get("packaged_manifest"), decision.get("artifact_sha256")]
+        attestations.append((f"監査 · {item.get('id') or item['severity']}", "\n".join(filter(None, details))))
+    for condition in state.get("store_conditions", []):
+        entries = condition.get("fields") or {condition["title"]: condition}
+        for label, entry in sorted(entries.items()):
+            detail = f"{entry['value']}" + (f" · {entry['source']}" if entry.get("source") else "")
+            if entry.get("unavailable_since"):
+                detail += " · 再取得不可（前回確認値）"
+                attestations.append(("照会日時", entry["unavailable_since"]))
+            attestations.append((label, detail))
+            if entry.get("observed_at"):
+                attestations.append(("照会日時", entry["observed_at"]))
     store = readbacks.get("production_store", {})
     if store.get("outcome") == "observed":
         remote_text = f"{store.get('state') or '未確認'} · ビルド {store.get('build', store.get('versionCode')) or '未確認'}"
     else:
         remote_text = "対象版を公式画面または読み取り照会で確認してください。"
     effect = "対象版の公開可否を本人が確認します。" if action == "publish" else "対象版の審査送信内容を本人が確認します。"
+    if action == "submit" and release.get("publication") == "automatic":
+        effect += " 審査承認後に自動公開します。"
     if release["platform"] == "android" and action == "submit":
         effect += " Play Consoleで同時に送信される変更を確認してください。"
         if release.get("first"):
@@ -139,14 +163,20 @@ def changes_since(previous, current):
     if previous is None:
         return []
     before = {item["id"]: item for item in comparable_sections(previous)}
+    after = {item["id"]: item for item in comparable_sections(current)}
     changes = []
-    for item in comparable_sections(current):
-        old = (before.get(item["id"]) or {}).get("rows", [])
-        new = item["rows"]
+    for code in dict.fromkeys([*after, *before]):
+        old = before.get(code, {}).get("rows", [])
+        new = after.get(code, {}).get("rows", [])
         if old == new:
             continue
-        stale_rows = [row for row in old if row not in new]
-        updated_rows = [row for row in new if row not in old]
-        labels = list(dict.fromkeys(row["label"] for row in [*stale_rows, *updated_rows]))
-        changes.append({"id": item["id"], "title": item["title"], "labels": labels or ["順序"]})
+        labels = dict.fromkeys(row["label"] for row in [*old, *new])
+        values = []
+        for label in labels:
+            previous_values, current_values = ([row["value"] for row in rows if row["label"] == label] for rows in (old, new))
+            if previous_values != current_values:
+                values.append({"label": label, "before": previous_values, "after": current_values})
+        item = (after.get(code) or before[code])
+        changes.append({"id": code, "title": item["title"], "labels": [row["label"] for row in values] or ["順序"],
+                        "values": values})
     return changes

@@ -10,6 +10,9 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 arch="$(uname -m)"
 
 swift_build() {
+  if [[ -n "${STOREGATE_SWIFT_JOBS:-}" ]]; then
+    set -- -j "$STOREGATE_SWIFT_JOBS" "$@"
+  fi
   xcrun --sdk macosx swiftc \
     -swift-version 6 -target "$arch-apple-macosx14.0" -sdk "$sdk" \
     -module-cache-path "$build/ModuleCache" "$@"
@@ -50,7 +53,7 @@ case "${1:-}" in
     mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
     build_icon
     cp "$here/Resources/audit_bridge.py" "$resources/"
-    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory}.py "$resources/delivery/"
+    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements}.py "$resources/delivery/"
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
     python3 "$repo/scripts/validate-privacy-manifest.py" "$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
     cp "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/"

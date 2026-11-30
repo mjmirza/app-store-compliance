@@ -9,11 +9,12 @@ bundle="$(cd "$1" && pwd -P)"
 workspace="$(cd "$2" && pwd -P)"
 shift 2
 executable="$bundle/Contents/MacOS/StoreGate"
-if [[ ! -x "$executable" || "$workspace" != /private/tmp/* ]]; then
-  printf 'Use a StoreGate test build and a data directory under /private/tmp.\n' >&2
+state_root="$(cd "${STOREGATE_UI_STATE_ROOT:-${TMPDIR:-/private/tmp}}" && pwd -P)"
+if [[ ! -x "$executable" || "$state_root" == / || "$workspace" != "$state_root/"* ]]; then
+  printf 'Use a StoreGate test build and an isolated data directory under %s.\n' "$state_root" >&2
   exit 2
 fi
-if [[ "$bundle" != /private/tmp/* ]]; then
+if [[ "$bundle" != "$state_root/"* ]]; then
   identifier="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
   if [[ "$identifier" != io.github.taigashinohara.storegate.delivery-ui-check ]]; then
     printf 'A separate build volume requires the dedicated delivery UI test bundle.\n' >&2

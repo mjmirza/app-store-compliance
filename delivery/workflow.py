@@ -15,6 +15,8 @@ CHECK_LABELS = {
     "build_preflight": "アプリの配布設定", "source": "ソース監査", "metadata": "掲載原稿",
     "account": "アカウントと契約", "device": "提出版の実機確認", "declarations": "確定した申告",
     "checklist": "提出前チェックリスト", "storefront": "ストア保存内容との照合",
+    "production_access": "Google Playの製品版アクセス", "account_setup": "ストアの認証・契約", "store_regions": "ストアの配信地域との差分",
+    "store_declarations": "ストアの未確定申告", "child_law_attestation": "児童関連法令の準拠保証", "test_regressions": "実機QAで観測した重大な問題",
     "qa": "登録済みQA", "publication": "公開確認", "intake_production": "開始時の確認リスト",
 }
 
@@ -27,14 +29,17 @@ REVIEW_REJECTED = {"REJECTED", "METADATA_REJECTED", "DEVELOPER_REJECTED", "INVAL
                    "RELEASE_LIFECYCLE_STATE_NOT_APPROVED"}
 SUBMISSION_READY = {"PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW"}
 PUBLISHED = {"READY_FOR_DISTRIBUTION", "READY_FOR_SALE", PLAY_TRACK_PUBLISHED}
+NON_GATING = {"additional_qa", "unverified_risk", "decision"}
 
 
-def step(code, title, owner, state, reason, resume_when, *, args=None, device=None):
+def step(code, title, owner, state, reason, resume_when, *, args=None, device=None, retry_only=False):
     info = {"code": code, "title": title, "owner": owner, "state": state, "reason": reason, "resume_when": resume_when}
     if args:
         info["command"] = args
     if device:
         info["device"] = device
+    if retry_only:
+        info["retry_only"] = retry_only
     return info
 
 
@@ -44,7 +49,17 @@ def distribution_step(release, testing, receipt):
         return step("distribution", "テスト配信の確認", "operator", "blocked", rows[0]["note"],
                     "公式画面で対象ビルドの配信を確認して記録する。")
     if receipt.get("outcome") == "observed":
+        build = receipt.get("build", receipt.get("versionCode"))
+        if build and build != release["build"]:
+            return step("distribution", "ストアの対象ビルドを照合", "operator", "blocked",
+                        f"ストアはビルド {build}、対象は {release['build']} です。",
+                        "対象トラックで配布ビルドを確認し、対象版の状態を読み直す。")
         state = receipt.get("state")
+        if state == "not_observed" and receipt.get("other_builds"):
+            seen = "、".join(receipt["other_builds"])
+            return step("distribution", "ストアの対象ビルドを照合", "operator", "blocked",
+                        f"ストアで確認したビルドは {seen}、対象は {release['build']} です。",
+                        "Play Consoleで対象トラックのビルドを照合してから再照会する。")
         if state in APPLE_BETA_ACTIVE or receipt.get("external_state") in APPLE_BETA_ACTIVE or state == PLAY_TRACK_PUBLISHED:
             return None
         if state in ("PROCESSING", "IN_EXPORT_COMPLIANCE_REVIEW", "RELEASE_LIFECYCLE_STATE_IN_REVIEW"):
@@ -56,7 +71,7 @@ def distribution_step(release, testing, receipt):
                         "本人が回答を確認し、App Store Connectで対象ビルドを再照会する。")
         if rows and rows[0]["outcome"] == "pass" and rows[0]["time"] > receipt["observed_at"]:
             return None
-        if state == "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW" and receipt.get("versionCode") == release["build"]:
+        if state == "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW" and build == release["build"]:
             return step("test_approval", "テスト配信開始の本人確認", "owner", "waiting",
                         "Playで対象ビルドの審査未送信を照合しました。",
                         "公式画面で対象トラック・テスター範囲・同時に送られる変更を確認し、この版で配信を始める個別承認を得る。")
@@ -70,21 +85,23 @@ def distribution_step(release, testing, receipt):
                 "公式画面で対象トラックまたはテストグループの配信を確認して記録する。")
 
 
-def tester_step(release, device, stages, operations, receipt):
+def tester_step(release, device, stages, operations, receipt, running):
     for name, resume_when in (
         ("participation", "招待または参加リンクをテスト端末で開き、対象アカウントで参加結果を記録する。"),
         ("availability", "参加したアカウントで配布ページを開き直し、入手できるか記録する。"),
         ("installation", "配布ページから対象版をインストールし、版と確認元を記録する。"),
     ):
         recorded = next((row for row in stages[name] if row["device"] == device), None)
+        if name == "availability" and recorded and recorded["outcome"] == "waiting":
+            return step("availability", "端末への反映待ち", "store", "waiting", recorded["note"],
+                        "反映後、参加済みアカウントで配布リンクを開き直して結果を記録する。", device=device)
         if not recorded or recorded["outcome"] != "pass":
             return step(name, TEST_LABELS[name], "tester", "blocked" if recorded else "waiting",
                         recorded["note"] if recorded else f"{TEST_LABELS[name]}の結果が未記録です。",
                         resume_when, device=device)
-        if (name == "installation" and receipt.get("outcome") in ("mismatch", "not_installed")
-                and receipt["observed_at"] >= recorded["time"]):
+        if name == "installation" and receipt.get("outcome") in ("mismatch", "not_installed"):
             return step("device_mismatch", "端末の対象版を照合", "tester", "blocked", receipt["message"],
-                        "テスト配布から対象版を入れ直し、端末または本人報告で版を照合して記録する。", device=device)
+                        "端末の配布画面で対象ビルドを選択して更新し、端末と起動後のアプリ内表示を照合する。", device=device)
         if name == "installation":
             recorded_identity = (recorded.get("version"), recorded.get("build"))
             device_identity_confirmed = (receipt.get("outcome") == "matches"
@@ -93,6 +110,12 @@ def tester_step(release, device, stages, operations, receipt):
                 return step("device_identity", "端末の版・ビルドを照合", "tester", "waiting",
                             "インストール済みの版とビルドの根拠が揃っていません。",
                             "端末を読み取るか、版・ビルドと確認元をインストール結果に記録する。", device=device)
+    if running.get("outcome") == "mismatch":
+        expected = f"{release['version']}（{release['build']}）"
+        actual = f"{running['version']}（{running['build']}）"
+        return step("running_app_mismatch", "起動中アプリの版を照合", "tester", "blocked",
+                    f"アプリ内表示は {actual}、対象は {expected} です。",
+                    "テスト配布画面で対象ビルドと表示された操作を確認し、更新後にアプリを開き直して版を記録する。", device=device)
     qa = {row["operation"]: row for row in stages["qa"] if row["device"] == device}
     missing = [name for name in operations if name not in qa or qa[name]["outcome"] != "pass"]
     failures = [name for name, row in qa.items() if row["outcome"] == "blocked"]
@@ -107,12 +130,17 @@ def tester_step(release, device, stages, operations, receipt):
 def test_audience(intake):
     if not intake or not intake["saved_at"]:
         return None
-    pending = unresolved(intake, DISTRIBUTION)
+    answers = {item["key"]: item for item in intake["fields"]}
+    group = answers.get("tester_group", {}).get("value")
+    relevant = [key for key in DISTRIBUTION if key != "tester_roster" or group in ("invited", "closed")]
+    pending = unresolved(intake, relevant)
+    if group in ("invited", "closed") and answers.get("tester_roster", {}).get("value") == "na":
+        pending.append("テスターの確定状況")
     if pending:
         return step("test_audience", "テスターと案内方法を確認", "owner", "waiting",
                     "参加前に確認する項目 " + "、".join(pending),
                     "開始時の確認リストにテスターと案内方法を記録する。")
-    if any(item["key"] in DISTRIBUTION and item["value"] == "na" for item in intake["fields"]):
+    if any(item["key"] in {"tester_group", "delivery_method"} and item["value"] == "na" for item in intake["fields"]):
         return step("test_audience", "テスト案内は対象外", "operator", "waiting",
                     "今回の参加案内は該当なしと記録されています。",
                     "参加案内が必要になった時点で案内先と実機QAを確認する。")
@@ -126,15 +154,22 @@ def test_steps(release, testing, readbacks, intake=None):
     stages = testing["stages"]
     matrix = release.get("test_plan", {})
     observed = {row["device"] for name in ("participation", "availability", "installation", "qa") for row in stages[name]}
-    devices = sorted(matrix or (observed | readbacks.get("devices", {}).keys()))
+    devices = sorted(matrix or (observed | readbacks.get("devices", {}).keys() | readbacks.get("running_apps", {}).keys()))
     if not devices:
         if handoff := test_audience(intake):
             return [handoff]
         return [step("participation", "テスターに参加を案内", "operator", "ready", "配信済みのテスト版があります。",
                      "招待をテスト端末へ渡し、参加した端末を記録する。")]
     tasks = []
+    decisions = {(item["device"], item["operation"]) for item in testing.get("qa_decisions", [])}
     for device in devices:
-        task = tester_step(release, device, stages, matrix.get(device, []), readbacks.get("devices", {}).get(device, {}))
+        planned = matrix.get(device, [])
+        active = [operation for operation in planned if (device, operation) not in decisions]
+        failures = any(item["device"] == device and item["outcome"] == "blocked" for item in stages["qa"])
+        if planned and not active and not failures:
+            continue
+        task = tester_step(release, device, stages, active, readbacks.get("devices", {}).get(device, {}),
+                           readbacks.get("running_apps", {}).get(device, {}))
         if task:
             if task["code"] == "participation" and (handoff := test_audience(intake)):
                 handoff["device"] = device
@@ -144,10 +179,12 @@ def test_steps(release, testing, readbacks, intake=None):
         return tasks
     if not matrix:
         return [step("test_plan", "実機QAの完了条件を確認", "operator", "waiting",
-                     "記録済みの操作は確認済みです。必須の端末と操作が案件に未登録です。",
-                     "配信設定の test_plan に必須の端末と操作を登録し、結果を照合する。")]
-    return [step("test_complete", "計画した実機QAを確認済み", "none", "complete",
-                 "対象ビルドのテスト配信と、登録した端末・操作の結果を確認しました。",
+                     "記録済みの操作は確認済みです。追加のQA範囲は未登録です。",
+                     "追加で実施する端末と操作がある場合に登録する。")]
+    title = "テスト結果と追加QAの保留を記録済み" if decisions else "計画した実機QAを確認済み"
+    reason = ("本人判断で保留した操作は未実施のまま記録しています。" if decisions else
+              "対象ビルドのテスト配信と、登録した端末・操作の結果を確認しました。")
+    return [step("test_complete", title, "none", "complete", reason,
                  "本番準備へ進む場合は本番の確認項目を開く。")]
 
 
@@ -164,7 +201,7 @@ def production_steps(release, state, receipt):
                      "ストアで対象ビルドの公開を確認しました。",
                      "予定地域ごとに対象版の入手を確認する。", args=command)]
     review_wait = matches and remote_state in REVIEW_WAIT
-    tasks = []
+    tasks, followups = [], []
     if matches and remote_state in REVIEW_REJECTED:
         tasks.append(step("review_feedback", "審査結果を確認", "operator", "blocked",
                           f"最新のストア状態は {remote_state} です。", "公式画面で指摘と対象版を確認して対応する。"))
@@ -174,47 +211,57 @@ def production_steps(release, state, receipt):
             continue
         args = None
         status = "waiting" if check["state"] == "pending" else "blocked"
-        owner = {"device": "tester", "intake_production": "owner", "conditions": "owner"}.get(name, "operator")
+        owner = {"device": "tester", "intake_production": "owner", "conditions": "owner",
+                 "account_setup": "owner", "child_law_attestation": "owner"}.get(name, "operator")
         has_metadata = release.get("metadata") and Path(release["metadata"]).is_dir()
         if (name in ("source", "build_preflight") or name == "metadata" and has_metadata) and check["state"] in ("pending", "stale"):
             args, owner = ["resume", identifier, "--phase", "production", "--prepare"], "ai"
-        elif (name == "qa" and check["state"] in ("pending", "stale") and state.get("can_run_qa")
+        elif (name == "qa" and check["state"] in ("pending", "stale", "not_checked") and state.get("can_run_qa")
               and any(item["name"] == "artifact" and item["state"] == "pass" for item in state["checks"])):
             args, owner = ["qa", identifier], "ai"
         if owner == "ai":
             status = "ready"
-        if review_wait and owner != "ai":
+        if review_wait and owner != "ai" and check.get("category") != "observed_failure":
             continue
-        tasks.append(step(name, CHECK_LABELS.get(name, name), owner, status, check["message"],
-                          f"{CHECK_LABELS.get(name, name)}の根拠を対象版で確認する。", args=args))
+        task = step(name, CHECK_LABELS.get(name, name), owner, status, check["message"],
+                    f"{CHECK_LABELS.get(name, name)}の根拠を対象版で確認する。", args=args)
+        if name == "qa" and check["state"] == "not_checked":
+            task["retry_only"] = True
+            task["resume_when"] = "前回の実行環境を確認し、登録済みQAを再試行する。"
+        if name == "production_access":
+            task["resume_when"] = ("製品版アクセスの申請が可能になったらPlay Consoleで申請し、付与を確認する。"
+                                   if check.get("value") == "application_available" else
+                                   "Play Consoleで製品版アクセスと、適用される場合はクローズドテストの参加実績を再照会する。")
+        task["check_category"] = check.get("category", "required")
+        (followups if task["check_category"] in NON_GATING else tasks).append(task)
     if review_wait:
         waiting = step("review", "ストアの審査・配信処理待ち", "store", "waiting", f"最新のストア状態は {remote_state} です。",
                        "ストアの処理が進んだあとに対象版を再照会する。",
                        args=["resume", identifier, "--phase", "production", "--store"])
-        return [waiting, *tasks]
+        return [waiting, *tasks, *followups]
     if tasks:
-        return tasks
+        return tasks + followups
     if receipt.get("outcome") == "unconfirmed":
         return [step("store_connection", "ストアの接続を確認", "operator", "blocked", receipt["message"],
-                     "読み取り権限を確認するか、公式画面で版・ビルドを照合する。")]
+                     "読み取り権限を確認するか、公式画面で版・ビルドを照合する。"), *followups]
     if not remote_state:
         return [step("store_readback", "対象版のストア状態を確認", "ai", "ready", "ローカルの確認項目が揃っています。",
                      "公式画面または対象ストアの読み取り照会で、保存済みの版・ビルドを照合する。",
-                     args=["resume", identifier, "--phase", "production", "--store"])]
+                     args=["resume", identifier, "--phase", "production", "--store"]), *followups]
     if not matches:
         return [step("store_build", "ストアの対象ビルドを照合", "operator", "blocked",
                      "最新のストア照会で対象ビルドを確認できません。",
-                     "公式画面で対象版と紐づけるビルドを照合する。")]
+                     "公式画面で対象版と紐づけるビルドを照合する。"), *followups]
     if remote_state not in REVIEW_APPROVED | SUBMISSION_READY:
         return [step("store_state", "対象版のストア状態を確認", "operator", "waiting",
                      f"最新の状態は {remote_state} です。",
-                     "公式画面で対象版の状態と次の操作を確認する。")]
+                     "公式画面で対象版の状態と次の操作を確認する。"), *followups]
     action = "publish" if remote_state in REVIEW_APPROVED else "submit"
     label = "本番公開" if action == "publish" else "審査送信"
     return [step("approval", f"{label}の本人確認", "owner", "waiting",
                  "対象版と操作内容を本人が確認する段階です。",
                  f"{label}用の確認票を確認し、対象版と今回の操作を個別に承認する。",
-                 args=["approval-packet", identifier, "--action", action])]
+                 args=["approval-packet", identifier, "--action", action]), *followups]
 
 
 IMPACTS = {
@@ -290,20 +337,28 @@ def draft_steps(release, state, receipt, phase):
     settings = state.get("draft_settings")
     if not settings:
         return []
-    open_checks = {check["name"] for check in state["checks"] if check["state"] != "pass"}
+    open_checks = {check["name"] for check in state["checks"] if check["state"] != "pass" and check.get("category") not in NON_GATING}
     identifier = release["id"]
     android = release["platform"] == "android"
     tasks = []
     if (phase == "production" and receipt.get("state") in SUBMISSION_READY
             and state["intake"]["saved_at"] and "storefront" in open_checks
-            and not open_checks & {"conditions", "account"}):
+            and not open_checks & {"conditions", "account", "account_setup"}):
         tasks.append(step("conditions_draft", "確定済みの条件を下書きで照合", "ai", "ready",
                           "対象版の価格・地域・公開方法は登録済みです。",
                           "公式画面で版と設定を照合し、下書き内で反映・保存できる差分を読み戻す。公開や審査へ進むボタンは操作ごとの承認を確認する。"))
         tasks[-1]["surface"] = "console"
+    apple_draft = (not android and phase == "production" and settings["api_ready"]
+                   and receipt.get("source") != "console" and receipt.get("state") == "PREPARE_FOR_SUBMISSION")
+    if (apple_draft and settings.get("upload_ready") and not receipt.get("build")
+            and not open_checks & {"account", "account_setup", "artifact"}):
+        tasks.append(step("upload_build", "署名済みの対象ビルドを投入・照合", "ai", "ready",
+                          "対象成果物とAppleの版の下書きを確認しました。",
+                          "ビルドを投入、または前回投入分の処理を照会する。", args=["upload-build", identifier]))
+        tasks[-1]["impact"] = "対象版の成果物をApp Store Connectへ投入し、処理後に下書きへ紐づけます。"
     if open_checks & {"metadata", "screenshots"} or not {"metadata", "screenshots"} <= {check["name"] for check in state["checks"]}:
         return tasks
-    if android and (phase == "production" or not settings["play_staging"]):
+    if android and (phase == "production" or not settings["play_staging"]) and not settings.get("local_draft_prepared"):
         tasks.append(step("local_draft", "Playの掲載下書きを照合", "ai", "ready",
                           "監査済みの掲載原稿と画像を表示できます。",
                           "ローカルの原稿と画像を確認する。", args=["draft", identifier]))
@@ -317,16 +372,17 @@ def draft_steps(release, state, receipt, phase):
             tasks.append(step("play_edit_reconcile", "既存のPlay編集を照合", "operator", "waiting",
                               "既存の編集と現在の案件設定が一致しないか、編集の開始結果が未確認です。",
                               "対象トラックと既存の変更を確認して再開する。"))
-        elif settings["play_staging"] and not open_checks & {"account", "source", "artifact"} and settings["api_ready"]:
+        elif settings["play_staging"] and not open_checks & {"account", "account_setup", "source", "artifact"} and settings["api_ready"]:
             tasks.append(step("play_edit", "Playの編集で下書きを検証", "ai", "ready", "対象版の原稿・画像・成果物を照合済みです。",
                               "編集を検証して対象ビルド・素材を読み戻す。", args=["draft", identifier]))
-    if not android and phase == "production" and settings["api_ready"] and receipt.get("state") in SUBMISSION_READY:
-        if not open_checks & {"account"} and receipt.get("state") == "PREPARE_FOR_SUBMISSION":
+    if (not android and phase == "production" and settings["api_ready"] and receipt.get("source") != "console"
+            and receipt.get("state") in SUBMISSION_READY):
+        if apple_draft and not open_checks & {"account", "account_setup"} and not settings.get("listing_verified"):
             tasks.append(step("apple_draft", "Appleの掲載下書きを保存・照合", "ai", "ready",
                               "編集可能な掲載下書きとローカル原稿を確認しました。",
                               "原稿・画像を保存し、対象版の内容を読み戻す。", args=["draft", identifier]))
             tasks[-1]["impact"] = "対象版の掲載下書きを更新します。"
-        if open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW":
+        if open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW" and not settings.get("review_verified"):
             tasks.append(step("review_draft", "Appleの審査用下書きに追加", "ai", "ready",
                               "審査準備中の対象ビルドと提出前の根拠を照合しました。",
                               "審査用に追加し、下書き状態を読み戻す。", args=["review-draft", identifier]))
@@ -337,16 +393,32 @@ def workflows(release, state, readbacks):
     phases = {}
     if "testing" in state:
         phases["test"] = test_steps(release, state["testing"], readbacks, state.get("intake"))
+        checks = {item["name"]: item for item in state["checks"]}
+        if release["platform"] == "android" and phases["test"][0]["code"] in {"distribution", "test_approval"}:
+            needed = [step(name, CHECK_LABELS[name], "operator" if name == "store_declarations" else "owner", "blocked",
+                           checks[name]["message"], "対象トラックで必要な回答を確定し、管理画面の保存状態を記録する。")
+                      for name in ("account_setup", "child_law_attestation", "store_declarations") if name in checks]
+            if needed:
+                phases["test"] = needed + [item for item in phases["test"] if item["code"] != "test_approval"]
+        if (state.get("can_run_qa") and checks.get("artifact", {}).get("state") == "pass"
+                and checks.get("qa", {}).get("state") in {"pending", "stale", "not_checked"}):
+            phases["test"].append(step("registered_qa", "登録済みQAを実行", "ai", "ready", checks["qa"]["message"],
+                                       "対象成果物を使う登録済み手順を実行し、結果を保存する。", args=["qa", release["id"]],
+                                       retry_only=checks["qa"]["state"] == "not_checked"))
     if release["track"] == "production":
         phases["production"] = production_steps(release, state, readbacks.get("production_store", {}))
-    default = "test" if "test" in phases and phases["test"][0]["state"] != "complete" else next(reversed(phases), None)
+    remote = readbacks.get("production_store", {})
+    production_active = (remote.get("build", remote.get("versionCode")) == release["build"] and
+                         remote.get("state") in REVIEW_WAIT | REVIEW_APPROVED | REVIEW_REJECTED | PUBLISHED)
+    default = ("test" if "test" in phases and phases["test"][0]["state"] != "complete" and not production_active
+               else next(reversed(phases), None))
     setup = next((item for item in (state.get("intake") or {}).get("fields", [])
-                  if item["key"] == "account_setup" and item["state"] == "saved"), None)
+                  if item["key"] == "account_setup" and item["state"] in {"saved", "observed"}), None)
     for phase, steps in phases.items():
         if steps[0]["state"] != "complete":
             steps.extend(draft_steps(release, state, readbacks.get(phase + "_store", {}), phase))
             actions = {"sign_in": "ストアにサインイン", "identity": "ストアで本人確認", "agreement": "規約・宣誓の内容を確認"}
-            if setup and (label := actions.get(setup["value"])):
+            if setup and not any(item["code"] == "account_setup" for item in steps) and (label := actions.get(setup["value"])):
                 tasks = step("registration", label, "owner", "waiting", "開始時に本人操作が必要と記録されています。",
                              "公式画面で操作し、開始時の確認リストを更新する。")
                 steps.append(tasks)

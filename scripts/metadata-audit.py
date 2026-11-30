@@ -19,6 +19,7 @@ Usage:
     metadata-audit.py --name "..." --keywords "..." --description "..."   audit fields
     metadata-audit.py <dir> --propose           write <dir>/.metadata-fixes.md with suggested fixes
     metadata-audit.py <dir> --check-urls        also HEAD-check URLs (needs network)
+    metadata-audit.py <dir> --release-check     fail for high findings or unverified URL checks
     metadata-audit.py <dir> --platform google   use the Google Play limits and rules (default apple)
 
 Every locale folder is audited on its own and each finding names its locale.
@@ -28,6 +29,7 @@ A folder named android in the path is audited with the Google rules unless
 Directory audits check required listing fields; explicit fields are a partial audit.
 Neither mode verifies submission readiness or manual checklist evidence.
 Exit codes: 0 no critical findings, 1 the directory held nothing to audit, 2 a critical finding.
+With --release-check, 2 also covers high findings, and 3 means URL reachability could not be verified.
 """
 
 import itertools
@@ -209,7 +211,7 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                 f"Remove emoji from {f}",
             )
         for r in RANKING:
-            if r in lc(v):
+            if re.search(r"(?<!\w)" + re.escape(r) + r"(?!\w)", lc(v)):
                 add(
                     findings,
                     "high",
@@ -271,7 +273,14 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
     # placeholder / test
     for f, v in fields.items():
         for term in PLACEHOLDER:
-            if term in lc(v):
+            text = lc(v)
+            if term == "todo" and f == "review_notes":
+                match = re.search(r"(?m)^[ \t]*todo\b", text)
+            elif term == "todo":
+                match = re.search(r"(?m)^[ \t]*todo(?:[ \t]*[:.!-].*)?[ \t]*$", text)
+            else:
+                match = re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text)
+            if match:
                 add(
                     findings,
                     "high",
@@ -435,21 +444,30 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                     f"URL does not load: {u}",
                     "Fix or remove the broken URL before submission",
                 )
+            elif ok is None:
+                add(findings, "medium", "BOTH-UNREACHABLE-METADATA-URL", "url",
+                    f"URL reachability could not be verified: {u}",
+                    "Check the network and the local TLS trust configuration, then verify the URL from an unauthenticated client")
+                findings[-1]["unverified"] = True
 
     return findings
 
 
 def _url_ok(u):
-    try:
-        import urllib.request
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
 
-        req = urllib.request.Request(
-            u, method="HEAD", headers={"User-Agent": "metadata-audit"}
-        )
-        with urllib.request.urlopen(req, timeout=8) as r:
-            return 200 <= r.status < 400
-    except Exception:
-        return False
+    for method in ("HEAD", "GET"):
+        try:
+            req = Request(u, method=method, headers={"User-Agent": "metadata-audit"})
+            with urlopen(req, timeout=8) as r:
+                return True if 200 <= r.status < 400 else None
+        except HTTPError as exc:
+            if method == "HEAD" and exc.code in (403, 404, 405, 410, 501):
+                continue
+            return False if method == "GET" and exc.code in (404, 410) else None
+        except (OSError, ValueError):
+            return None
 
 
 def _read_text(path):
@@ -611,7 +629,8 @@ def main():
     args = sys.argv[1:]
     check_urls = "--check-urls" in args
     propose = "--propose" in args
-    args = [a for a in args if a not in ("--check-urls", "--propose")]
+    release_check = "--release-check" in args
+    args = [a for a in args if a not in ("--check-urls", "--propose", "--release-check")]
 
     platform = None
     if "--platform" in args:
@@ -757,7 +776,11 @@ def main():
             fh.write("\n".join(lines) + "\n")
         print(f"Wrote suggestions to {report}")
 
-    return 2 if crit > 0 else 0
+    if crit or (release_check and high):
+        return 2
+    if release_check and any(f.get("unverified") for f in findings):
+        return 3
+    return 0
 
 
 if __name__ == "__main__":

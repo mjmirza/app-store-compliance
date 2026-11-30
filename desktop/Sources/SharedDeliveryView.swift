@@ -17,9 +17,12 @@ private struct SharedCheck: Decodable, Identifiable, Sendable {
     let message: String
     let storefronts: [SharedStorefront]?
     let findingCounts: SharedFindingCounts?
+    let category: String?
+    let findings: [SharedSourceFinding]?
+    let audit_complete: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case name, state, message, storefronts
+        case name, state, message, storefronts, category, findings, audit_complete
         case findingCounts = "finding_counts"
     }
 
@@ -30,6 +33,57 @@ private struct SharedCheck: Decodable, Identifiable, Sendable {
         case "not_checked": "questionmark.circle"
         case "stale": "arrow.trianglehead.clockwise"
         default: "circle"
+        }
+    }
+}
+
+private struct SharedSourceFinding: Decodable, Sendable {
+    let id: String?
+    let title: String?
+    let severity: String
+    let finding_key: String?
+    let review_stale: Bool?
+    let resolution: Decision?
+    let confirmed_issue: Decision?
+
+    struct Decision: Decodable, Sendable {
+        let note: String?
+        let evidence: String?
+        let packaged_manifest: String?
+    }
+}
+
+private struct StoreCondition: Decodable, Identifiable, Sendable {
+    var id: String { key }
+    let key: String
+    let title: String
+    let value: Value?
+    let source: URL?
+    let observed_at: String?
+    let unavailable_since: String?
+    let fields: [String: Entry]?
+
+    struct Entry: Decodable, Sendable {
+        let value: Value
+        let source: URL
+        let observed_at: String
+        let unavailable_since: String?
+    }
+
+    struct Value: Decodable, Sendable {
+        let text: String
+
+        init(from decoder: Decoder) throws {
+            let data = try decoder.singleValueContainer()
+            if let count = try? data.decode(Int.self) { text = String(count) }
+            else if let regions = try? data.decode([String].self) { text = regions.isEmpty ? "設定なし" : regions.joined(separator: "、") }
+            else {
+                let code = try data.decode(String.self)
+                text = ["ready": "利用可", "active": "有効", "unknown": "未取得", "sign_in": "サインインが必要",
+                        "restricted": "利用制限あり", "identity": "本人確認が必要", "action_required": "対応が必要",
+                        "granted": "付与済み", "not_required": "申請不要を確認済み", "application_available": "申請可・未付与", "closed_test_required": "クローズドテストが必要",
+                        "pending": "未完了", "draft": "下書き", "complete": "完了", "not_applicable": "該当なし"][code] ?? code
+            }
         }
     }
 }
@@ -87,12 +141,13 @@ private struct SharedRelease: Decodable, Identifiable, Sendable {
     var checks: [SharedCheck]?
     let images: [SharedImage]?
     let console: URL?
-    let operations: [SharedOperation]?
+    var operations: [SharedOperation]?
     var testing: SharedTesting?
     var workflow: ReleaseHandoff?
     var readbacks: ReleaseReadbacks?
     let intake: ReleaseIntake?
     var start_checks: [SharedPreflight.Check]?
+    var store_conditions: [StoreCondition]?
 
     var platformTitle: String {
         switch platform {
@@ -111,6 +166,8 @@ private struct SharedResponse: Decodable, Sendable {
     let error: String?
     let message: String?
     let confirmation: String?
+    let state: String?
+    let changed_inputs: [String]?
     let migrationError: String?
     let checks: [SharedCheck]?
     let testing: SharedTesting?
@@ -130,6 +187,9 @@ private struct SharedResponse: Decodable, Sendable {
         let message: String?
         let progress: [Progress]?
         let environment: [SharedPreflight.Check]?
+        let store_conditions: [StoreCondition]?
+        let testing: SharedTesting?
+        let operations: [SharedOperation]?
         struct Progress: Decodable, Sendable {
             let message: String?
         }
@@ -176,6 +236,7 @@ private struct SharedPreflight: Decodable, Sendable {
     let track: String
     let console: URL
     let checks: [Check]
+    let store_conditions: [StoreCondition]?
 }
 
 @MainActor
@@ -199,6 +260,20 @@ struct SharedDeliveryView: View {
     @State private var deviceRead: DeviceRead?
     @State private var deviceAlias = ""
     @State private var deviceIdentifier = ""
+    @State private var deviceMode = "connected"
+    @State private var appVersion = ""
+    @State private var appBuild = ""
+    @State private var appEvidence = ""
+    @State private var findingReview: FindingReview?
+    @State private var findingOutcome = "not_applicable"
+    @State private var findingReason = ""
+    @State private var findingEvidence = ""
+
+    private struct FindingReview: Identifiable {
+        let id: String
+        let release: String
+        let title: String
+    }
     @State private var editingIntake: IntakePresentation?
     @State private var intakeError: String?
     @State private var packetID: String?
@@ -237,11 +312,18 @@ struct SharedDeliveryView: View {
                 .disabled(busy)
                 List(selection: $selectedID) {
                     ForEach(releases) { release in
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(release.app).font(.headline)
-                            Text("\(release.platformTitle) · \(release.version) (\(release.build))")
-                                .font(.caption).foregroundStyle(.secondary)
+                        Button {
+                            selectedID = release.id
+                        } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(release.app).font(.headline)
+                                Text("\(release.platformTitle) · \(release.version) (\(release.build))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                         .tag(release.id)
                         .storeGateCheckID("release-\(release.id)")
                     }
@@ -290,6 +372,10 @@ struct SharedDeliveryView: View {
                 HStack {
                     Spacer()
                     Button("戻る", role: .cancel) { pending = nil }
+                    Button("承認を保存") {
+                        pending = nil
+                        perform(item.arguments + ["--save-approval", item.digest])
+                    }
                     Button("この内容で実行") {
                         pending = nil
                         perform(item.arguments + ["--approve", item.digest])
@@ -349,6 +435,7 @@ struct SharedDeliveryView: View {
                     Text("\(preflightReport.bundle) · \(preflightReport.track)").foregroundStyle(.secondary)
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
+                            if let conditions = preflightReport.store_conditions { storeConditions(conditions) }
                             ForEach(preflightReport.checks) { check in
                                 VStack(alignment: .leading, spacing: 4) {
                                     LabeledContent(check.title, value: check.status).font(.headline)
@@ -379,24 +466,66 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $deviceRead) { item in
             VStack(alignment: .leading, spacing: 12) {
-                Text("接続端末の版を照合").font(.headline)
+                Text("端末と起動中アプリの版を照合").font(.headline)
+                Picker("確認元", selection: $deviceMode) {
+                    Text("接続端末から読み取る").tag("connected")
+                    Text("アプリ内表示を記録").tag("running_app")
+                }
                 TextField("記録に使う端末名", text: $deviceAlias)
-                TextField("adbまたはdevicectlの端末ID", text: $deviceIdentifier)
+                if deviceMode == "connected" {
+                    TextField("adbまたはdevicectlの端末ID", text: $deviceIdentifier)
+                } else {
+                    TextField("アプリで表示された版", text: $appVersion)
+                    TextField("アプリで表示されたビルド", text: $appBuild)
+                    TextField("確認したアプリ内の画面", text: $appEvidence)
+                }
                 HStack {
                     Button("キャンセル", role: .cancel) { deviceRead = nil }
                     Spacer()
-                    Button("読み取って保存") {
+                    Button(deviceMode == "connected" ? "読み取って保存" : "表示を記録") {
                         deviceRead = nil
-                        perform(["resume", item.id, "--phase", item.phase,
-                                 "--device=\(deviceAlias)", "--device-id=\(deviceIdentifier)"])
+                        if deviceMode == "connected" {
+                            perform(["resume", item.id, "--phase", item.phase,
+                                     "--device=\(deviceAlias)", "--device-id=\(deviceIdentifier)"])
+                        } else {
+                            perform(["record-readback", item.id, "running_app", "--device=\(deviceAlias)",
+                                     "--version=\(appVersion)", "--build=\(appBuild)", "--note=\(appEvidence)"])
+                        }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(deviceAlias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
-                              deviceIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(([deviceAlias] + (deviceMode == "connected" ? [deviceIdentifier] : [appVersion, appBuild, appEvidence]))
+                        .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }
             .padding(22)
             .frame(width: 490)
+        }
+        .sheet(item: $findingReview) { item in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("監査指摘の確認を記録").font(.headline)
+                Text(item.title).textSelection(.enabled)
+                Picker("判断", selection: $findingOutcome) {
+                    Text("判断を選択").tag("")
+                    Text("対象成果物に該当しない").tag("not_applicable")
+                    Text("対象成果物で修正を検証済み").tag("verified_fixed")
+                    Text("問題を確認").tag("confirmed_issue")
+                }
+                TextField("判断理由", text: $findingReason, axis: .vertical).lineLimit(2...4)
+                TextField("照合した根拠の参照先", text: $findingEvidence)
+                HStack {
+                    Button("キャンセル", role: .cancel) { findingReview = nil }
+                    Spacer()
+                    Button("記録") {
+                        findingReview = nil
+                        perform(["review-finding", item.release, item.id, "--outcome", findingOutcome,
+                                 "--note=\(findingReason)", "--evidence=\(findingEvidence)"])
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled([findingOutcome, findingReason, findingEvidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+                }
+            }
+            .padding(22)
+            .frame(width: 530)
         }
         .sheet(isPresented: $showPacket) {
             VStack(alignment: .leading, spacing: 14) {
@@ -425,7 +554,7 @@ struct SharedDeliveryView: View {
                         .disabled(busy || packetReport == nil)
                         .storeGateCheckID("packet-baseline")
                     Spacer()
-                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction)
+                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).storeGateCheckID("release-sheet-close")
                 }
             }
             .padding(22)
@@ -435,6 +564,7 @@ struct SharedDeliveryView: View {
 
     @ViewBuilder private func details(_ release: SharedRelease) -> some View {
         Text(release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+            .storeGateCheckID("release-detail-\(release.id)")
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
         if let intake = release.intake {
@@ -462,13 +592,17 @@ struct SharedDeliveryView: View {
             }
             .disabled(busy)
             HStack {
-                Button("未確認の監査を進める") { perform(["resume", release.id, "--phase", phase, "--prepare"]) }
-                    .disabled(workflow.pending_audits.isEmpty)
+                Button("進められる準備を実行") { perform(["resume", release.id, "--phase", phase, "--run"]) }
+                    .storeGateCheckID("resume-run")
                 Button("ストアを読み取り照会") { perform(["resume", release.id, "--phase", phase, "--store"]) }
                 if release.platform != "macos" {
                     Button("端末の版を照合…") {
                         deviceAlias = ""
                         deviceIdentifier = ""
+                        deviceMode = "connected"
+                        appVersion = ""
+                        appBuild = ""
+                        appEvidence = ""
                         deviceRead = DeviceRead(id: release.id, phase: phase)
                     }
                 }
@@ -535,6 +669,12 @@ struct SharedDeliveryView: View {
                     Button("審査の下書きを用意") { perform(["review-draft", release.id]) }
                     Button("審査送信の内容を表示…") { perform(["submit", release.id]) }
                     Button("本番公開の内容を表示…") { perform(["publish", release.id]) }
+                    if (release.operations ?? []).contains(where: { $0.action == "authorization-submit" && $0.state == "approved" }) {
+                        Button("保存済み承認で審査送信") { perform(["submit", release.id, "--use-approval"]) }
+                    }
+                    if (release.operations ?? []).contains(where: { $0.action == "authorization-publish" && $0.state == "approved" }) {
+                        Button("保存済み承認で公開") { perform(["publish", release.id, "--use-approval"]) }
+                    }
                     if release.platform != "android" {
                         Button("公開先のApp Storeを照合") { perform(["verify-publication", release.id]) }
                             .disabled(release.publicationRegions.isEmpty)
@@ -546,6 +686,26 @@ struct SharedDeliveryView: View {
         ForEach(release.checks ?? []) { check in
             DisclosureGroup {
                 Text(check.message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                ForEach(Array((check.findings ?? []).enumerated()), id: \.offset) { _, finding in
+                    if let title = finding.title, let key = finding.finding_key {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(title).textSelection(.enabled)
+                            if finding.review_stale == true { Text("成果物または確認条件が変わりました").font(.caption) }
+                            if let decision = finding.resolution ?? finding.confirmed_issue {
+                                Text([decision.note, decision.evidence, decision.packaged_manifest].compactMap { $0 }.joined(separator: "\n"))
+                                    .font(.caption).textSelection(.enabled)
+                            }
+                            if check.audit_complete == true && release.checks?.contains(where: { $0.name == "artifact" && $0.state == "pass" }) == true {
+                                Button("この指摘を確認…") {
+                                    findingOutcome = ""
+                                    findingReason = ""
+                                    findingEvidence = ""
+                                    findingReview = FindingReview(id: key, release: release.id, title: title)
+                                }
+                            }
+                        }.padding(.vertical, 3)
+                    }
+                }
                 ForEach(check.storefronts ?? []) { storefront in
                     if let url = storefront.url, let version = storefront.version {
                         Link(destination: url) {
@@ -558,11 +718,13 @@ struct SharedDeliveryView: View {
                 }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
-                    Label(checkTitle(check.name), systemImage: check.symbol)
+                    let category = ["additional_qa": " · 追加QA", "unverified_risk": " · 未検証のリスク",
+                                    "observed_failure": " · 確認済みの問題"][check.category ?? ""] ?? ""
+                    Label(checkTitle(check.name) + category, systemImage: check.symbol)
                     if let counts = check.findingCounts {
                         Text(counts.summary).font(.caption).foregroundStyle(.secondary)
                         if counts.resolved > 0 {
-                            Text("署名済み成果物で解消を確認 \(counts.resolved)件")
+                            Text("確認済みの指摘 \(counts.resolved)件")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -592,13 +754,43 @@ struct SharedDeliveryView: View {
         }
     }
 
+    private func storeConditions(_ conditions: [StoreCondition]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ストアで取得した条件").font(.headline)
+            ForEach(conditions) { condition in
+                if let fields = condition.fields {
+                    Text(condition.title).font(.subheadline.bold())
+                    ForEach(fields.keys.sorted(), id: \.self) { key in
+                        if let entry = fields[key] {
+                            conditionRow(key, entry.value.text, entry.source, entry.observed_at, entry.unavailable_since)
+                        }
+                    }
+                } else {
+                    conditionRow(condition.title, condition.value?.text ?? "未取得", condition.source,
+                                 condition.observed_at, condition.unavailable_since)
+                }
+            }
+        }
+        .storeGateCheckID("store-conditions")
+    }
+
+    private func conditionRow(_ title: String, _ value: String, _ source: URL?, _ date: String?, _ unavailable: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            LabeledContent(title, value: value)
+            if let source, let date { Link("確認元 · \(date)", destination: source).font(.caption) }
+            if let unavailable { Text("再取得できなかった日時 \(unavailable)").font(.caption) }
+        }
+    }
+
     private func checkTitle(_ name: String) -> String {
         [
             "conditions": "配信条件", "screenshots": "掲載画像", "artifact": "署名付き成果物",
             "build_preflight": "配布設定", "source": "ソース監査", "metadata": "掲載原稿",
             "account": "アカウントと権限", "device": "対象版の実機確認", "declarations": "申告",
             "checklist": "提出前チェックリスト", "storefront": "ストアとの照合",
-            "qa": "登録済みQA", "publication": "公開確認"
+            "qa": "登録済みQA", "test_regressions": "実機QAで観測した重大な問題",
+            "account_setup": "ストアの認証・契約", "store_declarations": "ストアの未確定申告",
+            "child_law_attestation": "児童関連法令の準拠保証", "production_access": "Google Playの製品版アクセス", "publication": "公開確認"
         ][name] ?? name
     }
 
@@ -655,6 +847,10 @@ struct SharedDeliveryView: View {
                         releases[index].readbacks = result.readbacks
                         releases[index].checks = result.checks
                         releases[index].start_checks = result.environment
+                        releases[index].store_conditions = result.store_conditions
+                        releases[index].testing = result.testing ?? releases[index].testing
+                        // Refresh reconciled request states without initiating a second store call.
+                        releases[index].operations = result.operations ?? releases[index].operations
                     }
                     return
                 }
@@ -678,11 +874,20 @@ struct SharedDeliveryView: View {
                     return
                 }
                 message = decoded.error ?? decoded.migrationError
-                if let digest = decoded.confirmation {
+                if decoded.state == "approval_saved" {
+                    message = "対象版と操作の承認を保存しました。"
+                } else if let digest = decoded.confirmation {
+                    if decoded.state == "approval_changed" {
+                        message = "承認後に配信内容が変わりました。対象版の確認票を確認してください。"
+                    }
+                    let preview = Array(arguments.prefix(2))
                     let document = try JSONSerialization.jsonObject(with: first) as? [String: Any]
-                    let data = try JSONSerialization.data(withJSONObject: document?["summary"] ?? [:],
+                    let summary: Any = decoded.state == "approval_changed"
+                        ? ["summary": document?["summary"] ?? [:], "changes": document?["changes"] ?? []]
+                        : document?["summary"] ?? [:]
+                    let data = try JSONSerialization.data(withJSONObject: summary,
                                                           options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                    pending = Approval(arguments: arguments, digest: digest, text: String(decoding: data, as: UTF8.self))
+                    pending = Approval(arguments: preview, digest: digest, text: String(decoding: data, as: UTF8.self))
                 } else if arguments[0] == "verify-publication" {
                     message = decoded.error ?? decoded.message
                 } else if ["store-status", "review-draft", "draft", "upload-build"].contains(arguments[0]) ||

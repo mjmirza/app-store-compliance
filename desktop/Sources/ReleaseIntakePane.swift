@@ -14,10 +14,13 @@ struct ReleaseIntake: Decodable, Identifiable, Sendable {
         let value: String
         let state: String
         let options: [Option]
+        let previous: String?
+        let reused_from: String?
 
         var status: String? {
-            ["prefilled": "登録設定から入力済み", "missing": "未記入", "undecided": "未定",
-             "changed": "登録設定が変更されました"][state]
+            if reused_from != nil { return "確認済み方針を引継ぎ" }
+            return ["prefilled": "登録設定から入力済み", "missing": "未記入", "undecided": "未定",
+             "changed": "登録設定が変更されました", "observed": "管理画面で確認済み"][state]
         }
     }
 
@@ -56,7 +59,7 @@ struct ReleaseIntakePane: View {
             Text("開始時の確認リスト").font(.title2.bold())
             Text(scope).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text("今回の対応プラットフォームは合っていますか？").font(.headline)
+                Text(intake.saved_at == nil ? "今回の対応プラットフォームは合っていますか？" : "今回の対応プラットフォーム").font(.headline)
                 Text(platform).storeGateCheckID("intake-platform")
             }
             Text("分かる範囲を保存できます。送信・配信開始・公開は、対象の操作ごとに承認します。")
@@ -67,7 +70,7 @@ struct ReleaseIntakePane: View {
                         let fields = intake.fields.filter { $0.group == group }
                         if !fields.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
-                                Text(["conditions": "配信条件", "declarations": "本人の回答が必要な申告", "testing": "テストの案内",
+                                Text(["conditions": "配信条件", "declarations": "申告の方針・根拠", "testing": "テストの案内",
                                       "devices": "実機と確認範囲"][group] ?? "").font(.headline)
                                 ForEach(fields) { field in entry(field) }
                             }
@@ -120,7 +123,12 @@ struct ReleaseIntakePane: View {
                 .labelsHidden()
                 .storeGateCheckID("intake-\(field.key)")
             }
-            Text(field.hint).font(.caption).foregroundStyle(.secondary)
+            if let previous = field.previous {
+                Text("変更前 \(field.options.first { $0.value == previous }?.label ?? (previous.isEmpty ? "未記入" : previous))")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(field.hint).font(.caption).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

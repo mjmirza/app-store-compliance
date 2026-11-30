@@ -64,7 +64,8 @@ struct SharedDeliveryUIChecks {
         try await click("test-copy", in: window)
         let copied = board.string(forType: .string) ?? ""
         guard copied.contains("1.0.12（ビルド 108）"),
-              copied.contains("https://play.google.com/apps/testing/org.example.fixture") else {
+              copied.contains("https://play.google.com/apps/testing/org.example.fixture"),
+              copied.contains("入手できない場合") else {
             throw Failure(description: "端末向け案内に対象版と参加リンクがありません")
         }
         try await click("test-stage-availability", in: window)
@@ -94,6 +95,7 @@ struct SharedDeliveryUIChecks {
         }
 
         try await click("release-\(ios)", in: window)
+        _ = try await anchor("release-detail-\(ios)")
         let unsaved = try cli(workspace, ["intake", ios])["intake"] as? [String: Any]
         guard unsaved?["saved_at"] is NSNull else { throw Failure(description: "既存案件に開始時の案内がありません") }
         try await click("intake-edit", in: window)
@@ -115,10 +117,17 @@ struct SharedDeliveryUIChecks {
         try await closeSheet(window)
         try await click("preflight-open", in: window)
         _ = try await anchor("preflight-content")
+        let storeConditions = try await anchor("store-conditions")
+        guard storeConditions.window === window.attachedSheet else {
+            throw Failure(description: "ストア条件が事前確認に表示されません")
+        }
         let preflight = try cli(workspace, ["preflight", ios])["preflight"] as? [String: Any]
         guard (preflight?["checks"] as? [[String: Any]])?.contains(where: {
             $0["name"] as? String == "authentication" && $0["outcome"] as? String == "reference_missing"
         }) == true else { throw Failure(description: "認証参照の未設定を照合できません") }
+        guard (preflight?["store_conditions"] as? [[String: Any]])?.contains(where: {
+            $0["key"] as? String == "agreements" && $0["value"] as? String == "active" && $0["observed_at"] is String
+        }) == true else { throw Failure(description: "契約の確認元と値を読み戻せません") }
         try await closeSheet(window)
         try await click("approval-packet", in: window)
         _ = try await anchor("packet-content")
@@ -127,6 +136,15 @@ struct SharedDeliveryUIChecks {
         guard stored?["baseline_at"] is String else {
             throw Failure(description: "確認票の比較基準が保存されていません")
         }
+        try await closeSheet(window)
+        _ = try cli(workspace, ["intake", ios, "--answers-json", "{\"price\":\"free\"}"])
+        try await click("approval-packet", in: window)
+        _ = try await anchor("packet-change-release")
+        let compared = try cli(workspace, ["approval-packet", ios])["approval_packet"] as? [String: Any]
+        let rows = (compared?["changes"] as? [[String: Any]])?.first { $0["id"] as? String == "release" }?["values"] as? [[String: Any]]
+        guard rows?.contains(where: {
+            $0["label"] as? String == "価格" && $0["before"] as? [String] == ["JPY 400"] && $0["after"] as? [String] == ["free"]
+        }) == true else { throw Failure(description: "確認票の変更前・変更後を読み戻せません") }
     }
 
     private static func anchor(_ id: String) async throws -> NSView {

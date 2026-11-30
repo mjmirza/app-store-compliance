@@ -15,7 +15,7 @@ def store_readback(target, release, phase):
         else:
             adapter = Apple(target)
             remote = adapter.test_status(release) if phase == "test" else adapter.status(release)
-        return {"source": source, "outcome": "observed", **remote}
+        return {"source": source, "outcome": "observed", "version": release["version"], **remote}
     except StoreError as exc:
         return {"source": source, "outcome": "unconfirmed", "http_status": exc.status, "message": str(exc)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
@@ -73,7 +73,8 @@ def device_readback(target, release, identifier):
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", build)):
             raise ValueError("端末の版またはビルド番号を取得できません。")
         same = (version, build) == (release["version"], release["build"])
-        message = "指定端末で対象版とビルドを照合しました。" if same else "端末に入っている版またはビルドが対象と異なります。"
+        message = ("指定端末で対象版とビルドを照合しました。" if same else
+                   f"端末は {version}（{build}）、対象は {release['version']}（{release['build']}）です。")
         return {"source": source, "outcome": "matches" if same else "mismatch", "message": message,
                 "version": version, "build": build}
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:

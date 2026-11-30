@@ -58,13 +58,17 @@ class Client:
                              method != "GET") from None
 
     def elements(self, path, params=None):
+        for response in self.pages(path, params):
+            yield from response["data"]
+
+    def pages(self, path, params=None):
         seen = set()
         while path:
             if path in seen or len(seen) >= 30:
                 raise StoreError("ストアAPIのページをすべて取得できません。")
             seen.add(path)
             response = self.request(path, params=params)
-            yield from response["data"]
+            yield response
             path, params = response.get("links", {}).get("next"), None
 
 
@@ -177,6 +181,68 @@ class Apple:
         app = self.client.request(f"/v1/apps/{self.app}")["data"]
         if app["id"] != self.app or app["attributes"]["bundleId"] != self.target["bundle"]:
             raise StoreError("App Store ConnectのアプリとBundle IDが一致しません。")
+
+    def configured_territories(self):
+        availability = self.client.request(f"/v1/apps/{self.app}/appAvailabilityV2")["data"]
+        identifier = availability["id"]
+        if availability["type"] != "appAvailabilities" or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier):
+            raise StoreError("App Store Connectの配信地域設定を照合できません。")
+        rows = self.client.elements(f"/v2/appAvailabilities/{identifier}/territoryAvailabilities", {
+            "include": "territory", "fields[territoryAvailabilities]": "available,territory", "limit": 200,
+        })
+        territories = {}
+        for row in rows:
+            territory = row["relationships"]["territory"]["data"]
+            code, available = territory["id"], row["attributes"]["available"]
+            if (row["type"] != "territoryAvailabilities" or territory["type"] != "territories"
+                    or not re.fullmatch(r"[A-Z]{3}", code) or type(available) is not bool or code in territories):
+                raise StoreError("App Store Connectの配信地域を一意に照合できません。")
+            territories[code] = available
+        if not territories:
+            raise StoreError("App Store Connectの配信地域を取得できません。")
+        return sorted(code for code, available in territories.items() if available)
+
+    def price_schedule(self, territories):
+        problem = "App Store Connectの配信地域と価格を読み戻せません。管理画面で照合してください。"
+        try:
+            schedule = self.client.request(f"/v1/apps/{self.app}/appPriceSchedule",
+                                           params={"include": "baseTerritory"})["data"]
+            identifier = schedule["id"]
+            base = schedule["relationships"]["baseTerritory"]["data"]
+            if (schedule["type"] != "appPriceSchedules" or not re.fullmatch(r"[A-Za-z0-9_-]+", identifier)
+                    or base["type"] != "territories" or not re.fullmatch(r"[A-Z]{3}", base["id"])):
+                raise ValueError()
+            required = {*territories, base["id"]}
+            params = {"include": "appPricePoint,territory", "fields[appPricePoints]": "customerPrice",
+                      "fields[territories]": "currency", "limit": 200}
+            prices = []
+            for group in ("manualPrices", "automaticPrices"):
+                for page in self.client.pages(f"/v1/appPriceSchedules/{identifier}/{group}", params):
+                    included = {(item["type"], item["id"]): item["attributes"] for item in page.get("included", [])}
+                    for item in page["data"]:
+                        rel = item["relationships"]
+                        territory = rel["territory"]["data"]
+                        if item["type"] != "appPrices" or territory["type"] != "territories":
+                            raise ValueError()
+                        code = territory["id"]
+                        if code not in required:
+                            continue
+                        point = rel["appPricePoint"]["data"]
+                        amount = included[("appPricePoints", point["id"])]["customerPrice"]
+                        currency = included[("territories", code)]["currency"]
+                        if (point["type"] != "appPricePoints" or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", amount)
+                                or not re.fullmatch(r"[A-Z]{3}", currency)):
+                            raise ValueError()
+                        attrs = item["attributes"]
+                        prices.append({"territory": code, "currency": currency, "price": amount,
+                                       "start": attrs["startDate"], "end": attrs["endDate"], "source": group})
+            if not territories or {item["territory"] for item in prices} != required:
+                raise ValueError()
+            return {"base_territory": base["id"], "prices": sorted(prices, key=lambda item: json.dumps(item, sort_keys=True))}
+        except StoreError:
+            raise
+        except (TypeError, KeyError, AttributeError, ValueError):
+            raise StoreError(problem) from None
 
     def test_status(self, release):
         self.check_app()
@@ -301,8 +367,13 @@ class Apple:
     def describe(self, action, release, remote):
         if remote.get("build") != release["build"] or remote.get("build_state") != "VALID":
             raise StoreError("ストアに紐づいた有効なビルドを対象版と照合してください。")
-        if release["publication"] != "manual" or remote.get("release_type") != "MANUAL":
-            raise StoreError("StoreGateからのApple審査・公開には、ストアと案件の双方で手動公開を設定してください。")
+        expected = {"manual": "MANUAL", "automatic": "AFTER_APPROVAL"}.get(release.get("publication"))
+        if not expected or remote.get("release_type") != expected:
+            raise StoreError("案件とApp Store Connectで公開方式が一致していることを確認してください。")
+        if action == "publish" and expected != "MANUAL":
+            raise StoreError("手動公開待ちの対象版を指定してください。")
+        territories = self.configured_territories()
+        observed_terms = {"store_territories": territories, "store_price_schedule": self.price_schedule(territories)}
         localizations = self.localizations(remote["version_id"])
         listing = {locale: {key: row["attributes"].get(key) for key in
                             ("description", "keywords", "supportUrl", "marketingUrl", "promotionalText", "whatsNew")}
@@ -321,11 +392,13 @@ class Apple:
         if action == "submit":
             if remote["state"] not in {"PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}:
                 raise StoreError("審査下書きの状態を確認してください。")
-            return {"effect": "この版の審査をリクエストします。公開は別の承認操作です。",
+            effect = ("対象版の審査をリクエストします。承認後に自動公開されます。" if expected == "AFTER_APPROVAL" else
+                      "対象版の審査をリクエストします。公開は別の承認操作です。")
+            return {**observed_terms, "effect": effect,
                     "submission_id": self.review_draft(remote), "listing": listing, "store_screenshots": screenshots}
         if remote["state"] != "PENDING_DEVELOPER_RELEASE":
             raise StoreError("承認済みの手動公開待ちの版を確認してください。")
-        return {"effect": "承認済みの対象版の公開をリクエストします。", "listing": listing, "store_screenshots": screenshots}
+        return {**observed_terms, "effect": "承認済みの対象版の公開をリクエストします。", "listing": listing, "store_screenshots": screenshots}
 
     def apply(self, action, remote, operation):
         if action == "submit":
@@ -336,14 +409,29 @@ class Apple:
             self.client.request("/v1/appStoreVersionReleaseRequests", "POST", object_data(
                 "appStoreVersionReleaseRequests", relationships={"appStoreVersion": ref("appStoreVersions", remote["version_id"])}))
 
-    def reconciled(self, action, before, remote, release):
-        if (before.get("version_id"), release["build"]) != (remote.get("version_id"), remote.get("build")):
+    def reconciled(self, action, before, remote, release, operation):
+        if not before.get("app") or not before.get("version_id") or (
+            before["app"], before["version_id"], release["build"]
+        ) != (remote.get("app"), remote.get("version_id"), remote.get("build")):
             return False
         accepted = {"WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_DEVELOPER_RELEASE", "PENDING_APPLE_RELEASE",
                     "PROCESSING_FOR_DISTRIBUTION", "READY_FOR_DISTRIBUTION", "READY_FOR_SALE"}
         if action == "publish":
             accepted -= {"WAITING_FOR_REVIEW", "IN_REVIEW", "PENDING_DEVELOPER_RELEASE"}
-        return remote.get("state") in accepted
+        if remote.get("state") not in accepted:
+            return False
+        if action != "submit":
+            return True
+        submission = operation.get("submission_id")
+        if not isinstance(submission, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", submission):
+            return False
+        row = self.client.request(f"/v1/reviewSubmissions/{submission}")["data"]
+        if (row["id"] != submission or row["attributes"].get("platform") != remote.get("platform")
+                or row["attributes"].get("state") not in {"WAITING_FOR_REVIEW", "IN_REVIEW", "COMPLETING", "COMPLETE"}):
+            return False
+        return any(item.get("relationships", {}).get("appStoreVersion", {}).get("data")
+                   == ref("appStoreVersions", remote["version_id"])["data"] for item in self.client.elements(
+                       f"/v1/reviewSubmissions/{submission}/items", {"include": "appStoreVersion"}))
 
 
 def play_listing(metadata, locale):
@@ -367,14 +455,18 @@ class Google:
         track = play_track_name(release["track"])
         result = self.client.request(f"/androidpublisher/v3/applications/{self.app}/tracks/{track}/releases")
         versions = []
+        track_builds = set()
         for item in result.get("releases", []):
             active = [str(artifact.get("versionCode")) for artifact in item.get("activeArtifacts", [])]
-            if item.get("track") == track and release["build"] in active:
-                versions.append({"state": item["releaseLifecycleState"], "active_builds": active})
+            if item.get("track") == track:
+                track_builds.update(active)
+                if release["build"] in active:
+                    versions.append({"state": item["releaseLifecycleState"], "active_builds": active,
+                                     "versionCode": release["build"]})
         if len(versions) > 1:
             raise StoreError("同じversionCodeが複数の配信に含まれています。Play Consoleで確認してください。")
-        return {"app": self.app, "track": release["track"], "versionCode": release["build"],
-                **(versions[0] if versions else {"state": "not_observed"})}
+        return {"app": self.app, "track": release["track"],
+                **(versions[0] if versions else {"state": "not_observed", "other_builds": sorted(track_builds)})}
 
     def is_published(self, release, remote):
         return (release["track"] == "production" and remote["state"] == "RELEASE_LIFECYCLE_STATE_PUBLISHED"
