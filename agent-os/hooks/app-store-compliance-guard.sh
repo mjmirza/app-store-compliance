@@ -3454,7 +3454,7 @@ def resolve_main(b, pkg):
     if len(found) != 1 or not found[0].endswith(JS_EXT) or not within(found[0], b):
         return []
     # A bundler may pick another file. a platform or other variant beside it, a link on the way, or resolver config.
-    if variant_sibling(found[0]) or linked_between(found[0], b) or bundler_config():
+    if variant_sibling(found[0]) or linked_between(found[0], b) or bundler_config(b):
         return []
     return found
 
@@ -3482,37 +3482,59 @@ def linked_between(path, folder):
         p = os.path.dirname(p)
 
 
-BUNDLER_CFG, ALL_FILES = [], []
+ALL_FILES = []
 BUNDLER_PREFIXES = (".babelrc", "babel.config.", "metro.config.", "webpack.config.", "vite.config.", "rollup.config.",
-                    "esbuild.config.", "esbuild.", "rspack.config.")
+                    "esbuild.config.", "esbuild.", "rspack.config.", "rsbuild.config.", "next.config.", "nuxt.config.",
+                    "astro.config.", "svelte.config.", "vue.config.", "remix.config.", "craco.config.", ".parcelrc",
+                    "snowpack.config.", "bunfig.toml", ".swcrc", "farm.config.", "tsup.config.")
+PKG_RESOLVE_KEYS = ("babel", "browser", "react-native", "alias", "imports")
 
 
-def bundler_config():
-    # Any bundler or babel config anywhere outside node_modules, whatever it says. tsconfig counts with paths or baseUrl.
-    if BUNDLER_CFG:
-        return BUNDLER_CFG[0]
-    root = os.environ.get("RC_ROOT", "")
-    hit = not root or not os.path.isdir(root)
-    for d, dirs, names in ([] if hit else os.walk(root)):
+def config_name_hit(d, n):
+    # One file name. Bundler config by name, tsconfig with any path setting, a package.json that remaps files.
+    f = os.path.join(d, n)
+    if n.startswith(BUNDLER_PREFIXES):
+        return True
+    if n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
+        s = read(f)
+        return s is None or any(k in s for k in ('"paths"', '"baseUrl"', '"extends"', '"rootDirs"'))
+    if n == "package.json":
+        try:
+            with open(f, encoding="utf-8") as fh:
+                data = json.load(fh)
+            return not isinstance(data, dict) or any(k in data for k in PKG_RESOLVE_KEYS)
+        except (OSError, ValueError):
+            return True
+    return False
+
+
+def tree_hit(top):
+    # The whole tree below top, outside node_modules. A linked folder or a walk error counts as config.
+    errors = []
+    for d, dirs, names in os.walk(top, onerror=errors.append):
         dirs[:] = [x for x in dirs if x != "node_modules"]
-        for n in names:
-            f = os.path.join(d, n)
-            if n.startswith(BUNDLER_PREFIXES):
-                hit = True
-            elif n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
-                s = read(f)
-                hit = s is None or '"paths"' in s or '"baseUrl"' in s
-            elif n == "package.json":
-                try:
-                    with open(f, encoding="utf-8") as fh:
-                        hit = "babel" in json.load(fh)
-                except (OSError, ValueError, TypeError):
-                    hit = True
-            if hit:
-                break
-        if hit:
+        if any(os.path.islink(os.path.join(d, x)) for x in dirs):
+            return True
+        if any(config_name_hit(d, n) for n in names):
+            return True
+    return bool(errors)
+
+
+def bundler_config(start):
+    # The scanned top root and the app folder whole, and every folder above start up to the filesystem root.
+    root, app = os.environ.get("RC_ROOT", ""), os.environ.get("RC_APP", "")
+    hit = not root or not os.path.isdir(root) or not app or not os.path.isdir(app)
+    if not hit:
+        hit = tree_hit(root) or (os.path.realpath(app) != os.path.realpath(root) and tree_hit(app))
+    p = os.path.realpath(start)
+    while not hit:
+        try:
+            hit = any(config_name_hit(p, n) for n in os.listdir(p))
+        except OSError:
+            hit = True
+        if os.path.dirname(p) == p:
             break
-    BUNDLER_CFG.append(hit)
+        p = os.path.dirname(p)
     return hit
 
 
@@ -4063,7 +4085,7 @@ revenuecat_paywall_present() {
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
   local plat=""
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
-  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" RC_ROOT="$DIR" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" RC_ROOT="${SCAN_TOP:-$DIR}" RC_APP="$DIR" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
@@ -8553,6 +8575,7 @@ print_deadlines() {
 
 echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
+SCAN_TOP="$(cd "$DIR" 2>/dev/null && pwd -P)" || SCAN_TOP="${DIR%/}"   # the top scanned root, kept when a multi-app scan moves DIR
 rule_pack_line
 ROOTS="$(app_roots)"
 ALL_APP_ROOTS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -n "$r" ] && (cd "$r" 2>/dev/null && pwd -P); done)"

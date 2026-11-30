@@ -6633,6 +6633,35 @@ gs_check "2455-29 a .babelrc in a nested folder gives no clearance" "$D" 'APPLE-
 D="$(mk_main_pkg '{"main":"entry.js"}')"
 printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"},"babel":{"plugins":[["module-resolver",{"alias":{"./iap":"./src/local"}}]]}}' > "$D/package.json"
 gs_check "2455-30 a babel section in the project package.json gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A repository with two apps. The scan of each app still sees the Babel config at the repository root.
+mk_two_apps() {
+  local d a; d="$(mktemp -d)"
+  a="$(mk_main_pkg '{"main":"entry.js"}')"; mkdir -p "$d/apps"; mv "$a" "$d/apps/a"
+  printf '{"appId":"com.x.a","appName":"a","webDir":"www"}\n' > "$d/apps/a/capacitor.config.json"
+  mkdir -p "$d/apps/b/ios/App/App"; printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"}}' > "$d/apps/b/package.json"
+  printf '{"appId":"com.x.b","appName":"b","webDir":"www"}\n' > "$d/apps/b/capacitor.config.json"
+  printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$d/apps/b/ios/App/App/Info.plist"
+  echo "$d"
+}
+D="$(mk_two_apps)"; rr_run "$D"
+rr_has '^Apps\. 2 app roots' && ! rr_has 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' && ok "gs 2455-31 control, two apps with no Babel config, the folder main still clears" || bad "gs 2455-31 control, two apps with no Babel config, the folder main still clears (rc=$RC)"
+printf "module.exports = { plugins: [['module-resolver', { alias: { './iap': './local' } }]] };\n" > "$D/babel.config.js"; rr_run "$D"
+rr_has '^Apps\. 2 app roots' && rr_has 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' && ok "gs 2455-32 a Babel config at the repository root of a two-app scan gives no clearance" || bad "gs 2455-32 a Babel config at the repository root of a two-app scan gives no clearance (rc=$RC)"
+rm -rf "$D"
+# Other ways a resolver hides from the config check. each one gives no clearance.
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '{"extends":"@company/tsconfig/base.json"}\n' > "$D/tsconfig.json"
+gs_check "2455-33 a tsconfig that extends another config gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"
+printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"},"browser":{"./src/iap/entry.js":"./src/local.js"}}' > "$D/package.json"
+gs_check "2455-34 a browser map in the project package.json gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf 'module.exports = { webpack: (c) => c };\n' > "$D/next.config.js"
+gs_check "2455-35 a framework bundler config such as next.config.js gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; X="$(mktemp -d)"; printf '{"plugins":[]}\n' > "$X/.babelrc"; ln -s "$X" "$D/shared"
+gs_check "2455-36 a linked folder in the tree, which the walk cannot see into safely, gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+rm -rf "$X"
+X="$(mktemp -d)"; D="$(mk_main_pkg '{"main":"entry.js"}')"; mv "$D" "$X/proj"; printf '{"plugins":[]}\n' > "$X/babel.config.json"
+gs_check "2455-37 a Babel config above the scanned folder gives no clearance" "$X/proj" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+rm -rf "$X"
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
