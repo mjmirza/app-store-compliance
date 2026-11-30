@@ -7,10 +7,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
-- Every other pipe into `grep -q` in the guard test now reads a here-string too, 298 of them, and a new case checks that `rr_has` and `sh_at` still find a hit at the top of a 2 MB report (#2459).
+- Every other pipe into `grep -q` in the guard test now reads a here-string too, 298 grep pipelines in all. A new case checks that the helpers and the inline form still find a hit at the top of a 2 MB report, and another fails if any assertion pipes into `grep -q` again (#2459).
 - A bare native app under a root framework app is scanned as its own app when a library project or module sits beside it. The check took its answer from the last project file it read, so a library found after the app hid the app. New cases also pin the `DefaultReactNativeHost` marker, the scanned-root exclusion for a folder named `src`, glob characters in the scanned path, and the lockfile filter of the cookie and tracker checks (#2446).
-- `APPLE-ACCESSIBILITY-REDUCEMOTION` reads a regex literal after a custom Swift operator such as `≈` as a regex, so a `/*` inside it no longer hides the animation code after it. New cases show the read of code, not comments and strings, against inputs the raw text search got wrong (#2454).
-- `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` follows a RevenueCat paywall barrel written as `.mjs`, `.cjs`, `.mts` or `.cts`, and a folder import through the folder's `package.json` `main` field when it stays inside that folder. A new case covers `PaywallFooterView` in a Dart part file (#2455).
+- `APPLE-ACCESSIBILITY-REDUCEMOTION` reads a regex literal after a custom Swift operator such as `≈` as a regex when a space separates them, so a `/*` inside it no longer hides the animation code after it. New cases show the read of code, not comments and strings, against inputs the raw text search got wrong (#2454).
+- `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` follows a RevenueCat paywall barrel written as `.mjs`, `.cjs`, `.mts` or `.cts`, and a folder import through the folder's `package.json` `main` field when every file it resolves to stays inside that folder, a symlinked one included. A new case covers `PaywallFooterView` in a Dart part file (#2455).
 
 ## 2.5.5 (2026-11-30)
 

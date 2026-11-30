@@ -393,7 +393,8 @@ def motion_code(content, objc=False):
             j, e = i + 1, line_end(i)
             while j < e and content[j] != "/":
                 j += 2 if content[j] == "\\" else 1
-            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or _swift_operator_char(content[p])
+            # A slash touching an operator character joins that operator token, so only a spaced slash opens a regex.
+            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or (p < i - 1 and _swift_operator_char(content[p]))
             word = _REGEX_WORD.search(content, max(0, p - 7), p + 1)
             if j < e and (starts or word or '"' in content[i + 1 : j]):
                 blank(i + 1, j)

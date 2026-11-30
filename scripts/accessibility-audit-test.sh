@@ -1468,7 +1468,11 @@ func g() { withAnimation { } }
 EOF
 rm_case ident-division V.swift clean << 'EOF' && ok "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment" || bad "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment"
 let t = x ≈ y
-let v = a /b // withAnimation
+let v = a/b // withAnimation
+EOF
+rm_case op-token V.swift finding << 'EOF' && ok "2454-6 a slash inside a custom operator token such as ≈/ does not open a regex" || bad "2454-6 a slash inside a custom operator token such as ≈/ does not open a regex"
+infix operator ≈/
+_ = 6≈/withAnimation { 4 }/2
 EOF
 rm -rf "$RM_DIR"
 

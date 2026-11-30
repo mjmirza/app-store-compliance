@@ -3424,9 +3424,11 @@ def resolve_main(b, pkg):
     except (OSError, ValueError, AttributeError):
         return []
     m = os.path.normpath(os.path.join(b, main)) if isinstance(main, str) and main else ""
-    if not m.startswith(b + os.sep) or not os.path.realpath(m).startswith(os.path.realpath(b) + os.sep):
+    if not m.startswith(b + os.sep):
         return []
-    return resolve_js(b, "./" + os.path.relpath(m, b))
+    # Each final file is checked after the extension is added, so a link out of the folder never counts.
+    root = os.path.realpath(b) + os.sep
+    return [x for x in resolve_js(b, "./" + os.path.relpath(m, b)) if os.path.realpath(x).startswith(root)]
 
 
 TOK_CACHE, PROV_CACHE = {}, {}

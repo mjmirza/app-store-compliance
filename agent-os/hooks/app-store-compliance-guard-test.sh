@@ -6549,9 +6549,15 @@ printf "export const helper = 1;\n" > "$D/src/iap/lib/entry.js"; printf "export 
 gs_check "2455-6 a package.json main that re-exports nothing is flagged, its index is not read" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-mkdir -p "$D/src/iap"; printf '{"name":"iap","main":"../../../outside.js"}\n' > "$D/src/iap/package.json"
+mkdir -p "$D/src/iap"; printf '{"name":"iap","main":"../../outside.js"}\n' > "$D/src/iap/package.json"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/outside.js"
 gs_check "2455-7 a package.json main pointing out of its folder is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"; X="$(mktemp -d)"
+mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$X/outside.ts"; ln -s "$X/outside.ts" "$D/src/iap/lib/entry.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
+gs_check "2455-12 a package.json main whose source file links out of the folder is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+rm -rf "$X"
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
@@ -7125,8 +7131,12 @@ sh_at() { grep -q -e "^      file\. $1\$" <<<"$(grep -A1 -e 'APPLE-2.1-STAGING-B
 # 2459 a hit near the top of a 2 MB output. A pipe into grep -q dies of SIGPIPE here and reads it as a miss.
 SAVED_OUT="$OUT"
 OUT="$(printf '  [HIGH] APPLE-2.1-STAGING-BACKEND x\n      file. App/X.swift:4\n'; head -c 2000000 /dev/zero | tr '\0' 'x' | fold -w 100)"
-[ "${#OUT}" -gt 65536 ] && rr_has 'STAGING-BACKEND' && sh_at 'App/X\.swift:4' && ok "2459-1 rr_has and sh_at find a top hit in a 2 MB output" || bad "2459-1 rr_has and sh_at find a top hit in a 2 MB output"
+[ "${#OUT}" -gt 65536 ] && rr_has 'STAGING-BACKEND' && sh_at 'App/X\.swift:4' && grep -q 'STAGING-BACKEND' <<<"$OUT" \
+  && grep -q 'file\. App/X\.swift:4' <<<"$(grep -A1 'STAGING-BACKEND' <<<"$OUT")" && ok "2459-1 the helpers and the inline here-string form find a top hit in a 2 MB output" || bad "2459-1 the helpers and the inline here-string form find a top hit in a 2 MB output"
 OUT="$SAVED_OUT"; unset SAVED_OUT
+# 2459 the suite itself holds no pipe into a quiet grep outside a comment, so a reverted assertion fails here.
+PIPED="$(grep -nE '\|[[:space:]]*grep[[:space:]]+(-[A-Za-z]*q|--quiet)' "$HERE/app-store-compliance-guard-test.sh" | grep -vE '^[0-9]+:[[:space:]]*#')"
+[ -z "$PIPED" ] && ok "2459-2 no assertion pipes into grep -q" || bad "2459-2 no assertion pipes into grep -q: $(head -3 <<<"$PIPED")"
 D="$(mk_ship 'import Foundation
 
 let base = "http://localhost:3000"')"
