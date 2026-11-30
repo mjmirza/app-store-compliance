@@ -2,6 +2,12 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## Unreleased
+
+### Fixed
+
+- The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
+
 ## 2.5.5 (2026-11-30)
 
 A patch release. The repo now installs as an agent plugin in Claude Code and Codex. The staging backend check reads single-quoted and template JavaScript strings and skips hosts that only a React Native dev build runs. Fixes cut false findings on weak account deletion, a RevenueCat paywall behind a barrel or a Dart part file, build output and lockfiles in the source scan, and Reduce Motion animations named only in comments. The guard reads a targetSdkVersion(35) call, the privacy manifest validator rejects blank values, deadline warnings print on any Windows console, and on Windows the installer no longer runs the WSL launcher in place of Git Bash. It is a patch version.
