@@ -10309,6 +10309,49 @@ rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\n
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
 rm -rf "$D"
+t3_gradle silent "a dollar-slashy string opened with a slash pair stays uncertain" 'plugins { id "com.android.dynamic-feature" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
+t3_gradle silent "an apply plugin argument that is a variable is uncertain" 'def example = "com.android.application"
+def S0 = "com.android.library"
+apply plugin: S0'
+t3_gradle silent "a backslash in a triple-quoted string is uncertain" 'apply plugin: "com.android.application"
+def note = """a\"""
+apply plugin: "com.android.library"
+"""'
+t3_gradle silent "a unicode escape outside strings is uncertain" 'plugins { id "myorg.android.lib" }
+def x = \u0022
+apply plugin: "com.android.application"
+\u0022'
+t3_gradle silent "another Android plugin beside the app plugin is uncertain" 'plugins {
+    id "com.android.application"
+    id "com.android.dynamic-feature"
+}'
+t3_gradle silent "two catalog keys naming one alias with different ids are uncertain" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = { id = \"com.android.library\", version.ref = \"agp\" }
+android_application = { id = \"com.android.application\", version.ref = \"agp\" }"
+# An apply call the reader does not recognise, here the Kotlin typed form, leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\napply<LibraryPlugin>()\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 an unrecognised apply call beside the app plugin is uncertain" || ok "2415 an unrecognised apply call beside the app plugin is uncertain"
+rm -rf "$D"
+# The default catalog is read only at the settings root, and only when settings does not redefine catalogs.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+printf 'plugins { alias(libs.plugins.appPlugin) }\n' > "$D/app/build.gradle"; printf 'include(":app")\n' > "$D/settings.gradle"
+mkdir -p "$D/app/gradle"; printf '[plugins]\nappPlugin = { id = "com.android.application", version = "8.5.0" }\n' > "$D/app/gradle/libs.versions.toml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a catalog outside the settings root is not used" || ok "2415 a catalog outside the settings root is not used"
+mkdir -p "$D/gradle"; mv "$D/app/gradle/libs.versions.toml" "$D/gradle/libs.versions.toml"
+printf 'include(":app")\ndependencyResolutionManagement { versionCatalogs { libs { from(files("other.toml")) } } }\n' > "$D/settings.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a settings file that redefines catalogs is uncertain" || ok "2415 a settings file that redefines catalogs is uncertain"
+rm -rf "$D"
+t3_gradle silent "a dollar-slashy string beside a non-Android plugin stays uncertain" 'plugins { id "myorg.android.lib" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

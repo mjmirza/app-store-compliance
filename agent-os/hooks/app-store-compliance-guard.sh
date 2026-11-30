@@ -7368,13 +7368,11 @@ OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
 Q = chr(34) + chr(39)
 PLUGIN_ID = re.compile(r"[A-Za-z0-9_.-]+")
 PLUGINS_OPEN = re.compile(r"plugins\s*\{")
-ID_STMT = re.compile(r"id\s*\(?\s*S(\d+)\s*\)?(?:\s+version\s*\(?\s*S\d+\s*\)?)?")
-KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*S\d+\s*\)(?:\s+version\s*\(?\s*S\d+\s*\)?)?")
+ID_STMT = re.compile(r"id\s*\(?\s*\x00(\d+)\x00\s*\)?(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
+KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*\x00\d+\x00\s*\)(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
 ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
-APPLY_LINE = re.compile(r"apply\s*\(?\s*plugin\s*[:=]\s*S(\d+)\s*\)?")
-ANY_APPLY = re.compile(
-    r"\bapply\s*\(?\s*(?:plugin|from)\b|\bpluginManager\b|\bplugins\s*[{.]"
-)
+APPLY_LINE = re.compile(r"apply\s*\(?\s*plugin\s*[:=]\s*\x00(\d+)\x00\s*\)?")
+ANY_APPLY = re.compile(r"\bapply\b|\bpluginManager\b|\bplugins?\b")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -7415,7 +7413,9 @@ def launcher(act):
 
 
 def mask_build(text):
-    # Drops comments (nested block comments too) and swaps each string literal for an S<n> token.
+    # Drops comments (nested block comments too) and swaps each string literal for a NUL-delimited token.
+    if chr(0) in text:
+        return None
     out, lits, i, n, depth = [], [], 0, len(text), 0
     while i < n:
         c = text[i]
@@ -7440,6 +7440,8 @@ def mask_build(text):
             delim = c * 3 if text.startswith(c * 3, i) else c
             j, val = i + len(delim), []
             while j < n and not text.startswith(delim, j):
+                if len(delim) == 3 and text[j] == chr(92):
+                    return None
                 if len(delim) == 1 and text[j] == chr(92):
                     if j + 1 >= n:
                         return None
@@ -7453,7 +7455,7 @@ def mask_build(text):
             if j >= n:
                 return None
             lits.append("".join(val))
-            out.append(" S" + str(len(lits) - 1) + " ")
+            out.append(" " + chr(0) + str(len(lits) - 1) + chr(0) + " ")
             i = j + len(delim)
             continue
         if c == "{":
@@ -7473,8 +7475,8 @@ def plugin_ids(text, mod, ceiling, groovy):
     if masked is None:
         return None
     code, lits = masked
-    # A slash left in Groovy may open a slashy or dollar-slashy string, which is not masked.
-    if groovy and "/" in code:
+    # A backslash may be a unicode escape, and in Groovy a slash or dollar may open an unmasked string.
+    if chr(92) in code or (groovy and ("/" in code or "$" in code)):
         return None
     ids, catalog, depth, lines = set(), False, 0, []
     for line in code.split(chr(10)):
@@ -7531,7 +7533,7 @@ def plugin_ids(text, mod, ceiling, groovy):
 
 
 def catalog_plugins(mod, ceiling):
-    # Maps each [plugins] alias in the nearest gradle/libs.versions.toml to its plugin id.
+    # Maps each alias in the default libs catalog at the settings root to its plugin id, or None.
     try:
         import tomllib
     except ImportError:
@@ -7539,27 +7541,32 @@ def catalog_plugins(mod, ceiling):
     d = os.path.abspath(mod)
     ceiling = os.path.abspath(ceiling)
     while True:
-        cat = os.path.join(d, "gradle", "libs.versions.toml")
-        if os.path.isfile(cat):
-            try:
-                with open(cat, "rb") as fh:
-                    plugins = tomllib.load(fh).get("plugins", {})
-            except (OSError, ValueError):
-                return None
-            ids = {}
-            for key, val in plugins.items():
-                pid = val.get("id") if isinstance(val, dict) else str(val).split(":")[0]
-                if isinstance(pid, str):
-                    ids[re.sub(r"[-_]", ".", key)] = pid
-            return ids
-        if any(
-            os.path.isfile(os.path.join(d, f))
-            for f in ("settings.gradle", "settings.gradle.kts")
-        ):
-            return None
+        settings = [os.path.join(d, f) for f in ("settings.gradle", "settings.gradle.kts") if os.path.isfile(os.path.join(d, f))]
+        if settings:
+            break
         if d == ceiling or os.path.dirname(d) == d:
             return None
         d = os.path.dirname(d)
+    if len(settings) != 1:
+        return None
+    try:
+        with open(settings[0], encoding="utf-8", errors="replace") as fh:
+            if "versionCatalogs" in fh.read(2_000_000):
+                return None
+        with open(os.path.join(d, "gradle", "libs.versions.toml"), "rb") as fh:
+            plugins = tomllib.load(fh).get("plugins", {})
+    except (OSError, ValueError):
+        return None
+    ids = {}
+    for key, val in plugins.items():
+        pid = val.get("id") if isinstance(val, dict) else str(val).split(":")[0]
+        if not isinstance(pid, str):
+            return None
+        name = re.sub(r"[-_]", ".", key)
+        if name in ids and ids[name] != pid:
+            return None
+        ids[name] = pid
+    return ids
 
 
 def app_module(path, ceiling):
@@ -7574,11 +7581,8 @@ def app_module(path, ceiling):
         return False
     with open(builds[0], encoding="utf-8", errors="replace") as fh:
         ids = plugin_ids(fh.read(2_000_000), mod, ceiling, not builds[0].endswith(".kts"))
-    return (
-        ids is not None
-        and "com.android.application" in ids
-        and "com.android.library" not in ids
-    )
+    # Any other Android plugin beside the application plugin makes the module type uncertain.
+    return ids is not None and {i for i in ids if i.startswith("com.android.")} == {"com.android.application"}
 
 
 def judge(path):
