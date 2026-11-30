@@ -4381,45 +4381,42 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     return !written(par);
   });
   const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
-  // A literal test that is known true or false, else undefined.
-  const lit = (t) => {
-    t = bare(t);
-    if (!t) return undefined;
-    if (t.type === "BooleanLiteral") return t.value;
-    if (t.type === "NumericLiteral") return t.value !== 0;
-    if (t.type === "StringLiteral") return t.value !== "";
-    if (t.type === "NullLiteral" || (t.type === "Identifier" && t.name === "undefined") || (t.type === "UnaryExpression" && t.operator === "void")) return false;
-    if (t.type === "UnaryExpression" && t.operator === "!") { const v = lit(t.argument); return v === undefined ? undefined : !v; }
-    return undefined;
-  };
-  // True when node sits in a branch that a literal test never takes.
-  const dead = (node) => {
-    for (let cur = node, e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
-      const [p, k] = e;
-      if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && ((k === "consequent" && lit(p.test) === false) || (k === "alternate" && lit(p.test) === true))) return true;
-      if (p.type === "LogicalExpression" && k === "right" && ((p.operator === "&&" && lit(p.left) === false) || (p.operator === "||" && lit(p.left) === true) || (p.operator === "??" && lit(p.left) !== undefined && lit(p.left) !== false))) return true;
-      if ((p.type === "WhileStatement" || p.type === "ForStatement") && k === "body" && lit(p.test) === false) return true;
+  // The call, or an await of it, is a whole statement, a return value or an arrow body, in blocks only up to its function.
+  const unconditional = (c) => {
+    let cur = c, e = up.get(cur);
+    if (e && e[0].type === "AwaitExpression" && e[1] === "argument") { cur = e[0]; e = up.get(cur); }
+    if (!e) return false;
+    if (e[0].type === "ArrowFunctionExpression" && e[1] === "body") return true;
+    if (!((e[0].type === "ExpressionStatement" && e[1] === "expression") || (e[0].type === "ReturnStatement" && e[1] === "argument"))) return false;
+    for (cur = e[0], e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
+      const [q, k] = e;
+      if (k !== "body") return false;
+      if (q.type === "Program" || /Function|Method$/.test(q.type)) return true;
+      if (q.type !== "BlockStatement") return false;
     }
     return false;
   };
+  // A named import may only be called directly. Any other use, a write, an argument or a store, gives the main result.
+  const callsOnly = (v) => (uses.get(v) || []).every((u) => declUse(u) || (!!u[0] && u[0].type === "CallExpression" && u[1] === "callee"));
+  const imported = (ks) => ks.some((k) => k === "named" || k === "space" || k === "invertase");
+  const intact = (v, ks) => ks.includes("named") ? callsOnly(v) : readsOnly(v);
   let g = 0, a = 0;
   for (const c of calls) {
     const m = member(c.callee), p = m ? prop(m) : null, obj = m ? name(m.object) : null;
     if (obj === "GoogleSignin" && GSI.has(p)) g = 1;
-    // Every Apple form needs a reachable call, a plain receiver or callee bound only by the ES import, and no writes.
-    if (android || dead(c)) continue;
-    if (p === "performRequest" && obj && m.object.type === "Identifier" && only(obj, "invertase") && readsOnly(obj)) {
+    // Every Apple form needs a plain, unconditional call on a receiver or callee bound only by the ES import.
+    if (android || c.type !== "CallExpression" || c.callee.type === "OptionalMemberExpression" || !unconditional(c)) continue;
+    if (p === "performRequest" && obj && m.object.type === "Identifier" && only(obj, "invertase")) {
       const arg = c.arguments[0], v = name(arg);
       if (loginObj(arg, obj)) a = 1;
       // An options variable counts only as a const used once, by this call, and never changed or passed on.
       else if (v && only(v, "const") && loginObj(decls.get(v), obj) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
     }
-    const callee = bare(c.callee);
-    if (callee && callee.type === "Identifier" && only(callee.name, "named")) a = 1;
-    if (p === "signInAsync" && obj && m.object.type === "Identifier" && only(obj, "space") && readsOnly(obj)) a = 1;
+    if (c.callee.type === "Identifier" && only(c.callee.name, "named")) a = 1;
+    if (p === "signInAsync" && obj && m.object.type === "Identifier" && only(obj, "space")) a = 1;
   }
-  // A loaded copy of the module, or a namespace member written anywhere, leaves the file to the main reading.
-  if (loadsModule || [...binds].some(([v, ks]) => ks.includes("space") && !readsOnly(v))) a = 0;
+  // A loaded copy of either module, or any write or other use of an imported binding, gives the main result.
+  if (loadsModule || [...binds].some(([v, ks]) => imported(ks) && !intact(v, ks))) a = 0;
   out.push(f + "\t" + g + "\t" + a);
 }
 process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'

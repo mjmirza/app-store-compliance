@@ -5662,13 +5662,42 @@ export const apple = () => appleAuth.performRequest($WRAPPED);" 1
   gsi_case "gsi-49 a require of the Invertase module gives the main result" '' "$GSI_CAP
 const appleAuth = require(\"@invertase/react-native-apple-authentication\");
 export const apple = () => appleAuth.performRequest($WRAPPED);" 1
+  # Only an unconditional call counts, and any write or other use of an imported binding gives the main result.
+  EXPO_NAMED='import { signInAsync } from "expo-apple-authentication";'
+  gsi_case "gsi-50 a signInAsync call behind false ?? does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+export const apple = () => false ?? signInAsync();" 1
+  gsi_case "gsi-51 a signInAsync call in a for loop update does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+export function apple() { for (; false; signInAsync()) {} }" 1
+  gsi_case "gsi-52 a reassigned named import does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+signInAsync = () => null;
+export const apple = () => signInAsync();" 1
+  gsi_case "gsi-53 a named import reassigned by destructuring does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+({ signInAsync } = { signInAsync: () => null });
+export const apple = () => signInAsync();" 1
+  gsi_case "gsi-54 an optional call of the named import does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+export const apple = () => signInAsync?.();" 1
+  gsi_case "gsi-55 a call under an if statement does not count" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+export function apple(ready: boolean) { if (ready) { signInAsync(); } }" 1
+  gsi_case "gsi-56 a namespace import passed as an argument does not count" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$GSI_CAP
+register(Apple);
+export const apple = () => Apple.signInAsync();" 1
+  gsi_case "gsi-57 an awaited signInAsync statement in an async function counts" "$EXPO_DEP" "$EXPO_NAMED
+$GSI_CAP
+export async function apple() { await signInAsync(); }" 0
   # Main's own text reading already accepts this one, so it is a control, not proof of unwrapping.
   gsi_case "gsi-29 a LOGIN value followed by as any still counts, as on main" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
   gsi_case "gsi-30 a computed string key requestedOperation still counts" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN });" 0
 else
-  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-49 need node and @babel/parser\n'
+  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-57 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
