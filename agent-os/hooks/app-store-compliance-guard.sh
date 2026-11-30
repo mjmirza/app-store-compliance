@@ -4599,7 +4599,6 @@ def schemes(pbxproj, files):
     # Configurations archived by this project's own schemes. None when there are none or any scheme is unclear.
     bundle = os.path.dirname(pbxproj)
     name = os.path.basename(bundle)
-    mention = re.compile(r'[":/]' + re.escape(name) + r'"')
     found, seen = set(), False
     for path in files:
         try:
@@ -4607,15 +4606,15 @@ def schemes(pbxproj, files):
                 text = fh.read()
         except OSError:
             return None
-        if not path.startswith(bundle + os.sep):
-            if mention.search(text):
-                return None
-            continue
         try:
             tree = ET.fromstring(text)
         except ET.ParseError:
             return None
-        refs = [e.get("ReferencedContainer") for e in tree.iter() if e.tag == "BuildableReference"]
+        refs = [e.get("ReferencedContainer") or "" for e in tree.iter() if e.tag == "BuildableReference"]
+        if not path.startswith(bundle + os.sep):
+            if any(os.path.basename(r.split(":", 1)[-1].rstrip("/")).lower() == name.lower() for r in refs):
+                return None
+            continue
         if not refs or any(r != "container:" + name for r in refs):
             return None
         tags = [e for e in tree.iter() if e.tag == "ArchiveAction"]
@@ -4937,17 +4936,6 @@ def main(paths, root):
         except OSError:
             return 1
         if not hits:
-            continue
-        explained = True
-        for line in hits:
-            m = XC_LINE_RE.match(line.split("//", 1)[0].strip())
-            if not (
-                m
-                and m.group(1) == TARGET_KEY
-                and not applies(m.group(2), None)
-            ):
-                explained = False
-        if explained:
             continue
         real = os.path.realpath(p)
         try:

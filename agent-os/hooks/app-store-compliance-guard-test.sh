@@ -9512,8 +9512,8 @@ D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n/*\nIPHONEOS_DEPLOYME
 i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
 gs_check "i13-cmt-1 control, a block-commented 15.0 in an xcconfig never overrides a live 12.0" "$D" "$I13" 1
 D="$(i13_dir)"
-i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0; /* IPHONEOS_DEPLOYMENT_TARGET = 15.0; */' '' '' ''
-gs_check "i13-cmt-2 control, a block-commented 15.0 in the project never overrides a live 12.0" "$D" "$I13" 1
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0; /* was; IPHONEOS_DEPLOYMENT_TARGET = 15.0; */' '' '' ''
+gs_check "i13-cmt-2 control, a 15.0 inside a block comment holding a semicolon never overrides a live 12.0" "$D" "$I13" 1
 D="$(i13_dir)"
 i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' '' '' ''
 gs_check "i13-var-1 an app 15.0 set through a variable overrides a project 12.0" "$D" "$I13" 0
@@ -9549,6 +9549,22 @@ for p in 'SUPPORTED_PLATFORMS = "$(PLATS)"; PLATS = "macosx iphoneos iphonesimul
   i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' "$p" "$p" Mac.xcconfig Mac.xcconfig ''
   gs_check "i13-plat-4 control, a platform list that is not a literal string never proves a target is not iOS" "$D" "$I13" 1
 done
+# Final review. Each case warns on main and stays flagged here.
+for ref in "ReferencedContainer='container:App.xcodeproj'" 'ReferencedContainer="container:App&#46;xcodeproj"'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/App.xcworkspace/xcshareddata/xcschemes"
+  printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference %s></BuildableReference>\n   <ArchiveAction buildConfiguration = "Debug"></ArchiveAction>\n</Scheme>\n' "$ref" > "$D/App.xcworkspace/xcshareddata/xcschemes/Debug.xcscheme"
+  i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+  gs_check "i13-sch-4 control, a workspace scheme that archives Debug is read however it quotes the project" "$D" "$I13" 1
+done
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/Other.xcodeproj/xcshareddata/xcschemes"; printf '<Scheme\n' > "$D/Other.xcodeproj/xcshareddata/xcschemes/Broken.xcscheme"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-sch-5 control, a scheme that cannot be parsed keeps every warning" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'SDKROOT = iphoneos\nIPHONEOS_DEPLOYMENT_TARGET = $(MIN_IOS)\nMIN_IOS = 12.0\nIPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-var-3 control, a 12.0 through a variable beside a simulator-only 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n#include "Missing.xcconfig"\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
