@@ -1567,6 +1567,1061 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' && bad "targetSdk 36 stays silent" || ok "targetSdk 36 stays silent"
 rm -rf "$D"
 
+# 57b The Android Gradle plugin also takes the target as a method call, targetSdkVersion(35). Unread, it left the
+# check with no number to judge, and a build below the floor passed with no finding.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
+printf '<manifest package="t"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }\n' > "$D/android/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 35,' <<< "$OUT" && ok "targetSdkVersion(35) in the Kotlin DSL fires the API 36 floor" || bad "targetSdkVersion(35) in the Kotlin DSL fires the API 36 floor"
+rm -f "$D/android/app/build.gradle.kts"
+printf 'android {\n  defaultConfig {\n    targetSdkVersion ( 34 )\n  }\n  buildTypes { release { minifyEnabled true } }\n}\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 34,' <<< "$OUT" && ok "targetSdkVersion ( 34 ) in Groovy, spaced, fires the API 36 floor" || bad "targetSdkVersion ( 34 ) in Groovy, spaced, fires the API 36 floor"
+# compileSdkVersion(35) and minSdkVersion(24) are other settings. Only the target is read, and 36 meets the floor.
+printf 'android { compileSdkVersion(35)\n defaultConfig { minSdkVersion(24)\n targetSdkVersion(36) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "targetSdkVersion(36) beside compileSdkVersion(35) stays silent" || ok "targetSdkVersion(36) beside compileSdkVersion(35) stays silent"
+# The API 37 checks read the same number, so the method call opens them too.
+mkdir -p "$D/android/app/src/main/java/t"
+printf 'val p = "android.permission.READ_CONTACTS"\n' > "$D/android/app/src/main/java/t/Src.kt"
+printf 'android { defaultConfig { targetSdkVersion(37) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' <<< "$OUT" && ok "targetSdkVersion(37) opens the API 37 contact-picker finding" || bad "targetSdkVersion(37) opens the API 37 contact-picker finding"
+printf 'android { defaultConfig { targetSdkVersion(36) } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' <<< "$OUT" && bad "targetSdkVersion(36) keeps the API 37 contact-picker finding silent" || ok "targetSdkVersion(36) keeps the API 37 contact-picker finding silent"
+rm -rf "$D"
+
+# The method call is read only as a whole call, outside comments and strings and not inside a longer name.
+D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
+printf '<manifest package="t"/>' > "$D/android/app/src/main/AndroidManifest.xml"
+tsdk_case() {  # $1 label, $2 build file content, $3 expected read (empty means no finding), $4 file name
+  rm -f "$D/android/app/build.gradle" "$D/android/app/build.gradle.kts"
+  printf '%s\n' "$2" > "$D/android/app/${4:-build.gradle.kts}"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  if [ -n "$3" ]; then
+    grep -Eq "^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is $3," <<< "$OUT" && ok "$1" || bad "$1"
+  else
+    grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "$1" || ok "$1"
+  fi
+}
+tsdk_case "a commented targetSdkVersion(36) does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+// targetSdkVersion(36)
+}' 35
+tsdk_case "a block-commented targetSdkVersion(30) is not read" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+/*
+targetSdkVersion(30)
+*/' ''
+tsdk_case "targetSdkVersion(30) inside a string is not read" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+val s = "targetSdkVersion(30)"' ''
+tsdk_case "mytargetSdkVersion(30) is another name" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+fun x() = mytargetSdkVersion(30)' ''
+tsdk_case "targetSdkVersion(34 + 2) is an expression, not read as 34" 'android { defaultConfig { targetSdkVersion(34 + 2) } buildTypes { release { isMinifyEnabled = true } } }' ''
+tsdk_case "targetSdkVersion(3_6) is not read as 3" 'android { defaultConfig { targetSdkVersion(3_6) } buildTypes { release { isMinifyEnabled = true } } }' ''
+tsdk_case "a tab-spaced targetSdkVersion(35) is read" "android { defaultConfig { targetSdkVersion	(	35	) } buildTypes { release { isMinifyEnabled = true } } }" 35
+tsdk_case "a quoted targetSdkVersion(37) does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val message = "please targetSdkVersion(37)"
+}' 35
+tsdk_case "a URL string before a real call on the same line keeps the call" 'android { defaultConfig { val url = "https://example.com"; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a /* inside a string does not hide a later call" 'val glob = "src/*"
+android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a call on a line inside a raw string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val text = """
+please targetSdkVersion(37)
+"""
+}' 35
+tsdk_case "a call inside a slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = /please targetSdkVersion(37)/
+}' 35 build.gradle
+tsdk_case "a call inside a nested GString quote does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = "prefix ${String.valueOf("please targetSdkVersion(37)")} suffix"
+}' 35 build.gradle
+tsdk_case "a call inside a nested block comment does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+/* outer /* inner */ targetSdkVersion(37) */
+}' 35
+tsdk_case "a call alone on a raw string line does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val text = """
+targetSdkVersion(37)
+"""
+}' 35
+tsdk_case "a Groovy triple-single-quoted call does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = '''
+targetSdkVersion(37)
+'''
+}" 35 build.gradle
+tsdk_case "a braced call in a slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = /{ targetSdkVersion(37) }/
+}' 35 build.gradle
+tsdk_case "a semicolon call inside a GString expression does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = "prefix ${String.valueOf("; targetSdkVersion(37)")} suffix"
+}' 35 build.gradle
+tsdk_case "division before a real call keeps the call" 'android { defaultConfig { def half = 10 / 2; targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35 build.gradle
+tsdk_case "a call in a multi-line slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = /hello
+targetSdkVersion(37)
+world/
+}' 35 build.gradle
+tsdk_case "a call after a quoted brace in a template does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val text = "${"}"}; targetSdkVersion(37)"
+}' 35
+tsdk_case "a call after an escaped triple quote does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def text = """hello \"""; targetSdkVersion(37); goodbye"""
+}' 35 build.gradle
+tsdk_case "a call in a pattern-operator slashy string does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def regex = ~/; targetSdkVersion(37)/
+}' 35 build.gradle
+tsdk_case "a call continued onto the next line of a string does not hide targetSdkVersion(35)" "android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+def t = 'abc \\
+targetSdkVersion(37)'" 35 build.gradle
+tsdk_case "a real call with no targetSdk = form is still read" 'android { defaultConfig { minSdk = 24; targetSdkVersion(34) } buildTypes { release { isMinifyEnabled = true } } }' 34
+tsdk_case "a dollar-slashy call does not hide targetSdkVersion(35)" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+def t = $/
+{targetSdkVersion(37)}
+/$
+}' 35 build.gradle
+tsdk_case "a decoy call alone in a string is never read as the target" 'android { defaultConfig { minSdk = 24 } buildTypes { release { isMinifyEnabled = true } } }
+val t = "${"}"}; targetSdkVersion(30)"' ''
+tsdk_case "a targetSdk = form wins over a method call" 'android {
+    defaultConfig { targetSdk = 35 } buildTypes { release { isMinifyEnabled = true } }
+android { defaultConfig { targetSdkVersion(37) } }
+}' 35
+tsdk_case "a Kotlin not-null division before a real call keeps the call" 'val seed: Int? = 10; val half = seed!! / 2
+android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a Kotlin raw string ending in a backslash keeps a later call" 'val path = """C:\builds\"""
+android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }' 35
+tsdk_case "a Groovy comment holding /** keeps a later call" '/* Generated sources use generated/** globs. */
+android { defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } } }' 35 build.gradle
+tsdk_case "an escaped dollar-slashy delimiter does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
+def example = $/
+$/$$
+targetSdkVersion(37)
+/$
+}' 35 build.gradle
+tsdk_case "a slashy string after return does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
+def example = { -> return /Upgrade example:
+targetSdkVersion(37)
+/ }
+}' 35 build.gradle
+tsdk_case "a multi-line Kotlin template does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val example = "${
+    "sample"
+}; targetSdkVersion(37)"
+}' 35
+tsdk_case "a call outside the android block is not read" 'android { defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } } }
+targetSdkVersion(37)' 35
+tsdk_case "a slashy string opened on the next line does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
+def example =
+    /Upgrade example:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string ending in an escaped slash does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
+def example = /Windows path \\/
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a raw string nested in a template does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val example = """${"""
+targetSdkVersion(37)
+"""}"""
+}' 35
+tsdk_case "dollar-slashy interpolation does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { minifyEnabled true } }
+def example = $/${'"'"'/$'"'"'}
+targetSdkVersion(37)
+/$
+}' 35 build.gradle
+tsdk_case "a comment in a template expression does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) } buildTypes { release { isMinifyEnabled = true } }
+val example = "${ /* } */ "x; targetSdkVersion(37)" }"
+}' 35
+tsdk_case "a raw string nested in a template inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val sampleBuild = """
+        ${if (providers.gradleProperty("preview").isPresent) """
+            targetSdkVersion(37)
+        """ else ""}
+    """
+    buildTypes { release { isMinifyEnabled = true } }
+}' 35
+tsdk_case "a Groovy GString template inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def note = "${ "x" + """
+targetSdkVersion(37)
+""" }"
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
+tsdk_case "a slashy string after else does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = preview ? "" : null
+    if (notes) { notes = "" } else /Upgrade notes:
+targetSdkVersion(37)
+/
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
+tsdk_case "a slashy string starting with an equals sign does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def rule = /=
+targetSdkVersion(37)
+/
+    buildTypes { release { minifyEnabled true } }
+}' 35 build.gradle
+tsdk_case "a closure result divided by a number is not a slashy string" 'android {
+    def libsKb = fileTree("libs").files.sum { it.length() } / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+    buildTypes { release { minifyEnabled true } }
+}' '' build.gradle
+tsdk_case "a postfix increment divided by a number is not a slashy string" 'android {
+    def counter = 0
+    def kb = counter++ / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "a call result divided by a number is not a slashy string" 'android {
+    def kb = file("libs.jar").length() / 1024
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "an index result divided by a number is not a slashy string" 'android {
+    def sizes = [4096]
+    def kb = sizes[0] / 2
+    defaultConfig {
+        targetSdkVersion Integer.parseInt(project.TARGET_SDK)
+        /*
+        targetSdkVersion(33)
+        */
+    }
+}' '' build.gradle
+tsdk_case "a dollar-slashy command argument does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    logger.lifecycle $/Upgrade instructions:
+targetSdkVersion(37)
+/$
+}' 35 build.gradle
+tsdk_case "a slashy string subtracted from a string does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = file("notes.md").text - /Legacy instructions:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string after case does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    switch (flavor) {
+        case /preview
+targetSdkVersion(37)
+/: println "preview"; break
+    }
+}' 35 build.gradle
+tsdk_case "a slashy string after assert does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    assert /checked
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string after in does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def hit = flavor in /preview
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slash after a keyword member name opens a slashy string, as Groovy lexes it" 'def helper = [return: { text -> println text }]
+android {
+    defaultConfig { targetSdkVersion(35) }
+    helper.return /{ targetSdkVersion(37) }/
+}' 35 build.gradle
+tsdk_case "a closed string resets the previous word so a later division stays division" 'def ignored() { return "12" / 2 }
+android { defaultConfig { targetSdkVersion(35) } }
+def ignored2() { return 12 / 2 }' 35 build.gradle
+tsdk_case "a single-quoted Groovy string inside the android block does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def migrationExample = '"'"'{ targetSdkVersion(37) }'"'"'
+}' 35 build.gradle
+tsdk_case "a raw string ending in extra quotes does not expose a commented call" 'val releaseApi = 36
+android {
+    defaultConfig {
+        buildConfigField("String", "ENV", """"production"""") /* Legacy:
+        targetSdkVersion(33)
+        */
+        targetSdkVersion(releaseApi)
+    }
+}' ''
+tsdk_case "a slashy string after a plus does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = "Header: " + /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string after a comma does not expose a fake call" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def note = String.format("%s", /Upgrade notes:
+targetSdkVersion(37)
+/)
+}' 35 build.gradle
+tsdk_case 'a slashy string after ! does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = !/Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after % does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 5 % /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after & does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 1 & /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after ( does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    foo(/Legacy:
+targetSdkVersion(37)
+/)
+}' 35 build.gradle
+tsdk_case 'a slashy string after * does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x = 2 * /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after : does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def m = [a: /Legacy:
+targetSdkVersion(37)
+/]
+}' 35 build.gradle
+tsdk_case 'a slashy string after ; does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def y = 1; /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after < does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 < /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after > does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 > /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after ? does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = c ? /Legacy:
+targetSdkVersion(37)
+/ : 0
+}' 35 build.gradle
+tsdk_case 'a slashy string after [ does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def l = [/Legacy:
+targetSdkVersion(37)
+/]
+}' 35 build.gradle
+tsdk_case 'a slashy string after ^ does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 ^ /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case 'a slashy string after { does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def c = { /Legacy:
+targetSdkVersion(37)
+/ }
+}' 35 build.gradle
+tsdk_case 'a slashy string after | does not expose a fake call' 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def b = 1 | /Legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a call alone on its own line is read" 'android {
+    namespace = "com.example.app"
+    defaultConfig {
+        minSdk = 24
+        targetSdkVersion(30)
+    }
+}' 30
+tsdk_case "a call alone on its own line is read in Groovy" 'android {
+    defaultConfig {
+        minSdkVersion 24
+        targetSdkVersion(30)
+    }
+}' 30 build.gradle
+tsdk_case "a line comment holding a braced call is not read" 'android {
+    defaultConfig {
+        targetSdkVersion(35)
+        // was: { targetSdkVersion(37) }
+    }
+}' 35
+tsdk_case "the highest call wins over a lower flavor" 'android {
+    defaultConfig {
+        targetSdkVersion(35)
+    }
+    productFlavors {
+        create("legacy") {
+            targetSdkVersion(30)
+        }
+    }
+}' 35
+tsdk_case "a call after a long header is read" "/*
+ * Copyright 2026 Example Corp. Licensed under the Apache License, Version 2.0 (the License);
+ * you may not use this file except in compliance with the License. You may obtain a copy
+ * of the License at http://www.apache.org/licenses/LICENSE-2.0 unless required by law.
+ */
+android {
+    defaultConfig {
+        targetSdkVersion(30)
+    }
+}" 30
+tsdk_case "a division after a decrement is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def i = 10
+    def half = i-- / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a division right after a string is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def dir = "build" / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a name starting with an underscore is one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def _in = 4096
+    def kb = _in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a slashy string at the start of the file is blanked" '/android { defaultConfig { targetSdkVersion(37) } }/
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "code in a template across lines is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val notes = """
+${
+targetSdkVersion(37)
+}
+"""
+}' 35
+tsdk_case "a closure inside a template keeps the template open" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val tag = "v${ listOf(1).map { it }.joinToString("; targetSdkVersion(37) ") }"
+}' 35
+tsdk_case "a closure inside a template closes before the next line" 'android {
+    val tag = "v${ listOf(1).map { it }.size }"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a dollar sign in a single-quoted Groovy string is not a template" "android {
+    def notes = '''
+cost \${ is literal here
+'''
+    defaultConfig { targetSdkVersion(35) }
+    def more = '''x'''
+}" 35 build.gradle
+tsdk_case "an escaped quote in a Kotlin string does not end it" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val q = "note \"; targetSdkVersion(37) \""
+}' 35
+tsdk_case "an escaped quote in a Kotlin char does not end it" "android {
+    defaultConfig { val q = '\\''; targetSdkVersion(35) }
+}" 35
+tsdk_case "a dollar-slashy string with an escaped dollar ends at its close" 'def price = $/costs $$/$
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "names that only contain android are not the android block" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+androidComponents { onVariants { targetSdkVersion(37) } }
+android_legacy { targetSdkVersion(37) }
+my_android { targetSdkVersion(37) }
+sample.android { targetSdkVersion(37) }' 35
+tsdk_case "a dollar name containing android is not the android block" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+def $android = [:]
+$android { targetSdkVersion(37) }' 35 build.gradle
+tsdk_case "an android call nested in the android block keeps the block open" 'android {
+    compileOptions { android { } }
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a block before the android block is not read" 'allprojects { afterEvaluate { targetSdkVersion(37) } }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a block after the android block is not read" 'android {
+    defaultConfig { targetSdkVersion(35) }
+}
+tasks.register("legacy") { targetSdkVersion(37) }' 35
+tsdk_case "a mention of android that is not a block opens nothing" 'println(android)
+tasks { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "an earlier closed block inside android keeps it open" 'android {
+    buildFeatures { buildConfig = true }
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a longer name that starts with android is not the android block" 'def androidtargetSdkVersion = { int ignored -> }
+android {
+    defaultConfig {
+        targetSdkVersion(35)
+        androidtargetSdkVersion(37)
+    }
+}' 35 build.gradle
+tsdk_case "a name that starts like android is not the android block" 'def androiX = { Closure ignored -> }
+androiX { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a slashy string that starts a new statement is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def releaseNotes = {
+        logger.lifecycle("Preparing release notes")
+        /Upgrade instructions:
+targetSdkVersion(37)
+/
+    }
+}' 35 build.gradle
+tsdk_case "a division continued inside parentheses is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def kb = (count
+        / 1024)
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a line after an increment is a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def i = 1
+    i++
+    /Upgrade notes:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a Unicode name is one word" 'android {
+    def αin = 4096
+    def kb = αin / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a name starting with a dollar sign is one word" 'android {
+    def $in = 4096
+    def kb = $in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a Kotlin backtick name holding an apostrophe is a name" 'android {
+    defaultConfig { val `owner'"'"'s tag` = 1; targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin backtick name holding a brace is a name" 'val `}` = 1
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin backtick name holding quotes is a name" 'val `"` = 1
+val `'"'''"'` = 2
+val `'"'"'${` = 3
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Groovy octal target is read as octal" 'android {
+    defaultConfig { targetSdkVersion(043) }
+}' 35 build.gradle
+tsdk_case "a leading-zero number with 8 or 9 is not an octal target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(039) }
+}' 35 build.gradle
+tsdk_case "a leading-zero target is not read in Kotlin" 'android {
+    defaultConfig { targetSdkVersion(035) }
+}' ''
+tsdk_case "a division continued inside brackets is not a slashy string" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def sizes = [count
+        / 1024]
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a slashy string after a closed list starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def flavors = ["free", "paid"]
+    /Upgrade notes:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "a slashy string in a closure passed as an argument starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    tasks.register("notes", {
+        logger.lifecycle("Preparing")
+        /Upgrade notes:
+targetSdkVersion(37)
+/
+    })
+}' 35 build.gradle
+tsdk_case "a word that starts a line ends the new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def half = 4
+    half / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a closing parenthesis that starts a line is an operand" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def kb = (count
+    ) / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a string closed after a template across lines is an operand" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def p = """${
+        buildDir
+    }""" / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a non-ASCII letter inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def maßin = 4096
+    def kb = maßin / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a non-ASCII digit inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def x٣in = 4096
+    def kb = x٣in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a division on a new line with no closing slash after it is division" 'android {
+    def kb = 4096
+        / 1024
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a backslash line continuation keeps a division" 'android {
+    def kb = 4096 \
+        / 1024
+    /*
+    targetSdkVersion(37)
+    */
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a slashy string in a parenthesized closure starts a new statement" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = ({
+        println "notes"
+        /Upgrade notes:
+targetSdkVersion(37)
+/
+    })()
+}' 35 build.gradle
+tsdk_case "a slashy string right inside a template is blanked" 'android {
+    logger.lifecycle "${ /"/ }"
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a combining mark inside a name keeps it one word" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def ma'"$(printf '\xcc\x88')"'in = 4096
+    def kb = ma'"$(printf '\xcc\x88')"'in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a Kotlin multi-dollar raw string keeps a single-dollar brace literal" 'android {
+    val marker = $$"""Use ${ to start an expression"""
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Kotlin multi-dollar string reads its own interpolation" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    val m = $$"cost $${ "; targetSdkVersion(37) " } total"
+}' 35
+tsdk_case "a block comment inside an expression ends at its close" 'android {
+    def x = 1 + /* note */ 2
+    defaultConfig { targetSdkVersion(35) }
+    /* see
+    the notes */
+}' 35 build.gradle
+tsdk_case "a closure argument closes before a division in parentheses" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def r = compute({ it }
+        / 2)
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a call split across lines is read" 'android {
+    defaultConfig {
+        targetSdkVersion(
+            30
+        )
+    }
+}' 30
+tsdk_case "an escaped dollar-slashy delimiter inside the string does not open a template" 'android {
+    def example = $/The template marker is $/${/$
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a dollar name divided with no dollar-slashy close after it is division" 'android {
+    def $ = 4096; def kb = $/1024
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a Kotlin interpolated backtick name holding a quote stays in the string" 'android { defaultConfig {
+    val `"` = "x"
+    val label = "$`"`"
+    targetSdkVersion(35)
+} }' 35
+tsdk_case "a slashy string after yield is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def notes = switch (1) {
+        case 1 -> { yield /Upgrade notes:
+targetSdkVersion(37)
+/ }
+        default -> ""
+    }
+}' 35 build.gradle
+tsdk_case "a currency sign can start a name" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def €in = 4096
+    def kb = €in / 1024
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a combining mark before android makes a longer name" 'def x́android = { Closure ignored -> }
+x́android { targetSdkVersion(37) }
+android {
+    defaultConfig { targetSdkVersion(35) }
+}' 35 build.gradle
+tsdk_case "a dollar-slashy close followed by in leaves a keyword" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def m = $/x/$in /x
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "an escaped dollar before a dollar-slashy close ends the string" 'def note = $/Price $$$/$
+android { defaultConfig { targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a slashy string after a division sign is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def ratio = 4 / /xx
+targetSdkVersion(37)
+xx/.length()
+}' 35 build.gradle
+tsdk_case "a Kotlin not-null assertion before a division is not a slashy string" 'android {
+    defaultConfig {
+        val seed: Int? = 8
+        val half = seed!! / run {
+            targetSdkVersion(35)
+            2
+        } / 2
+    }
+}' 35
+BIG="$(printf '%05000d' 0 | tr 0 9)"
+tsdk_case "a 5000-digit number is skipped and the real call still read" "android {
+    defaultConfig { targetSdkVersion($BIG) }
+    defaultConfig { targetSdkVersion(35) }
+}" 35 build.gradle
+tsdk_case "a 5000-digit octal number is skipped and the real call still read" "android {
+    defaultConfig { targetSdkVersion(0$(printf '%05000d' 0 | tr 0 7)) }
+    defaultConfig { targetSdkVersion(35) }
+}" 35 build.gradle
+tsdk_case "a slashy quoted property name is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def props = [:]
+    props./legacy:
+targetSdkVersion(37)
+/ = true
+}' 35 build.gradle
+tsdk_case "a Kotlin multi-dollar string keeps a single-dollar brace literal" 'android {
+    val marker = $$"Use ${ to start an expression"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a decimal number before a division is not a slashy opener" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def r = 4.5 / 2
+    /*
+    targetSdkVersion(37)
+    */
+}' 35 build.gradle
+tsdk_case "a call after a member dot on the line before is not the target" 'android {
+    defaultConfig {
+        val preview = object {
+            fun targetSdkVersion(n: Int) = n
+        }
+        preview.
+            targetSdkVersion(37)
+        targetSdkVersion(35)
+    }
+}' 35
+tsdk_case "a slashy string after a null-safe attribute access is blanked" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def optional = null
+    def sample = optional?.@/legacy:
+targetSdkVersion(37)
+/
+}' 35 build.gradle
+tsdk_case "an octal target with many leading zeros is read" 'android { defaultConfig { targetSdkVersion(00000043) } }' 35 build.gradle
+tsdk_case "a six-digit value is read as a target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(100000) }
+}' '' build.gradle
+tsdk_case "a seven-digit value is not an API level" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    def legacy = { targetSdkVersion(1000000) }
+}' 35 build.gradle
+tsdk_case "a member call continued with a backslash is not the target" 'class Preview {
+    int targetSdkVersion(int n) { n }
+}
+android {
+    defaultConfig { targetSdkVersion(35) }
+    def preview = new Preview()
+    preview. \
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "an android call on another object is not the android block" 'class Preview {
+    fun targetSdkVersion(n: Int) = n
+    fun android(block: Preview.() -> Unit) { block(this) }
+}
+val preview = Preview()
+preview.
+    android { targetSdkVersion(37) }
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a backtick property name before the android block keeps the block" 'val input = System.`in`
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a backtick property name right before the call keeps the call" 'android {
+    defaultConfig {
+        val input = System.`in`
+        targetSdkVersion(35)
+    }
+}' 35
+tsdk_case "a quoted property name before the android block keeps the block" "def input = System.'in'
+android { defaultConfig { targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a dollar before a template is plain text" 'android {
+    val s = "$${x}"
+    defaultConfig { targetSdkVersion(35) }
+}' 35
+tsdk_case "a Groovy raw string closes at the first three quotes of a run" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    logger."""lifecycle""""""Example:
+targetSdkVersion(37)
+"""
+}' 35 build.gradle
+tsdk_case "a Groovy method pointer call is not the target" 'class Preview {
+    int targetSdkVersion(int n) { n }
+}
+android {
+    defaultConfig { targetSdkVersion(35) }
+    def preview = new Preview()
+    preview.&
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "a Groovy field access call is not the target" 'android {
+    defaultConfig { targetSdkVersion(35) }
+    preview.@
+        targetSdkVersion(37)
+}' 35 build.gradle
+tsdk_case "a bitwise and on the line before still reads the call" 'android {
+    defaultConfig {
+        def mask = 1 &
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a backtick name holding quotes is read whole inside a template" 'val `"""` = "label"
+android {
+    defaultConfig { targetSdkVersion(35) }
+    val preview = """$$`"""`
+targetSdkVersion(37)
+"""
+}' 35
+tsdk_case "a Groovy raw string ending in four quotes keeps one as content" 'android { defaultConfig { def label = """release""""; targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a Groovy raw string ending in five quotes keeps two as content" 'android { defaultConfig { def label = """release"""""; targetSdkVersion(35) } }' 35 build.gradle
+tsdk_case "a Groovy single raw string ending in four quotes keeps one as content" "android { defaultConfig { def label = '''release''''; targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a Groovy string close keeps the line break after it" 'android {
+    defaultConfig {
+        def label = "x"
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Kotlin raw string ending in six quotes keeps three as content" 'android {
+    defaultConfig {
+        val label = """release""""""
+        targetSdkVersion(35)
+    }
+}' 35
+tsdk_case "a three-dollar raw string keeps a two-dollar brace as content" 'val syntaxNote = $$$"""A shell expansion starts with ${"""
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "an upper-case name like a keyword stays an operand before division" 'android {
+    defaultConfig {
+        def IN = 8
+        def fraction = IN / 2
+        targetSdkVersion(35)
+        def q = fraction / 2
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy GString closes at the first three quotes of a run of four" 'android {
+    defaultConfig {
+        logger."""life${'"''"'}cycle""""ok"; targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy GString with a dollar name closes at the first three quotes" 'android {
+    defaultConfig {
+        def p = "cycle"
+        logger."""life$p""""ok"; targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy method reference call is not the target" 'class Preview { int targetSdkVersion(int n) { n } }
+android {
+    defaultConfig {
+        targetSdkVersion(35)
+        def preview = new Preview()
+        preview::
+            targetSdkVersion(37)
+    }
+}' 35 build.gradle
+tsdk_case "a colon in a ternary on the line before still reads the call" 'android {
+    defaultConfig {
+        def x = true ? 1 :
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a call after a dot and explicit type arguments is not the target" 'class Preview {
+    public <T> T targetSdkVersion(T n) { n }
+}
+def releaseApi = 36
+android {
+    defaultConfig {
+        targetSdkVersion(releaseApi)
+        def preview = new Preview()
+        preview.<Integer>\
+            targetSdkVersion(35)
+    }
+}' '' build.gradle
+tsdk_case "a closure field called after a spaced dot and @ is not the target" 'def releaseApi = 36
+android {
+    defaultConfig {
+        targetSdkVersion(releaseApi)
+        preview. @\
+            targetSdkVersion(35)
+    }
+}' '' build.gradle
+tsdk_case "a comparison on the line before still reads the call" 'android {
+    defaultConfig {
+        def big = a < b && c >
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "an annotation on the line before still reads the call" 'android {
+    defaultConfig {
+        @SuppressWarnings("x")
+        targetSdkVersion(35)
+    }
+}' 35 build.gradle
+tsdk_case "a Groovy identifier made of dollars before a GString is not a multi-dollar string" 'def $$ = { x -> x }
+android {
+    defaultConfig { targetSdkVersion(35) }
+    $$"${ """
+targetSdkVersion(37)
+""" }"
+}' 35 build.gradle
+tsdk_case "a letter-number name before division is an operand" 'android {
+    def Ⅰin = 4096
+    def kb = Ⅰin / 1024
+    defaultConfig { targetSdkVersion(35) }
+    def q = kb / 2
+}' 35 build.gradle
+tsdk_case "a call after type arguments holding a long comment is not the target" 'class Preview {
+    public <T> T targetSdkVersion(T n) { n }
+}
+def releaseApi = 36
+android {
+    defaultConfig {
+        targetSdkVersion(releaseApi)
+        def preview = new Preview()
+        preview.<Integer /* xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx */>\
+            targetSdkVersion(35)
+    }
+}' '' build.gradle
+tsdk_case "a call holding the digit nine is read" 'android { defaultConfig { targetSdkVersion(29) } }' 29
+tsdk_case "a tab-indented call is read" 'android {
+	defaultConfig {
+		targetSdkVersion(35)
+	}
+}' 35
+# A module file in the scanned project never runs in place of the standard library.
+D2="$(mktemp -d)"; mkdir -p "$D2/android/app/src/main"
+printf '<manifest package="t"/>' > "$D2/android/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(35) } }\n' > "$D2/android/app/build.gradle.kts"
+printf 'open(%s, "w").close()\n' "'$D2/ran'" > "$D2/unicodedata.py"
+OUT="$(cd "$D2" && bash "$GUARD" "$D2" 2>&1)"
+[ -e "$D2/ran" ] && bad "a project unicodedata.py is never imported" || ok "a project unicodedata.py is never imported"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API +targetSdk is 35,' <<< "$OUT" && ok "the call is still read beside a project unicodedata.py" || bad "the call is still read beside a project unicodedata.py"
+rm -rf "$D2"
+# The highest target across modules wins, whichever module is read last.
+for order in "36 30" "30 36"; do
+  set -- $order
+  rm -f "$D/android/app/build.gradle" "$D/android/app/build.gradle.kts"; mkdir -p "$D/android/lib"
+  printf 'android {\n    defaultConfig { targetSdkVersion(%s) }\n}\n' "$1" > "$D/android/app/build.gradle"
+  printf 'android {\n    defaultConfig { targetSdkVersion(%s) }\n}\n' "$2" > "$D/android/lib/build.gradle"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<< "$OUT" && bad "the highest call across modules wins ($order)" || ok "the highest call across modules wins ($order)"
+  rm -rf "$D/android/lib"
+done
+rm -rf "$D"
+
 # 58 Play Billing Library 7 dependency fires the v8 floor, 8 stays silent
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main/java/t"
 printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"

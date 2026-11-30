@@ -1271,7 +1271,7 @@
       "guideline": "Target API level",
       "title": "App does not target the current required API level",
       "severity": "critical",
-      "detection": "targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher.",
+      "detection": "targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher. The guard also reads the `targetSdkVersion(35)` method form, but only when no `targetSdk = 35` form exists, only inside the `android { }` block and never as a call on another object, skipping it inside comments, strings and string templates, reading a Groovy leading-zero number as octal, and only when `python3` is available. The grep recipe below does none of that, so check each hit by eye.",
       "signals": [
         "targetSdkVersion",
         "targetSdk"
