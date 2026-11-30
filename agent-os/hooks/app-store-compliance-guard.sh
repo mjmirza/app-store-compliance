@@ -4283,6 +4283,7 @@ const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; 
 const name = (n) => { n = bare(n); return n && n.type === "Identifier" ? n.name : null; };
 const member = (c) => { c = bare(c); return c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null; };
 const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property.name : null) : (m.property.type === "StringLiteral" ? m.property.value : null);
+const plainText = (a) => !a ? null : a.type === "StringLiteral" ? a.value : (a.type === "TemplateLiteral" && a.expressions.length === 0) ? a.quasis[0].value.cooked : null;
 // A key counts only when it is a plain name or a string, never a computed expression.
 const keyOf = (p) => p.key.type === "StringLiteral" ? p.key.value : (!p.computed && p.key.type === "Identifier" ? p.key.name : null);
 const isLogin = (v) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === "appleAuth"; };
@@ -4304,7 +4305,8 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
   // Every binding of each name in the file, and every place it is used as a value.
-  const calls = [], binds = new Map(), uses = new Map(), decls = new Map(), up = new Map(), viaRequire = new Set();
+  const calls = [], binds = new Map(), uses = new Map(), decls = new Map(), up = new Map();
+  let loadsModule = false;
   let dynamic = false;
   const bind = (v, kind) => { if (v) { if (!binds.has(v)) binds.set(v, []); binds.get(v).push(kind); } };
   const pat = (p, kind) => {
@@ -4322,7 +4324,12 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     if (!n || typeof n !== "object") continue;
     if (Array.isArray(n)) { for (const x of n) st.push([x, par, key, gp]); continue; }
     const t = n.type;
-    if (t === "CallExpression" || t === "OptionalCallExpression") { calls.push(n); if (name(n.callee) === "eval") dynamic = true; }
+    if (t === "CallExpression" || t === "OptionalCallExpression") {
+      calls.push(n);
+      if (name(n.callee) === "eval") dynamic = true;
+      // A require or dynamic import of the module, or of a name not written out, leaves the file to the main reading.
+      if ((name(n.callee) === "require" || (n.callee && n.callee.type === "Import")) && [null, EXPO_SRC].includes(plainText(n.arguments[0]))) loadsModule = true;
+    }
     else if (t === "WithStatement") dynamic = true;
     else if (t === "ImportDeclaration") {
       const expo = n.source.value === EXPO_SRC && n.importKind !== "type";
@@ -4330,17 +4337,19 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
         let kind = "other";
         if (expo && s.type === "ImportSpecifier" && s.importKind !== "type" && (s.imported.name || s.imported.value) === "signInAsync") kind = "named";
         else if (expo && s.type === "ImportNamespaceSpecifier") kind = "space";
+        else if (expo && s.type === "ImportDefaultSpecifier") loadsModule = true;
         bind(s.local.name, kind);
       }
     } else if (t === "VariableDeclarator") {
       const i = n.init, id = n.id.type === "Identifier" ? n.id.name : null, isConst = !!par && par.kind === "const";
-      const req = !!i && i.type === "CallExpression" && name(i.callee) === "require" && i.arguments.length === 1 && i.arguments[0].type === "StringLiteral" && i.arguments[0].value === EXPO_SRC;
-      pat(n.id, id && isConst ? (req ? "space" : "const") : "var");
-      if (id && isConst && req) viaRequire.add(id);
+      pat(n.id, id && isConst ? "const" : "var");
       if (id && isConst) decls.set(id, i);
     } else if (t === "ClassDeclaration" || t === "ClassExpression" || t === "FunctionDeclaration" || t === "FunctionExpression") bind(name(n.id), "other");
     else if (t === "CatchClause") pat(n.param, "other");
-    else if (t === "TSEnumDeclaration" || t === "TSModuleDeclaration" || t === "TSImportEqualsDeclaration") bind(name(n.id), "other");
+    else if (t === "TSEnumDeclaration" || t === "TSModuleDeclaration" || t === "TSImportEqualsDeclaration") {
+      bind(name(n.id), "other");
+      if (t === "TSImportEqualsDeclaration" && n.moduleReference.type === "TSExternalModuleReference" && n.moduleReference.expression.value === EXPO_SRC) loadsModule = true;
+    }
     else if (t === "Identifier") {
       const keyPos = !!par && (((key === "property" || key === "key") && !par.computed) || (/Specifier$/.test(par.type) && key !== "local" && par.type !== "ExportSpecifier"));
       if (!keyPos) { if (!uses.has(n.name)) uses.set(n.name, []); uses.get(n.name).push([par, key, gp]); }
@@ -4383,9 +4392,10 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     if (android) continue;
     const callee = bare(c.callee);
     if (callee && callee.type === "Identifier" && only(callee.name, "named")) a = 1;
-    // A require binding counts only while the name require is not bound in the file.
-    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj) && !(viaRequire.has(obj) && binds.has("require"))) a = 1;
+    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj)) a = 1;
   }
+  // A loaded copy of the module, or a namespace member written anywhere, leaves the file to the main reading.
+  if (loadsModule || [...binds].some(([v, ks]) => ks.includes("space") && !readsOnly(v))) a = 0;
   out.push(f + "\t" + g + "\t" + a);
 }
 process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
