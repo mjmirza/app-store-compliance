@@ -10295,6 +10295,20 @@ t3_gradle fire   "a nested block comment inside the plugins block is removed who
 }'
 t3_gradle silent "an unterminated block comment is uncertain" 'plugins { id("com.android.application") }
 /* open /* inner */'
+t3_gradle silent "an apply plugin line inside a Groovy slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = /
+apply plugin: "com.android.application"
+/'
+t3_gradle silent "an apply plugin line inside a Groovy dollar-slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = $/
+apply plugin: "com.android.application"
+/$'
+# Kotlin has no slashy strings, so a division in build.gradle.kts stays classified.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval half = 4 / 2\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
+rm -rf "$D"
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

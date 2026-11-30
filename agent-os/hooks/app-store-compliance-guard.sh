@@ -7467,12 +7467,15 @@ def mask_build(text):
     return ("".join(out), lits) if depth == 0 else None
 
 
-def plugin_ids(text, mod, ceiling):
+def plugin_ids(text, mod, ceiling, groovy):
     # Plugin ids from the top-level plugins block and apply plugin lines, or None when uncertain.
     masked = mask_build(text)
     if masked is None:
         return None
     code, lits = masked
+    # A slash left in Groovy may open a slashy or dollar-slashy string, which is not masked.
+    if groovy and "/" in code:
+        return None
     ids, catalog, depth, lines = set(), False, 0, []
     for line in code.split(chr(10)):
         lines.append((depth, line))
@@ -7570,7 +7573,7 @@ def app_module(path, ceiling):
     if len(builds) != 1:
         return False
     with open(builds[0], encoding="utf-8", errors="replace") as fh:
-        ids = plugin_ids(fh.read(2_000_000), mod, ceiling)
+        ids = plugin_ids(fh.read(2_000_000), mod, ceiling, not builds[0].endswith(".kts"))
     return (
         ids is not None
         and "com.android.application" in ids
