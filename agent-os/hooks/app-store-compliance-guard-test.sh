@@ -575,6 +575,936 @@ printf '// the outgoing page must finish sliding after it is deactivated\n' > "$
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "Words in a lowercase test/ folder are not app source" || ok "Words in a lowercase test/ folder are not app source"
 rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { accountService.remove() }\n' > "$D/App/Settings.swift"
+printf 'func remove() { api.post("/users/me/deactivate") }\n' > "$D/App/AccountService.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-split an account deactivation endpoint in another file still counts" || bad "acct-split an account deactivation endpoint in another file still counts"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { UIApplication.shared.open(Links.accountRemoval) }\n' > "$D/App/Settings.swift"
+printf 'enum Links { static let accountRemoval = URL(string: "mailto:help@acme.example.io?subject=Delete")! }\n' > "$D/App/Links.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-mailto a deletion mailto kept in another file still counts" || bad "acct-mailto a deletion mailto kept in another file still counts"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { api.delete("/me") }\n' > "$D/App/Settings.swift"
+printf 'func disconnectDevice() { api.post("/devices/deactivate") }\n' > "$D/App/Device.swift"
+printf 'let deleteButton = Button("Delete") { deleteAccount() }\n' > "$D/App/DeleteButton.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "acct-device a device deactivation endpoint is not account removal" || ok "acct-device a device deactivation endpoint is not account removal"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { accountService.remove() }\n' > "$D/App/Settings.swift"
+printf 'func remove() { api.post("/accounts/deactivate") }\n' > "$D/App/AccountService.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-accounts an /accounts/deactivate endpoint in another file still counts" || bad "acct-accounts an /accounts/deactivate endpoint in another file still counts"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { UIApplication.shared.open(Links.accountRemoval) }\n' > "$D/App/Settings.swift"
+printf 'enum Links { static let accountRemoval = URL(string: "mailto:help@acme.example.io")! }\n' > "$D/App/Links.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-const a mailto on an account removal line still counts" || bad "acct-const a mailto on an account removal line still counts"
+rm -rf "$D"
+# A support mailto: link or a deactivate call in another file is not the way the account is removed.
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { api.delete("/users/me") }\n' > "$D/App/A.swift"
+printf 'let support = URL(string: "mailto:help@acme.example.io")\n' > "$D/App/Support.swift"
+printf 'let deleteButton = Button("Delete") { deleteAccount() }\n' > "$D/App/DeleteButton.swift"
+printf 'func pageDidHide() { player.deactivate() }\n' > "$D/App/Pager.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "dw-1 a mailto: or deactivate in another file is not the deletion path" || ok "dw-1 a mailto: or deactivate in another file is not the deletion path"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'let support = URL(string: "mailto:help@acme.example.io")\n' > "$D/App/Support.swift"
+printf 'func deleteAccount() {\n  open(URL(string: "mailto:help@acme.example.io?subject=Delete")!)\n}\n' > "$D/App/Settings.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -A1 'APPLE-ACCOUNT-DELETION-WEAK' | grep -q 'file\. App/Settings\.swift:2' && ok "dw-2 a deletion that only opens a mailto: link is flagged at that link" || bad "dw-2 a deletion that only opens a mailto: link is flagged at that link"
+rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+printf 'func deleteAccount() { api.post("/users/me/deactivate") }\n' > "$D/App/Account.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "dw-3 a deletion that only deactivates is flagged" || bad "dw-3 a deletion that only deactivates is flagged"
+rm -rf "$D"
+# The deletion is followed into the functions and constants it calls in other files.
+dw_case() {  # name expect(fire|quiet) file content [file content ...]
+  local name="$1" want="$2" D; shift 2; D="$(mktemp -d)"; mkdir -p "$D/App"
+  printf '<plist/>' > "$D/App/Info.plist"
+  while [ "$#" -ge 2 ]; do mkdir -p "$(dirname "$D/$1")"; printf '%b' "$2" > "$D/$1"; shift 2; done
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  if echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK '; then got=fire; else got=quiet; fi
+  [ "$got" = "$want" ] && ok "$name" || bad "$name"
+  rm -rf "$D"
+}
+dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
+  App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
+  App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
+dw_case "df-2 a support mailto constant the deletion opens is flagged" fire \
+  App/Settings.swift 'func deleteAccount() { UIApplication.shared.open(Links.supportEmail) }\n' \
+  App/Links.swift 'enum Links {\n  static let supportEmail = URL(string: "mailto:help@acme.example.io")!\n}\n'
+dw_case "df-3 a deactivate two calls away is flagged" fire \
+  App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
+  App/AccountService.swift 'func remove() { session.end() }\n' \
+  App/Session.swift 'class Session {\n  func end() {\n    currentUser.deactivate()\n  }\n}\n'
+dw_case "df-4 a deletion through a closure that cannot be followed still reports" fire \
+  App/V.swift 'struct V {\n  var onDelete: (() -> Void)?\n  func deleteAccount() { onDelete?() }\n}\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "df-5 a deletion switch arm that opens a mailto constant is flagged" fire \
+  App/Router.swift 'enum Route { case deleteAccount, faq }\nfunc go(_ r: Route) {\n  switch r {\n  case .deleteAccount:\n    UIApplication.shared.open(Links.support)\n  case .faq:\n    break\n  }\n}\n' \
+  App/Links.swift 'enum Links {\n  static let support = URL(string: "mailto:help@acme.example.io")!\n}\n'
+dw_case "df-6 a DELETE method passed through an API client helper is not a proven send" fire \
+  App/AccountViewModel.swift 'final class AccountViewModel {\n  private let api: APIClient\n  var user: User?\n  func deleteAccount() async {\n    do {\n      try await api.deleteUser(id: user?.id ?? "")\n    } catch {\n      showError = true\n    }\n  }\n}\n' \
+  App/APIClient.swift 'final class APIClient {\n  func deleteUser(id: String) async throws {\n    try await send(path: "/users/" + id, method: "DELETE")\n  }\n  func send(path: String, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: base))\n  }\n}\n' \
+  App/SupportView.swift 'let contact = Link("Contact us", destination: URL(string: "mailto:help@acme.example.io")!)\n' \
+  App/Layout.swift 'func relayout(_ old: [NSLayoutConstraint]) { NSLayoutConstraint.deactivate(old) }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { Task { await vm.deleteAccount() } }\n'
+dw_case "df-7 a Kotlin deletion through a repository ignores a sensor deactivate" quiet \
+  App/Account.kt 'suspend fun deleteAccount() = repo.delete(userId)\n' \
+  App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun delete(id: String) = api.deleteUser(id)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/Sensor.kt 'fun onPause() { sensor.deactivate() }\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+dw_case "df-8 a TypeScript deletion that opens a mailto constant is flagged" fire \
+  App/account.ts 'export async function deleteAccount() {\n  await accountApi.remove();\n}\n' \
+  App/api.ts 'export const accountApi = {\n  remove: () => Linking.openURL(SUPPORT_MAIL),\n};\n' \
+  App/links.ts 'export const SUPPORT_MAIL = "mailto:help@acme.example.io";\n'
+dw_case "df-9 a plain real deletion stays quiet" quiet \
+  App/Account.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n  try await session.signOut()\n}\n'
+# The follower itself, not the fallback. Its verdict is WEAK, CLEAN, or UNSURE, which sends the check back to any match.
+fl_case() {  # name expected-verdict file content [file content ...]
+  local name="$1" want="$2" D got; shift 2; D="$(mktemp -d)"; mkdir -p "$D/App"
+  while [ "$#" -ge 2 ]; do mkdir -p "$(dirname "$D/$1")"; printf '%b' "$2" > "$D/$1"; shift 2; done
+  find "$D" -type f > "$D.list"
+  got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1 | sed "s|$D/||" | tr '\t' ' ')"
+  [ "$got" = "$want" ] && ok "$name" || bad "$name (got: $got)"
+  rm -rf "$D" "$D.list"
+}
+fl_case "fl-1 a one line Java method body is followed" "WEAK App/S.java 2" \
+  App/Acct.java 'class A {\n  void deleteAccount() {\n    svc.remove();\n  }\n}\n' \
+  App/S.java 'class Svc {\n  void remove() { currentUser.deactivate(); }\n}\n'
+dw_case "fl-1 a one line Java method body is flagged" fire \
+  App/Acct.java 'class A {\n  void deleteAccount() {\n    svc.remove();\n  }\n}\n' \
+  App/S.java 'class Svc {\n  void remove() { currentUser.deactivate(); }\n}\n'
+fl_case "fl-1b a one line TypeScript class method is followed" "WEAK App/s.ts 2" \
+  App/a.ts 'class A {\n  async deleteAccount() {\n    await svc.remove();\n  }\n}\n' \
+  App/s.ts 'class Svc {\n  async remove() { await currentUser.deactivate(); }\n}\n'
+fl_case "fl-2 an Allman brace method is followed" "WEAK App/S.java 5" \
+  App/Acct.java 'class A {\n  void deleteAccount() {\n    svc.remove();\n  }\n}\n' \
+  App/S.java 'class Svc\n{\n  public void remove()\n  {\n    currentUser.deactivate();\n  }\n}\n'
+dw_case "fl-2 an Allman brace method is flagged" fire \
+  App/Acct.java 'class A {\n  void deleteAccount() {\n    svc.remove();\n  }\n}\n' \
+  App/S.java 'class Svc\n{\n  public void remove()\n  {\n    currentUser.deactivate();\n  }\n}\n'
+fl_case "fl-2b an Allman C# deletion is anchored and followed" "WEAK App/S.cs 5" \
+  App/Acct.cs 'class A\n{\n  public void deleteAccount()\n  {\n    svc.remove();\n  }\n}\n' \
+  App/S.cs 'class Svc\n{\n  public void remove()\n  {\n    currentUser.deactivate();\n  }\n}\n'
+fl_case "fl-3 a Kotlin extension function is followed" "WEAK App/R.kt 1" \
+  App/Vm.kt 'class Vm {\n  suspend fun deleteAccount() {\n    repo.close()\n  }\n}\n' \
+  App/R.kt 'suspend fun UserRepo.close() { api.deactivate(uid) }\n'
+dw_case "fl-3 a Kotlin extension function is flagged" fire \
+  App/Vm.kt 'class Vm {\n  suspend fun deleteAccount() {\n    repo.close()\n  }\n}\n' \
+  App/R.kt 'suspend fun UserRepo.close() { api.deactivate(uid) }\n'
+fl_case "fl-4 a member call named open is followed" "WEAK App/Sup.swift 2" \
+  App/S.swift 'func deleteAccount() { Support.open() }\n' \
+  App/Sup.swift 'enum Support {\n  static func open() { UIApplication.shared.open(URL(string: "mailto:help@acme.io")!) }\n}\n'
+dw_case "fl-4 a member call named open is flagged" fire \
+  App/S.swift 'func deleteAccount() { Support.open() }\n' \
+  App/Sup.swift 'enum Support {\n  static func open() { UIApplication.shared.open(URL(string: "mailto:help@acme.io")!) }\n}\n'
+fl_case "fl-a a called name with no definition is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() { svc.wipe() }\n' \
+  App/Sup.swift 'let support = URL(string: "mailto:help@acme.io")\n'
+dw_case "fl-a a called name with no definition falls back and reports" fire \
+  App/S.swift 'func deleteAccount() { svc.wipe() }\n' \
+  App/Sup.swift 'let support = URL(string: "mailto:help@acme.io")\n'
+fl_case "fl-a2 an API client method with no definition is unsure" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() = repo.delete(userId)\n' \
+  App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun delete(id: String) = api.deleteUser(id)\n}\n'
+fl_case "fl-a3 constructing an app type whose file holds a mailto is weak" "WEAK App/D.swift 2" \
+  App/S.swift 'func deleteAccount() { present(DeleteAccountView()) }\n' \
+  App/D.swift 'struct DeleteAccountView {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
+fl_case "fl-d a method handed to an app helper that drops it is not a proven deletion" "UNSURE" \
+  App/Acct.swift 'func deleteAccount() async throws {\n  let url = URL(string: base + "/users/me")!\n  try await api.send(url, method: "DELETE")\n}\n' \
+  App/Api.swift 'final class Api {\n  func send(_ u: URL, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: u))\n  }\n}\n' \
+  App/SupportView.swift 'struct SupportView {\n  let url = URL(string: "mailto:help@acme.io")!\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+dw_case "fl-d a method handed to an app helper that drops it still reports" fire \
+  App/Acct.swift 'func deleteAccount() async throws {\n  let url = URL(string: base + "/users/me")!\n  try await api.send(url, method: "DELETE")\n}\n' \
+  App/Api.swift 'final class Api {\n  func send(_ u: URL, method: String) async throws {\n    _ = try await URLSession.shared.data(for: URLRequest(url: u))\n  }\n}\n' \
+  App/SupportView.swift 'struct SupportView {\n  let url = URL(string: "mailto:help@acme.io")!\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+fl_case "fl-d2 a name used before a later local is still followed" "WEAK App/L.swift 2" \
+  App/Acct.swift 'final class A {\n  func deleteAccount() {\n    UIApplication.shared.open(url)\n    let url = 1\n  }\n}\n' \
+  App/L.swift 'struct L {\n  let url = URL(string: "mailto:help@acme.io")!\n}\n'
+fl_case "fl-df4 the follower reports the closure it cannot follow" "UNSURE" \
+  App/V.swift 'struct V {\n  var onDelete: (() -> Void)?\n  func deleteAccount() { onDelete?() }\n}\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+fl_case "fl-df5 the follower reaches the mailto from the deletion switch arm" "WEAK App/Links.swift 2" \
+  App/Router.swift 'enum Route { case deleteAccount, faq }\nfunc go(_ r: Route) {\n  switch r {\n  case .deleteAccount:\n    UIApplication.shared.open(Links.support)\n  case .faq:\n    break\n  }\n}\n' \
+  App/Links.swift 'enum Links {\n  static let support = URL(string: "mailto:help@acme.example.io")!\n}\n'
+
+# Evidence. A deletion is called clean only when the code it reaches makes a real deletion call and nothing weak.
+dw_case "ev-1 a Swift local that reads a mailto member in another file is flagged" fire \
+  App/Settings.swift 'func deleteAccount() {\n  guard let support = Links.support else { return }\n  UIApplication.shared.open(support)\n}\n' \
+  App/Links.swift 'enum Links {\n  static let support = URL(string: "mailto:help@x.io")\n}\n'
+fl_case "ev-1b the follower chases the member a same named local reads" "WEAK App/Links.swift 2" \
+  App/Settings.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  guard let support = Links.support else { return }\n  UIApplication.shared.open(support)\n}\n' \
+  App/Links.swift 'enum Links {\n  static let support = URL(string: "mailto:help@x.io")\n}\n'
+dw_case "ev-2 a TypeScript constructor parameter closure is not a definition" fire \
+  App/controller.ts 'export class Controller {\n  constructor(private onDelete: () => void) {}\n  async deleteAccount() {\n    this.onDelete();\n  }\n}\n' \
+  App/app.ts 'const c = new Controller(() => Linking.openURL("mailto:help@x.io"));\n'
+fl_case "ev-2b a constructor parameter closure is unsure even with a real deletion" "UNSURE" \
+  App/controller.ts 'export class Controller {\n  constructor(private onDelete: () => void) {}\n  async deleteAccount() {\n    await api.delete("/users/me");\n    this.onDelete();\n  }\n}\n' \
+  App/app.ts 'const c = new Controller(() => Linking.openURL("mailto:help@x.io"));\n'
+dw_case "ev-3 a SwiftUI flag that opens a contact sheet is flagged" fire \
+  App/Account.swift 'struct AccountView: View {\n  @State private var showContact = false\n  var body: some View {\n    Button("Delete") { deleteAccount() }\n      .sheet(isPresented: $showContact) { ContactSheet() }\n  }\n  func deleteAccount() {\n    showContact = true\n  }\n}\n' \
+  App/ContactSheet.swift 'struct ContactSheet: View {\n  var body: some View {\n    Link("Email us", destination: URL(string: "mailto:help@x.io")!)\n  }\n}\n'
+dw_case "ev-4 a Kotlin navigation to a support screen is flagged" fire \
+  App/Account.kt 'fun deleteAccount() {\n  nav.navigate(Screen.Support)\n}\n' \
+  App/Router.kt 'fun route(s: Screen) {\n  when (s) {\n    Screen.Support -> startMail("mailto:help@x.io")\n  }\n}\n'
+dw_case "ev-5 a React Native navigation to a contact screen is flagged" fire \
+  App/Account.tsx 'export const deleteAccount = () => navigation.navigate(\047Contact\047);\n' \
+  App/Contact.tsx 'export default function Contact() {\n  return <Button onPress={() => Linking.openURL("mailto:help@x.io")} title="Mail" />;\n}\n'
+fl_case "ev-6 a deletion with no real deletion call is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  session.signOut()\n  showContact = true\n}\nfunc signOut() {}\n'
+fl_case "ev-7 a Firebase user delete is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await currentUser.delete()\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+fl_case "ev-8 a closure property declaration is unsure" "UNSURE" \
+  App/a.ts 'let onDelete: () => void;\nexport async function deleteAccount() {\n  await api.delete("/users/me");\n  onDelete();\n}\n'
+fl_case "ev-9 a mailto bound on an assignment the deletion reads is weak" "WEAK App/Config.swift 1" \
+  App/Settings.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  UIApplication.shared.open(contact)\n}\n' \
+  App/Config.swift 'func setup() { Config.shared.contact = URL(string: "mailto:help@acme.io") }\n'
+fl_case "ev-10 a deletion string with no deleting function is unsure" "UNSURE" \
+  App/S.swift 'Button("delete account") { api.delete("/users/me") }\n'
+fl_case "ev-11 a layout constraint deactivate the deletion reaches is not weak" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  relayout()\n}\n' \
+  App/L.swift 'func relayout() { NSLayoutConstraint.deactivate(old) }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+fl_case "ev-12 constructing an app class with a primary constructor is unsure" "UNSURE" \
+  App/Account.kt 'fun deleteAccount() {\n  Helper(ctx).run()\n}\n' \
+  App/Helper.kt 'class Helper(private val c: Ctx) {\n  fun run() { api.delete("/users/me") }\n}\n'
+fl_case "ev-13 an unclosed deleting function is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n'
+fl_case "ev-14 an unclosed callee is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() { svc.wipe() }\n' \
+  App/W.swift 'func wipe() {\n  api.delete("/users/me")\n'
+fl_case "ev-15 a React hook call needs no definition" "CLEAN" \
+  App/a.ts 'export const deleteAccount = async () => {\n  const nav = useNavigation();\n  await api.delete("/users/me");\n  nav.goBack();\n};\n' \
+  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n' \
+  App/App.tsx 'export default function App() {\n  return <DeleteButton />;\n}\n'
+fl_case "ev-16 constructing an app view whose file holds a mailto is weak" "WEAK App/C.swift 2" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  let s = ContactSheet()\n}\n' \
+  App/C.swift 'struct ContactSheet {\n  let mail = URL(string: "mailto:help@acme.io")!\n}\n'
+fl_case "ev-17 a Retrofit annotation above the called method is a real deletion" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() = repo.delete(userId)\n' \
+  App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun delete(id: String) = api.deleteUser(id)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "ev-18 a POST to an account delete path is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.post("/account/delete")\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+fl_case "ev-19 a commented out deletion call is not evidence" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  // api.delete("/users/me")\n  log()\n}\nfunc log() {}\n'
+fl_case "ev-20 an unclosed deletion switch arm is unsure" "UNSURE" \
+  App/R.swift 'func go(_ r: Route) {\n  switch r {\n  case .deleteAccount:\n    api.delete("/users/me")\n'
+EV21="$(python3 -c 'print("var a=1;" * 3000 + "function wipe(){api.delete(" + chr(34) + "/users/me" + chr(34) + ")}")')"
+fl_case "ev-21 a callee in a minified file is not followed" "UNSURE" \
+  App/a.ts 'export async function deleteAccount() {\n  await svc.wipe();\n}\n' \
+  App/bundle.js "$EV21"
+# A 2 MB minified single line file costs the follower no more than a few seconds over the check without it.
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '<plist/>' > "$D/App/Info.plist"
+python3 -c 'print("function deleteAccount(){svc.wipe()};" + "x(1);a.b(c)(d);" * 150000)' > "$D/App/bundle.js"
+now() { python3 -c 'import time; print(time.time())'; }
+t0="$(now)"; bash "$GUARD" "$D" >/dev/null 2>&1; t1="$(now)"
+sed 's/deleteAccount/keepAccount/' "$D/App/bundle.js" > "$D/b" && mv "$D/b" "$D/App/bundle.js"
+t2="$(now)"; bash "$GUARD" "$D" >/dev/null 2>&1; t3="$(now)"
+python3 -c "import sys; sys.exit(0 if ($t1 - $t0) - ($t3 - $t2) < 5 else 1)" && ok "ev-22 a 2 MB single line file does not slow the deletion follower" || bad "ev-22 a 2 MB single line file does not slow the deletion follower"
+rm -rf "$D"
+
+# Evidence must delete the account itself. A keychain, cache, photo, device or token delete is not account removal.
+dw_case "ad-1 a keychain delete before a support sheet is flagged" fire \
+  App/Account.swift 'struct AccountView: View {\n  @State private var showSupport = false\n  var body: some View {\n    Button("Delete") { deleteAccount() }\n      .sheet(isPresented: $showSupport) { SupportSheet() }\n  }\n  func deleteAccount() {\n    keychain.delete("authToken")\n    showSupport = true\n  }\n}\n' \
+  App/SupportSheet.swift 'struct SupportSheet: View {\n  var body: some View {\n    Link("Email us", destination: URL(string: "mailto:help@x.io")!)\n  }\n}\n'
+dw_case "ad-2 a cache path delete is not account removal" fire \
+  App/S.swift 'func deleteAccount() {\n  cache.delete("/tmp/cache")\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-3 a Retrofit photo delete before a support screen is flagged" fire \
+  App/Account.kt 'fun deleteAccount() {\n  api.removePhoto(id)\n  nav.navigate(Screen.Support)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("photos/{id}")\n  suspend fun removePhoto(@Path("id") id: String)\n}\n' \
+  App/Router.kt 'fun route(s: Screen) {\n  when (s) {\n    Screen.Support -> startMail("mailto:help@x.io")\n  }\n}\n'
+dw_case "ad-4 a React Native device delete before a contact screen is flagged" fire \
+  App/Account.tsx 'export const deleteAccount = async () => {\n  await api.delete("/devices/123");\n  navigation.navigate(\047Contact\047);\n};\n' \
+  App/Contact.tsx 'export default function Contact() {\n  return <Button onPress={() => Linking.openURL("mailto:help@x.io")} title="Mail" />;\n}\n'
+dw_case "ad-5 a POST that deletes a sub resource of the user is flagged" fire \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.post("/user/notifications/delete")\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-6 a push token delete plus an inactive status patch is flagged" fire \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/tokens/push")\n  try await api.patch("/users/me", status: inactive)\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-7 a block commented deletion call is not evidence" fire \
+  App/S.swift 'func deleteAccount() {\n  /* api.delete("/users/me") */\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-8 a multi line block comment stub is not evidence" fire \
+  App/S.swift 'func deleteAccount() {\n  /* TODO wire this up\n  api.delete("/users/me")\n  */\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-9 a nested Swift block comment is not evidence" fire \
+  App/S.swift 'func deleteAccount() {\n  /* outer /* inner */\n  api.delete("/users/me")\n  */\n  showContact = true\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+dw_case "ad-10 a DELETE on the current user clears an unrelated support link" quiet \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+dw_case "ad-11 a Retrofit DELETE on users by id clears an unrelated support link" quiet \
+  App/Account.kt 'suspend fun deleteAccount() = api.deleteUser(userId)\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/C.kt 'val contact = "mailto:help@x.io"\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+dw_case "ad-12 a POST to the account delete path clears an unrelated support link" quiet \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.post("/account/delete")\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+dw_case "ad-13 a Firebase current user delete clears an unrelated support link" quiet \
+  App/S.swift 'func deleteAccount() async throws {\n  try await currentUser.delete()\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+dw_case "ad-14 a string holding a comment opener does not hide the deletion" quiet \
+  App/S.swift 'func deleteAccount() async throws {\n  let note = "a /* b"\n  try await api.delete("/users/me")\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+dw_case "ad-15 a fetch with method DELETE on the current user clears a support link" quiet \
+  App/a.ts 'export async function deleteAccount() {\n  await fetch(`${API}/users/me`, { method: "DELETE" });\n}\n' \
+  App/c.ts 'export const C = "mailto:help@x.io";\n' \
+  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n' \
+  App/App.tsx 'export default function App() {\n  return <DeleteButton />;\n}\n'
+fl_case "ad-16 a keychain delete is not a real deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  keychain.delete("authToken")\n}\n'
+fl_case "ad-17 a block commented deletion is not a real deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  /* api.delete("/users/me") */\n  log()\n}\nfunc log() {}\n'
+fl_case "ad-18 a DELETE on the current user is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n'
+
+# Round 5. CLEAN needs a used entry point, a resolved value for every constant it reads, and a path that is the signed in account.
+BTN="App/DeleteButton.swift"; BTNC='let deleteButton = Button("Delete") { deleteAccount() }\n'
+fl_case "en-1 a deletion nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n'
+dw_case "en-1 a deletion nothing calls does not clear a support link" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n'
+fl_case "en-2 a deletion called only from a test is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  AppTests/AccountTests.swift 'func testDelete() { deleteAccount() }\n'
+fl_case "en-3 an interface signature, an import and an export are not uses" "UNSURE" \
+  App/a.ts 'interface Account {\n  deleteAccount(): Promise<void>;\n}\nexport async function deleteAccount() {\n  await api.delete("/users/me");\n}\n' \
+  App/b.ts 'import { deleteAccount } from "./a";\nexport { deleteAccount };\n'
+fl_case "en-4 a deletion button whose else branch opens a mailto is weak" "WEAK App/Links.swift 2" \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    if config.selfServe {\n      Button("Delete") { deleteAccount() }\n    } else {\n      Button("Delete") { UIApplication.shared.open(Links.privacyMail) }\n    }\n  }\n  func deleteAccount() {\n    api.delete("/users/me")\n  }\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail = URL(string: "mailto:privacy@x.io")!\n}\n'
+dw_case "en-4 a deletion button whose else branch opens a mailto is flagged" fire \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    if config.selfServe {\n      Button("Delete") { deleteAccount() }\n    } else {\n      Button("Delete") { UIApplication.shared.open(Links.privacyMail) }\n    }\n  }\n  func deleteAccount() {\n    api.delete("/users/me")\n  }\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail = URL(string: "mailto:privacy@x.io")!\n}\n'
+fl_case "en-5 a Kotlin when arm next to the deletion arm is followed" "WEAK App/L.kt 2" \
+  App/A.kt 'fun onRow(r: Row) {\n  when (r) {\n    Row.Delete -> {\n      vm.deleteAccount()\n    }\n    else -> {\n      openMail(Links.privacy)\n    }\n  }\n}\nfun openMail(u: String) {}\n' \
+  App/VM.kt 'class VM {\n  fun deleteAccount() {\n    api.delete("/users/me")\n  }\n}\n' \
+  App/L.kt 'object Links {\n  const val privacy = "mailto:privacy@x.io"\n}\n'
+fl_case "en-6 an else branch inside the deletion that opens a mailto is weak" "WEAK App/Links.swift 2" \
+  App/S.swift 'func deleteAccount() {\n  if config.selfServe {\n    api.delete("/users/me")\n  } else {\n    UIApplication.shared.open(Links.privacyMail)\n  }\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail = URL(string: "mailto:privacy@x.io")!\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "mc-1 a constant whose value sits on the next line is read" "WEAK App/Links.swift 3" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  UIApplication.shared.open(Links.privacyMail)\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail =\n    URL(string: "mailto:privacy@x.io")!\n}\n' \
+  "$BTN" "$BTNC"
+dw_case "mc-1 a constant whose value sits on the next line is flagged" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  UIApplication.shared.open(Links.privacyMail)\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail =\n    URL(string: "mailto:privacy@x.io")!\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "mc-2 a Kotlin val read through a getter is read" "WEAK App/L.kt 3" \
+  App/A.kt 'fun deleteAccount() {\n  api.delete("/users/me")\n  openMail(Links.privacy)\n}\nfun openMail(u: String) {}\n' \
+  App/L.kt 'object Links {\n  val privacy: String\n    get() = "mailto:privacy@x.io"\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "mc-3 a TypeScript constant whose value sits on the next line is read" "WEAK App/l.ts 2" \
+  App/a.ts 'export async function deleteAccount() {\n  await api.delete("/users/me");\n  await Linking.openURL(PRIVACY_MAIL);\n}\n' \
+  App/l.ts 'export const PRIVACY_MAIL =\n  "mailto:privacy@x.io";\n' \
+  App/DeleteButton.tsx 'export const DeleteButton = () => <button onClick={deleteAccount}>Delete</button>;\n'
+fl_case "mc-4 a constant with no value to read is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n  UIApplication.shared.open(Links.privacyMail)\n}\n' \
+  App/Links.swift 'enum Links {\n  static let privacyMail =' \
+  "$BTN" "$BTNC"
+fl_case "rs-1 a delete on a device, session or push token under me is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/devices/me")\n  api.delete("/sessions/me")\n  api.delete("/push-tokens/me")\n}\n' \
+  "$BTN" "$BTNC"
+dw_case "rs-1 a delete on a device under me does not clear a support link" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/devices/me")\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-2 a delete on another user by id is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/" + friendId)\n}\n' \
+  "$BTN" "$BTNC"
+dw_case "rs-2 a delete on another user by id does not clear a support link" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/" + friendId)\n}\n' \
+  App/C.swift 'let contact = URL(string: "mailto:help@x.io")!\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-3 a users id path reached only with a friend id is unsure" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() = api.deleteUser(friend.id)\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-4 a delete on the signed in user under an api version prefix is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("https://x.io/api/v1/users/me")\n  api.delete("/users/" + userId)\n}\n' \
+  "$BTN" "$BTNC"
+for pfx in "https://x.io/api" "https://x.io/rest" "https://x.io/v2"; do
+  fl_case "rs-4b a delete on the signed in user under $pfx alone is a real deletion" "CLEAN" \
+    App/S.swift 'func deleteAccount() {\n  api.delete("'"$pfx"'/users/me")\n}\n' \
+    "$BTN" "$BTNC"
+done
+fl_case "rs-5 a delete only under #if DEBUG is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-6 a delete only in a nested helper nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  func wipe() {\n    api.delete("/users/me")\n  }\n  print("bye")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-6b a delete in a nested helper the deletion calls is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  func wipe() {\n    api.delete("/users/me")\n  }\n  wipe()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-7 a deletion call inside a string is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("currentUser.delete()")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-8 a DELETE request that is never sent is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9 a same named method on another type gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  Keychain.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9b a same named method on a variable typed as another type gives no proof" "UNSURE" \
+  App/S.swift 'let keychain = Keychain()\nfunc deleteAccount() {\n  keychain.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-9c the method on the type the call names gives proof" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  OldApi.delete("session")\n}\n' \
+  App/Old.swift 'enum OldApi {\n  static func delete(_ p: String) {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-10 naming the signed in user does not clear deleting another user by id" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val userId = auth.uid\n  api.deleteUser(friend.id)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-10b passing the signed in user id deletes the account" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-10c an id the caller never passed in is not the signed in user" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() = repo.wipe(userId)\n' \
+  App/Repo.kt 'class Repo(private val api: Api) {\n  suspend fun wipe(id: String) {\n    val other = friend.id\n    api.deleteUser(other)\n  }\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-11 a stored function reference nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/H.swift 'let deleteHandler = deleteAccount\n'
+fl_case "rs-11b a function handed to a control is a use" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/H.swift 'let deleteButton = Button("Delete", action: deleteAccount)\n'
+fl_case "rs-13 an unused deleteAccount variant gives no proof for a reachable stub" "UNSURE" \
+  App/Account.swift 'func deleteAccount() {\n  print("Account deletion unavailable")\n}\n' \
+  App/Legacy.swift 'func deleteAccountLegacy() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-14 a stored reference does not make an uncalled helper reachable" "UNSURE" \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { RootView() } }\n}\n' \
+  App/Root.swift 'struct RootView: View {\n  var body: some View {\n    let unused = legacyWipe\n    Text("Home")\n  }\n}\n' \
+  App/Wipe.swift 'func legacyWipe() {\n  deleteAccount()\n}\n' \
+  App/Account.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n'
+fl_case "rs-15 a send word in a log string does not send the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  print("URLSession")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15b a data task that is never resumed does not send the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = URLSession.shared.dataTask(with: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15c a resumed data task sends the request" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  URLSession.shared.dataTask(with: req).resume()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-15d a built JS Request nobody fetches does not send" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const request = new Request("https://api.x.io/users/me", { method: "DELETE" });\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-16 the signed in id beside another id is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id, auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String, @Header("X-Actor") actor: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16b a signed in id passed only in a function nothing calls is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id)\n}\nsuspend fun oldWipe() {\n  api.deleteUser(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16c the signed in id elsewhere on the line is not the argument" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friend.id); println(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-16d the signed in id elsewhere on the line does not stand in for the argument" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val target = friend.id\n  api.deleteUser(target); println(auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-17 a Supabase admin delete of another user is not proof" "UNSURE" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(friend.id);\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-17b a Supabase admin delete of the signed in user is a real deletion" "CLEAN" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(user.id);\n}\n' \
+  App/App.tsx 'export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+D="$(mktemp -d)"; mkdir -p "$D/App"
+python3 -c '
+import sys
+d = sys.argv[1]
+body = "func deleteAccount() {\n  api.delete(" + chr(34) + "/users/me" + chr(34) + ")\n}\n" + "".join("let c%d = %d\n" % (i, i) for i in range(6000))
+open(d + "/App/A.swift", "w").write(body)
+open(d + "/App/B.swift", "w").write("let deleteButton = Button(" + chr(34) + "Delete" + chr(34) + ") { deleteAccount() }\n")
+' "$D"
+find "$D" -type f > "$D.list"
+t0="$(python3 -c 'import time; print(time.time())')"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+t1="$(python3 -c 'import time; print(time.time())')"
+[ "$got" = CLEAN ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 4 else 1)" && ok "rs-18 a file of 6000 declarations is followed in under 4 seconds" || bad "rs-18 a file of 6000 declarations is followed in under 4 seconds (got: $got)"
+rm -rf "$D" "$D.list"
+JSAPP='export default function App() {\n  return <Button title="Delete" onPress={() => deleteAccount()} />;\n}\n'
+fl_case "rs-19 a function stored by a ternary nothing calls is unsure" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/me")\n}\n' \
+  App/H.swift 'let callback = enabled ? deleteAccount : nil\n'
+fl_case "rs-20 a callee called only under #if DEBUG gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  erase()\n#endif\n}\n' \
+  App/E.swift 'func erase() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-20b a callee called only from a function nothing calls gives no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("soon")\n}\nfunc neverCalled() {\n  erase()\n}\n' \
+  App/E.swift 'func erase() {\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-21 a delete call quoted in a string is not a deletion" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const example = "Example: api.delete(\047/me\047)";\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-21b a user delete inside a template literal is not a deletion" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const example = `user.delete()`;\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-22 an admin delete whose first argument is another user is not proof" "UNSURE" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(otherId, currentUser != null);\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-22b a multi line admin delete of the signed in user is a real deletion" "CLEAN" \
+  App/account.ts 'export async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(\n    user.id\n  );\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-23 a DELETE request is not sent by a send of another request" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  URLSession.shared.dataTask(with: pingURL).resume()\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-23b a DELETE request sent with bytes(for:) is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.bytes(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-24 a built admin delete command nobody sends is not proof" "UNSURE" \
+  App/account.ts 'export function deleteAccount() {\n  const command = new AdminDeleteUserCommand({ Username: userId });\n}\n' \
+  App/App.tsx "$JSAPP"
+fl_case "rs-25 a users id path with a friend id beside a mention of the user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let id = friend.id\n  api.delete("/users/" + id); print(userId)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-25b a users id path with a local set to the user id is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  let id = currentUserId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26 the user id forwarded into another argument is not the deleted id" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(id: otherId, actorId: actorId)\n}\nfunc erase(id: String, actorId: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26c the deleted id is read at its own position, not the first" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(actorId: actorId, id: otherId)\n}\nfunc erase(actorId: String, id: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-26b the user id forwarded into the deleted id is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  eraseForAudit(userId)\n}\nfunc eraseForAudit(_ actorId: String) {\n  erase(id: actorId, actorId: actorId)\n}\nfunc erase(id: String, actorId: String) {\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-27 a Retrofit HTTP annotation with method DELETE is a real deletion" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.removeMe()\n}\n' \
+  App/Api.kt 'interface Api {\n  @HTTP(method = "DELETE", path = "users/me", hasBody = true)\n  suspend fun removeMe()\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-28 a friend id beside the user id in a two argument delete is not proof" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.deleteUser(friendId, auth.uid)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String, @Header("X-Actor") actor: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+D="$(mktemp -d)"; mkdir -p "$D/App"
+python3 -c '
+import sys
+d = sys.argv[1]
+q = chr(34)
+open(d + "/App/account.ts", "w").write("export function deleteAccount() { api.delete(" + q + "/users/me" + q + "); }\n")
+open(d + "/App/App.tsx", "w").write("export default function App() {\n" + "if (__DEV__)\n" * 1000 + "deleteAccount();\nreturn null;\n}\n")
+' "$D"
+find "$D" -type f > "$D.list"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+[ "$got" = UNSURE ] && ok "rs-29 a thousand nested dev conditions give a verdict, not a crash" || bad "rs-29 a thousand nested dev conditions give a verdict, not a crash (got: $got)"
+rm -rf "$D" "$D.list"
+fl_case "rs-30 a user id set only under #if DEBUG is not the Release id" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if DEBUG\n  let id = userId\n#else\n  let id = friendId\n#endif\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-30b a user id later reassigned to a friend is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  var id = user.id\n  id = friendId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-31 the user id in an unrelated path does not prove the deleted id" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const id = friend.id;\n  const actor = user.id;\n  const audit = "/audit/" + actor;\n  await axios.delete("/users/" + id);\n}\ndeleteAccount();\n'
+fl_case "rs-32 an admin delete of a field of the current user is not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(currentUser.managerId);\n}\ndeleteAccount();\n'
+fl_case "rs-32b an admin delete of a value built from the user id is not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await supabase.auth.admin.deleteUser(user.id + "_archived");\n}\ndeleteAccount();\n'
+fl_case "rs-33 a DELETE Request built across lines is not sent by fetching another URL" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", {\n    method: "DELETE"\n  });\n  await fetch("https://api.x.io/health");\n}\ndeleteAccount();\n'
+fl_case "rs-33b a one line DELETE Request is not sent by fetching another URL" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch("https://api.x.io/health");\n}\ndeleteAccount();\n'
+fl_case "rs-33c a DELETE Request that is fetched is a real deletion" "CLEAN" \
+  App/account.ts 'async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch(req);\n}\ndeleteAccount();\n'
+fl_case "rs-34 a function in grouping parentheses is not handed to a call" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  await axios.delete("/users/me");\n}\nconst unused = (deleteAccount);\n'
+fl_case "rs-35 a delete inside a multi line template literal is not a deletion" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
+fl_case "rs-36 a request sent by a send call spread over lines is a real deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for:\n    req\n  )\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-37 a Retrofit method with its parameters on later lines is followed" "CLEAN" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  api.remove(userId)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun remove(\n    @Path("id") id: String\n  )\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-38 a local that only falls back to the user id is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let id = friend.id ?? userId\n  api.delete("/users/" + id)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-39 an account url literal beside a device request is not the request" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  let accountURL = URL(string: "https://api.x.io/users/me")!\n  var req = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  req.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-40 a request sent before its method is set to DELETE is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  _ = try await URLSession.shared.data(for: req)\n  req.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-40b a DELETE method overwritten before the send is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var req = URLRequest(url: URL(string: "https://api.x.io/users/me")!)\n  req.httpMethod = "DELETE"\n  req.httpMethod = "GET"\n  _ = try await URLSession.shared.data(for: req)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-41 an app helper handed a DELETE method is not a proven send" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await send(URL(string: "https://api.x.io/users/me")!, method: "DELETE")\n}\n' \
+  App/H.swift 'func send(_ url: URL, method: String) async throws {\n  _ = try await URLSession.shared.data(for: URLRequest(url: url))\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42 a userId parameter called with another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  wipe(userId: "other-user")\n}\nfunc wipe(userId: String) {\n  api.delete("/users/\\(userId)")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42b a POST deleteAccount under another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.post("/users/other-user/deleteAccount")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-42c a local named userId set to a friend is not the user id" "UNSURE" \
+  App/Account.kt 'suspend fun deleteAccount() {\n  val userId = friend.id\n  api.deleteUser(userId)\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/{id}")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "rs-43 a function named like an entry type is not an entry point" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/M.swift 'func MainActivity() {\n  deleteAccount()\n}\n'
+fl_case "rs-44 a deletion inside if false never runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  if false {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-44b a deletion beside an unrelated if false still counts" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  if false {\n    print("x")\n  }\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-45 a string built from the request is not its path" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  let label = request.description + "/account"\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-46 a request replaced after its DELETE method is a fresh request" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-47 a delete path under another user is not proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.post("/users/friend/delete/account")\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-48 a deletion button only inside if false is no use" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    if false {\n      Button("Delete account", action: deleteAccount)\n    }\n  }\n}\n' \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { V() } }\n}\n'
+fl_case "rs-49 a deletion inside #if false is compiled out" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-49b a deletion in the #else of #if false is compiled in" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  print("x")\n#else\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC"
+HELPF=App/Help.swift; HELPC='let help = "mailto:help@example.com"\n'
+fl_case "rs-50 a method change under a compound #if false or true still runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n#if false || true\n  request.httpMethod = "GET"\n#endif\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-51 an #if false near a multi line string is treated as dead, so it fires as on main" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let text = """\n#if false\n"""\n  api.delete("/users/me")\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-52 a request whose url is reassigned gives no path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  request.url = URL(string: "https://api.x.io/account")!\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-53 any assignment ending in the request name drops the method proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var cache: (request: URLRequest?, flag: Bool) = (nil, false)\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  cache.request = nil\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-54 a line holding an if false is dead, button included" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/V.swift 'struct V: View {\n  var body: some View {\n    Button("Delete") { Task { try? await deleteAccount() } }; if false { Text("x") }\n  }\n}\n' \
+  App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { V() } }\n}\n' \
+  "$HELPF" "$HELPC"
+fl_case "rs-55 a deletion inside a same line if false is no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("noop"); if false { api.delete("/users/me") }\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-56 replacing self.request after its DELETE method drops the method" "UNSURE" \
+  App/S.swift 'struct V {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  mutating func deleteAccount() async throws {\n    request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n    request.httpMethod = "DELETE"\n    self.request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n    _ = try await URLSession.shared.data(for: request)\n  }\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-57 a request built through self gives no path proof and fires as on main" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  self.request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-58 an overwritten request url gives no path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  request.url = URL(string: "https://api.x.io/account")!\n  request.url = URL(string: "https://api.x.io/devices/me")!\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-59 a deletion under a compound #if false and true is dead" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false && true\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-60 a raw string with triple quotes does not revive an #if false" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let marker = #"x"""#\n#if false\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-61 string text inside an #if false is no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  let text = """\napi.delete("/users/me")\n"""\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+ZROOT='@main\nstruct DemoApp: App {\n  var body: some Scene {\n    WindowGroup { Settings() }\n  }\n}\n'
+ZDEL='func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n'
+fl_case "rs-62 a request url changed after the DELETE method drops the path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  request.url = URL(string: "https://api.acme.io/devices/me")!\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-63 a deletion after an early return never runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  return\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-63b a deletion after a return inside a guard still runs" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  guard ready else {\n    return\n  }\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-64 an indirect call reached only from an if false button is not reachable" "UNSURE" \
+  App/S.swift "$ZDEL" App/R.swift "$ZROOT" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Text("Hello")\n    if false { Button("Delete") { doDelete() } }\n  }\n  func doDelete() {\n    Task { try? await deleteAccount() }\n  }\n}\n' \
+  "$HELPF" "$HELPC"
+fl_case "rs-65 a same named no-op method does not clear another type's deletion" "UNSURE" \
+  App/S.swift 'struct Unused {\n  func deleteAccount() async throws {\n    var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n    request.httpMethod = "DELETE"\n    _ = try await URLSession.shared.data(for: request)\n  }\n}\n' \
+  App/Noop.swift 'enum Noop {\n  static func deleteAccount() {}\n}\n' \
+  App/R.swift "$ZROOT" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete") { Noop.deleteAccount() }\n  }\n}\n' \
+  "$HELPF" "$HELPC"
+dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
+  "$BTN" "$BTNC"
+dw_case "rs-12b a bare deactivate endpoint still counts" fire \
+  App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Close.swift 'func close() { api.post("/deactivate") }\n' \
+  "$BTN" "$BTNC"
+# A use site file, and the file defining the deletion, are read in full. A weak path anywhere in them is followed.
+fl_case "wf-1 a Swift switch default next to the deletion case is weak" "WEAK App/Mail.swift 2" \
+  App/V.swift 'func onPick(i: Int) {\n  switch i {\n  case 0: Task { try? await Acct.deleteAccount() }\n  default: openMail()\n  }\n}\n' \
+  App/Acct.swift 'enum Acct {\n  static func deleteAccount() async throws {\n    try await api.delete("/users/me")\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-2 a braceless Kotlin when else arm is weak" "WEAK App/Mail.kt 2" \
+  App/V.kt 'fun onPick(region: Region) {\n  when (region) {\n    Region.EU -> viewModelScope.launch { api.deleteAccount() }\n    else -> openMail(ctx)\n  }\n}\n' \
+  App/Api.kt 'interface Api {\n  @DELETE("users/me")\n  suspend fun deleteAccount()\n}\n' \
+  App/Mail.kt 'fun openMail(ctx: Context) {\n  ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mailto:help@x.io")))\n}\n'
+fl_case "wf-3 a Dart switch default next to the deletion case is weak" "WEAK App/mail.dart 2" \
+  App/v.dart 'void onPick(Region region) {\n  switch (region) {\n    case Region.eu: deleteAccount(); break;\n    default: openMail();\n  }\n}\n' \
+  App/acct.dart 'Future<void> deleteAccount() async {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.dart 'void openMail() {\n  launchUrl(Uri.parse("mailto:help@x.io"));\n}\n'
+fl_case "wf-4 a multi line ternary whose other side opens a mailto is weak" "WEAK App/mail.ts 2" \
+  App/V.tsx 'export const V = () => (\n  <Button\n    onPress={isPremium\n      ? deleteAccount\n      : openMail}\n  />\n);\n' \
+  App/acct.ts 'export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.ts 'export function openMail() {\n  Linking.openURL("mailto:help@x.io");\n}\n'
+fl_case "wf-5 a JS guard clause that opens a mailto and returns is weak" "WEAK App/mail.ts 2" \
+  App/V.ts 'export function onDelete() {\n  if (!canDelete) { openMail(); return; }\n  deleteAccount();\n}\n' \
+  App/acct.ts 'export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n' \
+  App/mail.ts 'export function openMail() {\n  Linking.openURL("mailto:help@x.io");\n}\n'
+fl_case "wf-6 a Swift guard else that opens a mailto is weak" "WEAK App/Mail.swift 2" \
+  App/V.swift 'func onDelete() {\n  guard canDelete else { openMail(); return }\n  deleteAccount()\n}\n' \
+  App/Acct.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-7 a failure fallback after a real deletion that opens a mailto is weak" "WEAK App/Mail.kt 2" \
+  App/Acct.kt 'suspend fun deleteAccount() = runCatching {\n  api.delete("/users/me")\n}.onFailure {\n  openMail(ctx)\n}\n' \
+  App/Mail.kt 'fun openMail(ctx: Context) {\n  ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("mailto:help@x.io")))\n}\n' \
+  App/DeleteButton.kt 'val deleteButton = Button(onClick = { deleteAccount() })\n'
+fl_case "wf-8 a Swift catch after a real deletion that opens a mailto is weak" "WEAK App/Mail.swift 2" \
+  App/Acct.swift 'func deleteAccount() async {\n  do {\n    try await api.delete("/users/me")\n  } catch {\n    openMail()\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n' \
+  App/DeleteButton.swift 'struct DeleteButton: View {\n  var body: some View { Button("Delete") { Task { await deleteAccount() } } }\n}\n'
+dw_case "wf-1 a Swift switch default next to the deletion case is flagged" fire \
+  App/V.swift 'func onPick(i: Int) {\n  switch i {\n  case 0: Task { try? await Acct.deleteAccount() }\n  default: openMail()\n  }\n}\n' \
+  App/Acct.swift 'enum Acct {\n  static func deleteAccount() async throws {\n    try await api.delete("/users/me")\n  }\n}\n' \
+  App/Mail.swift 'func openMail() {\n  UIApplication.shared.open(URL(string: "mailto:help@x.io")!)\n}\n'
+fl_case "wf-9 a used deletion in a settings screen with nothing weak reachable is clean" "CLEAN" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete account") { Task { try? await deleteAccount() } }\n  }\n}\n' \
+  App/Acct.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
+  App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { Settings() } }\n}\n'
+# A use counts only when a Release build can reach it. Debug, simulator and preview code, and a type
+# nothing reaches from an app entry point, never make the deletion clean.
+RR_ACC='enum AccountService {\n  static func deleteAccount() async throws {\n    var req = URLRequest(url: URL(string: "https://api.example.com/v1/users/me")!)\n    req.httpMethod = "DELETE"\n    _ = try await URLSession.shared.data(for: req)\n  }\n}\n'
+RR_SET='struct SettingsView: View {\n  var body: some View {\n    List {\n      Link("Email us to close your profile", destination: Support.mailURL)\n    }\n  }\n}\n'
+RR_SUP='enum Support { static let mailURL = URL(string: "mailto:help@example.com")! }\n'
+RR_BTN='    Button("Delete my data") { Task { try? await AccountService.deleteAccount() } }\n'
+RR_DBG="struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG\n$RR_BTN    #endif\n  }\n}\n"
+RR_DEL="struct DeleteAccountView: View {\n  @State private var busy = false\n  var body: some View {\n$RR_BTN  }\n}\n"
+RR_ROOT='@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { RootView() } }\n}\n'
+RR_TS_ACC='export async function deleteAccount() {\n  await api.delete("/users/me");\n}\n'
+RR_TS_SUP='export const MAIL = "mailto:help@x.io";\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=UNSURE; else want=fire; fi
+  ${k}_case "rr-1 a deletion called only from a DEBUG block of an unused view is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DebugMenu.swift "$RR_DBG" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-2 a deletion called only from a view nothing presents is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DeleteAccountView.swift "$RR_DEL" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-3 a deletion inside a DEBUG block of a presented view is not clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu() } }\n}\n' \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/DebugMenu.swift "$RR_DBG" App/Support.swift "$RR_SUP"
+  ${k}_case "rr-5 a deletion called only from a preview is not clean" "$want" \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" \
+    App/Preview.swift "#Preview {\n$RR_BTN}\n"
+  ${k}_case "rr-6 a deletion called only from a PreviewProvider is not clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DeleteAccountView_Previews.previews } }\n}\n' \
+    App/SettingsView.swift "$RR_SET" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" \
+    App/Preview.swift "struct DeleteAccountView_Previews: PreviewProvider {\n  static var previews: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rr-7 a deletion inside a JS __DEV__ block is not clean" "$want" \
+    App/index.js 'AppRegistry.registerComponent("x", () => App);\n' \
+    App/App.tsx 'export default function App() {\n  if (__DEV__) {\n    return <Button onPress={() => deleteAccount()} />;\n  }\n  return <Home />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+  ${k}_case "rr-8 a deletion called only from a React component nothing renders is not clean" "$want" \
+    App/App.tsx 'export default function App() {\n  return <Home />;\n}\n' \
+    App/DeleteScreen.tsx 'export function DeleteScreen() {\n  return <Button onPress={() => deleteAccount()} />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+  ${k}_case "rr-9 a deletion called only from a Flutter widget nothing builds is not clean" "$want" \
+    App/main.dart 'void main() => runApp(HomeApp());\nclass HomeApp extends StatelessWidget {\n  Widget build(BuildContext c) {\n    return Text("Home");\n  }\n}\n' \
+    App/delete.dart 'class DeleteScreen extends StatelessWidget {\n  Widget build(BuildContext c) {\n    return TextButton(onPressed: () => deleteAccount(), child: Text("Delete"));\n  }\n}\n' \
+    App/acct.dart 'Future<void> deleteAccount() async {\n  await api.delete("/users/me");\n}\n' \
+    App/mail.dart 'const mail = "mailto:help@x.io";\n'
+done
+RR_HELP='struct HelpView: View {\n  var body: some View { Link("Email us", destination: Support.mailURL) }\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "rp-1 a deletion called from a settings view the root view presents is clean" "$want" \
+    App/Root.swift "$RR_ROOT" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/RootView.swift 'struct RootView: View {\n  var body: some View { TabView { SettingsView(); HelpView() } }\n}\n' \
+    App/SettingsView.swift "struct SettingsView: View {\n  var body: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rp-2 a deletion called from a NavigationLink destination view is clean" "$want" \
+    App/Root.swift "$RR_ROOT" App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/RootView.swift 'struct RootView: View {\n  var body: some View { NavigationStack { SettingsView(); HelpView() } }\n}\n' \
+    App/SettingsView.swift 'struct SettingsView: View {\n  var body: some View {\n    NavigationLink("Delete account", destination: DeleteAccountView())\n  }\n}\n' \
+    App/DeleteAccountView.swift "$RR_DEL"
+  ${k}_case "rp-3 a deletion in the release branch of a DEBUG check is clean" "$want" \
+    App/Root.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu(); HelpView() } }\n}\n' \
+    App/AccountService.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/HelpView.swift "$RR_HELP" \
+    App/DebugMenu.swift "struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG\n    Text(\"debug\")\n    #else\n$RR_BTN    #endif\n  }\n}\n"
+  ${k}_case "rp-4 a deletion called from a React component the app renders is clean" "$want" \
+    App/App.tsx 'export default function App() {\n  return <DeleteScreen />;\n}\n' \
+    App/DeleteScreen.tsx 'export function DeleteScreen() {\n  return <Button onPress={() => deleteAccount()} />;\n}\n' \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP"
+done
+
+# Round 8. Every named function is a unit that needs a chain back to an entry point, like a type.
+# Any debug condition, in any combination, and any statement naming a dev flag never counts.
+RR_KT_API='interface Api {\n  @DELETE("users/me")\n  suspend fun deleteUser(@Path("id") id: String)\n}\n'
+RR_KT_ACC='object AccountService {\n  suspend fun deleteAccount() {\n    api.deleteUser("me")\n  }\n}\n'
+RR_KT_DEL='@Composable\nfun DeleteScreen() {\n  Button(onClick = { AccountService.deleteAccount() }) { Text("x") }\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=UNSURE; else want=fire; fi
+  ${k}_case "rr-10 a deletion called only from a Swift function nothing calls is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n  }\n}\n' \
+    App/D.swift 'func legacyWipe() {\n  Task { try? await AccountService.deleteAccount() }\n}\n'
+  ${k}_case "rr-11 a deletion called only from a Compose screen nothing shows is not clean" "$want" \
+    App/Api.kt "$RR_KT_API" App/Acc.kt "$RR_KT_ACC" App/Mail.kt 'val SUPPORT_MAIL = "mailto:help@x.io"\n' \
+    App/Main.kt 'class MainActivity : ComponentActivity() {\n  override fun onCreate(b: Bundle?) {\n    setContent { Home() }\n  }\n}\n' \
+    App/Home.kt '@Composable\nfun Home() {\n  Text("hi")\n}\n' App/Del.kt "$RR_KT_DEL"
+  ${k}_case "rr-12 a deletion called only from an exported function nothing imports is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  return <Home />;\n}\n' \
+    App/wipe.ts 'import { deleteAccount } from "./account";\nexport function legacyWipe() {\n  deleteAccount();\n}\n'
+  ${k}_case "rr-13 a deletion under a compound DEBUG condition is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n    #if DEBUG && !targetEnvironment(simulator)\n    EraseSheet()\n    #endif\n  }\n}\n' \
+    App/D.swift "struct EraseSheet: View {\n  var body: some View {\n$RR_BTN  }\n}\n"
+  ${k}_case "rr-14 a deletion in a JS __DEV__ ternary is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  return (\n    <View>\n      {__DEV__ ? <Button onPress={() => deleteAccount()} /> : null}\n    </View>\n  );\n}\n'
+  ${k}_case "rr-15 a deletion behind a braceless JS __DEV__ if is not clean" "$want" \
+    App/account.ts "$RR_TS_ACC" App/support.ts "$RR_TS_SUP" \
+    App/App.tsx 'export default function App() {\n  if (__DEV__)\n    return <Button onPress={() => deleteAccount()} />;\n  return <Home />;\n}\n'
+  ${k}_case "rr-16 a deletion in the else of a compound DEBUG condition is not clean" "$want" \
+    App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { DebugMenu(); HelpView() } }\n}\n' \
+    App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/DebugMenu.swift "struct DebugMenu: View {\n  var body: some View {\n    #if DEBUG || BETA\n    Text(\"debug\")\n    #else\n$RR_BTN    #endif\n  }\n}\n"
+  ${k}_case "rr-17 a deletion in an unused method of a presented view is not clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n  }\n  func legacyWipe() {\n    Task { try? await AccountService.deleteAccount() }\n  }\n}\n'
+done
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "rp-5 a deletion in the body of the @main App is clean" "$want" \
+    App/A.swift "$RR_ACC" App/Support.swift "$RR_SUP" App/H.swift "$RR_HELP" \
+    App/R.swift "@main\nstruct DemoApp: App {\n  var body: some Scene {\n    WindowGroup {\n$RR_BTN    }\n  }\n}\n"
+  ${k}_case "rp-6 a Compose screen MainActivity sets as content is clean" "$want" \
+    App/Api.kt "$RR_KT_API" App/Acc.kt "$RR_KT_ACC" App/Mail.kt 'val SUPPORT_MAIL = "mailto:help@x.io"\n' \
+    App/Main.kt 'class MainActivity : ComponentActivity() {\n  override fun onCreate(b: Bundle?) {\n    setContent { DeleteScreen() }\n  }\n}\n' \
+    App/Del.kt "$RR_KT_DEL"
+  ${k}_case "rp-7 a Swift function the root view calls is clean" "$want" \
+    App/R.swift "$RR_ROOT" App/H.swift "$RR_HELP" App/Support.swift "$RR_SUP" App/A.swift "$RR_ACC" \
+    App/Root.swift 'struct RootView: View {\n  var body: some View {\n    HelpView()\n    Button("Delete") { legacyWipe() }\n  }\n}\n' \
+    App/D.swift 'func legacyWipe() {\n  Task { try? await AccountService.deleteAccount() }\n}\n'
+done
+# A dense dead cluster of views is searched once, quickly, and gives no clearance.
+D="$(mktemp -d)"; mkdir -p "$D/App"
+printf '%b' "$RR_ACC" > "$D/App/A.swift"; printf '%b' "$RR_SUP" > "$D/App/Support.swift"
+python3 -c '
+import sys
+d = sys.argv[1]
+for i in range(20):
+    refs = "".join("    T%d()\n" % ((i + k) % 20) for k in range(1, 8))
+    use = "    Button(" + chr(34) + "x" + chr(34) + ") { Task { try? await AccountService.deleteAccount() } }\n" if i == 0 else ""
+    open("%s/App/T%d.swift" % (d, i), "w").write("struct T%d: View {\n  var body: some View {\n%s%s  }\n}\n" % (i, refs, use))
+' "$D"
+find "$D" -type f > "$D.list"
+t0="$(now)"
+got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+t1="$(now)"
+[ "$got" = UNSURE ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 3 else 1)" && ok "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds" || bad "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds (got: $got)"
+rm -rf "$D" "$D.list"
+
+# Round 9. CLEAN needs positive proof. A weak token anywhere in a file the deletion reaches is weak,
+# and a call that may land in code the follower does not parse is unsure.
+R9_ROOT='struct RootView: View {\n  var body: some View {\n    Button("Delete my data") { Task { try? await AccountService.deleteAccount() } }\n'
+R9_TS_APP='import { deleteAccount } from "./account";\nimport support from "./support";\nexport default function App() {\n  return <View><Button onPress={() => deleteAccount()} /><Button onPress={support.open} /></View>;\n}\n'
+R9_OBJC='@implementation MailHelper\n+ (void)openSupport {\n  [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"mailto:h@x.io"]];\n}\n@end\n'
+fl_case "r9-1 a one line type holding a one line mailto member is weak" "WEAK App/Help.swift 1" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Help.swift 'enum Support { static var supportMailURL: URL { URL(string: "mailto:h@x.io")! } }\n' \
+  App/Root.swift "$R9_ROOT"'    Link("x", destination: Support.supportMailURL)\n  }\n}\n'
+dw_case "r9-1 a one line type holding a one line mailto member is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Help.swift 'enum Support { static var supportMailURL: URL { URL(string: "mailto:h@x.io")! } }\n' \
+  App/Root.swift "$R9_ROOT"'    Link("x", destination: Support.supportMailURL)\n  }\n}\n'
+fl_case "r9-2 a one line Swift extension method that opens a mailto is weak" "WEAK App/Ext.swift 1" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Ext.swift 'extension String { func composeSupportMessage() { UIApplication.shared.open(URL(string: "mailto:a@b.c")!) } }\n' \
+  App/Root.swift "$R9_ROOT"'    Button("x") { "a".composeSupportMessage() }\n  }\n}\n'
+dw_case "r9-2 a one line Swift extension method that opens a mailto is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" \
+  App/Ext.swift 'extension String { func composeSupportMessage() { UIApplication.shared.open(URL(string: "mailto:a@b.c")!) } }\n' \
+  App/Root.swift "$R9_ROOT"'    Button("x") { "a".composeSupportMessage() }\n  }\n}\n'
+fl_case "r9-3 a one line default export object whose method opens a mailto is weak" "WEAK App/support.ts 1" \
+  App/account.ts "$RR_TS_ACC" App/App.tsx "$R9_TS_APP" \
+  App/support.ts 'export default { open() { Linking.openURL("mailto:h@x.io"); } };\n'
+dw_case "r9-3 a one line default export object whose method opens a mailto is flagged" fire \
+  App/account.ts "$RR_TS_ACC" App/App.tsx "$R9_TS_APP" \
+  App/support.ts 'export default { open() { Linking.openURL("mailto:h@x.io"); } };\n'
+fl_case "r9-4 a call into an Objective-C file the follower does not parse is unsure" "UNSURE" \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/MailHelper.m "$R9_OBJC" \
+  App/Root.swift "$R9_ROOT"'    Button("h") { MailHelper.openSupport() }\n  }\n}\n'
+dw_case "r9-4 a mailto in an Objective-C file the deletion screen calls is flagged" fire \
+  App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/MailHelper.m "$R9_OBJC" \
+  App/Root.swift "$R9_ROOT"'    Button("h") { MailHelper.openSupport() }\n  }\n}\n'
+R9_U2_SET='import React from "react";\nimport { View, Button, Alert } from "react-native";\nimport { deleteAccount } from "./api/account";\nexport default function Settings() {\n  const onDelete = async () => {\n    await deleteAccount();\n    Alert.alert("Deleted");\n  };\n  return <View><Button title="Delete account" onPress={onDelete} /></View>;\n}\n'
+R9_U2_APP='import React from "react";\nimport { NavigationContainer } from "@react-navigation/native";\nimport { createNativeStackNavigator } from "@react-navigation/native-stack";\nimport Settings from "./Settings";\nconst Stack = createNativeStackNavigator();\nexport default function App() {\n  return (\n    <NavigationContainer>\n      <Stack.Navigator><Stack.Screen name="Settings" component={Settings} /></Stack.Navigator>\n    </NavigationContainer>\n  );\n}\n'
+for k in fl dw; do
+  if [ "$k" = fl ]; then want=CLEAN; else want=quiet; fi
+  ${k}_case "r9-5 a Swift deletion with nothing weak reachable is clean" "$want" \
+    App/R.swift "$RR_ROOT" App/A.swift "$RR_ACC" App/Root.swift "$R9_ROOT"'  }\n}\n'
+  ${k}_case "r9-6 a React Native deletion is clean beside a mailto in a file nothing imports" "$want" \
+    App/Settings.tsx "$R9_U2_SET" App/App.tsx "$R9_U2_APP" \
+    App/old.ts 'import { Linking } from "react-native";\nexport const contact = () => Linking.openURL("mailto:support@x.io");\n' \
+    App/api/account.ts 'import { api } from "./client";\nexport async function deleteAccount() {\n  return api.delete("/users/me");\n}\n' \
+    App/api/client.ts 'import axios from "axios";\nexport const api = axios.create({ baseURL: "https://api.x.io/v1" });\n'
+done
 
 # 52 A cross-platform app selling digital goods through a store plugin, and physical goods through a
 # payment SDK, is not an external-payment violation. Without the plugin it still is.
