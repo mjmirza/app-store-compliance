@@ -841,6 +841,10 @@ got = pick("C:/repo/./bash.exe", [REPO, TRUSTED], ["C:/repo"], dict(env, PATH=wi
 assert norm(got) == norm(TRUSTED), got
 got = pick("C:/repo/sub/../bash.exe", [REPO, TRUSTED], ["C:/Repo"], dict(env, PATH=win("C:/repo/sub/..;C:/trusted")))
 assert norm(got) == norm(TRUSTED), got
+# A Git Bash on a UNC share keeps its two leading slashes, so its markers are found.
+UNC = "/" + "/server/share/PortableGit"
+got = pick(UNC + "/bin/bash.exe", [UNC + "/bin/bash.exe", UNC + "/usr/bin/bash.exe", UNC + "/mingw64/bin/git.exe", OTHER], [UNC + "/bin"], dict(env, PATH=win(UNC + "/bin;C:/other/bin")))
+assert got == "bash", got
 # Only the PATH entry that holds the project copy is skipped, never the Git Bash one.
 got = pick(GIT, [GIT, GITUSR, GITCMD, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
 assert norm(got) == norm(GIT), got
@@ -854,6 +858,7 @@ assert ih.bash_executable(name="posix", cwds=["/repo"]) == "bash"
 PY
 
 # 14b off Windows a deleted process folder never stops the hook runner (#2457)
+# main passes this too. It pins that the Windows only folder lookup never runs off Windows.
 python3 - <<'PY' && ok "run_hook runs from a deleted process folder off Windows" || bad "run_hook runs from a deleted process folder off Windows"
 import os, sys, tempfile
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
@@ -967,6 +972,22 @@ console.log(out.join(" "));
     && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
     || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"
 else ok "opencode project bash check skipped, node not installed"; fi
+
+# 16b the plugin keeps a UNC root and a drive when it normalizes a folder (#2457)
+if command -v node >/dev/null 2>&1; then
+  P16B="$WORK/plug16b$RANDOM.mjs"
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); import install_harness as ih; open(sys.argv[1], "w").write(ih.plugin_source("/g.sh"))' "$P16B"
+  RES16B="$(P16B="$P16B" node -e '
+const src = require("fs").readFileSync(process.env.P16B, "utf8");
+const block = src.match(/const normFolder = [\s\S]*?\n};\n/)[0];
+const normFolder = new Function(block + "return normFolder;")();
+const unc = "/".repeat(2) + "server/share";
+console.log([unc + "/PortableGit/bin", unc + "/a/../..", "C:/repo/.", "C:/repo/sub/.."].map(normFolder).join(" "));
+' 2>&1)"
+  [ "$RES16B" = "/""/server/share/PortableGit/bin /""/server/share C:/repo C:/repo" ] \
+    && ok "opencode keeps a UNC root and a drive when it normalizes a folder" \
+    || bad "opencode keeps a UNC root and a drive when it normalizes a folder (got $RES16B)"
+else ok "opencode UNC check skipped, node not installed"; fi
 
 echo ""
 echo "install-harness-test: $PASS passed, $FAIL failed"

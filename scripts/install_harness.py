@@ -5,7 +5,7 @@ Usage. install_harness.py <tool> [install|doctor|uninstall] [--dry-run] [--repo 
 import fnmatch
 import json
 import os
-import posixpath
+import ntpath
 import re
 import shutil
 import subprocess
@@ -461,12 +461,16 @@ def plugin_source(guard):
         "  return out;\n"
         "};\n"
         "const normFolder = (d) => {\n"
+        "  // Windows rules, so a UNC //server/share root and a C: drive survive\n"
+        "  const s = d.trim().replace(/\\\\/g, \"/\");\n"
+        "  const unc = /^\\/\\/[^/]/.test(s);\n"
+        "  const keep = unc ? 3 : 1;\n"
         "  const out = [];\n"
-        "  for (const part of d.trim().replace(/[\\\\/]+/g, \"/\").split(\"/\")) {\n"
+        "  for (const part of s.replace(/\\/+/g, \"/\").split(\"/\")) {\n"
         "    if (part === \".\" || (part === \"\" && out.length)) continue;\n"
-        "    if (part === \"..\") { if (out.length > 1) out.pop(); } else out.push(part);\n"
+        "    if (part === \"..\") { if (out.length > keep) out.pop(); } else out.push(part);\n"
         "  }\n"
-        "  return out.join(\"/\");\n"
+        "  return (unc ? \"/\" : \"\") + out.join(\"/\");\n"
         "};\n"
         "const folderKey = (d) => normFolder(d).toLowerCase();\n"
         "const isGitBash = (dir) => {\n"
@@ -1274,7 +1278,8 @@ def _wsl_init_failed(out):
 
 def _norm_folder(path):
     # one spelling per folder, so C:/repo/. and C:/repo compare equal
-    return posixpath.normpath(re.sub(r"[\\/]+", "/", path.strip())).rstrip("/")
+    # Windows rules, so a UNC //server/share root and a C: drive survive
+    return ntpath.normpath(path.strip()).replace("\\", "/").rstrip("/")
 
 
 def _folder_key(path):
