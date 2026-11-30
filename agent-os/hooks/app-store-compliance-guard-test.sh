@@ -1561,6 +1561,10 @@ rm -rf "$D"
 D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct Town: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
 rm -rf "$D"
+# An Ionic Native import path holds braintree/ after a slash and still fires.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/src"; printf '%s' "import { Braintree } from '@ionic-native/braintree/ngx';" > "$D/src/pay.ts"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Ionic Native braintree import still fires Play Billing" || bad "Ionic Native braintree import still fires Play Billing"
+rm -rf "$D"
 # Other @braintree/ helpers are not the payment SDK either.
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
