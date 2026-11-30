@@ -1441,6 +1441,58 @@ fi
 
 rm -rf "$CODEVIEW_DIR"
 
+# 2454 Reduce Motion pins. The first ones fail on the raw text read before #2444, the operator ones keep main's answer.
+RM_DIR="$(mktemp -d)"
+rm_case() {  # rm_case NAME FILE WANT, WANT finding or clean, the source on stdin
+  mkdir -p "$RM_DIR/$1"; cat > "$RM_DIR/$1/$2"
+  OUT=$($AUDIT "$RM_DIR/$1" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+  if [ "$3" = finding ]; then grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"
+  else grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; fi
+}
+rm_case hint-string V.swift finding << 'EOF' && ok "2454-1 a real withAnimation call is reported though a string names accessibilityReduceMotion" || bad "2454-1 a real withAnimation call is reported though a string names accessibilityReduceMotion"
+import SwiftUI
+let key = "accessibilityReduceMotion"
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+rm_case hint-interp V.swift finding << 'EOF' && ok "2454-2 an animation in an interpolation is read while the Reduce Motion name in a string is not" || bad "2454-2 an animation in an interpolation is read while the Reduce Motion name in a string is not"
+let s = "\(withAnimation { })"
+let key = "isReduceMotionEnabled"
+EOF
+rm_case hint-regex V.swift finding << 'EOF' && ok "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code" || bad "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code"
+let r = /"/; withAnimation { }
+let key = "isReduceMotionEnabled"
+EOF
+rm_case ident-division V.swift clean << 'EOF' && ok "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment" || bad "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment"
+let t = x ≈ y
+let v = a/b // withAnimation
+EOF
+rm_case op-token V.swift finding << 'EOF' && ok "2454-6 a slash inside a custom operator token such as ≈/ does not open a regex" || bad "2454-6 a slash inside a custom operator token such as ≈/ does not open a regex"
+infix operator ≈/
+_ = 6≈/withAnimation { 4 }/2
+EOF
+rm_case op-prefix V.swift finding << 'EOF' && ok "2454-7 a file that declares an operator with a slash keeps the division reading" || bad "2454-7 a file that declares an operator with a slash keeps the division reading"
+prefix operator /
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+rm_case op-split V.swift finding << 'EOF' && ok "2454-8 an operator declaration split across lines keeps the division reading" || bad "2454-8 an operator declaration split across lines keeps the division reading"
+prefix operator
+/
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+rm_case op-comment V.swift finding << 'EOF' && ok "2454-9 a comment inside an operator declaration keeps the division reading" || bad "2454-9 a comment inside an operator declaration keeps the division reading"
+prefix /* a comment */ operator /
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+mkdir -p "$RM_DIR/op-other"; printf 'prefix operator /\n' > "$RM_DIR/op-other/Operators.swift"
+rm_case op-other V.swift finding << 'EOF' && ok "2454-10 an operator declared in another Swift file keeps the division reading" || bad "2454-10 an operator declared in another Swift file keeps the division reading"
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+mkdir -p "$RM_DIR/op-vendor/vendor"; printf 'prefix operator /\n' > "$RM_DIR/op-vendor/vendor/Operators.swift"
+rm_case op-vendor V.swift finding << 'EOF' && ok "2454-11 an operator declared in a skipped vendor folder keeps the division reading" || bad "2454-11 an operator declared in a skipped vendor folder keeps the division reading"
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+rm -rf "$RM_DIR"
+
 echo ""
 echo "Accessibility Compliance test suite complete: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
