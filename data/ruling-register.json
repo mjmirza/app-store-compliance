@@ -656,13 +656,13 @@
     {
       "id": "RR-AU-CHILDREN-PRIVACY-CODE",
       "revision": 1,
-      "title": "Australia's Children's Online Privacy Code is due by 10 December 2026",
+      "title": "Australia's Children's Online Privacy Code must be registered by 9 December 2026",
       "jurisdiction": "AU",
       "store": null,
       "instrument": "Children's Online Privacy Code under the Privacy and Other Legislation Amendment Act 2024",
       "authority": "Office of the Australian Information Commissioner",
       "standing": "proposed",
-      "takes_effect": "2026-12-10",
+      "takes_effect": "2026-12-09",
       "features": [
         "children",
         "personal_data"

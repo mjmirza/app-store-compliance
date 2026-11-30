@@ -6,6 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- Regulatory data re-read on primary sources on 30 November 2026. `EU-PRODUCT-LIABILITY-SOFTWARE-2026` now quotes Article 2(1) as corrected by the corrigendum of 7 May 2026 (OJ L 2026/90364), which covers products placed on the market or put into service after 8 December 2026, that is from 9 December 2026, and names Article 21 as repeal and transition and Article 22 as transposition. `AU-PRIVACY-ADM-DISCLOSURE-2026` and `AU-CHILDRENS-ONLINE-PRIVACY-CODE-2026` now cite the amending Act on the Federal Register of Legislation, because the OAIC pages return HTTP 403, and `AU-CHILDRENS-ONLINE-PRIVACY-CODE-2026` moves to 9 December 2026, the last day of the section 26GC(10) period. `UK-DMCCA-SUBSCRIPTIONS-2027` cites the draft Regulations, still not made. `JP-APPI-AMENDMENT-2028` takes law number 56 from the House of Councillors record. `IN-DPDPA-RULES` now follows rule 10(1), where a Digital Locker token is one option. `GOOGLE-TECH-QUALITY-FEB-2027` now states the per-state bitmap memory thresholds and the DEX size above which the 25 percent optimization applies. `verified_on` moves to 30 November 2026 on every entry re-read, including `EU-AI-ACT-MARKING-RETROFIT-2026`. Other dates are unchanged (#659, #626, #627, #628, #629).
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
 
 ## 2.5.5 (2026-11-30)
