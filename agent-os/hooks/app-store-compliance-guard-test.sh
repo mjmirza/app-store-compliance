@@ -10228,6 +10228,51 @@ D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'file[.] app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
 rm -rf "$D"
+# A module that cannot be classified with certainty as an application is skipped (#2415).
+t3_gradle() {  # $1 fire or silent, $2 label, $3 app build.gradle body, $4 optional libs.versions.toml body
+  local want="$1" label="$2" d; d="$(mktemp -d)"
+  mk_tier3 "$d" merged_manifests/release 35 "" "$T3_ACT_PORT"
+  printf '%s\n' "$3" > "$d/app/build.gradle"
+  printf 'include(":app")\n' > "$d/settings.gradle"
+  if [ -n "${4:-}" ]; then mkdir -p "$d/gradle"; printf '%s\n' "$4" > "$d/gradle/libs.versions.toml"; fi
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_CAT_HEAD='[versions]
+agp = "8.5.0"
+
+[plugins]'
+t3_gradle fire   "a commented former library plugin does not hide an app" '// Previously com.android.library
+apply plugin: "com.android.application"'
+t3_gradle silent "a commented former application plugin does not make a library report" '// was com.android.application
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "a block-commented application plugin does not count" '/* id "com.android.application" */
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an application plugin marked apply false does not count" 'plugins { id("com.android.application") version "8.5.0" apply false }'
+t3_gradle fire   "alias androidApplication resolves to the app plugin" 'plugins { alias(libs.plugins.androidApplication) }' "$T3_CAT_HEAD
+androidApplication = { id = \"com.android.application\", version.ref = \"agp\" }"
+t3_gradle fire   "alias android.application resolves through a dashed catalog key" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = \"com.android.application:8.5.0\""
+t3_gradle fire   "a custom-named alias resolves to the app plugin" 'plugins { alias(libs.plugins.appPlugin) }' "$T3_CAT_HEAD
+appPlugin = { id = \"com.android.application\", version = \"8.5.0\" }"
+t3_gradle silent "a library alias is skipped" 'plugins { alias(libs.plugins.android.library) }' "$T3_CAT_HEAD
+android-library = { id = \"com.android.library\", version.ref = \"agp\" }"
+t3_gradle silent "an alias with no catalog is skipped" 'plugins { alias(libs.plugins.android.application) }'
+t3_gradle silent "an alias missing from the catalog is skipped" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+kotlin-android = { id = \"org.jetbrains.kotlin.android\", version = \"2.0.0\" }"
+t3_gradle fire   "a line-commented library plugin id does not hide an app" '// id "com.android.library"
+apply plugin: "com.android.application"'
+t3_gradle silent "a line-commented application plugin does not make a library report" '// apply plugin: "com.android.application"
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an unresolved alias beside the app plugin leaves the module unclassified" 'apply plugin: "com.android.application"
+apply plugin: "kotlin-android"
+plugins { alias(libs.plugins.convention.feature) }'
+t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

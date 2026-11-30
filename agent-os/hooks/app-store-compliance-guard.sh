@@ -7365,8 +7365,13 @@ A = "{http://schemas.android.com/apk/res/android}"
 LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reversePortrait",
          "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
 OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
-APP_PLUGIN = re.compile(r"com[.]android[.]application|android[.-]application")
-LIB_PLUGIN = re.compile(r"com[.]android[.]library|android[.-]library")
+Q = chr(34) + chr(39)
+PLUGIN_DECL = re.compile(
+    r"(?:\bid\s*\(?\s*[" + Q + r"]([\w.-]+)[" + Q + r"]"
+    r"|\bapply\s*\(?\s*plugin\s*[:=]\s*[" + Q + r"]([\w.-]+)[" + Q + r"]"
+    r"|\balias\s*\(\s*([\w.]+)\s*\))([^\n]*)"
+)
+APPLY_FALSE = re.compile(r"\bapply\s*\(?\s*false\b")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -7406,17 +7411,96 @@ def launcher(act):
     return False
 
 
-def app_module(path):
-    # A library merged manifest carries its own target SDK before the app overrides it.
+def strip_comments(text):
+    # Blanks // and /* */ comments outside strings, so a commented plugin line never counts.
+    out, i, n, quote = [], 0, len(text), None
+    while i < n:
+        c = text[i]
+        if quote:
+            out.append(c)
+            if c == chr(92) and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == quote:
+                quote = None
+        elif c in Q:
+            quote = c
+            out.append(c)
+        elif text.startswith("//", i):
+            j = text.find(chr(10), i)
+            i = n if j < 0 else j
+            continue
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def catalog_plugins(mod, ceiling):
+    # Maps each [plugins] alias in the nearest gradle/libs.versions.toml to its plugin id.
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    d = os.path.abspath(mod)
+    ceiling = os.path.abspath(ceiling)
+    while True:
+        cat = os.path.join(d, "gradle", "libs.versions.toml")
+        if os.path.isfile(cat):
+            try:
+                with open(cat, "rb") as fh:
+                    plugins = tomllib.load(fh).get("plugins", {})
+            except (OSError, ValueError):
+                return None
+            ids = {}
+            for key, val in plugins.items():
+                pid = val.get("id") if isinstance(val, dict) else str(val).split(":")[0]
+                if isinstance(pid, str):
+                    ids[re.sub(r"[-_]", ".", key)] = pid
+            return ids
+        if any(
+            os.path.isfile(os.path.join(d, f))
+            for f in ("settings.gradle", "settings.gradle.kts")
+        ):
+            return None
+        if d == ceiling or os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+
+
+def app_module(path, ceiling):
+    # A module counts only when its own build file certainly applies the application plugin.
     mod = path.replace(os.sep, "/").split("/build/intermediates/")[0]
     text = ""
     for name in ("build.gradle", "build.gradle.kts"):
-        try:
-            with open(os.path.join(mod, name), encoding="utf-8", errors="replace") as fh:
-                text += fh.read(2_000_000)
-        except OSError:
-            pass
-    return bool(APP_PLUGIN.search(text)) and not LIB_PLUGIN.search(text)
+        build = os.path.join(mod, name)
+        if not os.path.isfile(build):
+            continue
+        with open(build, encoding="utf-8", errors="replace") as fh:
+            text += fh.read(2_000_000) + chr(10)
+    ids, catalog = set(), False
+    for m in PLUGIN_DECL.finditer(strip_comments(text)):
+        if APPLY_FALSE.search(m.group(4)):
+            continue
+        if m.group(3):
+            parts = m.group(3).split(".")
+            if len(parts) < 3 or parts[0] != "libs" or parts[1] != "plugins":
+                return False
+            if catalog is False:
+                catalog = catalog_plugins(mod, ceiling)
+            pid = (catalog or {}).get(".".join(parts[2:]))
+            if pid is None:
+                return False
+            ids.add(pid)
+        else:
+            ids.add(m.group(1) or m.group(2))
+    return "com.android.application" in ids and "com.android.library" not in ids
 
 
 def judge(path):
@@ -7461,7 +7545,7 @@ for line in sys.stdin:
     if not variant.endswith("release") or "debug" in variant or "test" in variant:
         continue
     try:
-        if not app_module(path):
+        if not app_module(path, sys.argv[1] if len(sys.argv) > 1 else os.sep):
             continue
         name = judge(path)
     except Exception:
@@ -7482,7 +7566,7 @@ for line in sys.stdin:
 TIER3PY
     TIER3_AT="$(find "$DIR" \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name .gradle \) -prune \) \
       -o -type f -name AndroidManifest.xml -path '*/build/intermediates/merged_manifest*' -print 2>/dev/null \
-      | LC_ALL=C sort | python3 -I -c "$TIER3_PY" 2>/dev/null | head -1)"
+      | LC_ALL=C sort | python3 -I -c "$TIER3_PY" "$DIR" 2>/dev/null | head -1)"
   fi
   if [ -n "$TIER3_AT" ]; then
     finding medium "GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK" "Launcher activity locks orientation or resizing in the merged release manifest" "Remove the screenOrientation lock and the resizeableActivity opt-out (and the API 36 restricted resizability opt-out), keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators." at "${TIER3_AT#"${DIR%/}"/}"
