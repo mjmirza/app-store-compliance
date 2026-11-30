@@ -7,6 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
+- `APPLE-MIN-DEPLOYMENT-TARGET-IOS13` no longer warns on a value below iOS 13 that never ships. The iOS 15 check from #2374 never merged, so the five false-positive shapes tracked for it were applied to the shipped iOS 13 check. A project or xcconfig hit is now dropped only when it sits in a Debug configuration beside a shipping one, under a simulator, Intel or Debug condition, in a macOS, watchOS or tvOS target, or is overridden higher up for every app target, including an override over an included xcconfig. A value that cannot be resolved, an xcconfig no project references, and a deeper include all still warn as before (#2401).
 
 ## 2.5.5 (2026-11-30)
 

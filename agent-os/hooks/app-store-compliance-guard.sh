@@ -4422,7 +4422,283 @@ PBXPY
     [ -s "$FILELIST" ] || return 1
     grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null | grep . >/dev/null
   }
-  if podfile_below_ios13 || pbx_below_ios13 || xcconfig_below_ios13; then
+  # A project or xcconfig hit is dropped only when every hit is shown not to ship (#2401).
+  # Debug beside a shipping config, a simulator or Intel condition, a non-iOS target, or an override.
+  ios13_hits_not_shipped() {
+    [ -s "$FILELIST" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$FILELIST" 2>/dev/null <<'I13PY'
+import os
+import re
+import sys
+
+FLOOR = 13
+GREP_RE = re.compile(r'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?\s*=\s*"?(8|9|10|11|12)(\.[0-9]+)*"?\s*(;|//|$)|platform\s+:ios,\s*.(8|9|10|11|12)(\.[0-9]+)*.')
+SKIP_PATH_RE = re.compile(r'(test|framework|pods)', re.I)
+KEY_RE = re.compile(r'^\s*"?([A-Z_][A-Z0-9_]*)((?:\[[^\]]*\])*)"?\s*=\s*(.*?)\s*(?:;\s*)?(?://.*)?$')
+INCLUDE_RE = re.compile(r'^\s*#include\??\s+"([^"]+)"')
+BLOCK_RE = re.compile(r'(\w+)(?:\s*/[*][^*]*[*]/)?\s*=\s*\{\s*isa = XCBuildConfiguration;(.*?)buildSettings = \{(.*?)\n\s*\};\s*name = ([^;]+);', re.S)
+LIST_RE = re.compile(r'(\w+)(?:\s*/[*][^*]*[*]/)?\s*=\s*\{\s*isa = XCConfigurationList;\s*buildConfigurations = \((.*?)\);', re.S)
+TARGET_RE = re.compile(r'isa = PBXNativeTarget;((?:(?!isa = ).)*?)productType = "?([^";]+)', re.S)
+PROJECT_RE = re.compile(r'isa = PBXProject;.*?buildConfigurationList = (\w+)', re.S)
+FILEREF_RE = re.compile(r'(\w+)(?:\s*/[*][^*]*[*]/)?\s*=\s*\{isa = PBXFileReference;[^}]*?path = "?([^";]+)"?;')
+BASEREF_RE = re.compile(r'baseConfigurationReference = (\w+)')
+COMMENT_RE = re.compile(r'/[*].*?[*]/', re.S)
+NON_IOS_SDK = ("macosx", "watchos", "appletvos", "xros", "driverkit")
+ABSTAIN, BELOW, OK, NONE = "abstain", "below", "ok", "none"
+
+
+def ships(conds):
+    # A condition that only matches the simulator, an Intel slice or Debug never reaches the store.
+    for c in re.findall(r'\[([^\]]*)\]', conds):
+        c = c.replace(" ", "").lower()
+        if c.startswith("sdk=iphonesimulator") or c in ("arch=x86_64", "arch=i386", "config=debug"):
+            return False
+    return True
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+class Tree:
+    def __init__(self, paths):
+        self.xc = {}
+        for p in paths:
+            if p.endswith(".xcconfig"):
+                self.xc.setdefault(os.path.basename(p), []).append(p)
+
+    def find(self, name):
+        hits = self.xc.get(os.path.basename(name), [])
+        return hits[0] if len(hits) == 1 else None
+
+    def assigns(self, name):
+        # One level of #include is read in place. A deeper include or a missing file abstains.
+        path = self.find(name)
+        text = read(path) if path else None
+        if text is None:
+            return None
+        out = []
+        for line in text.splitlines():
+            inc = INCLUDE_RE.match(line)
+            if inc:
+                sub = self.find(inc.group(1))
+                body = read(sub) if sub else None
+                if body is None:
+                    if line.lstrip().startswith("#include?"):
+                        continue
+                    return None
+                for inner in body.splitlines():
+                    if INCLUDE_RE.match(inner):
+                        return None
+                    m = KEY_RE.match(inner)
+                    if m:
+                        out.append(m.groups())
+                continue
+            m = KEY_RE.match(line)
+            if m:
+                out.append(m.groups())
+        return out
+
+
+def inline(settings):
+    out = []
+    for line in re.split(r"[;\n]", settings):
+        m = KEY_RE.match(line)
+        if m:
+            out.append((m.group(1), m.group(2), m.group(3).strip().strip('"')))
+    return out
+
+
+class Project:
+    def __init__(self, path, tree):
+        self.text = read(path) or ""
+        self.tree = tree
+        refs = {m.group(1): m.group(2) for m in FILEREF_RE.finditer(self.text)}
+        self.blocks, self.list_of = {}, {}
+        for m in BLOCK_RE.finditer(self.text):
+            base = BASEREF_RE.search(m.group(2))
+            ref = base.group(1) if base else None
+            self.blocks[m.group(1)] = {
+                "name": m.group(4).strip().strip('"'),
+                "settings": m.group(3),
+                "base": (refs.get(ref, False) if ref else None),
+            }
+        self.lists = {}
+        for m in LIST_RE.finditer(self.text):
+            ids = re.findall(r'\w+', COMMENT_RE.sub(" ", m.group(2)))
+            self.lists[m.group(1)] = ids
+            for i in ids:
+                self.list_of[i] = m.group(1)
+        pbx = PROJECT_RE.search(self.text)
+        self.project_list = pbx.group(1) if pbx else None
+        self.targets = []
+        for t in TARGET_RE.finditer(self.text):
+            ref = re.search(r'buildConfigurationList = (\w+)', t.group(1))
+            if ref:
+                self.targets.append((ref.group(1), t.group(2)))
+        self.target_of = {lst: kind for lst, kind in self.targets}
+
+    def project_block(self, name):
+        for i in self.lists.get(self.project_list, []):
+            b = self.blocks.get(i)
+            if b and b["name"] == name:
+                return b
+        return None
+
+    def debug_with_sibling(self, bid):
+        b = self.blocks[bid]
+        names = [self.blocks[i]["name"] for i in self.lists.get(self.list_of.get(bid), []) if i in self.blocks]
+        return b["name"].lower() == "debug" and any(n.lower() != "debug" for n in names)
+
+    def levels(self, block):
+        out = [("inline", block)]
+        if block["base"] is not None:
+            out.append(("xc", block["base"]))
+        pb = self.project_block(block["name"])
+        if pb is not None:
+            out.append(("inline", pb))
+            if pb["base"] is not None:
+                out.append(("xc", pb["base"]))
+        return out
+
+    def level_assigns(self, level):
+        kind, val = level
+        if kind == "inline":
+            return inline(val["settings"])
+        if val is False:
+            return None
+        got = self.tree.assigns(val)
+        if got is None:
+            return None
+        return [(k, c, v.strip().strip('"')) for k, c, v in got]
+
+    def lookup(self, levels, key):
+        for lv in levels:
+            got = self.level_assigns(lv)
+            if got is None:
+                return None
+            vals = [v for k, c, v in got if k == key and not c]
+            if vals:
+                return vals[-1]
+        return ""
+
+    def resolve(self, block):
+        levels = self.levels(block)
+        for i, lv in enumerate(levels):
+            got = self.level_assigns(lv)
+            if got is None:
+                return ABSTAIN
+            last = {}
+            for k, c, v in got:
+                if k == "IPHONEOS_DEPLOYMENT_TARGET":
+                    last[c] = v
+            mine = [(c, v) for c, v in last.items() if ships(c)]
+            if not mine:
+                continue
+            for c, v in mine:
+                ref = re.fullmatch(r'\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]', v)
+                if ref and ref.group(1) != "inherited":
+                    v = self.lookup(levels, ref.group(1)) or ""
+                num = re.match(r'([0-9]+)(\.[0-9]+)*$', v)
+                if not num:
+                    return ABSTAIN
+                if int(num.group(1)) < FLOOR:
+                    return BELOW
+            if any(not c for c, v in mine):
+                return OK
+        return NONE
+
+    def non_ios(self, block):
+        levels = self.levels(block)
+        sdk = self.lookup(levels, "SDKROOT")
+        plats = self.lookup(levels, "SUPPORTED_PLATFORMS")
+        if sdk is None or plats is None:
+            return False
+        return sdk.lower() in NON_IOS_SDK and "iphoneos" not in plats.lower()
+
+    def app_lists(self):
+        return [lst for lst, kind in self.targets if kind == "com.apple.product-type.application"]
+
+    def config_ok(self, bid):
+        # A configuration is harmless when it never ships, is not iOS, or resolves to the floor or later.
+        if self.debug_with_sibling(bid):
+            return True
+        lst = self.list_of.get(bid)
+        block = self.blocks[bid]
+        if lst is not None and lst == self.project_list:
+            apps = self.app_lists()
+            if not apps:
+                return False
+            for a in apps:
+                own = [i for i in self.lists.get(a, []) if i in self.blocks and self.blocks[i]["name"] == block["name"]]
+                if len(own) != 1:
+                    return False
+                if not (self.non_ios(self.blocks[own[0]]) or self.resolve(self.blocks[own[0]]) in (OK, NONE)):
+                    return False
+            return True
+        if self.target_of.get(lst) != "com.apple.product-type.application":
+            return False
+        return self.non_ios(block) or self.resolve(block) in (OK, NONE)
+
+
+HIT_RE = re.compile(r'"?IPHONEOS_DEPLOYMENT_TARGET((?:\[[^\]]*\])*)"?\s*=\s*"?([0-9]+)')
+
+
+def below_conds(settings):
+    return [c for c, v in HIT_RE.findall(settings) if int(v) < FLOOR]
+
+
+def main(paths):
+    tree = Tree(paths)
+    projects = [Project(p, tree) for p in paths if p.endswith("project.pbxproj")]
+    for pr in projects:
+        for bid, b in pr.blocks.items():
+            if not any(ships(c) for c in below_conds(b["settings"])):
+                continue
+            if bid not in pr.list_of or not pr.config_ok(bid):
+                return 1
+    for p in paths:
+        if not p.endswith(".xcconfig") or SKIP_PATH_RE.search(p):
+            continue
+        text = read(p) or ""
+        hits = [line for line in text.splitlines() if GREP_RE.search(line)]
+        if not hits:
+            continue
+        parsed = [KEY_RE.match(line) for line in hits]
+        if all(m and m.group(1) == "IPHONEOS_DEPLOYMENT_TARGET" and not ships(m.group(2)) for m in parsed):
+            continue
+        if tree.find(p) != p:
+            return 1
+        name = os.path.basename(p)
+        includers = [os.path.basename(x) for xs in tree.xc.values() for x in xs
+                     if x != p and any(INCLUDE_RE.match(l) and os.path.basename(INCLUDE_RE.match(l).group(1)) == name
+                                       for l in (read(x) or "").splitlines())]
+        users = []
+        for target in [name] + includers:
+            found = [(pr, bid) for pr in projects for bid, b in pr.blocks.items()
+                     if b["base"] and os.path.basename(b["base"]) == target]
+            if not found and target != name:
+                return 1
+            users.extend(found)
+        if not users or not all(pr.config_ok(bid) for pr, bid in users):
+            return 1
+    return 0
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        listed = [l.rstrip("\n") for l in fh if l.rstrip("\n").endswith((".xcconfig", "project.pbxproj"))]
+except (OSError, IndexError):
+    sys.exit(1)
+sys.exit(main(listed))
+I13PY
+  }
+  if podfile_below_ios13 || { { pbx_below_ios13 || xcconfig_below_ios13; } && ! ios13_hits_not_shipped; }; then
     finding high "APPLE-MIN-DEPLOYMENT-TARGET-IOS13" "iOS deployment target below iOS 13" "Raise the app target IPHONEOS_DEPLOYMENT_TARGET and the Podfile platform to 13.0 or later. A lower target on a dependency or test target alone is fine. App Store Connect refuses uploads that target an earlier iOS." src 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.|"IPHONEOS_DEPLOYMENT_TARGET\[sdk=iphoneos[*]\]"[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*'
   fi
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.
