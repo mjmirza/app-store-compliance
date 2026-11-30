@@ -5596,12 +5596,31 @@ export const apple = () => appleAuth.performRequest({ [requestedOperation]: appl
 $GSI_CAP
 Apple.signInAsync = () => null;
 export const apple = () => Apple.signInAsync();" 1
-  gsi_case "gsi-29 a LOGIN value wrapped in a TypeScript as still counts" "$INV_DEP" "$GSI_CAP
+  gsi_case "gsi-31 a parenthesized LOGIN value wrapped in as counts once unwrapped" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: (appleAuth.Operation.LOGIN as any) });" 0
+  gsi_case "gsi-32 a non-null assertion inside the LOGIN value counts once unwrapped" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation!.LOGIN });" 0
+  gsi_case "gsi-33 a qualified AppleAuthentication.signInAsync call still counts, as on main" "$EXPO_DEP" "import * as AppleAuthentication from \"expo-apple-authentication\";
+const providers = { AppleAuthentication };
+$GSI_CAP
+export const apple = () => providers.AppleAuthentication.signInAsync();" 0
+  gsi_case "gsi-34 a namespace member replaced through a TypeScript wrapper is flagged" "$EXPO_DEP" "const Apple = require(\"expo-apple-authentication\");
+(Apple.signInAsync as any) = () => null;
+$GSI_CAP
+export const apple = () => Apple.signInAsync();" 1
+  gsi_case "gsi-35 a require that is a local parameter is not the module loader" "$EXPO_DEP" "function login(require) {
+  const Apple = require(\"expo-apple-authentication\");
+  GoogleSignIn.signIn();
+  return Apple.signInAsync();
+}
+login(() => ({ signInAsync() { return null; } }));" 1
+  # Main's own text reading already accepts this one, so it is a control, not proof of unwrapping.
+  gsi_case "gsi-29 a LOGIN value followed by as any still counts, as on main" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
   gsi_case "gsi-30 a computed string key requestedOperation still counts" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN });" 0
 else
-  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-30 need node and @babel/parser\n'
+  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-35 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()

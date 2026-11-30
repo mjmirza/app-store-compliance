@@ -4304,7 +4304,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
   // Every binding of each name in the file, and every place it is used as a value.
-  const calls = [], binds = new Map(), uses = new Map(), decls = new Map();
+  const calls = [], binds = new Map(), uses = new Map(), decls = new Map(), up = new Map(), viaRequire = new Set();
   let dynamic = false;
   const bind = (v, kind) => { if (v) { if (!binds.has(v)) binds.set(v, []); binds.get(v).push(kind); } };
   const pat = (p, kind) => {
@@ -4336,6 +4336,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
       const i = n.init, id = n.id.type === "Identifier" ? n.id.name : null, isConst = !!par && par.kind === "const";
       const req = !!i && i.type === "CallExpression" && name(i.callee) === "require" && i.arguments.length === 1 && i.arguments[0].type === "StringLiteral" && i.arguments[0].value === EXPO_SRC;
       pat(n.id, id && isConst ? (req ? "space" : "const") : "var");
+      if (id && isConst && req) viaRequire.add(id);
       if (id && isConst) decls.set(id, i);
     } else if (t === "ClassDeclaration" || t === "ClassExpression" || t === "FunctionDeclaration" || t === "FunctionExpression") bind(name(n.id), "other");
     else if (t === "CatchClause") pat(n.param, "other");
@@ -4345,8 +4346,18 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
       if (!keyPos) { if (!uses.has(n.name)) uses.set(n.name, []); uses.get(n.name).push([par, key, gp]); }
     }
     if (Array.isArray(n.params)) for (const p of n.params) pat(p, "other");
+    if (par) up.set(n, [par, key]);
     for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push([n[k], n, k, par]);
   }
+  // True when node sits anywhere in a write target, through any wrapper, up to its statement or function.
+  const written = (node) => {
+    for (let cur = node, e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
+      const [p, k] = e;
+      if ((p.type === "AssignmentExpression" && k === "left") || ((p.type === "ForInStatement" || p.type === "ForOfStatement") && k === "left") || p.type === "UpdateExpression" || (p.type === "UnaryExpression" && p.operator === "delete")) return true;
+      if (/Statement$|Declaration$|^Program$|Function|Method$/.test(p.type)) return false;
+    }
+    return false;
+  };
   // The only binding of v in the file is of this kind.
   const only = (v, kind) => !dynamic && (binds.get(v) || []).length === 1 && binds.get(v)[0] === kind;
   const declUse = ([par, key]) => !!par && ((par.type === "VariableDeclarator" && key === "id") || (/Specifier$/.test(par.type) && key === "local"));
@@ -4355,7 +4366,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     const [par, key, gp] = u;
     if (declUse(u)) return true;
     if (!par || key !== "object" || (par.type !== "MemberExpression" && par.type !== "OptionalMemberExpression")) return false;
-    return !(gp && ((gp.type === "AssignmentExpression" && gp.left === par) || gp.type === "UpdateExpression" || (gp.type === "UnaryExpression" && gp.operator === "delete")));
+    return !written(par);
   });
   const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
   let g = 0, a = 0;
@@ -4372,7 +4383,8 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     if (android) continue;
     const callee = bare(c.callee);
     if (callee && callee.type === "Identifier" && only(callee.name, "named")) a = 1;
-    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj)) a = 1;
+    // A require binding counts only while the name require is not bound in the file.
+    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj) && !(viaRequire.has(obj) && binds.has("require"))) a = 1;
   }
   out.push(f + "\t" + g + "\t" + a);
 }
@@ -4398,8 +4410,12 @@ login_text_files() {  # files read as text. All JS and TS with no parser, only t
 }
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
-    login_ast_has 3 && return 0
-    local tf; tf="$(login_text_files)"; [ -n "$tf" ] || return 1
+    # Main's text reading runs on every file first, so the parser forms can only add silence (#2378).
+    js_apple_login_text && return 0
+    login_ast_has 3
+  }
+  js_apple_login_text() {  # main's reading of every JS and TS file, unchanged
+    local tf; tf="$(grep -E '[.][cm]?[jt]sx?$' "$FILELIST")"; [ -n "$tf" ] || return 1
     printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
 import re
 import sys
