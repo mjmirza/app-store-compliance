@@ -7352,6 +7352,115 @@ ABIPY
       finding critical "ANDROID-HEALTH-PERMISSIONS" "Health or fitness data access without Health Connect declaration" "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy." src 'HealthConnectClient|com\.google\.android\.gms\.permission\.HealthConnect|READ_STEPS|READ_HEART_RATE'
     fi
   fi
+  # Only a merged release manifest shows the value an app ships, so a sources-only tree reports nothing (#2415).
+  TIER3_AT=""
+  if command -v python3 >/dev/null 2>&1; then
+    IFS= read -r -d '' TIER3_PY <<'TIER3PY' || :
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+A = "{http://schemas.android.com/apk/res/android}"
+LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reversePortrait",
+         "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
+OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
+
+
+class Unknown(Exception):
+    pass
+
+
+def lit(v):
+    # A resource, theme reference, or placeholder is not the shipped value yet.
+    if v is not None and (v.startswith("@") or v.startswith("?") or "${" in v):
+        raise Unknown()
+    return v
+
+
+def opted_out(node):
+    for p in node.findall("property"):
+        if p.get(A + "name") == OPT_OUT:
+            return (lit(p.get(A + "value")) or "").lower() == "true"
+    return None
+
+
+def launcher(act):
+    for f in act.findall("intent-filter"):
+        acts = {lit(x.get(A + "name")) for x in f.findall("action")}
+        cats = {lit(x.get(A + "name")) for x in f.findall("category")}
+        if "android.intent.action.MAIN" in acts and "android.intent.category.LAUNCHER" in cats:
+            return True
+    return False
+
+
+def judge(path):
+    root = ET.parse(path).getroot()
+    sdk = root.find("uses-sdk")
+    tsdk = lit(sdk.get(A + "targetSdkVersion")) if sdk is not None else None
+    if not tsdk or not tsdk.isdigit():
+        return None
+    tsdk = int(tsdk)
+    app = root.find("application")
+    if tsdk >= 37 or app is None or (lit(app.get(A + "enabled")) or "true") == "false":
+        return None
+    if lit(app.get(A + "appCategory")) == "game" or lit(app.get(A + "isGame")) == "true":
+        return None
+    for act in app.findall("activity"):
+        try:
+            if (lit(act.get(A + "enabled")) or "true") == "false" or not launcher(act):
+                continue
+            locked = lit(act.get(A + "screenOrientation")) in LOCKS
+            res = act.get(A + "resizeableActivity")
+            res = lit(res if res is not None else app.get(A + "resizeableActivity"))
+            pip = (lit(act.get(A + "supportsPictureInPicture")) or "false") == "true"
+            locked = locked or (res == "false" and not pip)
+            if not locked:
+                continue
+            if tsdk == 36:
+                opt = opted_out(act)
+                if not (opt if opt is not None else opted_out(app)):
+                    continue
+            return act.get(A + "name") or ""
+        except Unknown:
+            continue
+    return None
+
+
+for line in sys.stdin:
+    path = line.rstrip("\n")
+    m = VARIANT.search(path.replace(os.sep, "/"))
+    if not m:
+        continue
+    variant = m.group(1).lower()
+    if not variant.endswith("release") or "debug" in variant or "test" in variant:
+        continue
+    try:
+        name = judge(path)
+    except Exception:
+        continue
+    if name is None:
+        continue
+    n = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for i, text in enumerate(fh, 1):
+                if name and ("\"" + name + "\"") in text:
+                    n = ":" + str(i)
+                    break
+    except OSError:
+        pass
+    print(path + n)
+    break
+TIER3PY
+    TIER3_AT="$(find "$DIR" \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name .gradle \) -prune \) \
+      -o -type f -name AndroidManifest.xml -path '*/build/intermediates/merged_manifest*' -print 2>/dev/null \
+      | LC_ALL=C sort | python3 -I -c "$TIER3_PY" 2>/dev/null | head -1)"
+  fi
+  if [ -n "$TIER3_AT" ]; then
+    finding medium "GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK" "Launcher activity locks orientation or resizing in the merged release manifest" "Remove the screenOrientation lock and the resizeableActivity opt-out (and the API 36 restricted resizability opt-out), keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators." at "${TIER3_AT#"${DIR%/}"/}"
+  fi
 fi
 
 # ===== Web checks =====

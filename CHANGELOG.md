@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- The guard now reports `GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK`, which was a manual check. It reads only a merged release manifest under `build/intermediates/merged_manifests/<variant>/` or `build/intermediates/merged_manifest/<variant>/` and the target SDK in its `uses-sdk` element, and reports nothing for a sources-only project or a debug variant. It judges enabled direct launcher activities, abstains when a deciding value is a resource, theme reference, or placeholder, and skips games. A fixed `screenOrientation` or `resizeableActivity="false"` is reported at target SDK 35 and below. At target SDK 36 Android ignores these restrictions on large screens, so a lock is reported only when `android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` is set to true on the activity or application. Target SDK 37 is not reported (#2415).
+
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).

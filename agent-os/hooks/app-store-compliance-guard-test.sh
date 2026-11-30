@@ -10145,6 +10145,67 @@ NL=$'\n'; mkdir -p "$D/Native/e$NL$X"; : > "$D/Native/e$NL$X/m.swift${NL}t.mm"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-100 a newline in a file name does not read outside the project" || bad "2431-100 a newline in a file name does not read outside the project"
 rm -rf "$D" "$X"
+# GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK reads only a merged release manifest (#2415).
+T3_NS='xmlns:android="http://schemas.android.com/apk/res/android"'
+T3_LAUNCH='<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+# $1 dir, $2 merged path below app/build/intermediates or "", $3 targetSdk, $4 application attrs, $5 application body
+mk_tier3() {
+  mkdir -p "$1/app/src/main"
+  printf 'android { defaultConfig { targetSdkVersion %s } }\n' "$3" > "$1/app/build.gradle"
+  printf '<manifest %s package="a.b"><application><activity android:name=".Main" android:screenOrientation="portrait">%s</activity></application></manifest>\n' "$T3_NS" "$T3_LAUNCH" > "$1/app/src/main/AndroidManifest.xml"
+  if [ -n "$2" ]; then
+    mkdir -p "$1/app/build/intermediates/$2"
+    printf '<manifest %s package="a.b"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="%s"/><application %s>%s</application></manifest>\n' "$T3_NS" "$3" "$4" "$5" > "$1/app/build/intermediates/$2/AndroidManifest.xml"
+  fi
+}
+t3_case() {  # $1 fire or silent, $2 label, then the mk_tier3 arguments after the dir
+  local want="$1" label="$2" d; shift 2; d="$(mktemp -d)"; mk_tier3 "$d" "$@"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_ACT_PORT="<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+T3_ACT_NORES="<activity android:name=\".Main\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+T3_ACT_FREE="<activity android:name=\".Main\">$T3_LAUNCH</activity>"
+T3_OPT='<property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true"/>'
+t3_case fire   "SDK 35 launcher with a portrait lock is reported" merged_manifests/release 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 35 launcher with resizeableActivity false is reported" merged_manifests/release 35 "" "$T3_ACT_NORES"
+t3_case fire   "SDK 35 application resizeableActivity false is reported" merged_manifests/release 35 'android:resizeableActivity="false"' "$T3_ACT_FREE"
+t3_case fire   "the newer merged_manifest variant task path is read" merged_manifest/release/processReleaseMainManifest 35 "" "$T3_ACT_PORT"
+t3_case fire   "a flavor release variant is read" merged_manifests/prodRelease 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 36 lock with the activity opt-out property is reported" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case fire   "SDK 36 lock with the application opt-out property is reported" merged_manifests/release 36 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "SDK 36 lock without the opt-out property stays silent" merged_manifests/release 36 "" "$T3_ACT_PORT"
+t3_case silent "SDK 36 opt-out set to false stays silent" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"false\"/>$T3_LAUNCH</activity>"
+t3_case silent "SDK 37 lock with the opt-out property stays silent" merged_manifests/release 37 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "a sources-only project reports nothing" "" 35 "" ""
+t3_case silent "a debug-only merged manifest reports nothing" merged_manifests/debug 35 "" "$T3_ACT_PORT"
+t3_case silent "a merged orientation that frees the lock stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"fullSensor\">$T3_LAUNCH</activity>"
+t3_case silent "a merged launcher replaced to disabled stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"false\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a library supportsPictureInPicture true frees resizeableActivity false" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"true\">$T3_LAUNCH</activity>"
+t3_case silent "an application resizeableActivity resource abstains" merged_manifests/release 35 'android:resizeableActivity="@bool/can_resize"' "$T3_ACT_FREE"
+t3_case silent "a screenOrientation placeholder abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"\${orientation}\">$T3_LAUNCH</activity>"
+t3_case silent "a screenOrientation theme reference abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"?attr/orient\">$T3_LAUNCH</activity>"
+t3_case silent "an enabled resource on a locked launcher abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"@bool/on\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a supportsPictureInPicture resource abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"@bool/pip\">$T3_LAUNCH</activity>"
+t3_case silent "an SDK 36 opt-out value placeholder abstains" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"\${optout}\"/>$T3_LAUNCH</activity>"
+t3_case silent "a launcher alias retargeted to a resizable activity stays silent" merged_manifests/release 35 "" "<activity android:name=\".Locked\" android:screenOrientation=\"portrait\"/><activity android:name=\".Free\"/><activity-alias android:name=\".Start\" android:targetActivity=\".Free\">$T3_LAUNCH</activity-alias>"
+t3_case silent "a locked activity that is not a launcher stays silent" merged_manifests/release 35 "" "$T3_ACT_FREE<activity android:name=\".Player\" android:screenOrientation=\"landscape\"/>"
+t3_case silent "a game is left to the separate games bar" merged_manifests/release 35 'android:appCategory="game"' "$T3_ACT_PORT"
+# A module whose manifest sits outside src/ is still judged by its merged value.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+mkdir -p "$D/app/manifest"; mv "$D/app/src/main/AndroidManifest.xml" "$D/app/manifest/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a module manifest outside src freed in the merged manifest stays silent" || ok "2415 a module manifest outside src freed in the merged manifest stays silent"
+rm -rf "$D"
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'file[.] app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
