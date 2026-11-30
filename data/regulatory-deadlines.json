@@ -408,7 +408,7 @@
       "id": "IN-DPDPA-RULES",
       "jurisdiction": "India",
       "law": "Digital Personal Data Protection Act (DPDPA) 2023 / DPDP Rules 2025",
-      "requirement": "Verifiable parental consent through government-backed system (e.g. DigiLocker) for under-18s; behavioral tracking/targeted ads prohibited.",
+      "requirement": "Verifiable consent of the parent before processing any personal data of a child (under 18). Rule 10(1) has the Data Fiduciary check that the person identifying as the parent is an identifiable adult, by reference to (a) reliable identity and age details the Data Fiduciary already holds, or (b) identity and age details provided voluntarily by the individual or through a virtual token issued by an authorised entity, such as a Digital Locker service provider. Behavioral tracking/targeted ads prohibited.",
       "effective_date": "2025-11-13",
       "grace_period": "18 months",
       "mandatory_date": "2027-05-13",
@@ -416,7 +416,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.6, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
       "source_url": "https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf",
-      "verified_on": "2026-11-30"
+      "verified_on": "2026-11-30",
+      "history": "2026-11-30. Requirement corrected in place. The previous text said consent runs through a government-backed system such as DigiLocker. Rule 10(1)(a) also accepts reliable identity and age details the Data Fiduciary already holds, and a Digital Locker token is one option under rule 10(1)(b)."
     },
     {
       "id": "SG-IMDA-ONLINE-SAFETY",
@@ -758,7 +759,7 @@
       "id": "GOOGLE-TECH-QUALITY-FEB-2027",
       "jurisdiction": "Google Play (Global)",
       "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 17492799)",
-      "requirement": "Google states From February 2027 (exact day not published) apps must meet minimum optimization of at least 25 percent coverage across optimization, shrinking, and obfuscation with a tool such as R8, must not hold bitmaps in memory in non-visible states, and must stay within memory bad-behavior thresholds. Failure affects visibility and publishing capabilities.",
+      "requirement": "Google states From February 2027 (exact day not published) app uploads with more than 10 MB of DEX code, and games with more than 50 MB, must reach a minimum of 25 percent optimization, obfuscation and shrinking with a tool such as R8. Apps and games must also stay within the 90th-percentile memory bad-behavior thresholds, including bitmap memory held in app states other than the foreground (above 200 MB in user-perceived services and background, above 400 MB in cached). Failure affects visibility and publishing capabilities.",
       "effective_date": "2026-08-26",
       "grace_period": "until February 2027",
       "mandatory_date": "2027-02-01",
@@ -766,7 +767,8 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/performance.md",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/17492799?hl=en",
-      "verified_on": "2026-11-30"
+      "verified_on": "2026-11-30",
+      "history": "2026-11-30. Requirement corrected in place. The previous text said apps must not hold bitmaps in memory in non-visible states. Help answer 17492799 sets bitmap memory thresholds per app state, and the 25 percent optimization applies above 10 MB of DEX code for apps and 50 MB for games."
     },
     {
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",
@@ -976,7 +978,7 @@
       "id": "UK-DMCCA-SUBSCRIPTIONS-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime",
-      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft commencement instrument, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, states 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is.",
+      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft regulations for the regime, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, say they come into force on 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
@@ -1037,7 +1039,7 @@
       "id": "EU-PRODUCT-LIABILITY-SOFTWARE-2026",
       "jurisdiction": "European Union (EU)",
       "law": "Product Liability Directive (EU) 2024/2853, Article 2(1), Article 21 and Article 22",
-      "requirement": "National strict-liability law treats software, including standalone software and app updates, as a product (Article 4(1)). The Directive applies to products placed on the market or put into service after 9 December 2026 (Article 2(1)). Directive 85/374/EEC is repealed with effect from 9 December 2026 but keeps applying to products placed on the market or put into service before that date (Article 21). Member States transpose by 9 December 2026 (Article 22).",
+      "requirement": "National strict-liability law treats software, including standalone software and app updates, as a product (Article 4(1)). The Directive applies to products placed on the market or put into service after 8 December 2026, that is from 9 December 2026 (Article 2(1) as corrected by the corrigendum of 7 May 2026, OJ L 2026/90364). Directive 85/374/EEC is repealed with effect from 9 December 2026 but keeps applying to products placed on the market or put into service before that date (Article 21). Member States transpose by 9 December 2026 (Article 22).",
       "effective_date": "2026-12-09",
       "grace_period": "none",
       "mandatory_date": "2026-12-09",
@@ -1046,8 +1048,8 @@
       "priority": "medium",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202402853",
       "verified_on": "2026-11-30",
-      "source_note": "EUR-Lex HTML for OJ L 2024/2853 returns a bot challenge. The Directive text was read on 30 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/32024L2853.ENG (cellar:10bdc8d8-a54e-11ef-85f0-01aa75ed71a1). A CELLAR SPARQL query the same day listed no act amending 32024L2853.",
-      "history": "2026-11-30. Requirement corrected in place. The 9 December 2026 date is unchanged. The previous text said the new regime covers anything placed on the market or put into service on or after that date. Article 2(1) says after 9 December 2026, and Article 21 keeps Directive 85/374/EEC for products placed before that date. Article numbers corrected, Article 21 is repeal and transition and Article 22 is transposition."
+      "source_note": "EUR-Lex HTML for OJ L 2024/2853 returns a bot challenge. The Directive text was read on 30 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/32024L2853.ENG (cellar:10bdc8d8-a54e-11ef-85f0-01aa75ed71a1). The English corrigendum 32024L2853R(01), OJ L 2026/90364 of 7 May 2026 (https://eur-lex.europa.eu/eli/dir/2024/2853/corrigendum/2026-05-07/oj/eng), was read the same day through its CELLAR xhtml record http://publications.europa.eu/resource/cellar/fb6c09bb-49ac-11f1-8095-01aa75ed71a1.0006.03/DOC_1. It replaces 'after 9 December 2026' in Article 2(1) with 'after 8 December 2026'. A CELLAR SPARQL query the same day listed no amending act, and the later corrigenda R(02) and R(03) exist only in Dutch and Swedish.",
+      "history": "2026-11-30. Requirement corrected in place. The 9 December 2026 date is unchanged. A first correction the same day quoted the uncorrected Article 2(1) ('after 9 December 2026'). The corrigendum of 7 May 2026 reads 'after 8 December 2026', so the Directive covers products placed on the market or put into service on or after 9 December 2026, as the original entry said. Article numbers corrected, Article 21 is repeal and transition and Article 22 is transposition."
     },
     {
       "id": "EU-DATA-ACT-SWITCHING-2027",
@@ -1219,17 +1221,17 @@
       "id": "AU-CHILDRENS-ONLINE-PRIVACY-CODE-2026",
       "jurisdiction": "Australia",
       "law": "Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024",
-      "requirement": "The Code must be finalised and registered by 10 December 2026, bringing binding children's-privacy obligations to social media, relevant electronic services, and designated internet services.",
-      "effective_date": "2026-12-10",
+      "requirement": "The Information Commissioner must develop and register the Code within the period of 24 months beginning on 10 December 2024 (Privacy Act section 26GC(10)), whose last day is 9 December 2026. Once registered it brings binding children's-privacy obligations to social media, relevant electronic services, and designated internet services. Registration and commencement are separate, and the Code's own start date is not yet known.",
+      "effective_date": "2026-12-09",
       "grace_period": "none",
-      "mandatory_date": "2026-12-10",
-      "enforcement_date": "2026-12-10",
+      "mandatory_date": "2026-12-09",
+      "enforcement_date": "2026-12-09",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
       "source_url": "https://www.legislation.gov.au/C2024A00128/asmade/2024-12-10/text/original/pdf",
       "verified_on": "2026-11-30",
-      "source_note": "The OAIC code page returned HTTP 403 on 30 November 2026. Section 26GC(10), read the same day in the amending Act on the Federal Register of Legislation, requires the Commissioner to develop and register the Code within the period of 24 months beginning on the day the Act received Royal Assent (10 December 2024). The same Act's commencement table puts the day after the end of that period on 10 December 2026, so the last day of the period is 9 December 2026. OAIC material quoted in search results says registered by 10 December 2026. The entry keeps 10 December 2026 until the OAIC page can be read, and treats 9 December 2026 as the safe last day. A search of the Federal Register of Legislation on 30 November 2026 found no registered Code yet.",
-      "history": "2026-11-30. source_url moved from the OAIC APP guidelines page, which returned HTTP 403 and does not cover the Code, to the amending Act. Date unchanged. The statutory period ends on 9 December 2026 by the Act's own arithmetic, recorded in source_note."
+      "source_note": "The OAIC code page returned HTTP 403 on 30 November 2026. Section 26GC(10), read the same day in the amending Act on the Federal Register of Legislation, requires the Commissioner to develop and register the Code within the period of 24 months beginning on the day the Act received Royal Assent (10 December 2024). Item 7 of the same Act's commencement table calls 10 December 2026 the day after the end of a 24-month period beginning on Royal Assent, so that period's last day is 9 December 2026. OAIC pages quoted in search results say registered by 10 December 2026, which was not read on the OAIC site. A search of the Federal Register of Legislation on 30 November 2026 found no registered Code yet.",
+      "history": "2026-11-30. Date moved from 10 December 2026 to 9 December 2026, the last day of the section 26GC(10) period by the Act's own commencement table. source_url moved from the OAIC APP guidelines page, which returned HTTP 403 and does not cover the Code, to the amending Act."
     },
     {
       "id": "BR-DECRETO-12880-AGE-SIGNALS-2026",
