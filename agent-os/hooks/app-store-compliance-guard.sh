@@ -490,6 +490,9 @@ permission_at() {
   done <<< "$hits"
 }
 
+# braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
+BRAINTREE_SDK='(^|[^@])braintree'
+
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
 LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
@@ -5009,8 +5012,8 @@ I13PY
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
-  if grep_has 'Stripe|PayPalCheckout|braintree|razorpay'; then
-    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src 'Stripe|PayPalCheckout|braintree|razorpay'
+  if grep_has "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
+    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"
   fi
   # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
   # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
@@ -7342,8 +7345,8 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
   fi
-  if grep_has 'Stripe|PayPal|braintree|razorpay'; then
-    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src 'Stripe|PayPal|braintree|razorpay'
+  if grep_has "Stripe|PayPal|$BRAINTREE_SDK|razorpay"; then
+    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "Stripe|PayPal|$BRAINTREE_SDK|razorpay"
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.

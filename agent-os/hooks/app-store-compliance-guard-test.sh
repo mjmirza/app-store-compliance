@@ -1610,6 +1610,50 @@ rm -rf "$D"
 D="$(mk_flutter_pay '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'GOOGLE-PLAY-BILLING' <<<"$OUT" && grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' <<<"$OUT" && ok "Payment SDK with no store plugin still fires both IAP checks" || bad "Payment SDK with no store plugin still fires both IAP checks"
 rm -rf "$D"
+# @braintree/sanitize-url, which mermaid pulls in, is a URL helper, not the Braintree payment SDK.
+mk_braintree() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/android/app/src/main"
+  printf '<manifest package="t"/>' > "$d/android/app/src/main/AndroidManifest.xml"
+  printf 'dependencies { %s }\n' "$1" > "$d/android/app/build.gradle"
+  printf '{"dependencies":{"react-native":"0.76.0","mermaid":"^11.4.0"}}' > "$d/package.json"
+  printf '{"packages":{"node_modules/@braintree/sanitize-url":{"version":"7.1.1"}}}' > "$d/package-lock.json"
+  echo "$d"
+}
+D="$(mk_braintree '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
+rm -rf "$D"
+D="$(mk_braintree 'implementation "com.braintreepayments.api:drop-in:6.16.0"')"; rm -f "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
+rm -rf "$D"
+# Plugins that wrap Braintree under other names still fire, as on main.
+for dep in '"cordova-plugin-braintree":"1.0.0"' '"@capgo/capacitor-braintree":"7.0.0"' '"braintree-web-drop-in":"1.43.0"'; do
+  D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf '{"dependencies":{"react-native":"0.76.0",%s}}' "$dep" > "$D/package.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree plugin $dep still fires Play Billing" || bad "Braintree plugin $dep still fires Play Billing"
+  rm -rf "$D"
+done
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf 'dependencies:\n  braintree_flutter_plus: ^4.0.0\n' > "$D/pubspec.yaml"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
+rm -rf "$D"
+# iOS. A type, a local component or a place name called Braintree is not the payment SDK.
+mk_bt_ios() {
+  local d f; d="$(mktemp -d)"; f="$1"; shift; mkdir -p "$d/ios/App"
+  printf '<plist><dict></dict></plist>' > "$d/ios/App/Info.plist"; printf '{}' > "$d/ios/App/PrivacyInfo.xcprivacy"
+  printf '%s\n' "$@" > "$d/ios/App/$f"; echo "$d"
+}
+D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct BraintreeView: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
+rm -rf "$D"
+# An Ionic Native import path holds braintree/ after a slash and still fires.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/src"; printf '%s' "import { Braintree } from '@ionic-native/braintree/ngx';" > "$D/src/pay.ts"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Ionic Native braintree import still fires Play Billing" || bad "Ionic Native braintree import still fires Play Billing"
+rm -rf "$D"
+D="$(mk_bt_ios App.tsx "import BraintreeView from './BraintreeView';" 'export default BraintreeView;')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A local BraintreeView component import is not a payment SDK" || ok "A local BraintreeView component import is not a payment SDK"
+rm -rf "$D"
+# Other @braintree/ helpers are not the payment SDK either.
+D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
+rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
 D="$(mktemp -d)"
