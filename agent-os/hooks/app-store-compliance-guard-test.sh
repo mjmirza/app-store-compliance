@@ -10564,6 +10564,21 @@ apply plugin: "com.android.application"'
 t3_gradle silent "an apply plugin line continuing an expression is uncertain" 'plugins { id "myorg.android.lib" }
 def unused = 1 +
 apply plugin: "com.android.application"'
+# A triple-quoted string nested in a template closes early, so any triple quote is uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"
+printf '%s\n' 'plugins { id("java-library") }' 'val example = """${' '    """' 'apply(plugin = "com.android.application")' '"""' '}"""' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a nested triple-quoted template is uncertain" || ok "2415 a nested triple-quoted template is uncertain"
+rm -rf "$D"
+# A merged manifest under two build folders is not classified by the outer module.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+N="$D/app/build/intermediates/staged/lib"; mkdir -p "$N/build/intermediates/merged_manifests/release"
+printf 'plugins { id "com.android.library" }\n' > "$N/build.gradle"
+printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$N/build/intermediates/merged_manifests/release/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
+rm -rf "$D"
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

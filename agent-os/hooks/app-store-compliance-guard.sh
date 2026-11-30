@@ -7971,7 +7971,8 @@ def launcher(act):
 
 def mask_build(text):
     # Drops comments (nested block comments too) and swaps each string literal for a NUL-delimited token.
-    if chr(0) in text:
+    # Triple-quoted strings can nest and close early, so any triple quote is uncertain.
+    if chr(0) in text or '"""' in text or "'''" in text:
         return None
     out, lits, i, n, depth = [], [], 0, len(text), 0
     while i < n:
@@ -7994,18 +7995,15 @@ def mask_build(text):
             i = n if j < 0 else j
             continue
         if c in Q:
-            delim = c * 3 if text.startswith(c * 3, i) else c
-            j, val = i + len(delim), []
-            while j < n and not text.startswith(delim, j):
-                if len(delim) == 3 and text[j] == chr(92):
-                    return None
-                if len(delim) == 1 and text[j] == chr(92):
+            j, val = i + 1, []
+            while j < n and text[j] != c:
+                if text[j] == chr(92):
                     if j + 1 >= n:
                         return None
                     val.append(text[j + 1])
                     j += 2
                     continue
-                if len(delim) == 1 and text[j] == chr(10):
+                if text[j] == chr(10):
                     return None
                 val.append(text[j])
                 j += 1
@@ -8013,7 +8011,7 @@ def mask_build(text):
                 return None
             lits.append("".join(val))
             out.append(" " + chr(0) + str(len(lits) - 1) + chr(0) + " ")
-            i = j + len(delim)
+            i = j + 1
             continue
         if c == "{":
             depth += 1
@@ -8139,7 +8137,12 @@ def catalog_plugins(mod, ceiling):
 
 def app_module(path, ceiling):
     # A module counts only when its own build file certainly applies the application plugin.
-    mod = path.replace(os.sep, "/").split("/build/intermediates/")[0]
+    # A manifest under two build folders may belong to a nested module, so the owner is uncertain.
+    path, root = path.replace(os.sep, "/"), ceiling.replace(os.sep, "/").rstrip("/")
+    rel = path[len(root):] if path.startswith(root + "/") else path
+    if rel.count("/build/") != 1:
+        return False
+    mod = path[: len(path) - len(rel)] + rel.split("/build/")[0]
     builds = [
         os.path.join(mod, f)
         for f in ("build.gradle", "build.gradle.kts")
