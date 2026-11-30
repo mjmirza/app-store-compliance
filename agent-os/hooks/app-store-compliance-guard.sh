@@ -4277,7 +4277,7 @@ LOGIN_CALLS_JS='const fs = require("fs");
 const { parse } = require(process.argv[1]);
 const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
 const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
-const EXPO_SRC = "expo-apple-authentication";
+const EXPO_SRC = "expo-apple-authentication", INV_SRC = "@invertase/react-native-apple-authentication";
 const WRAP = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "ParenthesizedExpression"]);
 const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; };
 const name = (n) => { n = bare(n); return n && n.type === "Identifier" ? n.name : null; };
@@ -4286,13 +4286,13 @@ const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property
 const plainText = (a) => !a ? null : a.type === "StringLiteral" ? a.value : (a.type === "TemplateLiteral" && a.expressions.length === 0) ? a.quasis[0].value.cooked : null;
 // A key counts only when it is a plain name or a string, never a computed expression.
 const keyOf = (p) => p.key.type === "StringLiteral" ? p.key.value : (!p.computed && p.key.type === "Identifier" ? p.key.name : null);
-const isLogin = (v) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === "appleAuth"; };
+const isLogin = (v, r) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === r; };
 // Only plain properties with known keys, and exactly one requestedOperation, so no spread or duplicate can override it.
-const loginObj = (o) => {
+const loginObj = (o, r) => {
   o = bare(o);
   if (!o || o.type !== "ObjectExpression" || o.properties.some((p) => p.type !== "ObjectProperty" || keyOf(p) === null)) return false;
   const ops = o.properties.filter((p) => keyOf(p) === "requestedOperation");
-  return ops.length === 1 && isLogin(ops[0].value);
+  return ops.length === 1 && isLogin(ops[0].value, r);
 };
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
@@ -4328,16 +4328,19 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
       calls.push(n);
       if (name(n.callee) === "eval") dynamic = true;
       // A require or dynamic import of the module, or of a name not written out, leaves the file to the main reading.
-      if ((name(n.callee) === "require" || (n.callee && n.callee.type === "Import")) && [null, EXPO_SRC].includes(plainText(n.arguments[0]))) loadsModule = true;
+      if ((name(n.callee) === "require" || (n.callee && n.callee.type === "Import")) && [null, EXPO_SRC, INV_SRC].includes(plainText(n.arguments[0]))) loadsModule = true;
     }
     else if (t === "WithStatement") dynamic = true;
     else if (t === "ImportDeclaration") {
-      const expo = n.source.value === EXPO_SRC && n.importKind !== "type";
+      const typed = n.importKind === "type", expo = n.source.value === EXPO_SRC && !typed, inv = n.source.value === INV_SRC && !typed;
       for (const s of n.specifiers) {
         let kind = "other";
-        if (expo && s.type === "ImportSpecifier" && s.importKind !== "type" && (s.imported.name || s.imported.value) === "signInAsync") kind = "named";
+        const imported = s.imported ? (s.imported.name || s.imported.value) : null;
+        if (expo && s.type === "ImportSpecifier" && s.importKind !== "type" && imported === "signInAsync") kind = "named";
         else if (expo && s.type === "ImportNamespaceSpecifier") kind = "space";
         else if (expo && s.type === "ImportDefaultSpecifier") loadsModule = true;
+        // Invertase exports appleAuth as its default and as a named export.
+        else if (inv && (s.type === "ImportDefaultSpecifier" || (s.type === "ImportSpecifier" && s.importKind !== "type" && imported === "appleAuth"))) kind = "invertase";
         bind(s.local.name, kind);
       }
     } else if (t === "VariableDeclarator") {
@@ -4348,7 +4351,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     else if (t === "CatchClause") pat(n.param, "other");
     else if (t === "TSEnumDeclaration" || t === "TSModuleDeclaration" || t === "TSImportEqualsDeclaration") {
       bind(name(n.id), "other");
-      if (t === "TSImportEqualsDeclaration" && n.moduleReference.type === "TSExternalModuleReference" && n.moduleReference.expression.value === EXPO_SRC) loadsModule = true;
+      if (t === "TSImportEqualsDeclaration" && n.moduleReference.type === "TSExternalModuleReference" && [EXPO_SRC, INV_SRC].includes(n.moduleReference.expression.value)) loadsModule = true;
     }
     else if (t === "Identifier") {
       const keyPos = !!par && (((key === "property" || key === "key") && !par.computed) || (/Specifier$/.test(par.type) && key !== "local" && par.type !== "ExportSpecifier"));
@@ -4378,21 +4381,42 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     return !written(par);
   });
   const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
+  // A literal test that is known true or false, else undefined.
+  const lit = (t) => {
+    t = bare(t);
+    if (!t) return undefined;
+    if (t.type === "BooleanLiteral") return t.value;
+    if (t.type === "NumericLiteral") return t.value !== 0;
+    if (t.type === "StringLiteral") return t.value !== "";
+    if (t.type === "NullLiteral" || (t.type === "Identifier" && t.name === "undefined") || (t.type === "UnaryExpression" && t.operator === "void")) return false;
+    if (t.type === "UnaryExpression" && t.operator === "!") { const v = lit(t.argument); return v === undefined ? undefined : !v; }
+    return undefined;
+  };
+  // True when node sits in a branch that a literal test never takes.
+  const dead = (node) => {
+    for (let cur = node, e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
+      const [p, k] = e;
+      if ((p.type === "IfStatement" || p.type === "ConditionalExpression") && ((k === "consequent" && lit(p.test) === false) || (k === "alternate" && lit(p.test) === true))) return true;
+      if (p.type === "LogicalExpression" && k === "right" && ((p.operator === "&&" && lit(p.left) === false) || (p.operator === "||" && lit(p.left) === true) || (p.operator === "??" && lit(p.left) !== undefined && lit(p.left) !== false))) return true;
+      if ((p.type === "WhileStatement" || p.type === "ForStatement") && k === "body" && lit(p.test) === false) return true;
+    }
+    return false;
+  };
   let g = 0, a = 0;
   for (const c of calls) {
     const m = member(c.callee), p = m ? prop(m) : null, obj = m ? name(m.object) : null;
     if (obj === "GoogleSignin" && GSI.has(p)) g = 1;
-    if (obj === "AppleAuthentication" && p === "signInAsync") a = 1;
-    if (p === "performRequest") {
+    // Every Apple form needs a reachable call, a plain receiver or callee bound only by the ES import, and no writes.
+    if (android || dead(c)) continue;
+    if (p === "performRequest" && obj && m.object.type === "Identifier" && only(obj, "invertase") && readsOnly(obj)) {
       const arg = c.arguments[0], v = name(arg);
-      if (loginObj(arg)) a = 1;
+      if (loginObj(arg, obj)) a = 1;
       // An options variable counts only as a const used once, by this call, and never changed or passed on.
-      else if (!android && v && only(v, "const") && loginObj(decls.get(v)) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
+      else if (v && only(v, "const") && loginObj(decls.get(v), obj) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
     }
-    if (android) continue;
     const callee = bare(c.callee);
     if (callee && callee.type === "Identifier" && only(callee.name, "named")) a = 1;
-    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj)) a = 1;
+    if (p === "signInAsync" && obj && m.object.type === "Identifier" && only(obj, "space") && readsOnly(obj)) a = 1;
   }
   // A loaded copy of the module, or a namespace member written anywhere, leaves the file to the main reading.
   if (loadsModule || [...binds].some(([v, ks]) => ks.includes("space") && !readsOnly(v))) a = 0;

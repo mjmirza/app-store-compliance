@@ -5493,7 +5493,11 @@ mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = source, $3 = file na
   local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
   printf '<plist/>' > "$d/ios/App/Info.plist"
   printf '{"name":"t","dependencies":{"react-native":"0.80.0","@react-native-google-signin/google-signin":"16.0.0"%s}}\n' "$1" > "$d/package.json"
-  printf '%s\n' "$2" > "$d/src/${3:-signIn.ts}"
+  # An Invertase dependency comes with its ES import, which the parser forms require.
+  case "$1" in
+    *@invertase*) printf 'import { appleAuth } from "@invertase/react-native-apple-authentication";\n%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+    *) printf '%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+  esac
   echo "$d"
 }
 D="$(mk_rn_gsi '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
@@ -5626,13 +5630,45 @@ export const apple = () => Apple.signInAsync();" 1
 import(\"expo-apple-authentication\").then((m) => { m.signInAsync = () => null; });
 $GSI_CAP
 export const apple = () => signInAsync();" 1
+  # Ways a call can look like an Apple login without being one. Each must give the main result.
+  # The LOGIN values use a parenthesized as, which main does not read, so only the parser could silence them.
+  WRAPPED='{ requestedOperation: (appleAuth.Operation.LOGIN as any) }'
+  gsi_case "gsi-40 performRequest on another local object is not the Invertase import" "$INV_DEP" "$GSI_CAP
+const other = { performRequest(o: unknown) { return o; } };
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+export const apple = () => other.performRequest(options);" 1
+  gsi_case "gsi-41 a local appleAuth object with no Invertase import does not count" '' "$GSI_CAP
+const appleAuth = { performRequest(o: unknown) { return o; }, Operation: { LOGIN: 1 } };
+export const apple = () => appleAuth.performRequest($WRAPPED);" 1
+  gsi_case "gsi-42 a parameter that shadows the imported appleAuth does not count" "$INV_DEP" "$GSI_CAP
+export function f(appleAuth: any) { return appleAuth.performRequest($WRAPPED); }" 1
+  gsi_case "gsi-43 a receiver returned by a wrapper function does not count" "$INV_DEP" "$GSI_CAP
+const wrap = (x: any) => x;
+export const apple = () => wrap(appleAuth).performRequest($WRAPPED);" 1
+  gsi_case "gsi-44 an alias of the imported receiver does not count" "$INV_DEP" "$GSI_CAP
+const a = appleAuth;
+export const apple = () => a.performRequest($WRAPPED);" 1
+  gsi_case "gsi-45 an aliased performRequest method does not count" "$INV_DEP" "$GSI_CAP
+const login = appleAuth.performRequest;
+export const apple = () => login($WRAPPED);" 1
+  gsi_case "gsi-46 a named signInAsync call in an if (false) branch does not count" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CAP
+export function apple() { if (false) { signInAsync(); } }" 1
+  gsi_case "gsi-47 a performRequest call behind false && does not count" "$INV_DEP" "$GSI_CAP
+export const apple = () => false && appleAuth.performRequest($WRAPPED);" 1
+  gsi_case "gsi-48 an imported appleAuth whose performRequest is replaced does not count" "$INV_DEP" "$GSI_CAP
+appleAuth.performRequest = () => null;
+export const apple = () => appleAuth.performRequest($WRAPPED);" 1
+  gsi_case "gsi-49 a require of the Invertase module gives the main result" '' "$GSI_CAP
+const appleAuth = require(\"@invertase/react-native-apple-authentication\");
+export const apple = () => appleAuth.performRequest($WRAPPED);" 1
   # Main's own text reading already accepts this one, so it is a control, not proof of unwrapping.
   gsi_case "gsi-29 a LOGIN value followed by as any still counts, as on main" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
   gsi_case "gsi-30 a computed string key requestedOperation still counts" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN });" 0
 else
-  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-39 need node and @babel/parser\n'
+  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-49 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
