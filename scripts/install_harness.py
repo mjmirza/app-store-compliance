@@ -448,13 +448,26 @@ def plugin_source(guard):
         OPENCODE_HEADER
         + 'import { spawnSync } from "node:child_process";\n'
         + 'import { existsSync } from "node:fs";\n\n'
-        "const wslInitText = /WslRegisterDistribution|0x8007019e|Wsl\\/|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)/i;\n"
+        "const wslInitText = /WslRegisterDistribution|0x8007019e|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)/i;\n"
+        "const pathDirs = (s) => {\n"
+        "  const out = []; let cur = \"\", quoted = false;\n"
+        "  for (const ch of s) {\n"
+        "    if (ch === '\"') quoted = !quoted;\n"
+        "    else if (ch === \";\" && !quoted) { out.push(cur); cur = \"\"; }\n"
+        "    else cur += ch;\n"
+        "  }\n"
+        "  out.push(cur);\n"
+        "  return out;\n"
+        "};\n"
+        "const folderKey = (d) => d.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\").toLowerCase();\n"
         "const bashCommand = () => {\n"
         "  if (process.platform !== \"win32\") return \"bash\";\n"
-        "  for (const raw of (process.env.PATH || process.env.Path || \"\").split(\";\")) {\n"
-        "    const d = raw.trim().replace(/^\"|\"$/g, \"\").replace(/[\\\\/]+$/, \"\");\n"
+        "  const launchers = [folderKey((process.env.SystemRoot || process.env.windir || \"C:/Windows\") + \"/System32\")];\n"
+        "  if (process.env.LOCALAPPDATA) launchers.push(folderKey(process.env.LOCALAPPDATA + \"/Microsoft/WindowsApps\"));\n"
+        "  for (const raw of pathDirs(process.env.PATH || process.env.Path || \"\")) {\n"
+        "    const d = raw.trim();\n"
         "    if (!d || !existsSync(d + \"/bash.exe\")) continue;\n"
-        "    if (!/[\\\\/](system32|windowsapps)$/i.test(d)) return \"bash\";\n"
+        "    if (!launchers.includes(folderKey(d))) return \"bash\";\n"
         "    break;\n"
         "  }\n"
         "  const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
@@ -1225,15 +1238,26 @@ def sample_app():
 BACKSLASH = chr(92)
 
 WSL_INIT_FAILURE = re.compile(
-    r"WslRegisterDistribution|0x8007019e|Wsl/|wsl\.dll|Windows Subsystem for Linux "
+    r"WslRegisterDistribution|0x8007019e|wsl\.dll|Windows Subsystem for Linux "
     r"(has no installed distributions|optional component is not enabled|instance has terminated)",
     re.I,
 )
 
 
-def _is_wsl_launcher(path):
-    folder = path.replace(BACKSLASH, "/").rstrip("/").rsplit("/", 1)[0].lower()
-    return folder.endswith("/system32") or folder.endswith("/windowsapps")
+def _folder_key(path):
+    return re.sub(r"[\\/]+", "/", path.strip()).rstrip("/").lower()
+
+
+def _is_wsl_launcher(path, environ):
+    """True only for the WSL launcher's own folders, the Windows System32 folder and
+    the per-user WindowsApps folder, never another folder that shares their name."""
+    folder = _folder_key(path).rsplit("/", 1)[0]
+    root = environ.get("SystemRoot") or environ.get("windir") or "C:\\Windows"
+    launchers = {_folder_key(root + "/System32")}
+    local = environ.get("LOCALAPPDATA")
+    if local:
+        launchers.add(_folder_key(local + "/Microsoft/WindowsApps"))
+    return folder in launchers
 
 
 def _on_windows():
@@ -1250,7 +1274,7 @@ def bash_executable(which=None, isfile=None, environ=None, name=None):
     isfile = os.path.isfile if isfile is None else isfile
     environ = os.environ if environ is None else environ
     found = which("bash")
-    if found and not _is_wsl_launcher(found):
+    if found and not _is_wsl_launcher(found, environ):
         return "bash"
     candidates = []
     for var in ("ProgramFiles", "ProgramFiles(x86)"):
