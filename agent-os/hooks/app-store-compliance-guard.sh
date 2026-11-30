@@ -4280,23 +4280,77 @@ import sys
 TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|' + r"'(?:\\.|[^'\\\n])*'|" + r"\x60(?:\\.|[^\x60\\])*\x60|/[*].*?[*]/|//[^\n]*", re.S)
 EXPO = re.compile(r"AppleAuthentication\s*[.]\s*signInAsync\s*[(]")
 INVERTASE = re.compile(r"[.]performRequest\s*[(]\s*[{][^{}]*?requestedOperation\s*:\s*appleAuth\s*[.]\s*Operation\s*[.]\s*LOGIN\b", re.S)
+# Named and namespace imports of the Expo module, and a LOGIN options variable passed by name (#2378).
+SRC = r"\s*[\x22\x27]expo-apple-authentication[\x22\x27]"
+NAMED = re.compile(r"\bimport\s*[{]([^{}]*)[}]\s*from" + SRC)
+NSPACE = re.compile(r"\bimport\s*[*]\s*as\s+([A-Za-z_$][\w$]*)\s+from" + SRC + r"|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*[(]" + SRC + r"\s*[)]")
+OPTS_CALL = re.compile(r"[.]performRequest\s*[(]\s*([A-Za-z_$][\w$]*)\s*[)]")
+ANDROID = re.compile(r"[.]android[.][cm]?[jt]sx?$")
+
+
+def no_comments(text):
+    return TOKEN.sub(lambda m: " " if m.group(0)[0] == "/" else m.group(0), text)
+
+
+def call(name, code, dotted=False):
+    lead = r"\b" + re.escape(name) + r"\s*[.]\s*signInAsync" if dotted else r"(?<![\w$.])" + re.escape(name)
+    return re.search(lead + r"\s*[(]", code) is not None
+
+
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            raw = fh.read()
+    except OSError:
+        continue
+    code = TOKEN.sub(" ", raw)
+    if EXPO.search(code) or INVERTASE.search(code):
+        sys.exit(0)
+    if ANDROID.search(path):
+        continue
+    live = no_comments(raw)
+    for spec in NAMED.findall(live):
+        for part in spec.split(","):
+            words = part.split()
+            if words and words[0] == "signInAsync" and call(words[-1], code):
+                sys.exit(0)
+    for a, b in NSPACE.findall(live):
+        if call(a or b, code, dotted=True):
+            sys.exit(0)
+    for name in OPTS_CALL.findall(code):
+        decl = re.compile(r"\b(?:const|let|var)\s+" + re.escape(name) + r"\s*=\s*[{][^{}]*?requestedOperation\s*:\s*appleAuth\s*[.]\s*Operation\s*[.]\s*LOGIN\b", re.S)
+        if decl.search(code):
+            sys.exit(0)
+sys.exit(1)
+SIWAPY
+  )" 2>/dev/null
+  }
+  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a login call counts, read with
+  # comments and strings removed, so a TODO or an unused import stays silent (#2378).
+  js_google_signin_called() {
+    [ -s "$FILELIST" ] || return 1
+    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'GSIPY'
+import re
+import sys
+
+TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|' + r"'(?:\\.|[^'\\\n])*'|" + r"\x60(?:\\.|[^\x60\\])*\x60|/[*].*?[*]/|//[^\n]*", re.S)
+CALL = re.compile(r"(?<![\w$.])GoogleSignin\s*[.]\s*(?:signIn|signInSilently|hasPlayServices)\s*[(]")
 for path in sys.argv[1:]:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             code = TOKEN.sub(" ", fh.read())
     except OSError:
         continue
-    if EXPO.search(code) or INVERTASE.search(code):
+    if CALL.search(code):
         sys.exit(0)
 sys.exit(1)
-SIWAPY
+GSIPY
   )" 2>/dev/null
   }
-  # @react-native-google-signin/google-signin exports GoogleSignin, with a lower-case i (#2378).
-  if grep_has 'FacebookLogin|GoogleSignIn|GoogleSignin|GIDSignIn|LoginWithFacebook'; then
+  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook' || js_google_signin_called; then
     # React Native and Expo sign in with Apple through a JS library. Only a started login counts, read
     # with comments and strings removed. Buttons, enums, options objects and logout do not.
-    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GoogleSignin|GIDSignIn|LoginWithFacebook'
+    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GoogleSignin[[:space:]]*[.][[:space:]]*(signIn|signInSilently|hasPlayServices)[[:space:]]*[(]|GIDSignIn|LoginWithFacebook'
   fi
   # Hide My Email relay addresses now also come from private.icloud.com (Apple news 1ptvdtcm, corrected 24 Aug 2026).
   if grep_has 'privaterelay\.appleid\.com' && ! grep_has 'private\.icloud\.com'; then

@@ -5521,6 +5521,40 @@ D="$(mk_rn_gsi '' 'export const n = 1;')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-5 the google-signin package name alone stays silent" || bad "gsi-5 the google-signin package name alone stays silent"
 rm -rf "$D"
+gsi_case() {  # $1 label, $2 extra deps, $3 src/signIn.ts, $4 expect present (1) or absent (0)
+  local d; d="$(mk_rn_gsi "$2" "$3")"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if [ "$4" = 1 ]; then rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"
+  else rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"; fi
+  rm -rf "$d"
+}
+gsi_case "gsi-6 GoogleSignin named only in a TODO comment stays silent" '' '// TODO integrate GoogleSignin
+export const n = 1;' 0
+gsi_case "gsi-7 an unused GoogleSignin import stays silent" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const n = 1;' 0
+gsi_case "gsi-8 GoogleSignin.signInSilently() is flagged" '' 'export const restore = () => GoogleSignin.signInSilently();' 1
+gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const ready = () => GoogleSignin.hasPlayServices();' 1
+EXPO_DEP=',"expo-apple-authentication":"7.2.0"'
+INV_DEP=',"@invertase/react-native-apple-authentication":"2.5.1"'
+GSI_CALL='export const login = () => GoogleSignin.signIn();'
+gsi_case "gsi-10 a named signInAsync import from expo-apple-authentication counts" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CALL
+export const apple = () => signInAsync();" 0
+gsi_case "gsi-11 a namespace import of expo-apple-authentication counts" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$GSI_CALL
+export const apple = () => Apple.signInAsync();" 0
+gsi_case "gsi-12 a LOGIN options variable passed to performRequest counts" "$INV_DEP" "$GSI_CALL
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+export const apple = () => appleAuth.performRequest(options);" 0
+gsi_case "gsi-13 a named signInAsync import that is never called is still flagged" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CALL
+// later call signInAsync()" 1
+gsi_case "gsi-14 a LOGOUT options variable passed to performRequest is still flagged" "$INV_DEP" "$GSI_CALL
+const options = { requestedOperation: appleAuth.Operation.LOGOUT };
+export const apple = () => appleAuth.performRequest(options);" 1
+gsi_case "gsi-15 a namespace import used only for an enum is still flagged" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$GSI_CALL
+export const t = Apple.AppleAuthenticationScope.EMAIL;" 1
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
 let c = CKContainer.default()')"

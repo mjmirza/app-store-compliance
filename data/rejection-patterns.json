@@ -565,7 +565,7 @@
       "signals": [
         "FacebookLogin",
         "GoogleSignIn",
-        "GoogleSignin",
+        "GoogleSignin.signIn(",
         "GIDSignIn",
         "LoginWithFacebook"
       ],
