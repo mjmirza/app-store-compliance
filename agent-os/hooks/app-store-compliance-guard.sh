@@ -4428,9 +4428,11 @@ PBXPY
     [ -s "$FILELIST" ] || return 1
     command -v python3 >/dev/null 2>&1 || return 1
     python3 - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
+import fnmatch
 import os
 import re
 import sys
+import xml.etree.ElementTree as ET
 
 FLOOR = 13
 TARGET_KEY = "IPHONEOS_DEPLOYMENT_TARGET"
@@ -4489,6 +4491,8 @@ def tokens(text):
             j, buf = i + 1, []
             while j < n and text[j] != '"':
                 if text[j] == "\\" and j + 1 < n:
+                    if text[j + 1] not in "\"\\":
+                        raise Unknown
                     buf.append(text[j + 1])
                     j += 2
                     continue
@@ -4558,30 +4562,23 @@ def split_key(key):
 
 def conditions(conds):
     return [
-        c.replace(" ", "").lower().split("=", 1)
+        c.replace(" ", "").split("=", 1)
         for c in re.findall(r"\[([^\]]*)\]", conds)
     ]
 
 
-def applies(conds, config, shipping):
+def applies(conds, config):
     # False only when a condition provably keeps the value out of a store build of this configuration.
     for pair in conditions(conds):
         if len(pair) != 2:
             continue
-        k, v = pair
-        if k == "sdk" and v.startswith("iphonesimulator"):
+        k, v = pair[0].lower(), pair[1]
+        if k == "sdk" and v.lower().startswith("iphonesimulator"):
             return False
-        if k == "arch" and v in ("x86_64", "i386"):
+        if k == "arch" and v.lower() in ("x86_64", "i386"):
             return False
-        if k == "config":
-            if config is not None and v != config.lower():
-                return False
-            if (
-                config is None
-                and shipping is not None
-                and v not in {s.lower() for s in shipping}
-            ):
-                return False
+        if k == "config" and config is not None and not fnmatch.fnmatchcase(config.lower(), v.lower()):
+            return False
     return True
 
 
@@ -4590,31 +4587,47 @@ def number(v):
     return int(m.group(1)) if m else None
 
 
-def schemes(root):
-    # Configurations some scheme archives. None when no scheme is found or one is unreadable, so every configuration ships.
-    found, any_scheme = set(), False
+def scheme_files(root):
+    out = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in PRUNE]
-        for f in filenames:
-            if not f.endswith(".xcscheme"):
-                continue
-            any_scheme = True
-            try:
-                with open(
-                    os.path.join(dirpath, f), encoding="utf-8", errors="replace"
-                ) as fh:
-                    text = fh.read()
-            except OSError:
+        out.extend(os.path.join(dirpath, f) for f in filenames if f.endswith(".xcscheme"))
+    return out
+
+
+def schemes(pbxproj, files):
+    # Configurations archived by this project's own schemes. None when there are none or any scheme is unclear.
+    bundle = os.path.dirname(pbxproj)
+    name = os.path.basename(bundle)
+    mention = re.compile(r'[":/]' + re.escape(name) + r'"')
+    found, seen = set(), False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return None
+        if not path.startswith(bundle + os.sep):
+            if mention.search(text):
                 return None
-            tags = re.findall(r"<ArchiveAction\b(.*?)>", text, re.S)
-            if not tags:
+            continue
+        try:
+            tree = ET.fromstring(text)
+        except ET.ParseError:
+            return None
+        refs = [e.get("ReferencedContainer") for e in tree.iter() if e.tag == "BuildableReference"]
+        if not refs or any(r != "container:" + name for r in refs):
+            return None
+        tags = [e for e in tree.iter() if e.tag == "ArchiveAction"]
+        if not tags:
+            return None
+        for tag in tags:
+            conf = tag.get("buildConfiguration")
+            if not conf:
                 return None
-            for tag in tags:
-                m = re.search(r'buildConfiguration\s*=\s*"([^"]*)"', tag)
-                if not m:
-                    return None
-                found.add(m.group(1))
-    return found if any_scheme else None
+            found.add(conf)
+        seen = True
+    return found if seen else None
 
 
 class Xc:
@@ -4750,10 +4763,8 @@ class Project:
     def inline(self, cfg):
         out = []
         for k, v in cfg["settings"].pairs:
-            if not isinstance(v, str):
-                continue
             key, conds = split_key(k)
-            out.append((key, conds, v.strip()))
+            out.append((key, conds, v.strip() if isinstance(v, str) else None))
         return out
 
     def project_config(self, name):
@@ -4787,14 +4798,18 @@ class Project:
             for k, c, v in level:
                 if k != key:
                     continue
+                if v is None:
+                    raise Unknown
                 if c:
                     variants.append((c, v))
             vals = [v for k, c, v in level if k == key and not c]
             if vals and plain is None:
                 plain = vals[-1]
-        return plain, [v for c, v in variants if applies(c, config, self.shipping)]
+        return plain, [v for c, v in variants if applies(c, config)]
 
     def value(self, v, levels, config):
+        if v is None:
+            raise Unknown
         ref = VAR_RE.match(v.strip().strip('"'))
         if not ref:
             n = number(v)
@@ -4822,7 +4837,7 @@ class Project:
                 mine = [
                     (c, v)
                     for c, v in last.items()
-                    if applies(c, cfg["name"], self.shipping)
+                    if applies(c, cfg["name"])
                 ]
                 if not mine:
                     continue
@@ -4842,7 +4857,8 @@ class Project:
             plats, plat_var = self.lookup(levels, "SUPPORTED_PLATFORMS", cfg["name"])
         except Unknown:
             return False
-        if sdk is None or sdk_var or plat_var:
+        # Only literal strings prove a target is not iOS. Variables and unexpanded values keep the warning.
+        if sdk is None or sdk_var or plat_var or "$" in sdk or "$" in (plats or ""):
             return False
         return (
             sdk.strip('"').lower() in NON_IOS_SDK
@@ -4850,7 +4866,8 @@ class Project:
         )
 
     def ships(self, name):
-        return self.shipping is None or name in self.shipping
+        # A case-only difference from an archived name counts as shipping.
+        return self.shipping is None or name.lower() in {s.lower() for s in self.shipping}
 
     def target_ok(self, cfg):
         return self.non_ios(cfg) or self.resolve(cfg) in (OK, NONE)
@@ -4883,11 +4900,11 @@ class Project:
 
 
 def main(paths, root):
-    shipping = schemes(root)
+    files = scheme_files(root)
     xc = Xc()
     try:
         projects = [
-            Project(p, xc, shipping) for p in paths if p.endswith("project.pbxproj")
+            Project(p, xc, schemes(p, files)) for p in paths if p.endswith("project.pbxproj")
         ]
     except (Unknown, OSError, IndexError, AttributeError, TypeError):
         return 1
@@ -4905,7 +4922,7 @@ def main(paths, root):
                 if key != TARGET_KEY or not n or int(n.group(1)) >= FLOOR:
                     continue
                 parsed += 1
-                if applies(conds, cfg["name"], shipping) and not pr.config_ok(cid):
+                if applies(conds, cfg["name"]) and not pr.config_ok(cid):
                     return 1
         raw = sum(1 for c, v in HIT_RE.findall(pr.raw) if int(v) < FLOOR)
         if raw != parsed:
@@ -4927,7 +4944,7 @@ def main(paths, root):
             if not (
                 m
                 and m.group(1) == TARGET_KEY
-                and not applies(m.group(2), None, shipping)
+                and not applies(m.group(2), None)
             ):
                 explained = False
         if explained:
