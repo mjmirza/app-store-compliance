@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- A skills only build of the plugin in `directory/app-store-compliance`, for the plugin directory. It holds one skill that audits an app by reading the bundled taxonomy, references and checklists with the agent's own file tools, plus those Markdown and JSON files, the licence and the icon. It carries no hook, script or server, because the directory accepts only Markdown, text, JSON, YAML and images from an organization that is not Verified. `scripts/build-directory-plugin.py` rebuilds it from the repository, and `scripts/test-directory-plugin.py` fails when the committed folder differs from a fresh build or holds a file type, a `#!` line, an agent instruction file or a manifest key the directory refuses. Its version follows the root plugin (#2441).
+
 ### Fixed
 
 - `APPLE-4.8-SOCIAL-LOGIN-ONLY` now flags a React Native app that signs in with `GoogleSignin` from `@react-native-google-signin/google-signin`, which spells it with a lower-case i. Only a `GoogleSignin.signIn`, `signInSilently` or `hasPlayServices` call counts. The calls are read from the syntax tree by the trusted `@babel/parser` the staging check already uses, so a comment, a string, a regex literal, template text, JSX text or an unused import stays silent, and a real call inside a template interpolation counts. Only a call the parser found counts. A file the parser cannot read, or a scan with no parser, adds no lower-case trigger and gives the earlier answer. The parser only adds this trigger. The Sign in with Apple side of the check is unchanged and still reads every file as text exactly as before, so no finding is removed. Tests also pin the single-quoted and template-literal localhost strings that `APPLE-2.1-STAGING-BACKEND` already catches since #2423 (#2378).

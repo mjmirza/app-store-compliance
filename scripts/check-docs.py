@@ -10,7 +10,7 @@ import sys
 ROOT = os.environ.get(
     "DOCS_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+SKIP_DIRS = {".git", "node_modules", "__pycache__", "directory"}
 TOP = (
     "docs",
     "data",
