@@ -20,6 +20,9 @@
     "pre-submission",
     "agent-skills"
   ],
+  "privacyPolicyUrl": "https://github.com/mjmirza/app-store-compliance/blob/main/docs/PLUGIN-PRIVACY.md",
+  "supportUrl": "https://github.com/mjmirza/app-store-compliance/issues",
+  "documentationUrl": "https://github.com/mjmirza/app-store-compliance#readme",
   "icon": "./.claude-plugin/icon.png",
   "skills": "./skills/"
 }

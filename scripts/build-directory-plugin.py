@@ -136,6 +136,9 @@ def manifest():
     out = {"name": root["name"], "version": root["version"], "description": DESCRIPTION}
     for key in ("author", "homepage", "repository", "license", "keywords"):
         out[key] = root[key]
+    out["privacyPolicyUrl"] = BLOB + "docs/PLUGIN-PRIVACY.md"
+    out["supportUrl"] = REPO_URL + "/issues"
+    out["documentationUrl"] = REPO_URL + "#readme"
     out["icon"] = "./.claude-plugin/icon.png"
     out["skills"] = "./skills/"
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
