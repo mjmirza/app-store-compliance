@@ -1279,6 +1279,95 @@ fl_case "rs-65 a same named no-op method does not clear another type's deletion"
   App/R.swift "$ZROOT" \
   App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete") { Noop.deleteAccount() }\n  }\n}\n' \
   "$HELPF" "$HELPC"
+# A # line inside a JS template literal is string text, never a directive (#2448). The trusted parser
+# marks template text. Without it the follower reads the file as before, which the last control pins.
+TPLDEL='async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch(req);\n}\ndeleteAccount();\n'
+TPLLIVE='async function deleteAccount() { await axios.delete("/users/me"); }\ndeleteAccount();\n'
+DELJS="$(cd / && node -e 'process.stdout.write(require.resolve(process.argv[1]))' "${BABEL_PARSER_DIR:-$(npm root -g 2>/dev/null)/@babel/parser}" 2>/dev/null)"
+if [ -n "$DELJS" ]; then
+export ASC_DEL_JS_PARSER="$DELJS"
+fl_case "rs-66 an #if 0 line inside a template literal does not hide the deletion after it" "CLEAN" \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
+fl_case "rs-66b an #if DEBUG line inside a template literal does not hide the deletion after it" "CLEAN" \
+  App/account.ts "const HELP = \`\n#if DEBUG\n\`;\n$TPLDEL"
+fl_case "rs-66c a deletion quoted in a template after an #if 0 line is still no proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `\n#if 0\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
+# A template inside a template expression nests, and its closing brace returns to the outer template.
+fl_case "rs-66d an #if 0 in a nested template and an #endif in the outer one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer ${`\n#if 0\n`}\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66e an #if 0 in the outer template and an #endif in a nested one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer\n#if 0\n${`\n#endif\n`}`;\n'"$TPLLIVE"
+fl_case "rs-66f an #if 0 after a closed nested template stays in the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `a ${`b`} c\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66g an object literal brace in a template expression keeps the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `${ {k: 1}.k + `\n#if 0\n` }`;\n'"$TPLLIVE"
+fl_case "rs-66h a deletion inside a nested template is string text, not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `outer ${`\n#if 0\n    await axios.delete("/users/me");\n`}`;\n}\ndeleteAccount();\n'
+fl_case "rs-66i a regex holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /}/.test("") + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66j a block comment holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /* } */ 1 + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66k a line comment holding a template opener keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ 1 // ${\n}\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66l a real #if 0 outside any template still hides the deletion" "UNSURE" \
+  App/account.ts 'const HELP = `x`;\n#if 0\nasync function deleteAccount() { await axios.delete("/users/me"); }\n#endif\ndeleteAccount();\n'
+fl_case "rs-66o a deletion after a closing backtick on the same line is read as code" "CLEAN" \
+  App/account.ts 'async function deleteAccount() {\n  const t = `long\nexample`; await axios.delete("/users/me");\n}\ndeleteAccount();\n'
+fl_case "rs-66p a call to the deletion after a closing backtick on the same line is a use" "CLEAN" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nconst t = `a\nb`; deleteAccount();\n'
+fl_case "rs-66q a path in a template argument of a real call is still read" "CLEAN" \
+  App/account.ts 'const API = "https://api.x.io";\nexport async function deleteAccount() {\n  await fetch(`${API}/users/me`, { method: "DELETE" });\n}\ndeleteAccount();\n'
+fl_case "rs-66r a caller written only in template text does not reach the deletion" "UNSURE" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nfunction openSettings() { deleteAccount(); }\nconst doc = `\nopenSettings();\n`;\n'
+unset ASC_DEL_JS_PARSER
+dw_case "rs-66n the guard finds the parser itself and keeps a template #if 0 from hiding the deletion" quiet \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL" \
+  App/c.ts 'export const C = "mailto:help@x.io";\n'
+else
+  echo "SKIP  rs-66 to rs-66l need node and @babel/parser"
+fi
+fl_case "rs-66m with no parser an #if 0 inside a template is read as before" "UNSURE" \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
+# Send ordering. Each case failed a changed copy of the check that every other case passed (#2448).
+fl_case "rs-67 a send earlier on the line that sets DELETE is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  _ = try await URLSession.shared.data(for: request); request.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67b a request replaced after its send on the same line was still sent with DELETE" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request); request = URLRequest(url: URL(string: "https://api.x.io/health")!)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67c a method changed after the first send keeps the first send a deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n  request.httpMethod = "GET"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67d a request named only five lines after a send of another request is not sent" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: URLRequest(url: URL(string: "https://api.x.io/health")!))\n  let a = 1\n  let b = 2\n  let c = 3\n  print(request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67e a self.request assignment beside the local request drops the path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  self.request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+# Reassignment of the id handed on. Each case failed a changed copy of the check that every other case passed.
+RAWIPE='func wipe(uid: String) {\n  api.delete("/users/\\(uid)")\n}\n'
+fl_case "rs-67f a user.id set from the signed in auth user stays the user id" "CLEAN" \
+  App/S.swift "func deleteAccount() {\n  user.id = Auth.auth().currentUser!.uid\n  wipe(uid: user.id)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67g a uid set to the user id twice, once under DEBUG, stays the user id" "CLEAN" \
+  App/S.swift "func deleteAccount() {\n  var uid = userId\n#if DEBUG\n  uid = userId\n#endif\n  wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67h a uid set to a friend on the line of the call is not the user id" "UNSURE" \
+  App/S.swift "func deleteAccount() {\n  let uid = friend.id; wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67i a uid set to a friend on the function line is not the user id" "UNSURE" \
+  App/S.swift "func deleteAccount() { let uid = friend.id\n  wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67j a property set to the user id only under DEBUG is not the Release id" "UNSURE" \
+  App/S.swift "class VM {\n  var target = friend.id\n  func deleteAccount() {\n#if DEBUG\n    target = userId\n#endif\n    wipe(uid: target)\n  }\n  func wipe(uid: String) {\n    api.delete(\"/users/\\\\(uid)\")\n  }\n}\n" \
+  "$BTN" "$BTNC"
+# Known gaps, pinned so a change to them is seen (#2448). Both are read as main reads them.
+fl_case "rs-68 a uid argument from outside the function is trusted, a known gap" "CLEAN" \
+  App/S.swift 'func deleteAccount(uid: String) {\n  api.delete("/users/\\(uid)")\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount(uid: uid) }\n'
+fl_case "rs-68b a deletion inside while false is not read as dead, a known gap" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  while false {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
@@ -1521,6 +1610,50 @@ echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(GOOGLE-PLAY-BILLING|APPL
 rm -rf "$D"
 D="$(mk_flutter_pay '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING' && echo "$OUT" | grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' && ok "Payment SDK with no store plugin still fires both IAP checks" || bad "Payment SDK with no store plugin still fires both IAP checks"
+rm -rf "$D"
+# @braintree/sanitize-url, which mermaid pulls in, is a URL helper, not the Braintree payment SDK.
+mk_braintree() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/android/app/src/main"
+  printf '<manifest package="t"/>' > "$d/android/app/src/main/AndroidManifest.xml"
+  printf 'dependencies { %s }\n' "$1" > "$d/android/app/build.gradle"
+  printf '{"dependencies":{"react-native":"0.76.0","mermaid":"^11.4.0"}}' > "$d/package.json"
+  printf '{"packages":{"node_modules/@braintree/sanitize-url":{"version":"7.1.1"}}}' > "$d/package-lock.json"
+  echo "$d"
+}
+D="$(mk_braintree '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
+rm -rf "$D"
+D="$(mk_braintree 'implementation "com.braintreepayments.api:drop-in:6.16.0"')"; rm -f "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
+rm -rf "$D"
+# Plugins that wrap Braintree under other names still fire, as on main.
+for dep in '"cordova-plugin-braintree":"1.0.0"' '"@capgo/capacitor-braintree":"7.0.0"' '"braintree-web-drop-in":"1.43.0"'; do
+  D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf '{"dependencies":{"react-native":"0.76.0",%s}}' "$dep" > "$D/package.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree plugin $dep still fires Play Billing" || bad "Braintree plugin $dep still fires Play Billing"
+  rm -rf "$D"
+done
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf 'dependencies:\n  braintree_flutter_plus: ^4.0.0\n' > "$D/pubspec.yaml"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
+rm -rf "$D"
+# iOS. A type, a local component or a place name called Braintree is not the payment SDK.
+mk_bt_ios() {
+  local d f; d="$(mktemp -d)"; f="$1"; shift; mkdir -p "$d/ios/App"
+  printf '<plist><dict></dict></plist>' > "$d/ios/App/Info.plist"; printf '{}' > "$d/ios/App/PrivacyInfo.xcprivacy"
+  printf '%s\n' "$@" > "$d/ios/App/$f"; echo "$d"
+}
+D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct BraintreeView: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
+rm -rf "$D"
+# An Ionic Native import path holds braintree/ after a slash and still fires.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/src"; printf '%s' "import { Braintree } from '@ionic-native/braintree/ngx';" > "$D/src/pay.ts"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Ionic Native braintree import still fires Play Billing" || bad "Ionic Native braintree import still fires Play Billing"
+rm -rf "$D"
+D="$(mk_bt_ios App.tsx "import BraintreeView from './BraintreeView';" 'export default BraintreeView;')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A local BraintreeView component import is not a payment SDK" || ok "A local BraintreeView component import is not a payment SDK"
+rm -rf "$D"
+# Other @braintree/ helpers are not the payment SDK either.
+D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
@@ -2601,6 +2734,13 @@ tsdk_case "a tab-indented call is read" 'android {
 		targetSdkVersion(35)
 	}
 }' 35
+# Inputs that tell the reader apart from a changed copy of it (#2447). Each one failed a mutant that survived.
+tsdk_case "a Groovy triple-single string with a dollar ends at a run of four quotes" "android { defaultConfig { def x = '''a\$b''''; targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a lambda after an empty android block is not the android block" 'android {}
+{ targetSdkVersion(37) }
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a doubled dollar before an interpolated backtick name keeps the string" 'android { defaultConfig { val s = "$$`a"b`"; targetSdkVersion(35) } }' 35
+tsdk_case "a doubled dollar before a template brace keeps the string" 'android { defaultConfig { val s = "$${1}"; targetSdkVersion(35) } }' 35
 # A module file in the scanned project never runs in place of the standard library.
 D2="$(mktemp -d)"; mkdir -p "$D2/android/app/src/main"
 printf '<manifest package="t"/>' > "$D2/android/app/src/main/AndroidManifest.xml"
@@ -7122,8 +7262,15 @@ export const api = 'https://api.acme.io';"
   | 'https://staging.acme.io'
   | 'https://api.acme.io';
 export const env: Env = 'https://api.acme.io';"
+  # Each b case repeats its test with double quotes, which the scan without the parser reads and flags (#2450).
+  js_case "js-8b the same union type alias in double quotes stays silent" 0 env.ts 'type Env =
+  | "https://staging.acme.io"
+  | "https://api.acme.io";
+export const env: Env = "https://api.acme.io";'
   js_case "js-9 an interface with generic arguments stays silent" 0 cfg.ts "interface Cfg extends Base<'http://localhost:1'> { url: 'http://localhost:3000' }
 export const n = 1;"
+  js_case "js-9b the same interface in double quotes stays silent" 0 cfg.ts 'interface Cfg extends Base<"http://localhost:1"> { url: "http://localhost:3000" }
+export const n = 1;'
   js_case "js-10 typeof in a type position stays silent" 0 map.ts "const MAP = { a: 1 };
 type K = (typeof MAP)['http://localhost:3000'];
 export const k = 1;"
@@ -7349,6 +7496,8 @@ if (process.env.NODE_ENV !== 'production') { api = 'http://localhost:3000'; }"
   js_case "js-168 a localhost after __DEV__ && stays silent" 0 a.ts "export const api = __DEV__ && 'http://localhost:8081';"
   js_case "js-169 a localhost under a const bound to __DEV__ stays silent" 0 a.ts "const isDev = __DEV__;
 export const api = isDev ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-169b the same dev const in double quotes stays silent" 0 a.ts 'const isDev = __DEV__;
+export const api = isDev ? "http://localhost:3000" : "https://api.acme.io";'
   js_at "js-170 a localhost in a root mocks folder stays silent" 0 mocks/handlers.ts "export const h = http.get('http://localhost:3000/user', r);"
   js_at "js-171 a localhost in a root scripts folder stays silent" 0 scripts/mock-server.js "const port = 4000;
 app.listen(port, () => console.log(\`Mock API at http://localhost:\${port}\`));"
@@ -7392,6 +7541,7 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
     rm -rf "$D"
   done
   js_case "js-188 a localhost after !__DEV__ || stays silent" 0 a.ts "!__DEV__ || connect('http://localhost:8081');"
+  js_case "js-188b the same guard in double quotes stays silent" 0 a.ts '!__DEV__ || connect("http://localhost:8081");'
   js_case "js-189 a localhost in the false branch of an env PROD test stays silent" 0 a.ts "export const api = import.meta.env.PROD ? 'https://api.acme.io' : 'http://localhost:3000';"
   js_case "js-190 a declare const emits nothing and stays silent" 0 a.ts "declare const BASE = 'https://staging.acme.io';"
   js_case "js-191 a define value after the deps fires" src/a.ts:1 a.ts "define('cfg', [], 'staging.acme.io');"

@@ -490,6 +490,9 @@ permission_at() {
   done <<< "$hits"
 }
 
+# braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
+BRAINTREE_SDK='(^|[^@])braintree'
+
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
 LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
@@ -5008,8 +5011,8 @@ I13PY
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
-  if grep_has 'Stripe|PayPalCheckout|braintree|razorpay'; then
-    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src 'Stripe|PayPalCheckout|braintree|razorpay'
+  if grep_has "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
+    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"
   fi
   # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
   # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
@@ -5496,9 +5499,14 @@ ENTPY
   fi
   del_follow() {  # follows the deleting code into the functions and constants it uses. WEAK<tab>file<tab>line, CLEAN or UNSURE
     command -v python3 >/dev/null 2>&1 || { echo UNSURE; return; }
-    python3 -c "$(cat <<'DELPY'
+    # A trusted parser marks JS template text. Without one the follower reads JS as it always has.
+    local djs=""
+    command -v node >/dev/null 2>&1 && grep -qE '\.(js|jsx|ts|tsx|mjs|cjs)$' "$FILELIST" && djs="$(js_parser)"
+    ASC_DEL_JS_PARSER="$djs" python3 -c "$(cat <<'DELPY'
+import json
 import os
 import re
+import subprocess
 import sys
 
 LP, RP, LB, RB, DQ, SQ, BS = (
@@ -5960,6 +5968,80 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
+# Reads file paths, one per line, and prints a map from each path the trusted parser reads to its text
+# with template literal text turned to spaces. A file that does not parse is left out of the map.
+TPL_JS = """
+const fs = require("fs");
+const parse = require(process.argv[1]).parse;
+const files = fs.readFileSync(0, "utf8").split(String.fromCharCode(10)).filter(Boolean);
+const skip = new Set(["loc", "leadingComments", "trailingComments", "innerComments"]);
+const res = {};
+for (const f of files) {
+  let code, ast;
+  try {
+    code = fs.readFileSync(f, "utf8");
+    const ts = /[.][cm]?tsx?$/.test(f);
+    const plugins = ts ? (/[.]tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+    ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true,
+      allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true,
+      plugins: plugins.concat(["decorators-legacy"]) });
+  } catch (e) { continue; }
+  const inside = new Uint8Array(code.length);
+  const seen = new Set();
+  const todo = [ast.program];
+  while (todo.length) {
+    const n = todo.pop();
+    if (!n || typeof n !== "object" || seen.has(n)) continue;
+    seen.add(n);
+    if (n.type === "TemplateElement") inside.fill(1, n.start, n.end);
+    for (const k of Object.keys(n)) {
+      if (skip.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) todo.push(x); } else if (v && typeof v === "object") todo.push(v);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code.charCodeAt(i);
+    if (!inside[i] || c === 10 || c === 13) { out.push(code[i]); continue; }
+    out.push(" ");
+    if (c >= 55296 && c <= 56319 && i + 1 < code.length && inside[i + 1]) i++;
+  }
+  res[f] = out.join("");
+}
+process.stdout.write(JSON.stringify(res));
+"""
+
+
+def tpl_masks(paths):
+    # Template text of each JS and TS file read by the trusted parser, blanked. Empty when there is no parser.
+    js, todo = os.environ.get("ASC_DEL_JS_PARSER", ""), []
+    for p in paths:
+        if not p.endswith(JS_EXT):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                if BQ in fh.read():
+                    todo.append(p)
+        except OSError:
+            continue
+    if not js or not todo:
+        return {}
+    try:
+        r = subprocess.run(["node", "-e", TPL_JS, js], input=NL.join(todo), capture_output=True, text=True, timeout=120, cwd="/")
+        got = json.loads(r.stdout) if r.returncode == 0 else {}
+    except Exception:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def masked(text, m):
+    # The blanked text, when it differs from the original only by spaces in place of other characters.
+    if not isinstance(m, str) or len(m) != len(text) or m.count(NL) != text.count(NL):
+        return text
+    return m if all(a == b or b == " " for a, b in zip(text, m)) else text
+
+
 def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
@@ -6036,9 +6118,10 @@ def open_send(text):
     return False
 
 
-def real_lines(lines, region, full=None):
-    # Each line of the region with its kind and the lines its path came from.
-    bl = blank_all(lines)
+def real_lines(lines, region, full=None, masked_lines=None):
+    # Each line of the region with its kind and the lines its path came from. A call is read from
+    # masked_lines when given, where template text is blank, while its path is still read from lines.
+    bl = blank_all(masked_lines if masked_lines is not None else lines)
     sends = []
     for j in region:
         if SEND.search(bl[j]):
@@ -6424,7 +6507,7 @@ def main():
         print("UNSURE")
         return
     src, clean, nocom, where, total, apptypes, typefiles = {}, {}, {}, {}, 0, set(), {}
-    skipped = False
+    skipped, masks, mnocom = False, tpl_masks(paths), {}
     for p in paths:
         try:
             with open(p, encoding="utf-8", errors="replace") as fh:
@@ -6441,6 +6524,9 @@ def main():
             continue
         src[p] = text.split(NL)
         nocom[p] = uncomment(text, p.endswith(NEST_EXT)).split(NL)
+        # Template text never runs, so a directive, a call or a use that starts in it proves nothing.
+        mt = masked(text, masks.get(p))
+        mnocom[p] = nocom[p] if mt is text else uncomment(mt, p.endswith(NEST_EXT)).split(NL)
         clean[p] = [scrub(x) for x in src[p]]
         for i, c in enumerate(clean[p]):
             for t in set(IDENT.findall(c)):
@@ -6526,7 +6612,7 @@ def main():
 
     def scl(p):
         if p not in scl_memo:
-            scl_memo[p] = [scrub(x) for x in nocom[p]]
+            scl_memo[p] = [scrub(x) for x in mnocom[p]]
         return scl_memo[p]
 
     def debug_lines(p):
@@ -6535,7 +6621,7 @@ def main():
             return dbg_memo[p]
         out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
-            t = raw.strip()
+            t = mnocom[p][j].strip()
             # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
                 cond = t[3:]
@@ -6930,7 +7016,7 @@ def main():
             return dead_memo[p]
         out, stack, inside = set(), [], False
         for j, raw in enumerate(nocom[p]):
-            t = raw.strip()
+            t = mnocom[p][j].strip()
             if raw.count(DQ * 3):
                 out.add(j)
                 if raw.count(DQ * 3) % 2:
@@ -6987,7 +7073,7 @@ def main():
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
             skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
-            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region):
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region, mnocom[p]):
                 if kind == "strong":
                     return True
                 if slot_ok(p, j, near, head, who[0]):
@@ -7015,13 +7101,13 @@ def main():
         for p, i in where.get(name, []):
             if i in own.get(p, ()) or TESTPATH.search(p):
                 continue
-            cc = scrub(nocom[p][i])
+            cc = scrub(mnocom[p][i])
             for m in pat.finditer(cc):
                 if decl_ref(cc, m, cc[: m.start()]):
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
-                if not handed(cc, m, NL.join(scrub(nocom[p][x]) for x in range(max(0, i - 6), i))):
+                if not handed(cc, m, NL.join(scrub(mnocom[p][x]) for x in range(max(0, i - 6), i))):
                     continue
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
@@ -7258,8 +7344,8 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
   fi
-  if grep_has 'Stripe|PayPal|braintree|razorpay'; then
-    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src 'Stripe|PayPal|braintree|razorpay'
+  if grep_has "Stripe|PayPal|$BRAINTREE_SDK|razorpay"; then
+    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "Stripe|PayPal|$BRAINTREE_SDK|razorpay"
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.
