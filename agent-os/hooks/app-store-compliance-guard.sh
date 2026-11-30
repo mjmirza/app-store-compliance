@@ -490,8 +490,8 @@ permission_at() {
   done <<< "$hits"
 }
 
-# Braintree's payment SDKs, not the word: @braintree/sanitize-url, a URL helper that mermaid and markdown renderers pull in, is not one.
-BRAINTREE_SDK='Braintree|braintreepayments|braintree-web|react-native-braintree|flutter_braintree'
+# Braintree, except the @braintree/ npm scope of helpers such as sanitize-url, which mermaid pulls in. braintree-web still counts.
+BRAINTREE_SDK='Braintree|braintree([^/]|$)'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
