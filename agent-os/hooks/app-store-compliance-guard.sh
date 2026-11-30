@@ -4272,18 +4272,27 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
     config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
 # Real login calls, read by the trusted @babel/parser (#2378). Prints file, g and a, where g is 1 for a
-# GoogleSignin login call and a is 1 for a started Sign in with Apple, or file and ? when it cannot parse.
+# GoogleSignin login call and a is 1 for a provable Sign in with Apple start, or file and ? on a parse error.
 LOGIN_CALLS_JS='const fs = require("fs");
 const { parse } = require(process.argv[1]);
 const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
 const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
 const EXPO_SRC = "expo-apple-authentication";
-const name = (n) => n && n.type === "Identifier" ? n.name : null;
-const member = (c) => c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null;
-const prop = (m) => !m.computed ? name(m.property) : (m.property.type === "StringLiteral" ? m.property.value : null);
-const keyName = (k) => name(k) || (k && k.type === "StringLiteral" ? k.value : null);
-const isLogin = (v) => { const m = member(v); return !!m && prop(m) === "LOGIN" && !!member(m.object) && prop(m.object) === "Operation" && name(m.object.object) === "appleAuth"; };
-const loginObj = (o) => !!o && o.type === "ObjectExpression" && o.properties.some((p) => p.type === "ObjectProperty" && keyName(p.key) === "requestedOperation" && isLogin(p.value));
+const WRAP = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "ParenthesizedExpression"]);
+const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; };
+const name = (n) => { n = bare(n); return n && n.type === "Identifier" ? n.name : null; };
+const member = (c) => { c = bare(c); return c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null; };
+const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property.name : null) : (m.property.type === "StringLiteral" ? m.property.value : null);
+// A key counts only when it is a plain name or a string, never a computed expression.
+const keyOf = (p) => p.key.type === "StringLiteral" ? p.key.value : (!p.computed && p.key.type === "Identifier" ? p.key.name : null);
+const isLogin = (v) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === "appleAuth"; };
+const loginObj = (o, strict) => {
+  o = bare(o);
+  if (!o || o.type !== "ObjectExpression") return false;
+  const ops = o.properties.filter((p) => p.type === "ObjectProperty" && keyOf(p) === "requestedOperation");
+  if (strict && (ops.length !== 1 || o.properties.some((p) => p.type !== "ObjectProperty" || keyOf(p) === null))) return false;
+  return ops.some((p) => isLogin(p.value));
+};
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
@@ -4294,33 +4303,60 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
-  const calls = [], named = new Set(), spaces = new Set(), required = new Set(), declared = new Map(), inits = new Map();
-  const decl = (n) => { if (n) declared.set(n, (declared.get(n) || 0) + 1); };
-  const st = [ast];
+  // Every binding of each name in the file, and every place it is used as a value.
+  const calls = [], binds = new Map(), uses = new Map(), decls = new Map();
+  let dynamic = false;
+  const bind = (v, kind) => { if (v) { if (!binds.has(v)) binds.set(v, []); binds.get(v).push(kind); } };
+  const pat = (p, kind) => {
+    if (!p) return;
+    if (p.type === "Identifier") bind(p.name, kind);
+    else if (p.type === "ObjectPattern") for (const q of p.properties) pat(q.type === "RestElement" ? q.argument : q.value, kind);
+    else if (p.type === "ArrayPattern") for (const q of p.elements) pat(q, kind);
+    else if (p.type === "AssignmentPattern") pat(p.left, kind);
+    else if (p.type === "RestElement") pat(p.argument, kind);
+    else if (p.type === "TSParameterProperty") pat(p.parameter, kind);
+  };
+  const st = [[ast, null, null, null]];
   while (st.length) {
-    const n = st.pop();
+    const [n, par, key, gp] = st.pop();
     if (!n || typeof n !== "object") continue;
-    if (Array.isArray(n)) { for (const x of n) st.push(x); continue; }
+    if (Array.isArray(n)) { for (const x of n) st.push([x, par, key, gp]); continue; }
     const t = n.type;
-    if (t === "CallExpression" || t === "OptionalCallExpression") calls.push(n);
-    else if (t === "ImportDeclaration" && n.source.value === EXPO_SRC && n.importKind !== "type") {
+    if (t === "CallExpression" || t === "OptionalCallExpression") { calls.push(n); if (name(n.callee) === "eval") dynamic = true; }
+    else if (t === "WithStatement") dynamic = true;
+    else if (t === "ImportDeclaration") {
+      const expo = n.source.value === EXPO_SRC && n.importKind !== "type";
       for (const s of n.specifiers) {
-        if (s.type === "ImportSpecifier" && s.importKind !== "type" && keyName(s.imported) === "signInAsync") named.add(s.local.name);
-        else if (s.type === "ImportNamespaceSpecifier") spaces.add(s.local.name);
+        let kind = "other";
+        if (expo && s.type === "ImportSpecifier" && s.importKind !== "type" && (s.imported.name || s.imported.value) === "signInAsync") kind = "named";
+        else if (expo && s.type === "ImportNamespaceSpecifier") kind = "space";
+        bind(s.local.name, kind);
       }
     } else if (t === "VariableDeclarator") {
-      const id = name(n.id), i = n.init;
-      if (id) { decl(id); if (!inits.has(id)) inits.set(id, []); inits.get(id).push(i); }
-      else decl(null);
-      if (id && i && i.type === "CallExpression" && name(i.callee) === "require" && i.arguments.length === 1 && i.arguments[0].type === "StringLiteral" && i.arguments[0].value === EXPO_SRC) { spaces.add(id); required.add(id); }
-    } else if (t === "ClassDeclaration") decl(name(n.id));
-    else if (t === "CatchClause") decl(name(n.param));
-    if (t === "FunctionDeclaration" || t === "FunctionExpression") decl(name(n.id));
-    if (Array.isArray(n.params)) for (const p of n.params) decl(name(p && p.type === "AssignmentPattern" ? p.left : p));
-    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push(n[k]);
+      const i = n.init, id = n.id.type === "Identifier" ? n.id.name : null, isConst = !!par && par.kind === "const";
+      const req = !!i && i.type === "CallExpression" && name(i.callee) === "require" && i.arguments.length === 1 && i.arguments[0].type === "StringLiteral" && i.arguments[0].value === EXPO_SRC;
+      pat(n.id, id && isConst ? (req ? "space" : "const") : "var");
+      if (id && isConst) decls.set(id, i);
+    } else if (t === "ClassDeclaration" || t === "ClassExpression" || t === "FunctionDeclaration" || t === "FunctionExpression") bind(name(n.id), "other");
+    else if (t === "CatchClause") pat(n.param, "other");
+    else if (t === "TSEnumDeclaration" || t === "TSModuleDeclaration" || t === "TSImportEqualsDeclaration") bind(name(n.id), "other");
+    else if (t === "Identifier") {
+      const keyPos = !!par && (((key === "property" || key === "key") && !par.computed) || (/Specifier$/.test(par.type) && key !== "local" && par.type !== "ExportSpecifier"));
+      if (!keyPos) { if (!uses.has(n.name)) uses.set(n.name, []); uses.get(n.name).push([par, key, gp]); }
+    }
+    if (Array.isArray(n.params)) for (const p of n.params) pat(p, "other");
+    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push([n[k], n, k, par]);
   }
-  // A name bound again anywhere in the file is not trusted to still be the import.
-  const own = (v, base) => (declared.get(v) || 0) === base;
+  // The only binding of v in the file is of this kind.
+  const only = (v, kind) => !dynamic && (binds.get(v) || []).length === 1 && binds.get(v)[0] === kind;
+  const declUse = ([par, key]) => !!par && ((par.type === "VariableDeclarator" && key === "id") || (/Specifier$/.test(par.type) && key === "local"));
+  // Every other use of a namespace is a plain member read, never written, updated or deleted.
+  const readsOnly = (v) => (uses.get(v) || []).every((u) => {
+    const [par, key, gp] = u;
+    if (declUse(u)) return true;
+    if (!par || key !== "object" || (par.type !== "MemberExpression" && par.type !== "OptionalMemberExpression")) return false;
+    return !(gp && ((gp.type === "AssignmentExpression" && gp.left === par) || gp.type === "UpdateExpression" || (gp.type === "UnaryExpression" && gp.operator === "delete")));
+  });
   const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
   let g = 0, a = 0;
   for (const c of calls) {
@@ -4328,13 +4364,15 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     if (obj === "GoogleSignin" && GSI.has(p)) g = 1;
     if (obj === "AppleAuthentication" && p === "signInAsync") a = 1;
     if (p === "performRequest") {
-      const arg = c.arguments[0];
-      if (loginObj(arg)) a = 1;
-      else if (!android && name(arg) && own(arg.name, 1) && (inits.get(arg.name) || []).length === 1 && loginObj(inits.get(arg.name)[0])) a = 1;
+      const arg = c.arguments[0], v = name(arg);
+      if (loginObj(arg, false)) a = 1;
+      // An options variable counts only as a const used once, by this call, and never changed or passed on.
+      else if (!android && v && only(v, "const") && loginObj(decls.get(v), true) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
     }
     if (android) continue;
-    if (name(c.callee) && named.has(c.callee.name) && own(c.callee.name, 0)) a = 1;
-    if (p === "signInAsync" && obj && spaces.has(obj) && own(obj, required.has(obj) ? 1 : 0)) a = 1;
+    const callee = bare(c.callee);
+    if (callee && callee.type === "Identifier" && only(callee.name, "named")) a = 1;
+    if (p === "signInAsync" && obj && only(obj, "space") && readsOnly(obj)) a = 1;
   }
   out.push(f + "\t" + g + "\t" + a);
 }
@@ -4369,47 +4407,14 @@ import sys
 TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|' + r"'(?:\\.|[^'\\\n])*'|" + r"\x60(?:\\.|[^\x60\\])*\x60|/[*].*?[*]/|//[^\n]*", re.S)
 EXPO = re.compile(r"AppleAuthentication\s*[.]\s*signInAsync\s*[(]")
 INVERTASE = re.compile(r"[.]performRequest\s*[(]\s*[{][^{}]*?requestedOperation\s*:\s*appleAuth\s*[.]\s*Operation\s*[.]\s*LOGIN\b", re.S)
-# Named and namespace imports of the Expo module, and a LOGIN options variable passed by name (#2378).
-SRC = r"\s*[\x22\x27]expo-apple-authentication[\x22\x27]"
-NAMED = re.compile(r"\bimport\s*[{]([^{}]*)[}]\s*from" + SRC)
-NSPACE = re.compile(r"\bimport\s*[*]\s*as\s+([A-Za-z_$][\w$]*)\s+from" + SRC + r"|\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*[(]" + SRC + r"\s*[)]")
-OPTS_CALL = re.compile(r"[.]performRequest\s*[(]\s*([A-Za-z_$][\w$]*)\s*[)]")
-ANDROID = re.compile(r"[.]android[.][cm]?[jt]sx?$")
-
-
-def no_comments(text):
-    return TOKEN.sub(lambda m: " " if m.group(0)[0] == "/" else m.group(0), text)
-
-
-def call(name, code, dotted=False):
-    lead = r"\b" + re.escape(name) + r"\s*[.]\s*signInAsync" if dotted else r"(?<![\w$.])" + re.escape(name)
-    return re.search(lead + r"\s*[(]", code) is not None
-
-
 for path in sys.argv[1:]:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
-            raw = fh.read()
+            code = TOKEN.sub(" ", fh.read())
     except OSError:
         continue
-    code = TOKEN.sub(" ", raw)
     if EXPO.search(code) or INVERTASE.search(code):
         sys.exit(0)
-    if ANDROID.search(path):
-        continue
-    live = no_comments(raw)
-    for spec in NAMED.findall(live):
-        for part in spec.split(","):
-            words = part.split()
-            if words and words[0] == "signInAsync" and call(words[-1], code):
-                sys.exit(0)
-    for a, b in NSPACE.findall(live):
-        if call(a or b, code, dotted=True):
-            sys.exit(0)
-    for name in OPTS_CALL.findall(code):
-        decl = re.compile(r"\b(?:const|let|var)\s+" + re.escape(name) + r"\s*=\s*[{][^{}]*?requestedOperation\s*:\s*appleAuth\s*[.]\s*Operation\s*[.]\s*LOGIN\b", re.S)
-        if decl.search(code):
-            sys.exit(0)
 sys.exit(1)
 SIWAPY
   )" 2>/dev/null

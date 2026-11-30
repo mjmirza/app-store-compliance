@@ -5537,15 +5537,7 @@ gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const read
 EXPO_DEP=',"expo-apple-authentication":"7.2.0"'
 INV_DEP=',"@invertase/react-native-apple-authentication":"2.5.1"'
 GSI_CALL='export const login = () => GoogleSignin.signIn();'
-gsi_case "gsi-10 a named signInAsync import from expo-apple-authentication counts" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
-$GSI_CALL
-export const apple = () => signInAsync();" 0
-gsi_case "gsi-11 a namespace import of expo-apple-authentication counts" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
-$GSI_CALL
-export const apple = () => Apple.signInAsync();" 0
-gsi_case "gsi-12 a LOGIN options variable passed to performRequest counts" "$INV_DEP" "$GSI_CALL
-const options = { requestedOperation: appleAuth.Operation.LOGIN };
-export const apple = () => appleAuth.performRequest(options);" 0
+GSI_CAP='export const login = () => GoogleSignIn.signIn();'
 gsi_case "gsi-13 a named signInAsync import that is never called is still flagged" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
 $GSI_CALL
 // later call signInAsync()" 1
@@ -5559,18 +5551,57 @@ export const t = Apple.AppleAuthenticationScope.EMAIL;" 1
 gsi_case "gsi-16 a complete GoogleSignin call in a line comment stays silent" '' '// GoogleSignin.signIn()
 export const n = 1;' 0
 gsi_case "gsi-17 a complete GoogleSignin call in a string stays silent" '' 'export const doc = "GoogleSignin.signIn()";' 0
-# These need @babel/parser, which CI installs globally. A real call is a CallExpression in the syntax tree.
+# These need @babel/parser, which CI installs globally. A real call is a CallExpression in the syntax tree,
+# and an Apple login form beyond main counts only when its shape is provable. Without a parser it reads as main.
 gsi_parser="${BABEL_PARSER_DIR:-}"
 [ -f "$gsi_parser/package.json" ] || gsi_parser="$(npm root -g 2>/dev/null)/@babel/parser"
 if command -v node >/dev/null 2>&1 && [ -f "$gsi_parser/package.json" ]; then
+  for gsi_v in "a:$GSI_CALL" "b:$GSI_CAP"; do
+    gsi_t="${gsi_v%%:*}"; gsi_l="${gsi_v#*:}"
+    gsi_case "gsi-10$gsi_t a named signInAsync import from expo-apple-authentication counts" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$gsi_l
+export const apple = () => signInAsync();" 0
+    gsi_case "gsi-11$gsi_t a namespace import of expo-apple-authentication counts" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$gsi_l
+export const apple = () => Apple.signInAsync();" 0
+    gsi_case "gsi-12$gsi_t a LOGIN options variable passed to performRequest counts" "$INV_DEP" "$gsi_l
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+export const apple = () => appleAuth.performRequest(options);" 0
+  done
   gsi_case "gsi-18 a method named signInAsync is not a call of the Expo import" "$EXPO_DEP" 'import { signInAsync } from "expo-apple-authentication";
 export const google = { signInAsync() { return GoogleSignIn.signIn(); } };' 1
   gsi_case "gsi-19 a GoogleSignin call inside a regex literal stays silent" '' 'export const pattern = /GoogleSignin.signIn()/;' 0
   gsi_case "gsi-20 a GoogleSignin call as text in a nested template stays silent" '' 'export const help = `Example: ${`GoogleSignin.signIn()`}`;' 0
   gsi_case "gsi-21 a GoogleSignin call written as JSX text stays silent" '' 'export const H = () => <Text>GoogleSignin.signIn()</Text>;' 0 Help.tsx
   gsi_case "gsi-22 a real GoogleSignin call inside a template interpolation is flagged" '' 'export const go = () => `${GoogleSignin.signIn()}`;' 1
+  gsi_case "gsi-23 a LOGIN options object changed to LOGOUT before the call is flagged" "$INV_DEP" "$GSI_CAP
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+options.requestedOperation = appleAuth.Operation.LOGOUT;
+export const apple = () => appleAuth.performRequest(options);" 1
+  gsi_case "gsi-24 a LOGIN options object also passed elsewhere is flagged" "$INV_DEP" "$GSI_CAP
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+prepare(options);
+export const apple = () => appleAuth.performRequest(options);" 1
+  gsi_case "gsi-25 a LOGIN options object spread into another is flagged" "$INV_DEP" "$GSI_CAP
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+const other = { ...options };
+export const apple = () => appleAuth.performRequest(options);" 1
+  gsi_case "gsi-26 a destructured parameter named like the import is not the import" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CAP
+export function f({ signInAsync }) { return signInAsync(); }" 1
+  gsi_case "gsi-27 a computed requestedOperation key is not the option" "$INV_DEP" "$GSI_CAP
+const requestedOperation = \"requestedScopes\";
+export const apple = () => appleAuth.performRequest({ [requestedOperation]: appleAuth.Operation.LOGIN });" 1
+  gsi_case "gsi-28 a required namespace whose signInAsync is replaced is flagged" "$EXPO_DEP" "const Apple = require(\"expo-apple-authentication\");
+$GSI_CAP
+Apple.signInAsync = () => null;
+export const apple = () => Apple.signInAsync();" 1
+  gsi_case "gsi-29 a LOGIN value wrapped in a TypeScript as still counts" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
+  gsi_case "gsi-30 a computed string key requestedOperation still counts" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN });" 0
 else
-  printf 'SKIP  gsi-18 to gsi-22 need node and @babel/parser\n'
+  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-30 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
