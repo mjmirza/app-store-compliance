@@ -1258,6 +1258,27 @@ fl_case "rs-60 a raw string with triple quotes does not revive an #if false" "UN
 fl_case "rs-61 string text inside an #if false is no proof" "UNSURE" \
   App/S.swift 'func deleteAccount() {\n#if false\n  let text = """\napi.delete("/users/me")\n"""\n#endif\n}\n' \
   "$BTN" "$BTNC" "$HELPF" "$HELPC"
+ZROOT='@main\nstruct DemoApp: App {\n  var body: some Scene {\n    WindowGroup { Settings() }\n  }\n}\n'
+ZDEL='func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n'
+fl_case "rs-62 a request url changed after the DELETE method drops the path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  request.url = URL(string: "https://api.acme.io/devices/me")!\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-63 a deletion after an early return never runs" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  return\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-63b a deletion after a return inside a guard still runs" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  guard ready else {\n    return\n  }\n  var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-64 an indirect call reached only from an if false button is not reachable" "UNSURE" \
+  App/S.swift "$ZDEL" App/R.swift "$ZROOT" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Text("Hello")\n    if false { Button("Delete") { doDelete() } }\n  }\n  func doDelete() {\n    Task { try? await deleteAccount() }\n  }\n}\n' \
+  "$HELPF" "$HELPC"
+fl_case "rs-65 a same named no-op method does not clear another type's deletion" "UNSURE" \
+  App/S.swift 'struct Unused {\n  func deleteAccount() async throws {\n    var request = URLRequest(url: URL(string: "https://api.acme.io/account")!)\n    request.httpMethod = "DELETE"\n    _ = try await URLSession.shared.data(for: request)\n  }\n}\n' \
+  App/Noop.swift 'enum Noop {\n  static func deleteAccount() {}\n}\n' \
+  App/R.swift "$ZROOT" \
+  App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete") { Noop.deleteAccount() }\n  }\n}\n' \
+  "$HELPF" "$HELPC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \

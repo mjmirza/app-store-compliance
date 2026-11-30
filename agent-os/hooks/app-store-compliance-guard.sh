@@ -3642,7 +3642,9 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
             # Sent after the method is set, with no later method change in between.
             sent = [k for k, x in send_lines if k > j and vr.search(x)]
             fresh = rx("~b" + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
+            urlchg = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*<?url|URL>>~s*=" + LP + "?!=" + RP)
             ok = bool(sent) and not any(j < k < sent[0] for k, x in later if redo.search(x) or fresh.search(x))
+            ok = ok and not any(urlchg.search(x) for k, x in later)
         else:
             ok = False
         if ok:
@@ -3663,6 +3665,7 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
 DEADIF = rx("~bif~s*~" + LP + "?~s*<?false|0|NO>>~s*~" + RP + "?~s*<?~" + LB + "|$>>")
 DEADPP = rx("^#if~s+<?0|false>>~s*$")
 DEADWORD = rx("~b<?false|0>>~b")
+EXITLINE = rx("^~s*<?return|throw>>~b[^;]*;?~s*$")
 # A library call that sends the request it is handed. An app helper may drop the method.
 LIBSEND = rx("~bfetch~s*~" + LP + "|~baxios<?~.[a-z]+>>?~s*~" + LP + "|~bAF~.request~s*~" + LP + "|~bAlamofire~.request~s*~" + LP + "|~bky<?~.[a-z]+>>?~s*~" + LP + "|~bdio~.<?request|delete>>~s*~" + LP + "|~$~.ajax~s*~" + LP)
 
@@ -4128,7 +4131,7 @@ def main():
                 if name in STOP and not name[0].isupper() and not platform:
                     frontier.add(name)
 
-    anchored, seen, entry, own = False, set(), set(), {}
+    anchored, seen, entry, own, entry_defs = False, set(), set(), {}, {}
     for p, lines in src.items():
         js = p.endswith(JS_EXT)
         for i, line in enumerate(lines):
@@ -4145,6 +4148,7 @@ def main():
                     anchored = fn = True
                     entry.add(t)
                     names.add(t)
+                    entry_defs[t] = entry_defs.get(t, 0) + 1
             region, ok = block(lines, i, 0)
             if fn:
                 own.setdefault(p, set()).update(region)
@@ -4364,7 +4368,7 @@ def main():
         pat = rx("~b" + re.escape(name) + "~b")
         for q, k in where.get(name, []):
             spend()
-            if TESTPATH.search(q) or k in debug_lines(q):
+            if TESTPATH.search(q) or k in debug_lines(q) or k in dead_file(q):
                 continue
             c = scl(q)[k]
             if IMPORTISH.search(c) or EXPORTREF.search(c):
@@ -4592,6 +4596,15 @@ def main():
             if m:
                 out.update(block(src[p], j, m.start())[0])
                 out.add(j)
+            c = clean[p][j]
+            if EXITLINE.match(c) and pdepth(c, len(c)) == 0 and c.count(LB) <= c.count(RB) and c.count("[") <= c.count("]"):
+                ind = indent(src[p][j])
+                for q in range(j + 1, len(src[p])):
+                    if not src[p][q].strip():
+                        continue
+                    if indent(src[p][q]) < ind or src[p][q].strip().startswith((RB, "case ", "default", "#endif", "#else")):
+                        break
+                    out.add(q)
         dead_memo[p] = out
         return out
 
@@ -4606,6 +4619,8 @@ def main():
         for p, region, who in ev:
             # An anchor counts only for a deleting function some Release code uses. Any other anchor proves nothing.
             if who[0] is None and not (who[1] & live_entry):
+                continue
+            if who[0] is None and any(entry_defs.get(n, 0) > 1 for n in who[1]):
                 continue
             if who[0] is not None and not callee_ok(who[0], p, who[1], region):
                 continue
