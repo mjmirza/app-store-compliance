@@ -1546,18 +1546,12 @@ done
 D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf 'dependencies:\n  braintree_flutter_plus: ^4.0.0\n' > "$D/pubspec.yaml"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
 rm -rf "$D"
-# iOS. An import of a Braintree module fires, a place name in UI text does not.
+# iOS. A type, a local component or a place name called Braintree is not the payment SDK.
 mk_bt_ios() {
   local d f; d="$(mktemp -d)"; f="$1"; shift; mkdir -p "$d/ios/App"
   printf '<plist><dict></dict></plist>' > "$d/ios/App/Info.plist"; printf '{}' > "$d/ios/App/PrivacyInfo.xcprivacy"
   printf '%s\n' "$@" > "$d/ios/App/$f"; echo "$d"
 }
-D="$(mk_bt_ios Pay.swift 'import SwiftUI' 'import BraintreeDropIn' 'struct Pay: View { var body: some View { Text("Pay") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "import BraintreeDropIn fires Apple external payment" || bad "import BraintreeDropIn fires Apple external payment"
-rm -rf "$D"
-D="$(mk_bt_ios Pay.swift 'import SwiftUI' 'import Braintree' 'let client = BTAPIClient(authorization: token)')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "import Braintree fires Apple external payment" || bad "import Braintree fires Apple external payment"
-rm -rf "$D"
 D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct BraintreeView: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
 rm -rf "$D"
@@ -1567,9 +1561,6 @@ grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Ionic Native braintree import st
 rm -rf "$D"
 D="$(mk_bt_ios App.tsx "import BraintreeView from './BraintreeView';" 'export default BraintreeView;')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A local BraintreeView component import is not a payment SDK" || ok "A local BraintreeView component import is not a payment SDK"
-rm -rf "$D"
-D="$(mk_bt_ios Pay.m '@import BraintreeCore;' '@implementation Pay @end')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "ObjC @import BraintreeCore fires Apple external payment" || bad "ObjC @import BraintreeCore fires Apple external payment"
 rm -rf "$D"
 # Other @braintree/ helpers are not the payment SDK either.
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"

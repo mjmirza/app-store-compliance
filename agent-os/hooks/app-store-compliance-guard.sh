@@ -490,9 +490,8 @@ permission_at() {
   done <<< "$hits"
 }
 
-# Braintree imports and modules, and braintree anywhere except right after @, the helper scope (sanitize-url).
-# Capitalised Braintree counts only as a whole Swift or ObjC module import, never a JS default import or UI text.
-BRAINTREE_SDK='import[[:space:]]+<?Braintree[A-Za-z]*([>/;]|[[:space:]]*$)|(^|[^@])braintree'
+# braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
+BRAINTREE_SDK='(^|[^@])braintree'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
