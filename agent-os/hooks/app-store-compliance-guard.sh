@@ -3453,7 +3453,64 @@ def resolve_main(b, pkg):
                 found.append(c)
     if len(found) != 1 or not found[0].endswith(JS_EXT) or not within(found[0], b):
         return []
+    # A bundler may pick another file. a platform or other variant beside it, a link on the way, or resolver config.
+    if variant_sibling(found[0]) or linked_between(found[0], b) or bundler_config():
+        return []
     return found
+
+
+VARIANT_RE = re.compile(r"\.[A-Za-z0-9_-]+\.(js|jsx|ts|tsx|mjs|cjs|mts|cts)$")
+
+
+def variant_sibling(path):
+    d, name = os.path.split(path)
+    stem = name.split(".", 1)[0]
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return True
+    return any(n != name and n.startswith(stem + ".") and VARIANT_RE.search(n[len(stem):]) for n in names)
+
+
+def linked_between(path, folder):
+    p = path
+    while True:
+        if os.path.islink(p):
+            return True
+        if p == folder or os.path.dirname(p) == p:
+            return os.path.islink(folder)
+        p = os.path.dirname(p)
+
+
+BUNDLER_CFG, ALL_FILES = [], []
+BUNDLER_ROOT_FILES = (".babelrc", ".babelrc.json", ".babelrc.js", ".babelrc.cjs", ".babelrc.mjs", "babel.config.cjs",
+                      "babel.config.mjs", "metro.config.cjs", "metro.config.mjs")
+
+
+def bundler_config():
+    # tsconfig or jsconfig paths, a babel module-resolver alias, or Metro resolver settings anywhere in the project.
+    if BUNDLER_CFG:
+        return BUNDLER_CFG[0]
+    hit = False
+    root = os.environ.get("RC_ROOT", "")
+    extra = [os.path.join(root, n) for n in BUNDLER_ROOT_FILES] if root else []
+    for f in ALL_FILES + extra:
+        n = os.path.basename(f)
+        if n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
+            keys = ('"paths"', '"baseUrl"')
+        elif n.startswith(("babel.config.", ".babelrc")):
+            keys = ("module-resolver",)
+        elif n.startswith("metro.config."):
+            keys = ("resolver", "resolveRequest", "extraNodeModules", "sourceExts", "watchFolders")
+        else:
+            continue
+        s = read(f)
+        if s is None and os.path.exists(f):
+            hit = True
+        elif s is not None and any(k in s for k in keys):
+            hit = True
+    BUNDLER_CFG.append(hit)
+    return hit
 
 
 def within(path, folder):
@@ -3954,6 +4011,7 @@ def main():
             files = [x.rstrip("\n") for x in fh if x.strip()]
     except OSError:
         return 0
+    ALL_FILES[:] = files
     dart_files = [x for x in files if x.endswith(".dart")]
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
@@ -4002,7 +4060,7 @@ revenuecat_paywall_present() {
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
   local plat=""
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
-  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" RC_ROOT="$DIR" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.

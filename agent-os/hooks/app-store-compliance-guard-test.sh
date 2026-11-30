@@ -6558,13 +6558,13 @@ mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/sr
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$X/outside.ts"; ln -s "$X/outside.ts" "$D/src/iap/lib/entry.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
 gs_check "2455-12 a package.json main whose source file links out of the folder is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 rm -rf "$X"
-# A link that stays in the folder but spells it in another case, which only a case-insensitive volume resolves.
+# A link that stays in the folder, spelled in another case that only a case-insensitive volume resolves. Links give no clearance.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/lib/actual.ts"; ln -s ../../IAP/lib/actual.ts "$D/src/iap/lib/entry.ts"
 if [ -e "$D/src/IAP/lib/actual.ts" ]; then
-  gs_clear "2455-13 a main linked to its own folder under another case stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+  gs_check "2455-13 a main linked inside its own folder under another case gives no clearance, as Metro may not follow it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 else
   ok "2455-13 skipped, the filesystem is case-sensitive"; rm -rf "$D"
 fi
@@ -6597,6 +6597,37 @@ mkdir -p "$D/src/iap"; printf '{"name":"iap","main":"entry.js","module":"custom.
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/entry.js"
 printf "export const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap/custom.js"
 gs_check "2455-17 a package.json with a module field beside main gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Every bundler rule that could load another file than main names gives no clearance, one family per case.
+mk_main_pkg() {  # $1 package.json body. a folder iap whose main entry.js re-exports RevenueCat UI
+  local d; d="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  mkdir -p "$d/src/iap"; printf '%s\n' "$1" > "$d/src/iap/package.json"
+  printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$d/src/iap/entry.js"
+  echo "$d"
+}
+LOCAL_PW="export const RevenueCatUI = { presentPaywall() {} };"
+D="$(mk_main_pkg '{"main":"entry.js"}')"
+gs_clear "2455-18 control, a plain main with no variant, link or resolver config still clears" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '%s\n' "$LOCAL_PW" > "$D/src/iap/entry.ios.js"
+gs_check "2455-19 a Metro platform variant entry.ios.js beside main gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"lib"}')"; mkdir -p "$D/src/iap/lib"; mv "$D/src/iap/entry.js" "$D/src/iap/lib/index.js"; printf '%s\n' "$LOCAL_PW" > "$D/src/iap/lib/index.native.js"
+gs_check "2455-20 an index.native.js beside the index main resolves to gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '%s\n' "$LOCAL_PW" > "$D/src/iap/entry.web.ts"
+gs_check "2455-21 any other variant such as entry.web.ts gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '{"compilerOptions":{"baseUrl":".","paths":{"iap":["src/local"]}}}\n' > "$D/tsconfig.json"
+gs_check "2455-22 tsconfig paths in the project give no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf "module.exports = { plugins: [['module-resolver', { alias: { './iap': './src/local' } }]] };\n" > "$D/babel.config.js"
+gs_check "2455-23 a babel module-resolver alias gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf "module.exports = { resolver: { resolveRequest: (c, m, p) => c.resolveRequest(c, m, p) } };\n" > "$D/metro.config.js"
+gs_check "2455-24 Metro resolver config gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js","react-native":"rn.js"}')"; printf '%s\n' "$LOCAL_PW" > "$D/src/iap/rn.js"
+gs_check "2455-25 a react-native field beside main gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js","browser":"web.js"}')"; printf '%s\n' "$LOCAL_PW" > "$D/src/iap/web.js"
+gs_check "2455-26 a browser field beside main gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; mv "$D/src/iap/entry.js" "$D/src/iap/actual.js"; ln -s actual.js "$D/src/iap/entry.js"
+gs_check "2455-27 a main file that is a link, even inside the folder, gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '{"plugins":[["module-resolver",{"alias":{"./iap":"./src/local"}}]]}\n' > "$D/.babelrc"
+gs_check "2455-28 a module-resolver alias in a root .babelrc, outside the source list, gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
