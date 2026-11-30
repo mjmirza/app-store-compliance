@@ -6568,6 +6568,22 @@ if [ -e "$D/src/IAP/lib/actual.ts" ]; then
 else
   ok "2455-13 skipped, the filesystem is case-sensitive"; rm -rf "$D"
 fi
+# Node loads lib/entry.js before lib/entry.ts. When that file links out of the folder, entry.ts never clears the paywall.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"; X="$(mktemp -d)"
+mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/lib/entry.ts"
+printf "export const helper = 1;\n" > "$X/outside.js"; ln -s "$X/outside.js" "$D/src/iap/lib/entry.js"
+gs_check "2455-14 the file Node loads for main links out, so a sibling entry.ts gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+rm -rf "$X"
+# Control. the same names reversed, entry.js inside the folder re-exports and entry.ts links out.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"; X="$(mktemp -d)"
+mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/lib/entry.js"
+printf "export const helper = 1;\n" > "$X/outside.ts"; ln -s "$X/outside.ts" "$D/src/iap/lib/entry.ts"
+gs_clear "2455-15 the file Node loads for main stays inside the folder and re-exports, so it clears" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+rm -rf "$X"
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"

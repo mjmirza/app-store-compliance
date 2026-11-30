@@ -3426,8 +3426,16 @@ def resolve_main(b, pkg):
     m = os.path.normpath(os.path.join(b, main)) if isinstance(main, str) and main else ""
     if not m.startswith(b + os.sep):
         return []
-    # Each final file is checked after the extension is added, so a link out of the folder never counts.
-    return [x for x in resolve_js(b, "./" + os.path.relpath(m, b)) if within(x, b)]
+    # Node's order first, then the source extensions a bundler adds. Only the first file that exists counts,
+    # and when it sits outside the folder nothing does, so a later candidate never grants clearance.
+    node = ("", ".js", ".json", ".node")
+    stems = [m] + [m[: -len(e)] for e in JS_EXT if m.endswith(e)]
+    cands = [m + e for e in node] + [s + e for s in stems for e in JS_SRC_EXT]
+    cands += [os.path.join(m, "index" + e) for e in node[1:] + tuple(JS_SRC_EXT)]
+    for c in cands:
+        if os.path.isfile(c):
+            return [c] if c.endswith(JS_EXT) and within(c, b) else []
+    return []
 
 
 def within(path, folder):
