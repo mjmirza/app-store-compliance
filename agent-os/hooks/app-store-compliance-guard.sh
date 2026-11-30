@@ -2775,18 +2775,1167 @@ subscription_hit() {
   printf '%s' "${h#"${DIR%/}"/}"
 }
 RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|react-native-purchases-ui|purchases_ui_flutter|@revenuecat/purchases-capacitor-ui'
+# A paywall member on any name, for a file that reaches RevenueCatUI through an aliased barrel import.
+RC_INDIRECT_RE='(^|[^A-Za-z0-9_])(presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView|PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)([^A-Za-z0-9_]|$)'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
 # that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
+# One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
+# a Dart part file shares the imports of the library that names it.
+IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
+import os
+import re
+import sys
+
+# argv[1] the scan's file list. stdin the paywall files with no RevenueCat UI import of their own.
+# Prints 1 when one of them reaches RevenueCatUI one level away. Anything not understood gives no clearance.
+JS_UI = {
+    "react-native-purchases-ui": "default",
+    "@revenuecat/purchases-capacitor-ui": "RevenueCatUI",
+}
+JS_MEMBERS = {
+    "presentPaywall",
+    "presentPaywallIfNeeded",
+    "Paywall",
+    "PaywallFooterContainerView",
+    "OriginalTemplatePaywallFooterContainerView",
+}
+DART_UI = "package:purchases_ui_flutter/"
+DART_OBJ_MEMBERS = {"presentPaywall", "presentPaywallIfNeeded"}
+DART_WIDGETS = {"PaywallView", "PaywallFooterView", "OriginalTemplatePaywallFooterView"}
+DART_KW = {"return", "await", "new", "const", "else", "case", "yield", "throw", "in", "is", "as", "show", "hide", "import", "export", "part", "of", "if", "while", "for", "switch", "assert", "final", "var", "late"}
+JS_EXT = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts")
+STMT_START = {"import", "export", "const", "let", "var", "function", "class", "async", "if", "for", "while", "return", "type", "interface", "enum", "declare"}
+JS_SRC_EXT = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"]
+PLATFORM_PRE = [".ios", ".native", ""]
+MAX = 2_000_000
+# Marks a file the lexer could not read cleanly. Such a file never clears the finding.
+BAD = ("bad", None, False)
+ID = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+NUM = re.compile(r"[0-9][0-9A-Za-z_.]*")
+RE_AFTER_P = set("(,=:[!&|?{};+-*%<>~^/")
+# A TypeScript generic arrow in a .tsx file, <T,> or <T extends X>, is not a JSX element.
+TS_GENERIC = re.compile(r"<(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*[A-Za-z_$][A-Za-z0-9_$]*(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*(,|=[^=>]|extends[^A-Za-z0-9_$])|<(?:[ \t\r\n]|/\*(?:[^*]|\*(?!/))*\*/)*const\s")
+RE_AFTER_KW = {
+    "default",
+    "continue",
+    "break",
+    "debugger",
+    "return",
+    "typeof",
+    "instanceof",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "case",
+    "do",
+    "else",
+    "yield",
+    "await",
+}
+
+
+def read(p):
+    try:
+        with open(p, "rb") as fh:
+            b = fh.read(MAX + 1)
+    except OSError:
+        return None
+    return None if len(b) > MAX else b.decode("utf-8", "replace")
+
+
+def skip_quote(s, i, q):
+    n = len(s)
+    j, buf = i + 1, []
+    while j < n and s[j] != q:
+        if s[j] == "\\":
+            j += 2
+            continue
+        buf.append(s[j])
+        j += 1
+    return j + 1, "".join(buf)
+
+
+def skip_template(s, i, jsx=False):
+    # s[i] is a backtick. Returns the index after its closing backtick.
+    n, j = len(s), i + 1
+    while j < n:
+        if s[j] == "\\":
+            j += 2
+        elif s[j] == "`":
+            return j + 1
+        elif s.startswith("${", j):
+            # The interpolation is code: lex it with the full lexer, which stops at its closing brace.
+            r = js_tokens(s, jsx, j + 2, True)
+            if not isinstance(r, int):
+                return n + 1
+            j = r
+        else:
+            j += 1
+    return n + 1
+
+
+def jsx_start(toks):
+    # A < that opens a JSX element: where an expression can begin.
+    p = toks[-1] if toks else None
+    if p is None or (p[0] == "id" and p[1] in ("return", "yield", "await", "default", "case", "else")):
+        return True
+    if p[0] != "p":
+        return False
+    if p[1] == ">":
+        return len(toks) > 1 and toks[-2][:2] == ("p", "=")
+    return p[1] in "(,=:[!&|?{};+-*%~^"
+
+
+def js_tokens(s, jsx=False, i0=0, interp=False):
+    # interp: lex from i0 to the unmatched } that closes a template interpolation, and return its end.
+    toks, i, n, nl = [], i0, len(s), True
+    parens, ctrl = [], set()
+    # JSX stack: ["tag", braces, closing], ["kids"] (text, skipped) or ["expr", braces].
+    jx, depth = [], 0
+    while i < n:
+        if jx and jx[-1][0] == "kids":
+            j = i
+            while j < n and s[j] not in "<{":
+                j += 1
+            nl = nl or "\n" in s[i:j]
+            i = j
+            if i >= n:
+                break
+            start, nl = nl, False
+            if s[i] == "{":
+                jx.append(["expr", 0])
+                toks.append(("p", "{", start))
+                depth += 1
+                i += 1
+            elif s.startswith("</", i):
+                jx.append(["tag", 0, True])
+                toks += [("p", "<", start, "jsx"), ("p", "/", False)]
+                i += 2
+            else:
+                jx.append(["tag", 0, False])
+                toks.append(("p", "<", start, "jsx"))
+                i += 1
+            continue
+        c = s[i]
+        if c == "\n":
+            nl = True
+            i += 1
+            continue
+        if c in " \t\r\f\v":
+            i += 1
+            continue
+        if s.startswith("//", i):
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if s.startswith("/*", i):
+            j = s.find("*/", i + 2)
+            if j < 0:
+                return toks + [BAD]
+            nl = nl or "\n" in s[i:j]
+            i = j + 2
+            continue
+        start = nl
+        nl = False
+        if c in "'\"":
+            if jx and jx[-1][0] == "tag" and jx[-1][1] == 0:
+                j = s.find(c, i + 1)
+                i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
+            else:
+                i, v = skip_quote(s, i, c)
+                if "\n" in v:
+                    return toks + [BAD]
+            if i > n:
+                return toks + [BAD]
+            toks.append(("str", v, start))
+            continue
+        if c == "`":
+            toks.append(("tpl", None, start))
+            i = skip_template(s, i, jsx)
+            if i > n:
+                return toks + [BAD]
+            continue
+        intag = bool(jx) and jx[-1][0] == "tag" and jx[-1][1] == 0
+        if intag and c == "<":
+            d2, j = 0, i
+            while j < n:
+                d2 += 1 if s[j] == "<" else -1 if s[j] == ">" else 0
+                j += 1
+                if d2 == 0:
+                    break
+            if d2:
+                return toks + [BAD]
+            i = j
+            continue
+        if c == "/" and intag:
+            toks.append(("p", "/", start))
+            i += 1
+            continue
+        if c == "/":
+            p = toks[-1] if toks else None
+            postfix = (
+                len(toks) > 2
+                and p[0] == "p"
+                and p[1] in "+-"
+                and toks[-2][:2] == p[:2]
+                and len(p) > 3
+                and (toks[-3][0] in ("id", "num") or toks[-3][:2] in (("p", ")"), ("p", "]")))
+            )
+            nonnull = (
+                len(toks) > 1
+                and p[:2] == ("p", "!")
+                and not p[2]
+                and (toks[-2][0] in ("id", "num") or toks[-2][:2] in (("p", ")"), ("p", "]")))
+                and not (toks[-2][0] == "id" and toks[-2][1] in RE_AFTER_KW)
+                and len(toks) - 2 not in ctrl
+            )
+            if not postfix and not nonnull and (
+                p is None
+                or (p[0] == "p" and p[1] in RE_AFTER_P)
+                or (p[0] == "id" and p[1] in RE_AFTER_KW and not (len(toks) > 1 and toks[-2][:2] == ("p", ".")))
+                or (p[0] == "id" and not p[2] and len(toks) > 1 and toks[-2][:2] in (("id", "break"), ("id", "continue")))
+                or (p == ("p", ")", p[2]) and len(toks) - 1 in ctrl)
+            ):
+                j, cls = i + 1, False
+                while j < n and s[j] != "\n":
+                    if s[j] == "\\":
+                        j += 2
+                        continue
+                    if s[j] == "[":
+                        cls = True
+                    elif s[j] == "]":
+                        cls = False
+                    elif s[j] == "/" and not cls:
+                        break
+                    j += 1
+                if j >= n or s[j] != "/":
+                    return toks + [BAD]
+                i = j + 1
+                while i < n and s[i].isalpha():
+                    i += 1
+                toks.append(("re", None, start))
+                continue
+        m = ID.match(s, i)
+        if m:
+            toks.append(("id", m.group(), start))
+            i = m.end()
+            continue
+        m = NUM.match(s, i)
+        if m:
+            toks.append(("num", m.group(), start))
+            i = m.end()
+            continue
+        if jx and jx[-1][0] in ("tag", "expr") and c in "{}":
+            top = jx[-1]
+            if c == "{":
+                top[1] += 1
+            elif top[1] > 0:
+                top[1] -= 1
+            elif top[0] == "expr":
+                jx.pop()
+        elif intag and c == ">":
+            selfclose = bool(toks) and toks[-1][:2] == ("p", "/")
+            top = jx.pop()
+            if top[2]:
+                if jx and jx[-1][0] == "kids":
+                    jx.pop()
+            elif not selfclose:
+                jx.append(["kids"])
+        elif jsx and c == "<" and not intag and i + 1 < n and (s[i + 1].isalpha() or s[i + 1] in "_$>") and jsx_start(toks) and not TS_GENERIC.match(s, i):
+            jx.append(["tag", 0, False])
+            toks.append(("p", "<", start, "jsx"))
+            i += 1
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0 and interp and c == "}":
+                return i + 1
+            if depth < 0:
+                return toks + [BAD]
+        if c == "(":
+            ctl = bool(toks) and toks[-1][0] == "id" and toks[-1][1] in ("if", "while", "for", "with") and not member_dot(toks, len(toks) - 1)
+            ctl = ctl or (len(toks) > 1 and toks[-1][:2] == ("id", "await") and toks[-2][:2] == ("id", "for"))
+            parens.append(ctl)
+        elif c == ")" and parens and parens.pop():
+            ctrl.add(len(toks))
+        if c == "\\" or s.startswith("<!--", i) or (c == "(" and toks and toks[-1][:2] == ("id", "with") and not (len(toks) > 1 and toks[-2][:2] == ("p", "."))):
+            return toks + [BAD]
+        if c in "+-" and i and s[i - 1] == c:
+            toks.append(("p", c, start, "adj"))
+        else:
+            toks.append(("p", c, start))
+        i += 1
+    return toks + [BAD] if jx or depth else toks
+
+
+def is_(t, kind, val=None):
+    return t is not None and t[0] == kind and (val is None or t[1] == val)
+
+
+def at(toks, k):
+    return toks[k] if 0 <= k < len(toks) else None
+
+
+def stmt_start(toks, k):
+    if k == 0 or toks[k][2]:
+        return True
+    p = toks[k - 1]
+    return p[0] == "p" and p[1] in (";", "}")
+
+
+def name_list(toks, k):
+    # After "{": (imported, local, is_type) items up to "}". Returns (items, index after "}") or (None, k).
+    items = []
+    while True:
+        t = at(toks, k)
+        if t is None:
+            return None, k
+        if is_(t, "p", "}"):
+            return items, k + 1
+        typ = False
+        if (
+            is_(t, "id", "type")
+            and at(toks, k + 1)
+            and at(toks, k + 1)[0] in ("id", "str")
+            and not is_(at(toks, k + 1), "id", "as")
+        ):
+            typ = True
+            k += 1
+            t = at(toks, k)
+        if t is None or t[0] not in ("id", "str"):
+            return None, k
+        orig = t[1]
+        loc = orig
+        k += 1
+        if (
+            is_(at(toks, k), "id", "as")
+            and at(toks, k + 1)
+            and at(toks, k + 1)[0] in ("id", "str")
+        ):
+            loc = at(toks, k + 1)[1]
+            k += 2
+        items.append((orig, loc, typ))
+        if is_(at(toks, k), "p", ","):
+            k += 1
+
+
+def parse_imports(toks):
+    # Returns [(spec, kind, imported, local, (start, end))]. kind is default, named, ns.
+    out = []
+    own_require = any(
+        is_(t, "id", "require")
+        and (not is_(at(toks, k + 1), "p", "(") or k and (is_(toks[k - 1], "id", "function") or is_(toks[k - 1], "p", "*")))
+        for k, t in enumerate(toks)
+    )
+    for k, t in enumerate(toks):
+        if not is_(t, "id", "import") or not stmt_start(toks, k):
+            continue
+        j = k + 1
+        if is_(at(toks, j), "p", "(") or is_(at(toks, j), "p", "."):
+            continue
+        if is_(at(toks, j), "id", "type") and not is_(at(toks, j + 1), "p", ","):
+            nx = at(toks, j + 1)
+            if nx and (
+                nx[0] == "id"
+                and nx[1] != "from"
+                or is_(nx, "p", "{")
+                or is_(nx, "p", "*")
+            ):
+                continue
+        binds = []
+        if is_(at(toks, j), "id") and at(toks, j)[1] != "from":
+            name = at(toks, j)[1]
+            if (
+                is_(at(toks, j + 1), "p", "=")
+                and is_(at(toks, j + 2), "id", "require")
+                and is_(at(toks, j + 3), "p", "(")
+                and is_(at(toks, j + 4), "str")
+                and is_(at(toks, j + 5), "p", ")")
+                and not chained(at(toks, j + 6))
+                and not own_require
+            ):
+                out.append((at(toks, j + 4)[1], "ns", None, name, (k, j + 6)))
+                continue
+            binds.append(("default", "default", name))
+            j += 1
+            if is_(at(toks, j), "p", ","):
+                j += 1
+        if (
+            is_(at(toks, j), "p", "*")
+            and is_(at(toks, j + 1), "id", "as")
+            and is_(at(toks, j + 2), "id")
+        ):
+            binds.append(("ns", None, at(toks, j + 2)[1]))
+            j += 3
+        elif is_(at(toks, j), "p", "{"):
+            items, j = name_list(toks, j + 1)
+            if items is None:
+                continue
+            binds += [("named", o, l) for o, l, typ in items if not typ]
+        if is_(at(toks, j), "id", "from") and is_(at(toks, j + 1), "str"):
+            for kind, imp, loc in binds:
+                out.append((at(toks, j + 1)[1], kind, imp, loc, (k, j + 2)))
+    for k, t in enumerate(toks):
+        if not (is_(t, "id", "const") or is_(t, "id", "let") or is_(t, "id", "var")):
+            continue
+        j = k + 1
+        if is_(at(toks, j), "id"):
+            name, j = at(toks, j)[1], j + 1
+            pat = None
+        elif is_(at(toks, j), "p", "{"):
+            pat, e = [], j + 1
+            while at(toks, e) and not is_(at(toks, e), "p", "}"):
+                if is_(at(toks, e), "id"):
+                    o = at(toks, e)[1]
+                    loc = o
+                    if is_(at(toks, e + 1), "p", ":") and is_(at(toks, e + 2), "id"):
+                        loc = at(toks, e + 2)[1]
+                        e += 2
+                    pat.append((o, loc))
+                    e += 1
+                elif is_(at(toks, e), "p", ","):
+                    e += 1
+                else:
+                    pat = None
+                    break
+            if pat is None or not at(toks, e):
+                continue
+            j = e + 1
+        else:
+            continue
+        if (
+            is_(at(toks, j), "p", "=")
+            and is_(at(toks, j + 1), "id", "require")
+            and is_(at(toks, j + 2), "p", "(")
+            and is_(at(toks, j + 3), "str")
+            and is_(at(toks, j + 4), "p", ")")
+            and not chained(at(toks, j + 5))
+            and not own_require
+        ):
+            spec, rng = at(toks, j + 3)[1], (k, j + 5)
+            if pat is None:
+                out.append((spec, "ns", None, name, rng))
+            else:
+                out += [(spec, "named", o, loc, rng) for o, loc in pat]
+    return out
+
+
+def barrel_provides(toks):
+    # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
+    imports, own, seen = {}, {}, {}
+    entries = parse_imports(toks)
+    for _, _, _, loc, _ in entries:
+        seen[loc] = seen.get(loc, 0) + 1
+    for spec, kind, imp, loc, rng in entries:
+        own[loc] = rng
+        if seen[loc] > 1:
+            continue
+        if spec in JS_UI:
+            if kind == "ns":
+                imports[loc] = ("ns", {JS_UI[spec]: "obj"})
+            elif (kind == "default" and JS_UI[spec] == "default") or (
+                kind == "named" and imp == JS_UI[spec]
+            ):
+                imports[loc] = "obj"
+    exlist = set()
+    for k, t in enumerate(toks):
+        if is_(t, "id", "export") and stmt_start(toks, k):
+            if is_(at(toks, k + 1), "p", "{"):
+                e = k + 2
+                while at(toks, e) and not is_(at(toks, e), "p", "}"):
+                    exlist.add(e)
+                    e += 1
+            elif is_(at(toks, k + 1), "id", "default"):
+                exlist.add(k + 2)
+
+    def clean(o):
+        # Bound once, and used only in its import, an export list, or as o.member.
+        a, e = own.get(o, (0, 0))
+        for k, t in enumerate(toks):
+            if t[0] == "id" and t[1] == o and not (a <= k < e) and k not in exlist and not member_dot(toks, k):
+                if not is_(at(toks, k + 1), "p", ".") or not member_use(toks, k):
+                    return False
+        return True
+
+    star, explicit, provides = set(), set(), {}
+    for k, t in enumerate(toks):
+        if not is_(t, "id", "export") or not stmt_start(toks, k):
+            continue
+        j = k + 1
+        if is_(at(toks, j), "id", "type") and (
+            is_(at(toks, j + 1), "p", "{") or is_(at(toks, j + 1), "p", "*")
+        ):
+            continue
+        if is_(at(toks, j), "p", "*"):
+            if (
+                is_(at(toks, j + 1), "id", "as")
+                and at(toks, j + 2)
+                and at(toks, j + 2)[0] in ("id", "str")
+            ):
+                nm = at(toks, j + 2)[1]
+                explicit.add(nm)
+                if (
+                    is_(at(toks, j + 3), "id", "from")
+                    and is_(at(toks, j + 4), "str")
+                    and at(toks, j + 4)[1] in JS_UI
+                ):
+                    provides[nm] = ("ns", {JS_UI[at(toks, j + 4)[1]]: "obj"})
+            elif is_(at(toks, j + 1), "id", "from") and is_(at(toks, j + 2), "str"):
+                star.add(at(toks, j + 2)[1])
+            continue
+        if is_(at(toks, j), "p", "{"):
+            items, e = name_list(toks, j + 1)
+            if items is None:
+                continue
+            spec = (
+                at(toks, e + 1)[1]
+                if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
+                else None
+            )
+            for o, alias, typ in items:
+                if typ:
+                    continue
+                explicit.add(alias)
+                if spec is not None:
+                    if spec in JS_UI and o == JS_UI[spec]:
+                        provides[alias] = "obj"
+                elif o in imports and clean(o):
+                    provides[alias] = imports[o]
+            continue
+        if is_(at(toks, j), "id", "default"):
+            explicit.add("default")
+            nx = at(toks, j + 2)
+            if (
+                is_(at(toks, j + 1), "id")
+                and at(toks, j + 1)[1] in imports
+                and clean(at(toks, j + 1)[1])
+                and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id" and nx[1] not in ("in", "instanceof", "as", "satisfies", "of")))
+            ):
+                provides["default"] = imports[at(toks, j + 1)[1]]
+            continue
+        e = j
+        while is_(at(toks, e), "id") and at(toks, e)[1] in (
+            "declare",
+            "async",
+            "abstract",
+            "const",
+            "let",
+            "var",
+            "function",
+            "class",
+            "enum",
+            "namespace",
+            "module",
+            "import",
+        ):
+            e += 1
+        if is_(at(toks, e), "p", "*"):
+            e += 1
+        if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
+            # Each declarator name, and every name in a destructuring pattern, shadows a star export.
+            depth, x, head = 0, e, True
+            while at(toks, x):
+                t2 = at(toks, x)
+                cont = is_(at(toks, x - 1), "p", ",") or is_(at(toks, x - 1), "p", "=")
+                if x > e and depth == 0 and (is_(t2, "p", ";") or (t2[2] and not cont and t2[0] == "id" and t2[1] in STMT_START)):
+                    break
+                if head and t2[0] == "id":
+                    explicit.add(t2[1])
+                    head = False
+                elif head and t2[0] == "p" and t2[1] in "{[":
+                    d2, x = 1, x + 1
+                    while at(toks, x) and d2:
+                        if at(toks, x)[0] == "p" and at(toks, x)[1] in "{[":
+                            d2 += 1
+                        elif at(toks, x)[0] == "p" and at(toks, x)[1] in "}]":
+                            d2 -= 1
+                        elif at(toks, x)[0] == "id" and not is_(at(toks, x + 1), "p", ":"):
+                            explicit.add(at(toks, x)[1])
+                        x += 1
+                    head = False
+                    continue
+                if t2[0] == "p" and t2[1] in "([{":
+                    depth += 1
+                elif t2[0] == "p" and t2[1] in ")]}":
+                    depth -= 1
+                elif depth == 0 and is_(t2, "p", ","):
+                    head = True
+                x += 1
+        elif e > j and is_(at(toks, e), "id"):
+            explicit.add(at(toks, e)[1])
+        elif e > j and (is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
+            close = "}" if at(toks, e)[1] == "{" else "]"
+            e += 1
+            while at(toks, e) and not is_(at(toks, e), "p", close):
+                if is_(at(toks, e), "id"):
+                    explicit.add(at(toks, e)[1])
+                e += 1
+    for spec in star:
+        if spec in JS_UI and JS_UI[spec] != "default" and JS_UI[spec] not in explicit:
+            provides[JS_UI[spec]] = "obj"
+    return provides
+
+
+def resolve_js(dirn, spec):
+    # The platform variant and the plain file both, since which one ships depends on the bundler.
+    if not spec.startswith("."):
+        return []
+    b = os.path.normpath(os.path.join(dirn, spec))
+    if os.path.isfile(b):
+        return [b]
+    bases = [b]
+    for jsx in (".js", ".jsx", ".mjs", ".cjs"):
+        if b.endswith(jsx):
+            bases.append(b[: -len(jsx)])
+    mode = os.environ.get("RC_JS_PLATFORM", "")
+    for group in (bases, [] if os.path.isfile(os.path.join(b, "package.json")) else [os.path.join(b, "index")]):
+        picks = []
+        for ext in JS_SRC_EXT:
+            files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
+            if not files:
+                continue
+            if mode == "rn":
+                picks.append(files[0])
+            elif mode == "web":
+                picks += [f for f in files if not f[: -len(ext)].endswith((".ios", ".native"))]
+            else:
+                picks += files
+        if picks:
+            return picks
+    return []
+
+
+TOK_CACHE, PROV_CACHE = {}, {}
+
+
+def toks_of(path):
+    real = os.path.realpath(path)
+    if real not in TOK_CACHE:
+        src = read(path)
+        t = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+        TOK_CACHE[real] = None if t is None or (t and t[-1] is BAD) else t
+    return TOK_CACHE[real]
+
+
+def provides_of(path):
+    real = os.path.realpath(path)
+    if real not in PROV_CACHE:
+        t = toks_of(path)
+        PROV_CACHE[real] = None if t is None else barrel_provides(t)
+    return PROV_CACHE[real]
+
+
+def common(provs):
+    # Names every variant provides the same way.
+    if not provs or any(x is None for x in provs):
+        return {}
+    out = {}
+    for k, v in provs[0].items():
+        if all(q.get(k) == v for q in provs[1:]):
+            out[k] = v
+    return out
+
+
+def chained(t):
+    # A token after require(...) that selects or calls into the module instead of binding it.
+    return t is not None and t[:2] in (("p", "."), ("p", "["), ("p", "("), ("p", "?"))
+
+
+def member_dot(toks, k):
+    # toks[k] follows a member dot, not the third dot of a ... spread or rest.
+    return is_(at(toks, k - 1), "p", ".") and not (is_(at(toks, k - 2), "p", ".") and is_(at(toks, k - 3), "p", "."))
+
+
+def jsx_lt(t):
+    return t is not None and len(t) > 3 and t[3] == "jsx"
+
+
+def member_use(toks, k):
+    # toks[k] starts name.member...; True when the path is called or is a JSX tag name.
+    m = k + 1
+    while is_(at(toks, m), "p", ".") and is_(at(toks, m + 1), "id"):
+        m += 2
+    if is_(at(toks, m), "p", "("):
+        return True
+    return jsx_lt(at(toks, k - 1)) or (is_(at(toks, k - 1), "p", "/") and jsx_lt(at(toks, k - 2)))
+
+
+def obj_used(toks, k, k0):
+    # toks[k] ends the binding path that starts at k0: a paywall member called, or opened as JSX.
+    return (
+        is_(at(toks, k + 1), "p", ".")
+        and is_(at(toks, k + 2), "id")
+        and at(toks, k + 2)[1] in JS_MEMBERS
+        and (is_(at(toks, k + 3), "p", "(") or jsx_lt(at(toks, k0 - 1)))
+    )
+
+
+def js_covered(f):
+    toks = toks_of(f)
+    if toks is None:
+        return False
+    binds, own = {}, {}
+    dirn = os.path.dirname(f)
+    for spec, kind, imp, loc, rng in parse_imports(toks):
+        res = resolve_js(dirn, spec)
+        if not res or any(os.path.realpath(r) == os.path.realpath(f) for r in res):
+            continue
+        prov = common([provides_of(r) for r in res])
+        if kind == "ns":
+            binds[loc], own[loc] = ("ns", prov), rng
+        elif imp in prov:
+            binds[loc], own[loc] = prov[imp], rng
+    # A bound name used other than as name.member, including in another import or require, may be a
+    # parameter, a local or a value: no clearance.
+    for k, t in enumerate(toks):
+        if t[0] != "id" or t[1] not in binds or member_dot(toks, k):
+            continue
+        a, e = own[t[1]]
+        if a <= k < e:
+            continue
+        if not is_(at(toks, k + 1), "p", ".") or not member_use(toks, k):
+            binds.pop(t[1])
+    if not binds:
+        return False
+    for k, t in enumerate(toks):
+        if (
+            t[0] != "id"
+            or t[1] not in binds
+            or member_dot(toks, k)
+        ):
+            continue
+        v = binds[t[1]]
+        if v == "obj":
+            if obj_used(toks, k, k):
+                return True
+            continue
+        m = k
+        while (
+            isinstance(v, tuple)
+            and is_(at(toks, m + 1), "p", ".")
+            and is_(at(toks, m + 2), "id")
+        ):
+            v = v[1].get(at(toks, m + 2)[1])
+            m += 2
+        if v == "obj" and obj_used(toks, m, k):
+            return True
+    return False
+
+
+def dart_skip_interp(s, j):
+    # s[j] follows "${". Returns the index after the closing brace, or len(s) + 1.
+    n, depth = len(s), 1
+    while j < n:
+        c = s[j]
+        if s.startswith("//", j):
+            k = s.find("\n", j)
+            j = n if k < 0 else k
+        elif s.startswith("/*", j):
+            j = dart_skip_comment(s, j)
+        elif c in "'\"" or (c == "r" and j + 1 < n and s[j + 1] in "'\""):
+            j = dart_skip_string(s, j)[0]
+        else:
+            depth += 1 if c == "{" else -1 if c == "}" else 0
+            j += 1
+            if depth == 0:
+                return j
+    return n + 1
+
+
+def dart_skip_comment(s, j):
+    n, depth, j = len(s), 1, j + 2
+    while j < n and depth:
+        if s.startswith("/*", j):
+            depth += 1
+            j += 2
+        elif s.startswith("*/", j):
+            depth -= 1
+            j += 2
+        else:
+            j += 1
+    return j if depth == 0 else n + 1
+
+
+def dart_skip_string(s, i):
+    # Returns (index after the string, its text or None when it interpolates). len(s) + 1 when unterminated.
+    n = len(s)
+    raw = s[i] == "r"
+    q0 = i + 1 if raw else i
+    q = s[q0]
+    triple = s.startswith(q * 3, q0)
+    j = q0 + (3 if triple else 1)
+    buf, plain = [], True
+    while j < n:
+        if not raw and s[j] == "\\":
+            j += 2
+            plain = False
+            continue
+        if triple and s.startswith(q * 3, j):
+            return j + 3, "".join(buf) if plain else None
+        if not triple and s[j] == q:
+            return j + 1, "".join(buf) if plain else None
+        if not triple and s[j] == "\n":
+            return n + 1, None
+        if not raw and s.startswith("${", j):
+            plain = False
+            j = dart_skip_interp(s, j + 2)
+            continue
+        if not raw and s[j] == "$":
+            plain = False
+        buf.append(s[j])
+        j += 1
+    return n + 1, None
+
+
+def dart_tokens(s):
+    toks, i, n, depth = [], 0, len(s), 0
+    while i < n:
+        c = s[i]
+        if c in " \t\r\n\f\v":
+            i += 1
+            continue
+        if s.startswith("//", i):
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if s.startswith("/*", i):
+            i = dart_skip_comment(s, i)
+            if i > n:
+                return toks + [BAD]
+            continue
+        if c in "'\"" or (c == "r" and i + 1 < n and s[i + 1] in "'\""):
+            i, v = dart_skip_string(s, i)
+            if i > n:
+                return toks + [BAD]
+            toks.append(("str", v))
+            continue
+        m = ID.match(s, i)
+        if m:
+            toks.append(("id", m.group()))
+            i = m.end()
+            continue
+        m = NUM.match(s, i)
+        if m:
+            toks.append(("num", m.group()))
+            i = m.end()
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+            if depth < 0:
+                return toks + [BAD]
+        toks.append(("p", c))
+        i += 1
+    return toks + [BAD] if depth else toks
+
+
+def dart_directives(toks):
+    # imports [(uri, prefix, show, hide)], parts [uri], part_of (uri or None), declared names.
+    imports, parts, part_of, names = [], [], None, set()
+    k, n = 0, len(toks)
+    match, stack = {}, []
+    for q, w in enumerate(toks):
+        if w[0] == "p" and w[1] in "([{":
+            stack.append(q)
+        elif w[0] == "p" and w[1] in ")]}" and stack:
+            match[stack.pop()] = q
+    for q, r in match.items():
+        # A parameter list, of a function, a closure or a catch clause, declares its names.
+        if toks[q] != ("p", "(") or (q and toks[q - 1][:2] in (("id", "if"), ("id", "while"), ("id", "for"), ("id", "switch"))):
+            continue
+        after = toks[r + 1 : r + 3]
+        if after[:1] in ([("p", "{")], [("id", "async")], [("id", "sync")], [("p", ":")]) or after == [("p", "="), ("p", ">")]:
+            for x in range(q + 1, r):
+                if toks[x][0] == "id" and toks[x - 1] != ("p", ".") and toks[x + 1] in (("p", ","), ("p", ")"), ("p", "="), ("p", "]"), ("p", "}"), ("p", ":")):
+                    names.add(toks[x][1])
+    while k < n:
+        t = toks[k]
+        prev = toks[k - 1] if k else None
+        if t[0] == "id" and not (prev and prev == ("p", ".")):
+            if (
+                t[1] in ("import", "export")
+                and k + 1 < n
+                and toks[k + 1][0] == "str"
+                and toks[k + 1][1]
+            ):
+                uri, j, prefix, show, hide = toks[k + 1][1], k + 2, None, None, set()
+                while j < n and toks[j] != ("p", ";"):
+                    w = toks[j]
+                    if w == ("id", "if"):
+                        uri = ""
+                    if w == ("id", "as") and j + 1 < n and toks[j + 1][0] == "id":
+                        prefix = toks[j + 1][1]
+                        j += 2
+                        continue
+                    if w in (("id", "show"), ("id", "hide")):
+                        names_ = set()
+                        j += 1
+                        while (
+                            j < n
+                            and toks[j][0] == "id"
+                            and toks[j][1] not in ("show", "hide", "as")
+                        ):
+                            names_.add(toks[j][1])
+                            j += 1
+                            if j < n and toks[j] == ("p", ","):
+                                j += 1
+                        if w[1] == "show":
+                            show = names_ if show is None else show & names_
+                        else:
+                            hide |= names_
+                        continue
+                    j += 1
+                if t[1] == "import":
+                    imports.append((uri, prefix, show, hide))
+                k = j + 1
+                continue
+            if t[1] == "part" and k + 1 < n:
+                if toks[k + 1] == ("id", "of"):
+                    part_of = (
+                        toks[k + 2][1] if k + 2 < n and toks[k + 2][0] == "str" else ""
+                    )
+                elif toks[k + 1][0] == "str" and toks[k + 1][1]:
+                    parts.append(toks[k + 1][1])
+            if (
+                t[1] in ("class", "mixin", "enum", "typedef", "extension")
+                and k + 1 < n
+                and toks[k + 1][0] == "id"
+            ):
+                nm = (
+                    toks[k + 2][1]
+                    if toks[k + 1][1] == "type" and k + 2 < n and toks[k + 2][0] == "id"
+                    else toks[k + 1][1]
+                )
+                names.add(nm)
+                if t[1] == "enum":
+                    # Each enum value is a constant in scope inside the enum.
+                    q = k + 1
+                    while q < n and toks[q] != ("p", "{"):
+                        q += 1
+                    if q in match:
+                        r, x = match[q], q + 1
+                        while x < r and toks[x] != ("p", ";"):
+                            if toks[x][0] == "id" and toks[x - 1] in (("p", "{"), ("p", ",")):
+                                names.add(toks[x][1])
+                            x = match[x] + 1 if x in match else x + 1
+            nxt = toks[k + 1] if k + 1 < n else None
+            g = k + 1
+            if nxt is not None and nxt[0] == "id" and k + 2 < n and toks[k + 2] == ("p", "("):
+                g = k + 2
+            if t[1] in ("final", "var") and g < n and toks[g][0] == "p" and toks[g][1] in "([{" and g in match:
+                for w in toks[g + 1 : match[g]]:
+                    if w[0] == "id":
+                        names.add(w[1])
+            q = k + 1
+            if nxt == ("p", "<"):
+                d2 = 0
+                while q < n:
+                    w = toks[q]
+                    if not (w[0] == "id" or w in (("p", "<"), ("p", ">"), ("p", ","), ("p", "."), ("p", "?"))):
+                        break
+                    d2 += 1 if w == ("p", "<") else -1 if w == ("p", ">") else 0
+                    q += 1
+                    if d2 == 0:
+                        break
+            if q < n and toks[q] == ("p", "(") and q in match and t[1] not in DART_KW:
+                after = toks[match[q] + 1 : match[q] + 3]
+                if after[:1] in ([("p", "{")], [("id", "async")], [("id", "sync")], [("p", ":")]) or after == [("p", "="), ("p", ">")]:
+                    names.add(t[1])
+            typed = prev is not None and (prev in (("p", ">"), ("p", "?"), ("p", ")")) or (prev[0] == "id" and prev[1] not in DART_KW))
+            nn = toks[k + 2] if k + 2 < n else None
+            arrow = prev == ("p", ">") and k > 1 and toks[k - 2] == ("p", "=")
+            if nxt in (("p", "("), ("p", "="), ("p", "{")) and not arrow and prev is not None and (
+                prev in (("id", "get"), ("id", "set"), ("p", ">")) or (prev[0] == "id" and prev[1] not in DART_KW)
+            ):
+                names.add(t[1])
+            if nxt == ("p", "=") and nn not in (("p", "="), ("p", ">")):
+                names.add(t[1])
+            elif prev == ("p", ",") and nxt == ("p", ";"):
+                names.add(t[1])
+            elif nxt in (("p", ";"), ("p", ","), ("p", ")"), ("p", "}"), ("p", "]"), ("id", "in")) and (typed or prev in (("id", "final"), ("id", "var"), ("id", "const"), ("id", "late"))):
+                names.add(t[1])
+        k += 1
+    return imports, parts, part_of, names
+
+
+def dart_used(toks, prefix, allowed):
+    for k, t in enumerate(toks):
+        if t[0] != "id":
+            continue
+        if prefix is not None:
+            if (
+                t[1] != prefix
+                or toks[k - 1 : k] == [("p", ".")]
+                or not (is_(at(toks, k + 1), "p", ".") and is_(at(toks, k + 2), "id"))
+            ):
+                continue
+            k, t = k + 2, toks[k + 2]
+        elif toks[k - 1 : k] == [("p", ".")]:
+            continue
+        if t[1] not in allowed:
+            continue
+        if t[1] == "RevenueCatUI":
+            if (
+                is_(at(toks, k + 1), "p", ".")
+                and is_(at(toks, k + 2), "id")
+                and at(toks, k + 2)[1] in DART_OBJ_MEMBERS
+                and is_(at(toks, k + 3), "p", "(")
+            ):
+                return True
+        elif is_(at(toks, k + 1), "p", "("):
+            return True
+    return False
+
+
+DART_CACHE, LIB_CACHE = {}, {}
+
+
+def dart_path(base, uri):
+    # The file a part or part of URI names, relative to the file base.
+    if not uri.startswith("package:"):
+        return os.path.join(os.path.dirname(base), uri)
+    name, _, rest = uri[len("package:") :].partition("/")
+    d = os.path.dirname(os.path.abspath(base))
+    while True:
+        spec = os.path.join(d, "pubspec.yaml")
+        if os.path.isfile(spec):
+            src = read(spec) or ""
+            m = re.search(r"(?m)^name:[ \t]*['\"]?([A-Za-z0-9_]+)", src)
+            return os.path.join(d, "lib", rest) if m and m.group(1) == name else ""
+        up = os.path.dirname(d)
+        if up == d:
+            return ""
+        d = up
+
+
+def dart_info(p):
+    # Directives of one Dart file, read and tokenized once per run. None when unreadable.
+    if p not in DART_CACHE:
+        src = read(p)
+        t = None if src is None else dart_tokens(src)
+        DART_CACHE[p] = None if t is None or (t and t[-1] is BAD) else dart_directives(t)
+    return DART_CACHE[p]
+
+
+def dart_libs(dart_files):
+    # Part real path -> [(library, imports, shadow)], built once per run.
+    key = tuple(dart_files)
+    if key not in LIB_CACHE:
+        index = {}
+        for lib in dart_files:
+            info = dart_info(lib)
+            if info is None or not info[1]:
+                continue
+            imports, parts, _, lnames = info
+            part_paths = [x for x in (dart_path(lib, q) for q in parts) if x]
+            # Every part shares the library scope, so a name any of them declares shadows the import.
+            shadow = set(lnames)
+            unknown = False
+            for pp in part_paths:
+                pi = dart_info(pp) if os.path.isfile(pp) else None
+                if pi is not None:
+                    shadow |= pi[3]
+                elif os.path.isfile(pp):
+                    unknown = True
+            if unknown:
+                continue
+            for pp in part_paths:
+                index.setdefault(os.path.realpath(pp), []).append((lib, imports, shadow))
+        LIB_CACHE[key] = index
+    return LIB_CACHE[key]
+
+
+def dart_covered(f, dart_files):
+    s = read(f)
+    if s is None:
+        return False
+    ftoks = dart_tokens(s)
+    if ftoks and ftoks[-1] is BAD:
+        return False
+    part_of = dart_directives(ftoks)[2]
+    if part_of is None:
+        return False
+    real = os.path.realpath(f)
+    for lib, imports, shadow in dart_libs(dart_files).get(real, []):
+        if os.path.realpath(lib) == real:
+            continue
+        if (
+            part_of
+            and os.path.splitext(part_of)[1] == ".dart"
+            and os.path.realpath(dart_path(f, part_of) or f)
+            != os.path.realpath(lib)
+        ):
+            continue
+        for uri, prefix, show, hide in imports:
+            if not uri.startswith(DART_UI):
+                continue
+            allowed = ({"RevenueCatUI"} | DART_WIDGETS) - hide
+            if show is not None:
+                allowed &= show
+            if prefix is None:
+                allowed -= shadow
+            elif prefix in shadow:
+                continue
+            if allowed and dart_used(ftoks, prefix, allowed):
+                return True
+    return False
+
+
+def main():
+    try:
+        with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+            files = [x.rstrip("\n") for x in fh if x.strip()]
+    except OSError:
+        return 0
+    dart_files = [x for x in files if x.endswith(".dart")]
+    for f in (x.rstrip("\n") for x in sys.stdin):
+        if not f:
+            continue
+        try:
+            hit = (
+                js_covered(f)
+                if f.endswith(JS_EXT)
+                else dart_covered(f, dart_files)
+                if f.endswith(".dart")
+                else False
+            )
+        except Exception:
+            hit = False
+        if hit:
+            print("1")
+            return 0
+    return 0
+
+
+sys.exit(main())
+RCPY
 revenuecat_paywall_present() {
-  impl_has "$RC_UI_IMPORT_RE" && impl_has "$RC_PAYWALL_RE" || return 1
-  impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
-  local f s
+  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
+  local f s cands=""
   while IFS= read -r f; do
     s="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" || s="$(cat "$f" 2>/dev/null)"
-    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && grep -Eq -e "$RC_PAYWALL_RE" <<< "$s" && return 0
+    if grep -Eq -e "$RC_PAYWALL_RE" <<< "$s"; then
+      grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && return 0
+    else
+      grep -Eq -e "$RC_INDIRECT_RE" <<< "$s" || continue
+    fi
+    cands="$cands$f
+"
   done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
-  return 1
+  # Without python3 nothing one level away counts, so the finding reports as before.
+  [ -n "$cands" ] && command -v python3 >/dev/null 2>&1 || return 1
+  # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
+  local plat=""
+  if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
+  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
