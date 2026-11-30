@@ -5,6 +5,7 @@ Usage. install_harness.py <tool> [install|doctor|uninstall] [--dry-run] [--repo 
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -459,16 +460,24 @@ def plugin_source(guard):
         "  out.push(cur);\n"
         "  return out;\n"
         "};\n"
-        "const folderKey = (d) => d.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\").toLowerCase();\n"
+        "const normFolder = (d) => {\n"
+        "  const out = [];\n"
+        "  for (const part of d.trim().replace(/[\\\\/]+/g, \"/\").split(\"/\")) {\n"
+        "    if (part === \".\" || (part === \"\" && out.length)) continue;\n"
+        "    if (part === \"..\") { if (out.length > 1) out.pop(); } else out.push(part);\n"
+        "  }\n"
+        "  return out.join(\"/\");\n"
+        "};\n"
+        "const folderKey = (d) => normFolder(d).toLowerCase();\n"
         "const isGitBash = (dir) => {\n"
         "  // Git Bash by install shape, so a portable or custom Git root counts too\n"
-        "  const raw = dir.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\");\n"
+        "  const raw = normFolder(dir);\n"
         "  const low = raw.toLowerCase();\n"
         "  let root, other;\n"
         "  if (low.endsWith(\"/usr/bin\")) { root = raw.slice(0, -8); other = \"/bin/bash.exe\"; }\n"
         "  else if (low.endsWith(\"/bin\")) { root = raw.slice(0, -4); other = \"/usr/bin/bash.exe\"; }\n"
         "  else return false;\n"
-        "  return [other, \"/mingw64/bin/git.exe\", \"/cmd/git.exe\"].some((t) => existsSync(root + t));\n"
+        "  return [other, \"/mingw64/bin/git.exe\", \"/cmd/git.exe\"].filter((t) => existsSync(root + t)).length >= 2;\n"
         "};\n"
         "const processCwd = () => { try { return process.cwd(); } catch { return \"\"; } };\n"
         "const bashCommand = (directory) => {\n"
@@ -1263,8 +1272,13 @@ def _wsl_init_failed(out):
     return bool(WSL_INIT_FAILURE.search(out.replace(chr(0), "")))
 
 
+def _norm_folder(path):
+    # one spelling per folder, so C:/repo/. and C:/repo compare equal
+    return posixpath.normpath(re.sub(r"[\\/]+", "/", path.strip())).rstrip("/")
+
+
 def _folder_key(path):
-    return re.sub(r"[\\/]+", "/", path.strip()).rstrip("/").lower()
+    return _norm_folder(path).lower()
 
 
 def _is_wsl_launcher(path, environ):
@@ -1299,7 +1313,7 @@ def _path_dirs(value):
 
 def _is_git_bash_dir(folder, isfile):
     # Git Bash by install shape, so a portable or custom Git root counts too
-    raw = re.sub(r"[\\/]+", "/", folder.strip()).rstrip("/")
+    raw = _norm_folder(folder)
     low = raw.lower()
     if low.endswith("/usr/bin"):
         root, other = raw[: -len("/usr/bin")], "/bin/bash.exe"
@@ -1307,7 +1321,8 @@ def _is_git_bash_dir(folder, isfile):
         root, other = raw[: -len("/bin")], "/usr/bin/bash.exe"
     else:
         return False
-    return any(isfile(root + t) for t in (other, "/mingw64/bin/git.exe", "/cmd/git.exe"))
+    # two markers, so one planted git.exe does not pass a project bash.exe
+    return sum(isfile(root + t) for t in (other, "/mingw64/bin/git.exe", "/cmd/git.exe")) >= 2
 
 
 def _process_cwd():
@@ -1318,8 +1333,8 @@ def _process_cwd():
 
 
 def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None, hook_cwd=None):
-    """Plain "bash" unless on Windows it would be the WSL launcher, or a non Git Bash
-    bash.exe in the current folder, which Windows runs before PATH (#2445, #2457)."""
+    """On Windows, another bash in place of the WSL launcher or a non Git Bash current-folder
+    bash.exe when one is available, else plain "bash" as before (#2445, #2457)."""
     if (name if name is not None else os.name) != "nt":
         return "bash"
     which = shutil.which if which is None else which

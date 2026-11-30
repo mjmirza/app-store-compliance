@@ -778,7 +778,7 @@ else ok "opencode Git Bash check skipped, node not installed"; fi
 
 # 14 a project bash.exe in the current folder is passed over on Windows unless it is Git Bash (#2457)
 python3 - <<'PY' && ok "bash_executable passes over a project bash.exe in the current folder" || bad "bash_executable passes over a project bash.exe in the current folder"
-import os, sys
+import os, posixpath, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import install_harness as ih
 B = chr(92)
@@ -787,7 +787,8 @@ def win(p):
     return p.replace("/", B)
 
 def norm(p):
-    return p.replace(B, "/").lower()
+    # the real file system treats C:/repo/./bash.exe as C:/repo/bash.exe
+    return posixpath.normpath(p.replace(B, "/")).lower()
 
 def files(*paths):
     have = {norm(p) for p in paths}
@@ -818,20 +819,30 @@ got = pick(REPO, [REPO, LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/repo
 assert norm(got) == norm(GIT), got
 # A Git Bash folder as the current folder is Git Bash, left alone.
 GITUSR = "C:/Program Files/Git/usr/bin/bash.exe"
-got = pick(GIT, [GIT, GITUSR, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
+GITCMD = "C:/Program Files/Git/cmd/git.exe"
+got = pick(GIT, [GIT, GITUSR, GITCMD, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
 assert got == "bash", got
 # Portable or custom Git Bash is known by its install shape, not its folder name.
 OTHER = "C:/other/bin/bash.exe"
 penv = dict(env, PATH=win("C:/PortableGit/bin;C:/other/bin"))
-got = pick("C:/PortableGit/bin/bash.exe", ["C:/PortableGit/bin/bash.exe", "C:/PortableGit/usr/bin/bash.exe", OTHER], ["C:/PortableGit/bin"], penv)
+got = pick("C:/PortableGit/bin/bash.exe", ["C:/PortableGit/bin/bash.exe", "C:/PortableGit/usr/bin/bash.exe", "C:/PortableGit/mingw64/bin/git.exe", OTHER], ["C:/PortableGit/bin"], penv)
 assert got == "bash", got
-got = pick("C:/tools/MyGit/usr/bin/bash.exe", ["C:/tools/MyGit/usr/bin/bash.exe", "C:/tools/MyGit/mingw64/bin/git.exe", OTHER], ["C:/tools/MyGit/usr/bin"], penv)
+got = pick("C:/tools/MyGit/usr/bin/bash.exe", ["C:/tools/MyGit/usr/bin/bash.exe", "C:/tools/MyGit/mingw64/bin/git.exe", "C:/tools/MyGit/cmd/git.exe", OTHER], ["C:/tools/MyGit/usr/bin"], penv)
 assert got == "bash", got
 # A bin folder without that shape is still a project copy.
 got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
 assert norm(got) == norm(OTHER), got
+# One Git marker alone, such as a planted cmd/git.exe, is not a Git install.
+got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", "C:/repo/cmd/git.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
+assert norm(got) == norm(OTHER), got
+# Another spelling of the current folder on PATH is the same folder.
+TRUSTED = "C:/trusted/bash.exe"
+got = pick("C:/repo/./bash.exe", [REPO, TRUSTED], ["C:/repo"], dict(env, PATH=win("C:/repo/.;C:/trusted")))
+assert norm(got) == norm(TRUSTED), got
+got = pick("C:/repo/sub/../bash.exe", [REPO, TRUSTED], ["C:/Repo"], dict(env, PATH=win("C:/repo/sub/..;C:/trusted")))
+assert norm(got) == norm(TRUSTED), got
 # Only the PATH entry that holds the project copy is skipped, never the Git Bash one.
-got = pick(GIT, [GIT, GITUSR, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
+got = pick(GIT, [GIT, GITUSR, GITCMD, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
 assert norm(got) == norm(GIT), got
 # Controls. No bash in the current folder keeps plain bash, as before.
 assert pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"]) == "bash"
@@ -905,6 +916,9 @@ PY
   mk16 "$P16/PortableGit/usr/bin" portableusr 'exit 2'
   mk16 "$P16/MyGit/bin" mygit 'exit 2'
   mk16 "$P16/MyGit/usr/bin" mygitusr 'exit 2'
+  mkdir -p "$P16/PortableGit/mingw64/bin" "$P16/MyGit/cmd" "$P16/lone/bin" "$P16/lone/cmd"
+  : > "$P16/PortableGit/mingw64/bin/git.exe"; : > "$P16/MyGit/cmd/git.exe"; : > "$P16/lone/cmd/git.exe"
+  mk16 "$P16/lone/bin" lone 'exit 0'
   mk16 "$P16/Win/System32" vmp 'echo "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2; exit 1'
   # PATH holds only the stub folder here, so the UTF-16 text comes from the printf builtin, not cat
   U16="$(python3 -c 'print("".join("%s%s" % (c, chr(92) + "000") for c in "WslRegisterDistribution failed"))')"
@@ -942,11 +956,13 @@ const out = [
   await go(d + "/plain", d + "/Win4/System32", "Win4"),
   await go(d + "/PortableGit/bin", d + "/PortableGit/bin;" + d + "/trusted", "Win"),
   await go(d + "/proj", d + "/MyGit/bin;" + d + "/trusted", "Win", d + "/MyGit/bin"),
+  await go(d + "/lone/bin", d + "/lone/bin;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/proj/.;" + d + "/trusted", "Win"),
 ];
 console.log(out.join(" "));
 ' 2>/dev/null)"
   # a semicolon PATH cannot be resolved here, so the kept plain "bash" finds nothing (thrown:none)
-  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel thrown:none thrown:mygit"
+  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel thrown:none thrown:mygit thrown:trusted thrown:trusted"
   [ "$RES16" = "$WANT16" ] \
     && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
     || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"
