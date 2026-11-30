@@ -1,6 +1,6 @@
 {
   "version": "2.5.5",
-  "updated": "2026-11-26",
+  "updated": "2026-11-30",
   "description": "Database of global regional, national, and platform regulatory deadlines compiled from App Store Compliance Playbook records.",
   "deadlines": [
     {
@@ -416,7 +416,7 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.6, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
       "source_url": "https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "SG-IMDA-ONLINE-SAFETY",
@@ -492,7 +492,7 @@
       "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 1.6, docs/APPLE.md 2026 changes, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific",
       "priority": "critical",
       "source_url": "https://developer.apple.com/news/?id=k1mtkt1k",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "APPLE-IPHONE-DUO-SCREENSHOTS-REQ",
@@ -506,7 +506,7 @@
       "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 1.8, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific",
       "priority": "high",
       "source_url": "https://developer.apple.com/news/?id=kkphp5qo",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "APPLE-18-PLUS-BLOCK",
@@ -766,7 +766,7 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/performance.md",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/17492799?hl=en",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",
@@ -780,7 +780,7 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/design.md",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/17492799?hl=en",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "GOOGLE-ANON-CHAT-CHILD-SAFETY-2026",
@@ -810,7 +810,7 @@
       "priority": "critical",
       "absorbed_into": "APPLE-2.3.6-SOCIAL-MEDIA-DECLARATION",
       "source_url": "https://developer.apple.com/news/?id=0d2gpmml",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "EU-DMA-UNIFIED-TERMS-2026",
@@ -883,7 +883,7 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.8, references/rules/design.md",
       "priority": "high",
       "source_url": "https://www.govinfo.gov/content/pkg/FR-2026-04-20/html/2026-07663.htm",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "US-ADA-TITLE-II-WCAG-2028",
@@ -897,7 +897,7 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.8, references/rules/design.md",
       "priority": "medium",
       "source_url": "https://www.govinfo.gov/content/pkg/FR-2026-04-20/html/2026-07663.htm",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "US-HHS-504-WCAG-2027",
@@ -976,15 +976,17 @@
       "id": "UK-DMCCA-SUBSCRIPTIONS-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime",
-      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft commencement instrument, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, states 1 January 2027 but had not been made on 14 November 2026, so the day stays provisional until it is.",
+      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft commencement instrument, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, states 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/payments.md",
       "priority": "high",
-      "source_url": "https://www.gov.uk/government/news/pm-starts-roll-out-of-everyday-fixes-on-the-cost-of-living-ending-rip-off-discounts-and-subscription-traps",
-      "verified_on": "2026-11-14"
+      "source_url": "https://www.legislation.gov.uk/ukdsi/2026/9780348287912",
+      "verified_on": "2026-11-30",
+      "source_note": "Read on legislation.gov.uk on 30 November 2026. The page says it is a draft item that has not yet been made as a UK Statutory Instrument, and regulation 1(2) says the Regulations come into force on 1st January 2027. The 9 August 2026 government announcement was not re-read.",
+      "history": "2026-11-30. source_url moved from the 9 August 2026 gov.uk announcement to the draft Regulations, the text that names the day. Date unchanged and still provisional."
     },
     {
       "id": "UK-OSA-APP-STORES-REPORT-2027",
@@ -1027,15 +1029,15 @@
       "affected_repository_sections": "docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md",
       "priority": "high",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02024R1689-20260727",
-      "verified_on": "2026-11-19",
-      "source_note": "EUR-Lex HTML and PDF for CELEX 02024R1689-20260727 return a bot challenge. The consolidated text (Consolidated TEXT: 32024R1689, EN, 27.07.2026) was read on 19 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/02024R1689-20260727.ENG (cellar:b1730fb2-8f1c-11f1-9262-01aa75ed71a1). Article 111(4), Article 5(1)(ba), (bb), (1a) and (1b), and the Article 113 application date of 2 December 2026 match Regulation (EU) 2026/1744 Article 1(7), (39)(b) and (40)(a), read the same day at http://data.europa.eu/eli/reg/2026/1744/oj.",
+      "verified_on": "2026-11-30",
+      "source_note": "EUR-Lex HTML and PDF for CELEX 02024R1689-20260727 return a bot challenge. The consolidated text (Consolidated TEXT: 32024R1689, EN, 27.07.2026) was read on 19 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/02024R1689-20260727.ENG (cellar:b1730fb2-8f1c-11f1-9262-01aa75ed71a1). Article 111(4), Article 5(1)(ba), (bb), (1a) and (1b), and the Article 113 application date of 2 December 2026 match Regulation (EU) 2026/1744 Article 1(7), (39)(b) and (40)(a), read the same day at http://data.europa.eu/eli/reg/2026/1744/oj. Re-read on 30 November 2026 through the same CELLAR record. Article 111(4), Article 5(1)(ba) and (bb), Article 5(1a) and (1b), and the Article 113 date of 2 December 2026 are unchanged. A CELLAR SPARQL query the same day listed Regulation (EU) 2026/1744 as the only act amending 32024R1689.",
       "history": "2026-11-19. Requirement corrected in place. The 2 December 2026 date is unchanged. The previous text told operators to stop operating any AI system whose intended or reasonably foreseeable output is non-consensual intimate imagery or child sexual abuse material. Article 5(1a) limits placing on the market and putting into service to an intended purpose, or to a reasonably foreseeable and reproducible outcome where safeguards and misuse correction are missing, and limits the use ban to a deployer who uses the system for that purpose."
     },
     {
       "id": "EU-PRODUCT-LIABILITY-SOFTWARE-2026",
       "jurisdiction": "European Union (EU)",
-      "law": "Product Liability Directive (EU) 2024/2853, Articles 21 and 22",
-      "requirement": "From 9 December 2026 national strict-liability law treats standalone software and app updates as a product. Anything placed on the market or put into service on or after that date falls under the new regime.",
+      "law": "Product Liability Directive (EU) 2024/2853, Article 2(1), Article 21 and Article 22",
+      "requirement": "National strict-liability law treats software, including standalone software and app updates, as a product (Article 4(1)). The Directive applies to products placed on the market or put into service after 9 December 2026 (Article 2(1)). Directive 85/374/EEC is repealed with effect from 9 December 2026 but keeps applying to products placed on the market or put into service before that date (Article 21). Member States transpose by 9 December 2026 (Article 22).",
       "effective_date": "2026-12-09",
       "grace_period": "none",
       "mandatory_date": "2026-12-09",
@@ -1043,7 +1045,9 @@
       "affected_repository_sections": "docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md",
       "priority": "medium",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202402853",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30",
+      "source_note": "EUR-Lex HTML for OJ L 2024/2853 returns a bot challenge. The Directive text was read on 30 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/32024L2853.ENG (cellar:10bdc8d8-a54e-11ef-85f0-01aa75ed71a1). A CELLAR SPARQL query the same day listed no act amending 32024L2853.",
+      "history": "2026-11-30. Requirement corrected in place. The 9 December 2026 date is unchanged. The previous text said the new regime covers anything placed on the market or put into service on or after that date. Article 2(1) says after 9 December 2026, and Article 21 keeps Directive 85/374/EEC for products placed before that date. Article numbers corrected, Article 21 is repeal and transition and Article 22 is transposition."
     },
     {
       "id": "EU-DATA-ACT-SWITCHING-2027",
@@ -1116,7 +1120,7 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md",
       "priority": "medium",
       "source_url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=283839&efYd=20270701",
-      "verified_on": "2026-11-14",
+      "verified_on": "2026-11-30",
       "source_note": "law.go.kr loads the statute body by script. The 1 July 2027 text and Supplementary Provisions Article 1 were read from its body endpoint for the same lsiSeq."
     },
     {
@@ -1162,12 +1166,12 @@
       "priority": "medium",
       "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.6, references/rules/privacy.md",
       "source_url": "https://www.meity.gov.in/static/uploads/2025/11/53450e6e5dc0bfa85ebd78686cadad39.pdf",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30"
     },
     {
       "id": "JP-APPI-AMENDMENT-2028",
       "jurisdiction": "Japan",
-      "law": "Act on the Protection of Personal Information amendment, promulgated 17 July 2026 (Act No. 56 of 2026, number from secondary sources), Act No. 56 of 2026 (令和8年法律第56号)",
+      "law": "Act on the Protection of Personal Information amendment, promulgated 17 July 2026, Act No. 56 of 2026 (令和8年法律第56号)",
       "requirement": "Rebuild consent, children's data, and biometric handling for the amended APPI, including a new under-16 threshold where the legal representative is the party for consent, notice, and use-stop requests, plus a surcharge regime. Effective within two years of promulgation, exact day set by cabinet order. The amended penal provisions (Articles 176 and 178 to 186) apply from the day six months after promulgation under Supplementary Provisions Article 1 item 3, which is 17 January 2027 by calculation since the law states no calendar day. The surcharge regime waits for a Cabinet Order within two years of promulgation.",
       "effective_date": "2028-07-16",
       "grace_period": "none",
@@ -1176,7 +1180,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.8, references/rules/privacy.md",
       "priority": "high",
       "source_url": "https://www.ppc.go.jp/personalinfo/legal/r8kaiseihogohou/",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-30",
+      "source_note": "The law number 56 and the promulgation date of 17 July 2026 were read on the House of Councillors bill record https://www.sangiin.go.jp/japanese/joho1/kousei/gian/221/meisai/m221080221054.htm on 30 November 2026. Supplementary Provisions Article 1 item 3, which starts the amended penal provisions on the day six months after promulgation, was read the same day in the law text at https://www.ppc.go.jp/files/pdf/260717_houritsu.pdf."
     },
     {
       "id": "AU-ADS-CODE-AGE-ASSURANCE-2026",
@@ -1205,13 +1210,15 @@
       "enforcement_date": "2026-12-10",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/privacy.md",
       "priority": "high",
-      "source_url": "https://www.oaic.gov.au/privacy/australian-privacy-principles/australian-privacy-principles-guidelines",
-      "verified_on": "2026-11-14"
+      "source_url": "https://www.legislation.gov.au/C2024A00128/asmade/2024-12-10/text/original/pdf",
+      "verified_on": "2026-11-30",
+      "source_note": "The OAIC APP guidelines page returned HTTP 403 on 30 November 2026. The Privacy and Other Legislation Amendment Act 2024 (No. 128, 2024, assented 10 December 2024) was read the same day on the Federal Register of Legislation. The commencement table gives Schedule 1 Part 15 the day after the end of the 24-month period beginning on Royal Assent, 10 December 2026, and Part 15 item 88 inserts APP 1.7 to 1.9.",
+      "history": "2026-11-30. source_url moved from the OAIC APP guidelines page, which returned HTTP 403, to the amending Act on the Federal Register of Legislation. Date and wording unchanged."
     },
     {
       "id": "AU-CHILDRENS-ONLINE-PRIVACY-CODE-2026",
       "jurisdiction": "Australia",
-      "law": "Children's Online Privacy Code under the Privacy Act 1988",
+      "law": "Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024",
       "requirement": "The Code must be finalised and registered by 10 December 2026, bringing binding children's-privacy obligations to social media, relevant electronic services, and designated internet services.",
       "effective_date": "2026-12-10",
       "grace_period": "none",
@@ -1219,8 +1226,10 @@
       "enforcement_date": "2026-12-10",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
-      "source_url": "https://www.oaic.gov.au/privacy/australian-privacy-principles/australian-privacy-principles-guidelines",
-      "verified_on": "2026-11-14"
+      "source_url": "https://www.legislation.gov.au/C2024A00128/asmade/2024-12-10/text/original/pdf",
+      "verified_on": "2026-11-30",
+      "source_note": "The OAIC code page returned HTTP 403 on 30 November 2026. Section 26GC(10), read the same day in the amending Act on the Federal Register of Legislation, requires the Commissioner to develop and register the Code within the period of 24 months beginning on the day the Act received Royal Assent (10 December 2024). The same Act's commencement table puts the day after the end of that period on 10 December 2026, so the last day of the period is 9 December 2026. OAIC material quoted in search results says registered by 10 December 2026. The entry keeps 10 December 2026 until the OAIC page can be read, and treats 9 December 2026 as the safe last day. A search of the Federal Register of Legislation on 30 November 2026 found no registered Code yet.",
+      "history": "2026-11-30. source_url moved from the OAIC APP guidelines page, which returned HTTP 403 and does not cover the Code, to the amending Act. Date unchanged. The statutory period ends on 9 December 2026 by the Act's own arithmetic, recorded in source_note."
     },
     {
       "id": "BR-DECRETO-12880-AGE-SIGNALS-2026",
@@ -1698,7 +1707,7 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md",
       "priority": "medium",
       "source_url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=283503",
-      "verified_on": "2026-11-23",
+      "verified_on": "2026-11-30",
       "source_note": "law.go.kr loads the decree body by script. The text of Decree No. 36121 was read from its body endpoint for the same lsiSeq. Its Supplementary Provisions put the decree in force six months after promulgation (20 August 2026) and Article 42-2(1)(1) one year after promulgation, and law.go.kr annotates that item [시행일: 2027. 2. 20.]."
     },
     {
@@ -1713,7 +1722,7 @@
       "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 2.1, docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PRE-SUBMISSION-CHECKLIST.md",
       "priority": "critical",
       "source_url": "https://developer.android.com/blog/posts/android-developer-verification-2027",
-      "verified_on": "2026-11-25",
+      "verified_on": "2026-11-30",
       "source_note": "Read on 25 November 2026. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/"
     },
     {
