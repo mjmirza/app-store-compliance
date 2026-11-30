@@ -494,6 +494,7 @@ permission_at() {
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
 LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
 nolock_has() {  # grep_has over the source list without lockfiles. Tests the output, never the pipeline exit status
+  # Fast path. no match in any file means no match outside the lockfiles either, so both paths agree.
   grep_has "$1" || return 1
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
@@ -2783,6 +2784,7 @@ RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooter
 # One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
 # a Dart part file shares the imports of the library that names it.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
+import json
 import os
 import re
 import sys
@@ -3394,7 +3396,8 @@ def resolve_js(dirn, spec):
         if b.endswith(jsx):
             bases.append(b[: -len(jsx)])
     mode = os.environ.get("RC_JS_PLATFORM", "")
-    for group in (bases, [] if os.path.isfile(os.path.join(b, "package.json")) else [os.path.join(b, "index")]):
+    pkg = os.path.join(b, "package.json")
+    for group in (bases, [] if os.path.isfile(pkg) else [os.path.join(b, "index")]):
         picks = []
         for ext in JS_SRC_EXT:
             files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
@@ -3408,7 +3411,22 @@ def resolve_js(dirn, spec):
                 picks += files
         if picks:
             return picks
+        if group is bases and os.path.isfile(pkg):
+            return resolve_main(b, pkg)
     return []
+
+
+def resolve_main(b, pkg):
+    # A folder import loads its package.json main field, followed only while it stays inside that folder.
+    try:
+        with open(pkg, encoding="utf-8") as fh:
+            main = json.load(fh).get("main")
+    except (OSError, ValueError, AttributeError):
+        return []
+    m = os.path.normpath(os.path.join(b, main)) if isinstance(main, str) and main else ""
+    if not m.startswith(b + os.sep) or not os.path.realpath(m).startswith(os.path.realpath(b) + os.sep):
+        return []
+    return resolve_js(b, "./" + os.path.relpath(m, b))
 
 
 TOK_CACHE, PROV_CACHE = {}, {}
@@ -3916,8 +3934,15 @@ def main():
 
 sys.exit(main())
 RCPY
+rc_module_barrel_import() {  # 0 when a .mjs, .cjs, .mts or .cts file, which the source list leaves out, names the UI package
+  local f
+  while IFS= read -r f; do grep -Eq -e "$RC_UI_IMPORT_RE" "$f" 2>/dev/null && return 0; :; done \
+    < <(find_app 12 -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.mts' -o -name '*.cts' \))
+  return 1
+}
 revenuecat_paywall_present() {
-  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  impl_has "$RC_UI_IMPORT_RE" || rc_module_barrel_import || return 1
   impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s cands=""
   while IFS= read -r f; do
@@ -7425,7 +7450,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
   # One level only. the target is read with plain find, which never follows a further link, so a cycle cannot loop.
   local t f
   case "${1##*/}" in ios|android) return 1 ;; esac   # a linked platform folder is not followed, see the documented limits
-  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # same names find_app prunes
+  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # find_app's fixed names. app_roots runs output_path first for the rest
   [ -d "$1" ] || return 1
   t="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$t/" in "$ROOT_REAL"/*) return 1 ;; esac   # back into the tree, or the tree itself
@@ -7460,10 +7485,11 @@ bare_native_apart() {  # $1 candidate dir below $DIR
   find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | grep . >/dev/null || return 1
   # Only a shippable app splits off. a library module or a local native module stays with the app that uses it.
+  # Each loop ends in : so a later library file cannot turn an earlier app match into a miss under pipefail.
   find "$1" -maxdepth 5 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
-    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | grep . >/dev/null \
+    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; :; done | grep . >/dev/null \
     || find "$1" -maxdepth 4 \( -type d \( -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
-      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | grep . >/dev/null || return 1
+      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; :; done | grep . >/dev/null || return 1
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   # xargs exits 123 when any grep batch finds nothing, so under pipefail only the last grep may decide.
   find "$1" \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' \

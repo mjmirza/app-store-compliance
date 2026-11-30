@@ -1441,6 +1441,37 @@ fi
 
 rm -rf "$CODEVIEW_DIR"
 
+# 2454 before and after fixtures. Each one fails on the raw text read before #2444, or on a misread regex.
+RM_DIR="$(mktemp -d)"
+rm_case() {  # rm_case NAME FILE WANT, WANT finding or clean, the source on stdin
+  mkdir -p "$RM_DIR/$1"; cat > "$RM_DIR/$1/$2"
+  OUT=$($AUDIT "$RM_DIR/$1" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+  if [ "$3" = finding ]; then grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"
+  else grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; fi
+}
+rm_case hint-string V.swift finding << 'EOF' && ok "2454-1 a real withAnimation call is reported though a string names accessibilityReduceMotion" || bad "2454-1 a real withAnimation call is reported though a string names accessibilityReduceMotion"
+import SwiftUI
+let key = "accessibilityReduceMotion"
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+rm_case hint-interp V.swift finding << 'EOF' && ok "2454-2 an animation in an interpolation is read while the Reduce Motion name in a string is not" || bad "2454-2 an animation in an interpolation is read while the Reduce Motion name in a string is not"
+let s = "\(withAnimation { })"
+let key = "isReduceMotionEnabled"
+EOF
+rm_case hint-regex V.swift finding << 'EOF' && ok "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code" || bad "2454-3 a quote in a regex does not turn a Reduce Motion name in a string into code"
+let r = /"/; withAnimation { }
+let key = "isReduceMotionEnabled"
+EOF
+rm_case op-regex V.swift finding << 'EOF' && ok "2454-4 a regex after a custom Swift operator does not hide a later animation" || bad "2454-4 a regex after a custom Swift operator does not hide a later animation"
+let m = text ≈ /\/*x/
+func g() { withAnimation { } }
+EOF
+rm_case ident-division V.swift clean << 'EOF' && ok "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment" || bad "2454-5 a slash after an identifier is still a division, so a line comment after it stays a comment"
+let t = x ≈ y
+let v = a /b // withAnimation
+EOF
+rm -rf "$RM_DIR"
+
 echo ""
 echo "Accessibility Compliance test suite complete: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -281,6 +281,19 @@ def swift_code_only(content):
 
 _REGEX_AFTER = set("(,=:[{;!&|?^~+-*%<>")
 _REGEX_WORD = re.compile(r"(?<![\w])(return|in|case|where|if|guard|while|else|try|await|throw|yield)$")
+# Non-ASCII Swift operator-head ranges (The Swift Programming Language, Lexical Structure, Operators).
+# They never belong to an identifier, so a slash after one starts an operand, a regex, not a division.
+_SWIFT_OP_HEAD = (
+    (0xA1, 0xA7), (0xA9, 0xA9), (0xAB, 0xAC), (0xAE, 0xAE), (0xB0, 0xB1), (0xB6, 0xB6), (0xBB, 0xBB),
+    (0xBF, 0xBF), (0xD7, 0xD7), (0xF7, 0xF7), (0x2016, 0x2017), (0x2020, 0x2027), (0x2030, 0x203E),
+    (0x2041, 0x2053), (0x2055, 0x205E), (0x2190, 0x23FF), (0x2500, 0x2775), (0x2794, 0x2BFF),
+    (0x2E00, 0x2E7F), (0x3001, 0x3003), (0x3008, 0x3020), (0x3030, 0x3030),
+)
+
+
+def _swift_operator_char(ch):
+    o = ord(ch)
+    return any(a <= o <= b for a, b in _SWIFT_OP_HEAD)
 
 
 def motion_code(content, objc=False):
@@ -380,7 +393,7 @@ def motion_code(content, objc=False):
             j, e = i + 1, line_end(i)
             while j < e and content[j] != "/":
                 j += 2 if content[j] == "\\" else 1
-            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER
+            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or _swift_operator_char(content[p])
             word = _REGEX_WORD.search(content, max(0, p - 7), p + 1)
             if j < e and (starts or word or '"' in content[i + 1 : j]):
                 blank(i + 1, j)
