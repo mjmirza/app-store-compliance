@@ -10352,6 +10352,15 @@ t3_gradle silent "a dollar-slashy string beside a non-Android plugin stays uncer
 def example = $//
 apply plugin: "com.android.application"
 // /$'
+t3_gradle silent "an apply plugin line guarded by an unbraced if is uncertain" 'plugins { id "myorg.android.lib" }
+if (false)
+    apply plugin: "com.android.application"'
+# Kotlin control flow such as when also leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval flavour = when (1) { 1 -> "a"; else -> "b" }\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
+rm -rf "$D"
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

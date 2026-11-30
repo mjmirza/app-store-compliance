@@ -7373,6 +7373,7 @@ KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*\x00\d+\x00\s*\)(?:\s+version\s*\(?\s*\
 ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
 APPLY_LINE = re.compile(r"apply\s*\(?\s*plugin\s*[:=]\s*\x00(\d+)\x00\s*\)?")
 ANY_APPLY = re.compile(r"\bapply\b|\bpluginManager\b|\bplugins?\b")
+CONTROL = re.compile(r"\b(?:if|else|when|for|while|do|try|catch|switch)\b|\?")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -7477,6 +7478,9 @@ def plugin_ids(text, mod, ceiling, groovy):
     code, lits = masked
     # A backslash may be a unicode escape, and in Groovy a slash or dollar may open an unmasked string.
     if chr(92) in code or (groovy and ("/" in code or "$" in code)):
+        return None
+    # Control flow can guard an apply line without braces, so any branch or loop is uncertain.
+    if CONTROL.search(code):
         return None
     ids, catalog, depth, lines = set(), False, 0, []
     for line in code.split(chr(10)):
