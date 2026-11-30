@@ -6590,6 +6590,13 @@ await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src/iap/lib/entry"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/lib/entry.ts"; printf "export const helper = 1;\n" > "$D/src/iap/lib/entry/index.js"
 gs_check "2455-16 an index.js Node loads for main beside an entry.ts gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A bundler may load the module field instead of main, so a package.json with one gives no clearance.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src/iap"; printf '{"name":"iap","main":"entry.js","module":"custom.js"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/entry.js"
+printf "export const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap/custom.js"
+gs_check "2455-17 a package.json with a module field beside main gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"

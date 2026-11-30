@@ -1487,6 +1487,10 @@ rm_case op-comment V.swift finding << 'EOF' && ok "2454-9 a comment inside an op
 prefix /* a comment */ operator /
 _ = 6 ≈ /withAnimation { 4 } / 2
 EOF
+mkdir -p "$RM_DIR/op-other"; printf 'prefix operator /\n' > "$RM_DIR/op-other/Operators.swift"
+rm_case op-other V.swift finding << 'EOF' && ok "2454-10 an operator declared in another Swift file keeps the division reading" || bad "2454-10 an operator declared in another Swift file keeps the division reading"
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
 rm -rf "$RM_DIR"
 
 echo ""

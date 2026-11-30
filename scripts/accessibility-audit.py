@@ -300,12 +300,26 @@ def _swift_operator_char(ch):
     return any(a <= o <= b for a, b in _SWIFT_OP_HEAD)
 
 
-def motion_code(content, objc=False):
+def swift_operator_free(files):
+    # An operator may be declared in any Swift file of the project, so one use anywhere keeps the old reading.
+    for f in files:
+        if not f.endswith(".swift"):
+            continue
+        try:
+            with open(f, encoding="utf-8", errors="ignore") as fh:
+                if _OPERATOR_WORD.search(fh.read()):
+                    return False
+        except OSError:
+            return False
+    return True
+
+
+def motion_code(content, objc=False, op_free=False):
     """Blank comments and string contents but keep Swift interpolations, so only code is read.
     Objective-C comments do not nest, and a character literal never opens a string."""
     out = list(content)
     n = len(content)
-    op_rule = not objc and not _OPERATOR_WORD.search(content)
+    op_rule = op_free and not objc and not _OPERATOR_WORD.search(content)
 
     def blank(a, b):
         for k in range(a, b):
@@ -722,6 +736,7 @@ def run_rule_scan(rule_id, ios_files, android_files):
 
     elif rule_id == "APPLE-ACCESSIBILITY-REDUCEMOTION":
         # Find transition, withAnimation or UIView.animate without checking reduce motion
+        op_free = swift_operator_free(ios_files)
         for f in ios_files:
             if not (f.endswith(".swift") or f.endswith(".m")):
                 continue
@@ -730,7 +745,7 @@ def run_rule_scan(rule_id, ios_files, android_files):
             except Exception:
                 continue
 
-            code = motion_code(content, objc=f.endswith(".m"))
+            code = motion_code(content, objc=f.endswith(".m"), op_free=op_free)
             if "withAnimation" in code or "UIView.animate" in code:
                 if "isReduceMotionEnabled" not in code and "accessibilityReduceMotion" not in code:
                     findings.append({

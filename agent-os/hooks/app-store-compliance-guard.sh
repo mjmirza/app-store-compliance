@@ -3416,12 +3416,22 @@ def resolve_js(dirn, spec):
     return []
 
 
+ENTRY_FIELDS = {
+    "module", "exports", "browser", "react-native", "types", "typings", "source", "jsnext:main",
+    "es2015", "es2017", "esnext", "esm", "unpkg", "jsdelivr", "svelte", "style", "deno", "bun", "imports",
+}
+
+
 def resolve_main(b, pkg):
     # A folder import loads its package.json main field, followed only while it stays inside that folder.
     try:
         with open(pkg, encoding="utf-8") as fh:
-            main = json.load(fh).get("main")
+            data = json.load(fh)
+        main = data.get("main")
     except (OSError, ValueError, AttributeError):
+        return []
+    # A bundler may load another entry field instead of main, so any of them gives no clearance.
+    if any(k in data for k in ENTRY_FIELDS):
         return []
     m = os.path.normpath(os.path.join(b, main)) if isinstance(main, str) and main else ""
     if not m.startswith(b + os.sep):
