@@ -491,8 +491,8 @@ permission_at() {
 }
 
 # Braintree imports and modules, and braintree anywhere except right after @, the helper scope (sanitize-url).
-# The bare capitalised word is a place name in UI text, so only BraintreeCore style module names count.
-BRAINTREE_SDK='import[[:space:]]+<?Braintree|Braintree[A-Z]|(^|[^@])braintree'
+# Capitalised Braintree counts only in an import, since a type or a town name in UI text is not the SDK.
+BRAINTREE_SDK='import[[:space:]]+<?Braintree|(^|[^@])braintree'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).

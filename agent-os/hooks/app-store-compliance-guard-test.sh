@@ -1558,7 +1558,7 @@ rm -rf "$D"
 D="$(mk_bt_ios Pay.swift 'import SwiftUI' 'import Braintree' 'let client = BTAPIClient(authorization: token)')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "import Braintree fires Apple external payment" || bad "import Braintree fires Apple external payment"
 rm -rf "$D"
-D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct Town: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct BraintreeView: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
 rm -rf "$D"
 # An Ionic Native import path holds braintree/ after a slash and still fires.

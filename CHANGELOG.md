@@ -6,7 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `APPLE-3.1.1-EXTERNAL-PAYMENT` and `GOOGLE-PLAY-BILLING` no longer fire on a package from the `@braintree/` npm scope, such as `@braintree/sanitize-url`, a URL helper that mermaid and many markdown renderers pull in. Before, an app that renders diagrams was blocked by a critical finding from its lockfile. Braintree's payment SDKs and every plugin that wraps one still fire, including `braintree-web`, `com.braintreepayments.api`, Ionic Native, Cordova, Capacitor and Flutter plugins. On iOS an `import Braintree` or a module such as `BraintreeDropIn` now fires too, while the town name Braintree in UI text does not. Contributed by @jayhemnani9910 (#2458).
+- `APPLE-3.1.1-EXTERNAL-PAYMENT` and `GOOGLE-PLAY-BILLING` no longer fire on a package from the `@braintree/` npm scope, such as `@braintree/sanitize-url`, a URL helper that mermaid and many markdown renderers pull in. Before, an app that renders diagrams was blocked by a critical finding from its lockfile. Braintree's payment SDKs and every plugin that wraps one still fire, including `braintree-web`, `com.braintreepayments.api`, Ionic Native, Cordova, Capacitor and Flutter plugins. On iOS an `import Braintree` or `import BraintreeDropIn` now fires too, while a type named `BraintreeView` or the town name Braintree in UI text does not. Credit to @jayhemnani9910 (#2458).
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
 
 ## 2.5.5 (2026-11-30)
