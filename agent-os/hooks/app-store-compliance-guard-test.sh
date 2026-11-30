@@ -4182,7 +4182,8 @@ rm -rf "$D"
 
 # ===== Rule precision round (October 2026 review). each case failed on the guard before its fix =====
 rr_run() { OUT="$(bash "$GUARD" "$1" 2>&1)"; RC=$?; }
-rr_has() { printf '%s\n' "$OUT" | grep -q -e "$1"; }
+# Here-string, not a pipe. grep -q stops at the first hit, and under pipefail the writer then dies of SIGPIPE, so a hit is reported as a miss.
+rr_has() { grep -q -e "$1" <<<"$OUT"; }
 rr_hook() {  # $1 command, $2 project dir. sets OUT (stdout and stderr) and RC
   OUT="$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1" | CLAUDE_PROJECT_DIR="$2" bash "$GUARD" 2>&1)"; RC=$?
 }
@@ -5406,7 +5407,7 @@ D="$(gs_ios Save.m 'UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem
 gs_check "a11y-5 a UIKit button in Objective-C without haptics is flagged" "$D" 'APPLE-ACCESSIBILITY-HAPTICS' 1
 D="$(gs_ios A.kt 'Image(painter = logo, contentDescription = null)')"; printf 'let logo = Image("logo")\n' > "$D/App/Z.swift"
 rr_run "$D"
-printf '%s\n' "$OUT" | grep -A1 'APPLE-ACCESSIBILITY-VOICEOVER' | grep -q 'file\. App/Z\.swift:1' && ok "gs a11y-6 the finding names the Swift file, not the Kotlin one" || bad "gs a11y-6 the finding names the Swift file, not the Kotlin one (rc=$RC)"
+grep -q 'file\. App/Z\.swift:1' <<<"$(grep -A1 'APPLE-ACCESSIBILITY-VOICEOVER' <<<"$OUT")" && ok "gs a11y-6 the finding names the Swift file, not the Kotlin one" || bad "gs a11y-6 the finding names the Swift file, not the Kotlin one (rc=$RC)"
 rm -rf "$D"
 
 # Sign in with Apple in React Native and Expo apps. The JS libraries never name SignInWithApple or
@@ -5748,7 +5749,7 @@ D="$(mk_android_perm '
 <data android:scheme="acme" />
 </intent-filter></activity></application>')"
 rr_run "$D"
-printf '%s\n' "$OUT" | grep -A1 'BOTH-UNSAFE-DEEPLINK' | grep -q 'file\. android/app/src/main/AndroidManifest\.xml:4$' && ok "gs dlq-5 the finding names the intent-filter scheme, not the <queries> one" || bad "gs dlq-5 the finding names the intent-filter scheme, not the <queries> one (rc=$RC)"
+grep -q 'file\. android/app/src/main/AndroidManifest\.xml:4$' <<<"$(grep -A1 'BOTH-UNSAFE-DEEPLINK' <<<"$OUT")" && ok "gs dlq-5 the finding names the intent-filter scheme, not the <queries> one" || bad "gs dlq-5 the finding names the intent-filter scheme, not the <queries> one (rc=$RC)"
 rm -rf "$D"
 
 D="$(mk_android_perm '')"; printf "android { compileSdk 36\n defaultConfig { ndk { abiFilters 'armeabi-v7a' } } }\n" > "$D/android/app/build.gradle"
@@ -5840,7 +5841,7 @@ gs_check "adid-5 a declared ACCESS_ADSERVICES_AD_ID permission is flagged" "$D" 
 D="$(mk_android_perm "<uses-permission $AD_PERM tools:node=\"remove\"/>")"; mkdir -p "$D/android/app/src/main/java"
 printf 'val info = AdvertisingIdClient.getAdvertisingIdInfo(context)\n' > "$D/android/app/src/main/java/Ads.kt"
 rr_run "$D"
-printf '%s\n' "$OUT" | grep -A1 'ANDROID-ADVERTISING-ID' | grep -q '^      file\. android/app/src/main/java/Ads\.kt:1$' && ok "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call" || bad "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call"
+grep -q '^      file\. android/app/src/main/java/Ads\.kt:1$' <<<"$(grep -A1 'ANDROID-ADVERTISING-ID' <<<"$OUT")" && ok "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call" || bad "gs adid-6 a removed permission never hides a getAdvertisingIdInfo call, and the finding names the call"
 rm -rf "$D"
 # The other Play permission checks read a removed permission the same way.
 D="$(mk_android_perm '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove"/>')"
@@ -6264,7 +6265,7 @@ mk_rn_ship() {  # a React Native app whose src/$1 holds $2
   printf '%s\n' "$2" > "$d/src/$1"
   echo "$d"
 }
-sh_at() { printf '%s\n' "$OUT" | grep -A1 'APPLE-2.1-STAGING-BACKEND' | grep -q "^      file\. $1\$"; }
+sh_at() { grep -q -e "^      file\. $1\$" <<<"$(grep -A1 -e 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")"; }
 D="$(mk_ship 'import Foundation
 
 let base = "http://localhost:3000"')"
@@ -7134,7 +7135,7 @@ for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 20; do
   mkdir -p "$D/src/f$i"; printf "it('renders', () => expect(render('lorem ipsum')).toBeTruthy())\n" > "$D/src/f$i/copy.test.ts"
 done
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-printf '%s\n' "$OUT" | grep -A1 'BOTH-PLACEHOLDER' | grep -q '^      file\. src/copy\.ts:1$' && ok "ptr-4 the placeholder finding names the shipping file, not a test file" || bad "ptr-4 the placeholder finding names the shipping file, not a test file"
+grep -q '^      file\. src/copy\.ts:1$' <<<"$(grep -A1 'BOTH-PLACEHOLDER' <<<"$OUT")" && ok "ptr-4 the placeholder finding names the shipping file, not a test file" || bad "ptr-4 the placeholder finding names the shipping file, not a test file"
 rm -rf "$D"
 
 # ImageCreator is discontinued in the 27 OS family. A call fires. The sheet, a comment, and a string do not.
