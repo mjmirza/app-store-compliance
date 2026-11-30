@@ -1279,8 +1279,13 @@ fl_case "rs-65 a same named no-op method does not clear another type's deletion"
   App/R.swift "$ZROOT" \
   App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete") { Noop.deleteAccount() }\n  }\n}\n' \
   "$HELPF" "$HELPC"
-# A # line inside a JS template literal is string text, never a directive (#2448).
+# A # line inside a JS template literal is string text, never a directive (#2448). The trusted parser
+# marks template text. Without it the follower reads the file as before, which the last control pins.
 TPLDEL='async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch(req);\n}\ndeleteAccount();\n'
+TPLLIVE='async function deleteAccount() { await axios.delete("/users/me"); }\ndeleteAccount();\n'
+DELJS="$(cd / && node -e 'process.stdout.write(require.resolve(process.argv[1]))' "${BABEL_PARSER_DIR:-$(npm root -g 2>/dev/null)/@babel/parser}" 2>/dev/null)"
+if [ -n "$DELJS" ]; then
+export ASC_DEL_JS_PARSER="$DELJS"
 fl_case "rs-66 an #if 0 line inside a template literal does not hide the deletion after it" "CLEAN" \
   App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
 fl_case "rs-66b an #if DEBUG line inside a template literal does not hide the deletion after it" "CLEAN" \
@@ -1288,7 +1293,6 @@ fl_case "rs-66b an #if DEBUG line inside a template literal does not hide the de
 fl_case "rs-66c a deletion quoted in a template after an #if 0 line is still no proof" "UNSURE" \
   App/account.ts 'async function deleteAccount() {\n  const example = `\n#if 0\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
 # A template inside a template expression nests, and its closing brace returns to the outer template.
-TPLLIVE='async function deleteAccount() { await axios.delete("/users/me"); }\ndeleteAccount();\n'
 fl_case "rs-66d an #if 0 in a nested template and an #endif in the outer one both stay string text" "CLEAN" \
   App/account.ts 'const HELP = `outer ${`\n#if 0\n`}\n#endif\n`;\n'"$TPLLIVE"
 fl_case "rs-66e an #if 0 in the outer template and an #endif in a nested one both stay string text" "CLEAN" \
@@ -1297,6 +1301,25 @@ fl_case "rs-66f an #if 0 after a closed nested template stays in the outer templ
   App/account.ts 'const HELP = `a ${`b`} c\n#if 0\n`;\n'"$TPLLIVE"
 fl_case "rs-66g an object literal brace in a template expression keeps the outer template" "CLEAN" \
   App/account.ts 'const HELP = `${ {k: 1}.k + `\n#if 0\n` }`;\n'"$TPLLIVE"
+fl_case "rs-66h a deletion inside a nested template is string text, not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `outer ${`\n#if 0\n    await axios.delete("/users/me");\n`}`;\n}\ndeleteAccount();\n'
+fl_case "rs-66i a regex holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /}/.test("") + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66j a block comment holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /* } */ 1 + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66k a line comment holding a template opener keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ 1 // ${\n}\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66l a real #if 0 outside any template still hides the deletion" "UNSURE" \
+  App/account.ts 'const HELP = `x`;\n#if 0\nasync function deleteAccount() { await axios.delete("/users/me"); }\n#endif\ndeleteAccount();\n'
+unset ASC_DEL_JS_PARSER
+dw_case "rs-66n the guard finds the parser itself and keeps a template #if 0 from hiding the deletion" quiet \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL" \
+  App/c.ts 'export const C = "mailto:help@x.io";\n'
+else
+  echo "SKIP  rs-66 to rs-66l need node and @babel/parser"
+fi
+fl_case "rs-66m with no parser an #if 0 inside a template is read as before" "UNSURE" \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
 # Send ordering. Each case failed a changed copy of the check that every other case passed (#2448).
 fl_case "rs-67 a send earlier on the line that sets DELETE is not a deletion" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  _ = try await URLSession.shared.data(for: request); request.httpMethod = "DELETE"\n}\n' \

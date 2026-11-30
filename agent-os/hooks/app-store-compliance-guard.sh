@@ -4940,9 +4940,14 @@ ENTPY
   fi
   del_follow() {  # follows the deleting code into the functions and constants it uses. WEAK<tab>file<tab>line, CLEAN or UNSURE
     command -v python3 >/dev/null 2>&1 || { echo UNSURE; return; }
-    python3 -c "$(cat <<'DELPY'
+    # A trusted parser marks JS template text. Without one the follower reads JS as it always has.
+    local djs=""
+    command -v node >/dev/null 2>&1 && grep -qE '\.(js|jsx|ts|tsx|mjs|cjs)$' "$FILELIST" && djs="$(js_parser)"
+    ASC_DEL_JS_PARSER="$djs" python3 -c "$(cat <<'DELPY'
+import json
 import os
 import re
+import subprocess
 import sys
 
 LP, RP, LB, RB, DQ, SQ, BS = (
@@ -5404,49 +5409,50 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
-def tpl_blank(lines):
-    # JS lines with every string and template body turned to spaces. A template expression opens code,
-    # which may open a template of its own, and its closing brace returns to the outer template.
-    text, out, stack, k = NL.join(lines), [], ["code"], 0
-    q, n, dollar = None, len(NL.join(lines)), chr(36)
-    while k < n:
-        ch, top = text[k], stack[-1]
-        if q:
-            if ch == BS and k + 1 < n:
-                out.append("  " if text[k + 1] != NL else " " + NL)
-                k += 2
-                continue
-            if ch == NL or ch == q:
-                q = None
-            out.append(ch if ch in (NL, DQ, SQ) else " ")
-        elif top == "tpl":
-            if ch == BS and k + 1 < n:
-                out.append("  " if text[k + 1] != NL else " " + NL)
-                k += 2
-                continue
-            if ch == BQ:
-                stack.pop()
-                out.append(ch)
-            elif ch == dollar and text[k + 1 : k + 2] == LB:
-                stack.append("expr")
-                out.append(ch + LB)
-                k += 2
-                continue
-            else:
-                out.append(NL if ch == NL else " ")
-        else:
-            if ch in (DQ, SQ):
-                q = ch
-            elif ch == BQ:
-                stack.append("tpl")
-            elif ch == LB:
-                stack.append("brace")
-            elif ch == RB and len(stack) > 1:
-                stack.pop()
-            out.append(ch)
-        k += 1
-    res = "".join(out).split(NL)
-    return res if len(res) == len(lines) else blank_all(lines)
+# Prints the indexes of lines whose first non-space character sits in template literal text, read by
+# the trusted parser. Exits non zero when the file does not parse, so the caller reads it as before.
+TPL_JS = """
+const fs = require("fs");
+const parse = require(process.argv[1]).parse;
+const f = process.argv[2];
+const code = fs.readFileSync(f, "utf8");
+const ts = /[.][cm]?tsx?$/.test(f);
+const plugins = ts ? (/[.]tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+let ast;
+try {
+  ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true,
+    allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true,
+    plugins: plugins.concat(["decorators-legacy"]) });
+} catch (e) { process.exit(3); }
+const spans = [];
+const seen = new Set();
+const todo = [ast.program];
+const skip = new Set(["loc", "leadingComments", "trailingComments", "innerComments"]);
+while (todo.length) {
+  const n = todo.pop();
+  if (!n || typeof n !== "object" || seen.has(n)) continue;
+  seen.add(n);
+  if (n.type === "TemplateElement") spans.push([n.start, n.end]);
+  for (const k of Object.keys(n)) {
+    if (skip.has(k)) continue;
+    const v = n[k];
+    if (Array.isArray(v)) { for (const x of v) todo.push(x); } else if (v && typeof v === "object") todo.push(v);
+  }
+}
+const out = [];
+const blankc = new Set([32, 9, 13]);
+let at = 0;
+code.split(String.fromCharCode(10)).forEach(function (line, i) {
+  let m = 0;
+  while (m < line.length && blankc.has(line.charCodeAt(m))) m++;
+  if (m < line.length) {
+    const o = at + m;
+    if (spans.some(function (s) { return s[0] <= o && o < s[1]; })) out.push(i);
+  }
+  at += line.length + 1;
+});
+process.stdout.write(JSON.stringify(out));
+"""
 
 
 def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
@@ -6018,10 +6024,18 @@ def main():
             scl_memo[p] = [scrub(x) for x in nocom[p]]
         return scl_memo[p]
 
-    def pp_lines(p):
-        # Lines as a directive reads them. In JS a template literal running over lines hides each # line it holds.
+    def tpl_lines(p):
+        # JS lines that open inside template literal text, by the trusted parser. Without it, or when the
+        # file does not parse, no line is set aside and the file is read as before.
         if p not in pp_memo:
-            pp_memo[p] = tpl_blank(nocom[p]) if p.endswith(JS_EXT) else nocom[p]
+            got, js = set(), os.environ.get("ASC_DEL_JS_PARSER", "")
+            if js and p.endswith(JS_EXT):
+                try:
+                    r = subprocess.run(["node", "-e", TPL_JS, js, p], capture_output=True, text=True, timeout=20, cwd="/")
+                    got = set(json.loads(r.stdout)) if r.returncode == 0 else set()
+                except Exception:
+                    got = set()
+            pp_memo[p] = got
         return pp_memo[p]
 
     def debug_lines(p):
@@ -6030,7 +6044,7 @@ def main():
             return dbg_memo[p]
         out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
-            t = pp_lines(p)[j].strip()
+            t = "" if j in tpl_lines(p) else raw.strip()
             # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
                 cond = t[3:]
@@ -6423,9 +6437,10 @@ def main():
         # and any text between triple quotes. Wider than exact on purpose, so doubt fires the finding.
         if p in dead_memo:
             return dead_memo[p]
-        out, stack, inside = set(), [], False
+        # Template text never runs, so a call or a use written in it proves nothing.
+        out, stack, inside = set(tpl_lines(p)), [], False
         for j, raw in enumerate(nocom[p]):
-            t = pp_lines(p)[j].strip()
+            t = "" if j in tpl_lines(p) else raw.strip()
             if raw.count(DQ * 3):
                 out.add(j)
                 if raw.count(DQ * 3) % 2:
