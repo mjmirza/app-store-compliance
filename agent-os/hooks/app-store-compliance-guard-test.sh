@@ -5489,11 +5489,11 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-14 a multiline Invertase LOGIN request counts" || bad "siwa-14 a multiline Invertase LOGIN request counts"
 rm -rf "$D"
 # Issue #2378. @react-native-google-signin exports GoogleSignin, lower-case i. No GoogleSignIn import here.
-mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = src/signIn.ts
+mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = source, $3 = file name under src (signIn.ts)
   local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
   printf '<plist/>' > "$d/ios/App/Info.plist"
   printf '{"name":"t","dependencies":{"react-native":"0.80.0","@react-native-google-signin/google-signin":"16.0.0"%s}}\n' "$1" > "$d/package.json"
-  printf '%s\n' "$2" > "$d/src/signIn.ts"
+  printf '%s\n' "$2" > "$d/src/${3:-signIn.ts}"
   echo "$d"
 }
 D="$(mk_rn_gsi '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
@@ -5521,8 +5521,8 @@ D="$(mk_rn_gsi '' 'export const n = 1;')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-5 the google-signin package name alone stays silent" || bad "gsi-5 the google-signin package name alone stays silent"
 rm -rf "$D"
-gsi_case() {  # $1 label, $2 extra deps, $3 src/signIn.ts, $4 expect present (1) or absent (0)
-  local d; d="$(mk_rn_gsi "$2" "$3")"
+gsi_case() {  # $1 label, $2 extra deps, $3 source, $4 expect present (1) or absent (0), $5 file name
+  local d; d="$(mk_rn_gsi "$2" "$3" "${5:-}")"
   OUT="$(bash "$GUARD" "$d" 2>&1)"
   if [ "$4" = 1 ]; then rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"
   else rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"; fi
@@ -5555,6 +5555,23 @@ export const apple = () => appleAuth.performRequest(options);" 1
 gsi_case "gsi-15 a namespace import used only for an enum is still flagged" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
 $GSI_CALL
 export const t = Apple.AppleAuthenticationScope.EMAIL;" 1
+# A complete call in a comment or a string is not a call, whichever reader runs.
+gsi_case "gsi-16 a complete GoogleSignin call in a line comment stays silent" '' '// GoogleSignin.signIn()
+export const n = 1;' 0
+gsi_case "gsi-17 a complete GoogleSignin call in a string stays silent" '' 'export const doc = "GoogleSignin.signIn()";' 0
+# These need @babel/parser, which CI installs globally. A real call is a CallExpression in the syntax tree.
+gsi_parser="${BABEL_PARSER_DIR:-}"
+[ -f "$gsi_parser/package.json" ] || gsi_parser="$(npm root -g 2>/dev/null)/@babel/parser"
+if command -v node >/dev/null 2>&1 && [ -f "$gsi_parser/package.json" ]; then
+  gsi_case "gsi-18 a method named signInAsync is not a call of the Expo import" "$EXPO_DEP" 'import { signInAsync } from "expo-apple-authentication";
+export const google = { signInAsync() { return GoogleSignIn.signIn(); } };' 1
+  gsi_case "gsi-19 a GoogleSignin call inside a regex literal stays silent" '' 'export const pattern = /GoogleSignin.signIn()/;' 0
+  gsi_case "gsi-20 a GoogleSignin call as text in a nested template stays silent" '' 'export const help = `Example: ${`GoogleSignin.signIn()`}`;' 0
+  gsi_case "gsi-21 a GoogleSignin call written as JSX text stays silent" '' 'export const H = () => <Text>GoogleSignin.signIn()</Text>;' 0 Help.tsx
+  gsi_case "gsi-22 a real GoogleSignin call inside a template interpolation is flagged" '' 'export const go = () => `${GoogleSignin.signIn()}`;' 1
+else
+  printf 'SKIP  gsi-18 to gsi-22 need node and @babel/parser\n'
+fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
 let c = CKContainer.default()')"

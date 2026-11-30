@@ -15,7 +15,7 @@ log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compl
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0
-cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
+cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -4271,9 +4271,98 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if code_has 'CNContactStore'; then
     config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
+# Real login calls, read by the trusted @babel/parser (#2378). Prints file, g and a, where g is 1 for a
+# GoogleSignin login call and a is 1 for a started Sign in with Apple, or file and ? when it cannot parse.
+LOGIN_CALLS_JS='const fs = require("fs");
+const { parse } = require(process.argv[1]);
+const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
+const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
+const EXPO_SRC = "expo-apple-authentication";
+const name = (n) => n && n.type === "Identifier" ? n.name : null;
+const member = (c) => c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null;
+const prop = (m) => !m.computed ? name(m.property) : (m.property.type === "StringLiteral" ? m.property.value : null);
+const keyName = (k) => name(k) || (k && k.type === "StringLiteral" ? k.value : null);
+const isLogin = (v) => { const m = member(v); return !!m && prop(m) === "LOGIN" && !!member(m.object) && prop(m.object) === "Operation" && name(m.object.object) === "appleAuth"; };
+const loginObj = (o) => !!o && o.type === "ObjectExpression" && o.properties.some((p) => p.type === "ObjectProperty" && keyName(p.key) === "requestedOperation" && isLogin(p.value));
+const out = [];
+for (const f of fs.readFileSync(0, "utf8").split("\n")) {
+  if (!f) continue;
+  let code;
+  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  const ts = /\.(ts|tsx|mts|cts)$/.test(f);
+  const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+  let ast;
+  try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
+  catch (e) { out.push(f + "\t?"); continue; }
+  const calls = [], named = new Set(), spaces = new Set(), required = new Set(), declared = new Map(), inits = new Map();
+  const decl = (n) => { if (n) declared.set(n, (declared.get(n) || 0) + 1); };
+  const st = [ast];
+  while (st.length) {
+    const n = st.pop();
+    if (!n || typeof n !== "object") continue;
+    if (Array.isArray(n)) { for (const x of n) st.push(x); continue; }
+    const t = n.type;
+    if (t === "CallExpression" || t === "OptionalCallExpression") calls.push(n);
+    else if (t === "ImportDeclaration" && n.source.value === EXPO_SRC && n.importKind !== "type") {
+      for (const s of n.specifiers) {
+        if (s.type === "ImportSpecifier" && s.importKind !== "type" && keyName(s.imported) === "signInAsync") named.add(s.local.name);
+        else if (s.type === "ImportNamespaceSpecifier") spaces.add(s.local.name);
+      }
+    } else if (t === "VariableDeclarator") {
+      const id = name(n.id), i = n.init;
+      if (id) { decl(id); if (!inits.has(id)) inits.set(id, []); inits.get(id).push(i); }
+      else decl(null);
+      if (id && i && i.type === "CallExpression" && name(i.callee) === "require" && i.arguments.length === 1 && i.arguments[0].type === "StringLiteral" && i.arguments[0].value === EXPO_SRC) { spaces.add(id); required.add(id); }
+    } else if (t === "ClassDeclaration") decl(name(n.id));
+    else if (t === "CatchClause") decl(name(n.param));
+    if (t === "FunctionDeclaration" || t === "FunctionExpression") decl(name(n.id));
+    if (Array.isArray(n.params)) for (const p of n.params) decl(name(p && p.type === "AssignmentPattern" ? p.left : p));
+    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push(n[k]);
+  }
+  // A name bound again anywhere in the file is not trusted to still be the import.
+  const own = (v, base) => (declared.get(v) || 0) === base;
+  const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
+  let g = 0, a = 0;
+  for (const c of calls) {
+    const m = member(c.callee), p = m ? prop(m) : null, obj = m ? name(m.object) : null;
+    if (obj === "GoogleSignin" && GSI.has(p)) g = 1;
+    if (obj === "AppleAuthentication" && p === "signInAsync") a = 1;
+    if (p === "performRequest") {
+      const arg = c.arguments[0];
+      if (loginObj(arg)) a = 1;
+      else if (!android && name(arg) && own(arg.name, 1) && (inits.get(arg.name) || []).length === 1 && loginObj(inits.get(arg.name)[0])) a = 1;
+    }
+    if (android) continue;
+    if (name(c.callee) && named.has(c.callee.name) && own(c.callee.name, 0)) a = 1;
+    if (p === "signInAsync" && obj && spaces.has(obj) && own(obj, required.has(obj) ? 1 : 0)) a = 1;
+  }
+  out.push(f + "\t" + g + "\t" + a);
+}
+process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
+js_login_calls() {  # 0 when $FILELIST.login holds parser results for the current file list
+  local key
+  key="$FILELIST:$(cksum < "$FILELIST" 2>/dev/null)"
+  if [ "${LOGIN_CALLS_KEY:-}" != "$key" ]; then
+    LOGIN_CALLS_KEY="$key"; LOGIN_CALLS_OK=0
+    local parser=""
+    command -v node >/dev/null 2>&1 && parser="$(js_parser)"
+    if [ -n "$parser" ] && : > "$FILELIST.login" 2>/dev/null; then
+      grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | node -e "$LOGIN_CALLS_JS" "$parser" > "$FILELIST.login" 2>/dev/null && LOGIN_CALLS_OK=1
+    fi
+  fi
+  [ "$LOGIN_CALLS_OK" = 1 ]
+}
+login_ast_has() {  # $1 is 2 for a GoogleSignin call, 3 for an Apple login
+  js_login_calls && awk -F'\t' -v c="$1" '$2 != "?" && $c == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
+}
+login_text_files() {  # files read as text. All JS and TS with no parser, only the ones it could not parse otherwise
+  if js_login_calls; then awk -F'\t' '$2 == "?" { print $1 }' "$FILELIST.login"; else grep -E '[.][cm]?[jt]sx?$' "$FILELIST"; fi
+}
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
-    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
+    login_ast_has 3 && return 0
+    local tf; tf="$(login_text_files)"; [ -n "$tf" ] || return 1
+    printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
 import re
 import sys
 
@@ -4325,11 +4414,13 @@ sys.exit(1)
 SIWAPY
   )" 2>/dev/null
   }
-  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a login call counts, read with
-  # comments and strings removed, so a TODO or an unused import stays silent (#2378).
+  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a login call counts, read by the
+  # parser or, with none, as text without comments, so a TODO or an unused import stays silent (#2378).
   js_google_signin_called() {
     [ -s "$FILELIST" ] || return 1
-    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'GSIPY'
+    login_ast_has 2 && return 0
+    local tf; tf="$(login_text_files)"; [ -n "$tf" ] || return 1
+    printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'GSIPY'
 import re
 import sys
 
