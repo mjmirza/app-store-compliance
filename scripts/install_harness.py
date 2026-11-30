@@ -448,25 +448,28 @@ def plugin_source(guard):
         OPENCODE_HEADER
         + 'import { spawnSync } from "node:child_process";\n'
         + 'import { existsSync } from "node:fs";\n\n'
+        "const wslInitText = /WslRegisterDistribution|0x8007019e|Wsl\\/|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)/i;\n"
         "const bashCommand = () => {\n"
-        '  if (process.platform === "win32") {\n'
-        "    const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
-        '    if (process.env.LOCALAPPDATA) bases.push(process.env.LOCALAPPDATA + "/Programs");\n'
-        "    for (const b of bases) {\n"
-        '      if (!b) continue;\n'
-        '      for (const sub of ["Git/bin", "Git/usr/bin"]) {\n'
-        '        const p = b + "/" + sub + "/bash.exe";\n'
-        "        if (existsSync(p)) return p;\n"
-        "      }\n"
-        "    }\n"
-        '    for (const d of (process.env.PATH || process.env.Path || "").split(";")) {\n'
-        '      if (!d || !/git/i.test(d) || /system32/i.test(d)) continue;\n'
-        '      const p = d.replace(/\\\\+$/, "") + "/bash.exe";\n'
+        "  if (process.platform !== \"win32\") return \"bash\";\n"
+        "  for (const raw of (process.env.PATH || process.env.Path || \"\").split(\";\")) {\n"
+        "    const d = raw.trim().replace(/^\"|\"$/g, \"\").replace(/[\\\\/]+$/, \"\");\n"
+        "    if (!d || !existsSync(d + \"/bash.exe\")) continue;\n"
+        "    if (!/[\\\\/](system32|windowsapps)$/i.test(d)) return \"bash\";\n"
+        "    break;\n"
+        "  }\n"
+        "  const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
+        "  if (process.env.LOCALAPPDATA) bases.push(process.env.LOCALAPPDATA + \"/Programs\");\n"
+        "  for (const b of bases) {\n"
+        "    if (!b) continue;\n"
+        "    for (const sub of [\"Git/bin\", \"Git/usr/bin\"]) {\n"
+        "      const p = b + \"/\" + sub + \"/bash.exe\";\n"
         "      if (existsSync(p)) return p;\n"
         "    }\n"
         "  }\n"
-        '  return "bash";\n'
-        "};\n\n"
+        "  return \"bash\";\n"
+        "};\n"
+        "\n"
+
         "export const AppStoreCompliance = async ({ directory }) => ({\n"
         '  "tool.execute.before": async (input, output) => {\n'
         '    if (input.tool !== "bash") return;\n'
@@ -481,7 +484,7 @@ def plugin_source(guard):
         '      encoding: "utf8", timeout: 120000, cwd: directory,\n'
         "    });\n"
         '    if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || "") || "Blocked by the App Store compliance guard.");\n'
-        '    const wslInit = /WslRegisterDistribution|0x8007019e|Windows Subsystem for Linux/i.test((r.stdout || "") + (r.stderr || ""));\n'
+        '    const wslInit = process.platform === \"win32\" && r.status === 1 && wslInitText.test((r.stdout || "") + (r.stderr || ""));\n'
         "    if (r.error || wslInit || (r.status !== 0 && r.status !== 1)) {\n"
         '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : wslInit ? "the WSL launcher failed to start instead of running the guard" : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
         '      if (/fastlane|eas |xcrun|altool|notarytool|transporter|gradle|bundletool|xcodebuild|flutter|expo|capacitor|cap |cordova|ionic|unity|dotnet|tauri|npm|pnpm|yarn|bun |make|turbo|nx |lerna/i.test(command.replace(/[\\\\\\x27"`]/g, "").replace(/\\s+/g, " "))) throw new Error(why);\n'
@@ -1219,27 +1222,37 @@ def sample_app():
     return d
 
 
-WSL_INIT_FAILURES = (
-    "WslRegisterDistribution",
-    "0x8007019e",
-    "Windows Subsystem for Linux",
-    "wsl.dll",
+BACKSLASH = chr(92)
+
+WSL_INIT_FAILURE = re.compile(
+    r"WslRegisterDistribution|0x8007019e|Wsl/|wsl\.dll|Windows Subsystem for Linux "
+    r"(has no installed distributions|optional component is not enabled|instance has terminated)",
+    re.I,
 )
 
 
+def _is_wsl_launcher(path):
+    folder = path.replace(BACKSLASH, "/").rstrip("/").rsplit("/", 1)[0].lower()
+    return folder.endswith("/system32") or folder.endswith("/windowsapps")
+
+
+def _on_windows():
+    return os.name == "nt"
+
+
 def bash_executable(which=None, isfile=None, environ=None, name=None):
-    """The bash that runs guard hook commands. On Windows a bare `bash` can resolve
-    to the WSL launcher even when Git Bash is installed, so prefer an explicit Git
-    Bash executable. Anywhere else, and when no Git Bash is found, plain "bash"."""
+    """The bash that runs guard hook commands. Plain "bash", as before, unless on
+    Windows the first bash on PATH is the WSL launcher or there is none. Then an
+    installed Git Bash from the standard install folders, if one exists (#2445)."""
     if (name if name is not None else os.name) != "nt":
         return "bash"
     which = shutil.which if which is None else which
     isfile = os.path.isfile if isfile is None else isfile
     environ = os.environ if environ is None else environ
-    candidates = []
     found = which("bash")
-    if found:
-        candidates.append(found)
+    if found and not _is_wsl_launcher(found):
+        return "bash"
+    candidates = []
     for var in ("ProgramFiles", "ProgramFiles(x86)"):
         base = environ.get(var)
         if base:
@@ -1249,8 +1262,7 @@ def bash_executable(which=None, isfile=None, environ=None, name=None):
     if local:
         candidates.append(os.path.join(local, "Programs", "Git", "bin", "bash.exe"))
     for c in candidates:
-        norm = c.replace("/", "\\").lower()
-        if "\\git\\" in norm and "system32" not in norm and isfile(c):
+        if isfile(c):
             return c
     return "bash"
 
@@ -1270,7 +1282,7 @@ def run_hook(cmd_line, payload, cwd, tool=None):
     except OSError as e:
         return 126, str(e)
     out = (r.stdout + r.stderr).strip()
-    if r.returncode == 1 and any(s in out for s in WSL_INIT_FAILURES):
+    if r.returncode == 1 and _on_windows() and WSL_INIT_FAILURE.search(out):
         # the WSL launcher failing to start is an interpreter failure (126),
         # not a guard that let the command through with exit 1 (#2445)
         return 126, out

@@ -641,51 +641,44 @@ OUT="$(run --tool)"; RC=$?
 OUT="$(run --tool gemini --dry-run)"; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$H/.gemini" ] && [ ! -e "$H/.agents" ] && ok "--dry-run writes nothing" || bad "--dry-run writes nothing (rc=$RC)"
 
-# 11 the hook runner resolves Git Bash explicitly on Windows, not the WSL launcher (#2445)
-python3 - <<'PY' && ok "bash_executable prefers Git Bash over the WSL launcher on Windows" || bad "bash_executable prefers Git Bash over the WSL launcher on Windows"
+# 11 the hook runner keeps the PATH bash and only skips the WSL launcher on Windows (#2445)
+python3 - <<'PY' && ok "bash_executable keeps the PATH bash and replaces only the WSL launcher with Git Bash" || bad "bash_executable keeps the PATH bash and replaces only the WSL launcher with Git Bash"
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import install_harness as ih
+B = chr(92)
 
 def norm(p):
-    return p.replace("/", "\\").lower()
+    return p.replace("/", B).lower()
 
-# Windows with the WSL launcher first in PATH: the explicit Git Bash wins.
-got = ih.bash_executable(
-    name="nt",
-    which=lambda n: "C:\\Windows\\System32\\bash.exe",
-    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
-    environ={"ProgramFiles": "C:\\Program Files"},
-)
-assert norm(got) == "c:\\program files\\git\\bin\\bash.exe", got
+git = lambda p: norm(p).endswith(B + "git" + B + "bin" + B + "bash.exe")
+pf = {"ProgramFiles": "C:" + B + "Program Files"}
 
-# Windows with Git Bash first in PATH: used as-is.
-got = ih.bash_executable(
-    name="nt",
-    which=lambda n: "C:\\Program Files\\Git\\bin\\bash.exe",
-    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
-    environ={},
-)
-assert norm(got) == "c:\\program files\\git\\bin\\bash.exe", got
+# The WSL launcher first in PATH: the installed Git Bash wins.
+got = ih.bash_executable(name="nt", which=lambda n: "C:" + B + "Windows" + B + "System32" + B + "bash.exe", isfile=git, environ=pf)
+assert norm(got) == norm("C:/Program Files/Git/bin/bash.exe"), got
 
-# Windows without Git Bash anywhere: unchanged behaviour.
-got = ih.bash_executable(
-    name="nt",
-    which=lambda n: "C:\\Windows\\System32\\bash.exe",
-    isfile=lambda p: norm(p).endswith("git\\bin\\bash.exe"),
-    environ={},
-)
+# The Store WSL launcher in WindowsApps is the same case.
+got = ih.bash_executable(name="nt", which=lambda n: "C:" + B + "Users" + B + "a" + B + "AppData" + B + "Local" + B + "Microsoft" + B + "WindowsApps" + B + "bash.exe", isfile=git, environ=pf)
+assert norm(got) == norm("C:/Program Files/Git/bin/bash.exe"), got
+
+# Any other bash first in PATH (Git Bash, MSYS2, Cygwin) is left alone, as on main.
+for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe", "C:/repo/digital-tools/bash.exe"):
+    got = ih.bash_executable(name="nt", which=lambda n, f=first: f.replace("/", B), isfile=git, environ=pf)
+    assert got == "bash", (first, got)
+
+# The WSL launcher and no Git Bash installed: unchanged.
+got = ih.bash_executable(name="nt", which=lambda n: "C:" + B + "Windows" + B + "System32" + B + "bash.exe", isfile=git, environ={})
 assert got == "bash", got
 
-# Not Windows: unchanged behaviour.
+# Not Windows: unchanged.
 assert ih.bash_executable(name="posix") == "bash"
 PY
 
-# 12 run_hook runs the resolved executable, a WSL init failure is not a guard result, and the plugin resolves bash (#2445)
+# 12 run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows (#2445)
 STUB="$WORK/bashstub$RANDOM"; mkdir -p "$STUB"
 cat > "$STUB/bash" <<'SH'
 #!/usr/bin/env bash
-if [ "$2" = "wsl-init" ]; then printf '%s\n' "WslRegisterDistribution failed with error: 0x8007019e" >&2; exit 1; fi
 echo "stub-bash $2"
 SH
 cat > "$STUB/wslbash" <<'SH'
@@ -693,34 +686,80 @@ cat > "$STUB/wslbash" <<'SH'
 printf '%s\n' "The Windows Subsystem for Linux optional component is not enabled" >&2
 exit 1
 SH
-chmod +x "$STUB/bash" "$STUB/wslbash"
-python3 - "$STUB/bash" "$STUB/wslbash" <<'PY' && ok "run_hook runs the resolved bash and reads a WSL init failure as 126" || bad "run_hook runs the resolved bash and reads a WSL init failure as 126"
+cat > "$STUB/notebash" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "Project. C:/Windows Subsystem for Linux/App" "note: one medium finding"
+exit 1
+SH
+chmod +x "$STUB/bash" "$STUB/wslbash" "$STUB/notebash"
+python3 - "$STUB" <<'PY' && ok "run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows" || bad "run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows"
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import install_harness as ih
-stub, wslstub = sys.argv[1], sys.argv[2]
-ih.bash_executable = lambda: stub
+stub = sys.argv[1]
+ih.bash_executable = lambda: stub + "/bash"
 rc, out = ih.run_hook("ignored", {}, os.getcwd())
-assert rc == 0, rc
-assert out == "stub-bash ignored", out
-# a WSL launcher init failure is an interpreter failure, not a guard exit code
-ih.bash_executable = lambda: wslstub
+assert (rc, out) == (0, "stub-bash ignored"), (rc, out)
+ih._on_windows = lambda: True
+ih.bash_executable = lambda: stub + "/wslbash"
 rc, out = ih.run_hook("ignored", {}, os.getcwd())
 assert rc == 126, (rc, out)
+# a guard result that only names a folder with that phrase is still the guard's exit 1
+ih.bash_executable = lambda: stub + "/notebash"
+rc, out = ih.run_hook("ignored", {}, os.getcwd())
+assert rc == 1, (rc, out)
+# off Windows the launcher text is never reinterpreted
+ih._on_windows = lambda: False
+ih.bash_executable = lambda: stub + "/wslbash"
+rc, out = ih.run_hook("ignored", {}, os.getcwd())
+assert rc == 1, (rc, out)
 # control: the real bash still runs a real command
 ih.bash_executable = lambda: "bash"
 rc, out = ih.run_hook("echo control", {}, os.getcwd())
-assert rc == 0 and out == "control", (rc, out)
+assert (rc, out) == (0, "control"), (rc, out)
 PY
-python3 - <<'PY' && ok "the generated OpenCode plugin resolves bash before spawnSync" || bad "the generated OpenCode plugin resolves bash before spawnSync"
+
+# 13 the generated OpenCode plugin runs Git Bash past the WSL launcher and refuses a submit when the launcher fails (#2445)
+if command -v node >/dev/null 2>&1; then
+  P13="$WORK/plug13$RANDOM"; mkdir -p "$P13/PF/Git/bin" "$P13/System32" "$P13/other"
+  python3 - "$P13/plugin.mjs" "$P13/guard.sh" <<'PY'
 import os, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
 import install_harness as ih
-src = ih.plugin_source("g.sh")
-assert "spawnSync(bashCommand()" in src, "the plugin still spawns a bare bash"
-assert "win32" in src and "Git" in src, "the plugin has no Git Bash resolution"
-assert "Windows Subsystem for Linux" in src, "the plugin cannot tell a WSL init failure from a guard result"
+open(sys.argv[1], "w").write(ih.plugin_source(sys.argv[2]))
 PY
+  printf '#!/bin/bash\nexit 0\n' > "$P13/guard.sh"
+  printf '#!/bin/bash\necho "git bash ran $1" > "%s/marker"\nexit 2\n' "$P13" > "$P13/PF/Git/bin/bash.exe"
+  printf '#!/bin/bash\necho "WslRegisterDistribution failed with error: 0x8007019e" >&2\nexit 1\n' > "$P13/System32/bash.exe"
+  cp "$P13/System32/bash.exe" "$P13/System32/bash"
+  printf '#!/bin/bash\necho "Project. /work/Windows Subsystem for Linux has no installed distributions/App"\necho "CLEAR. 0 critical risks"\nexit 0\n' > "$P13/other/bash"
+  cp "$P13/other/bash" "$P13/other/bash.exe"
+  chmod +x "$P13/PF/Git/bin/bash.exe" "$P13/System32/bash.exe" "$P13/System32/bash" "$P13/other/bash" "$P13/other/bash.exe" "$P13/guard.sh"
+  RES="$(P13="$P13" node --input-type=module -e '
+const d = process.env.P13;
+const real = process.platform;
+const go = async (platform, path, pf) => {
+  Object.defineProperty(process, "platform", { value: platform });
+  process.env.PATH = path;
+  if (pf) process.env.ProgramFiles = pf; else delete process.env.ProgramFiles;
+  delete process.env["ProgramFiles(x86)"]; delete process.env.LOCALAPPDATA;
+  const m = await import(d + "/plugin.mjs?" + Math.random());
+  const p = await m.AppStoreCompliance({ directory: d });
+  let r;
+  try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: "fast" + "lane deliver" } }); r = "allowed"; } catch (e) { r = "thrown"; }
+  Object.defineProperty(process, "platform", { value: real });
+  return r;
+};
+const a = await go("win32", d + "/System32", d + "/PF");
+const b = await go("win32", d + "/System32", "");
+const c = await go("win32", d + "/other", d + "/PF");
+const e = await go("linux", d + "/other", "");
+console.log(a + " " + b + " " + c + " " + e);
+' 2>/dev/null)"
+  [ "$RES" = "thrown thrown allowed allowed" ] && grep -q "git bash ran" "$P13/marker" 2>/dev/null \
+    && ok "opencode runs Git Bash past the WSL launcher, refuses a submit when the launcher fails, and passes a clean scan" \
+    || bad "opencode runs Git Bash past the WSL launcher, refuses a submit when the launcher fails, and passes a clean scan (got $RES)"
+else ok "opencode Git Bash check skipped, node not installed"; fi
 
 echo ""
 echo "install-harness-test: $PASS passed, $FAIL failed"
