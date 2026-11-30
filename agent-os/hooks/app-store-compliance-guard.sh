@@ -3547,7 +3547,341 @@ if [ "$IS_AND" -eq 1 ]; then
   fi
   # Every build.gradle in the source list. A bare ** glob without globstar only saw one directory level, so
   # android/app/build.gradle was never read. Play rejects new apps and updates below API 36 since 31 August 2026.
-  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null | grep -oE '[0-9]+' | sort -n | tail -1)"
+  # The method call targetSdkVersion(35) is the same setting as targetSdk 35 and targetSdk = 35. A form that is
+  # not read leaves TSDK empty, and an empty TSDK reports nothing, so a target below the floor would pass.
+  # targetSdkVersion(35) is read only when no targetSdk = 35 form exists, so it can never hide one, and only inside
+  # android { }, as a whole call at a line start or after { or ;, outside comments, strings and templates (needs python3).
+  # python3 -I keeps a module in the scanned project from loading in place of the standard library.
+  TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -hoE 'targetSdk(Version)?[[:space:]=]+[0-9]+' 2>/dev/null \
+    | grep -oE '[0-9]+' | sort -n | tail -1)"
+  if [ -z "$TSDK" ] && command -v python3 >/dev/null 2>&1; then
+    IFS= read -r -d '' TSDK_PY <<'TSDKPY' || :
+import functools
+import re
+import sys
+import unicodedata
+
+# Prints the highest targetSdkVersion(N) written as code inside android { } of the given Gradle files.
+# Strings, templates and comments are blanked by a stack lexer, Kotlin rules in .kts, Groovy in .gradle.
+CALL = re.compile(
+    r"(?:^|[{;])[ \t]*targetSdkVersion[ \t]*\(\s*([0-9]+)\s*\)", re.M
+)
+SLASHY_AFTER = set("=([,:~?&|!+-*/{;^%<>.@")
+# Groovy keywords. A slashy string may follow any of them, as GroovyLexer.isRegexAllowed reads it.
+SLASHY_KW = set(
+    "as def in trait threadsafe var abstract assert break case catch class const continue default do"
+    " else enum extends final finally for goto if implements import instanceof interface native new"
+    " non-sealed package permits private protected public record return sealed static strictfp super"
+    " switch synchronized throw throws transient try void volatile while yield boolean byte char short"
+    " int long float double".split()
+)
+# A Java identifier part, the way Groovy and Kotlin read a name.
+PART = {"Mn", "Mc", "Pc", "Sc", "Nd", "Nl", "Cf"}
+
+
+def name_start(c):
+    return c.isalpha() or unicodedata.category(c) in ("Pc", "Sc", "Nl")
+
+
+def name_part(c):
+    return c.isalnum() or unicodedata.category(c) in PART
+
+
+def name_end(s, i):
+    j, n = i + 1, len(s)
+    while j < n and name_part(s[j]):
+        j += 1
+    return j
+
+
+def blank(s, kts):
+    out = []
+    n = len(s)
+    i = 0
+    # Code frames carry template brace depth and open brackets, string frames carry their kind.
+    stack = [["code", 0, []]]
+    last = ""  # last significant code character, across lines
+    word = ""  # the code word that ended at last, so a slashy opener never rescans the text
+    nl = False  # a newline since last, which ends a Groovy statement unless ( or [ is innermost
+    last_slash = s.rfind("/")  # Groovy lexes a slashy string only when a closing slash follows
+    last_dslash = s.rfind("/$")
+
+    def put(ch, keep):
+        out.append(ch if keep or ch == "\n" else " ")
+
+    dend = qend = -1
+    while i < n:
+        top = stack[-1]
+        if s[i] == "$" and i >= dend:
+            dend = i
+            while dend < n and s[dend] == "$":
+                dend += 1
+        c = s[i]
+        if top[0] == "code":
+            if s.startswith("//", i):
+                j = s.find("\n", i)
+                j = n if j < 0 else j
+                out.append(" " * (j - i))
+                i = j
+                continue
+            if s.startswith("/*", i):
+                depth, j = 1, i + 2
+                while j < n and depth:
+                    if kts and s.startswith("/*", j):
+                        depth += 1
+                        j += 2
+                    elif s.startswith("*/", j):
+                        depth -= 1
+                        j += 2
+                    else:
+                        j += 1
+                for ch in s[i:j]:
+                    put(ch, False)
+                i = j
+                continue
+            if s.startswith("++", i) or s.startswith("--", i):
+                put(c, len(stack) == 1)
+                put(c, len(stack) == 1)
+                last, word = "i", ""
+                i += 2
+                continue
+            if c == "\\" and s.startswith("\n", i + 1):
+                put(c, False)
+                put("\n", True)
+                i += 2
+                continue
+            k = dend - i if kts and c == "$" else 0
+            if k >= 2 and s.startswith('"', i + k):
+                w = 3 if s.startswith('"""', i + k) else 1
+                stack.append(['"' * w, k, "$" * k + "{", "$" * k + "`"])
+                out.append(" " * (k + w))
+                i += k + w
+                continue
+            if kts and c == "`":
+                j = s.find("`", i + 1)
+                e = s.find("\n", i + 1, j if j >= 0 else n)
+                j = n if j < 0 else j
+                j = e if 0 <= e < j else j
+                out.append("".join(ch if ch == "\n" else "x" for ch in s[i : j + 1]))
+                i = j + 1
+                continue
+            kind = None
+            if s.startswith('"""', i):
+                kind, w = '"""', 3
+            elif not kts and s.startswith("'''", i):
+                kind, w = "'''", 3
+            elif c == '"' or c == "'":
+                kind, w = c, 1
+            elif not kts and s.startswith("$/", i) and i + 2 <= last_dslash:
+                kind, w = "$/", 2
+            elif (
+                not kts
+                and c == "/"
+                and i < last_slash
+                and (
+                    not last
+                    or (nl and top[2][-1:] in ([], ["{"]))
+                    or last in SLASHY_AFTER
+                    or word in SLASHY_KW
+                )
+            ):
+                kind, w = "/", 1
+            if kind:
+                stack.append([kind])
+                out.append(" " * w)
+                i += w
+                continue
+            if c in "([{":
+                top[2].append(c)
+            elif c in ")]}" and top[2]:
+                top[2].pop()
+            if c == "{":
+                top[1] += 1
+            elif c == "}":
+                if len(stack) > 1 and top[1] == 0:
+                    stack.pop()
+                    out.append(" ")
+                    i += 1
+                    continue
+                top[1] -= 1
+            inside = len(stack) > 1
+            if name_start(c):
+                j = name_end(s, i)
+                for ch in s[i:j]:
+                    put(ch, not inside)
+                last, word = s[j - 1], s[i:j]
+                nl = False
+                i = j
+                continue
+            put(c, not inside)
+            if c == "\n":
+                nl = True
+            elif not c.isspace():
+                last, word, nl = c, "", False
+            i += 1
+            continue
+        kind = top[0]
+        interp = kts or kind in ('"', '"""', "/", "$/")
+        esc = (
+            (not kts and kind not in ("/", "$/"))
+            or (kts and kind == '"')
+            or (kts and kind == "'")
+        )
+        if kind == "/" and s.startswith("\\/", i):
+            out.append("  ")
+            i += 2
+            continue
+        if kind == "$/" and s.startswith("$/$", i) and s[i - 1] != "$":
+            out.append("   ")
+            i += 3
+            continue
+        if kind == "$/" and (s.startswith("$$", i) or (s.startswith("$/", i) and s[i + 2 : i + 3] != "$")):
+            out.append("  ")
+            i += 2
+            continue
+        if esc and c == "\\":
+            put(c, False)
+            if i + 1 < n:
+                put(s[i + 1], False)
+            i += 2
+            continue
+        if not kts and c == "$" and kind == '"""' and len(top) == 1:
+            top.append("gstring")  # a Groovy GString ends at its first three quotes
+        dollars, opener, tick = (top[1], top[2], top[3]) if len(top) > 2 else (1, "${", "$`")
+        if kts and kind != "'" and dend - i == dollars and s[dend : dend + 1] == "`":
+            j = s.find("`", i + dollars + 1)
+            j = n - 1 if j < 0 else j
+            for ch in s[i:j + 1]:
+                put(ch, False)
+            i = j + 1
+            continue
+        if interp and kind != "'" and dend - i == dollars and s[dend : dend + 1] == "{":
+            stack.append(["code", 0, []])
+            out.append(" " * (dollars + 1))
+            i += dollars + 1
+            last, word, nl = "{", "", False
+            continue
+        close = "/$" if kind == "$/" else kind
+        if s.startswith(close, i):
+            j = i + len(close)
+            if len(close) == 3:
+                if not i < qend:
+                    qend = i
+                    while qend < n and s[qend] == close[0]:
+                        qend += 1
+                j = qend
+            # Kotlin ends a raw string at the last quote of a run, Groovy too for a run of four or five.
+            if not kts and len(close) == 3 and (len(top) == 2 or j - i not in (4, 5)):
+                j = i + 3
+            stack.pop()
+            # The closing quote reads as a name, so a member dot before a quoted name never reaches past it.
+            out.append(" " * (j - i - 1) + "x")
+            i = j
+            last, word, nl = "s", "", False
+            continue
+        if kind in ('"', "'") and c == "\n":
+            stack.pop()
+        put(c, False)
+        i += 1
+    return "".join(out)
+
+
+def back(s, j):
+    """The index of the last non-space character at or before j."""
+    while j >= 0 and s[j].isspace():
+        j -= 1
+    return j
+
+
+@functools.lru_cache(maxsize=2)
+def angle_pairs(s):
+    """Each > mapped to the < that balances it, found in one pass so any length of type arguments is read."""
+    pairs, open_at = {}, []
+    for k, ch in enumerate(s):
+        if ch == "<":
+            open_at.append(k)
+        elif ch == ">" and open_at:
+            pairs[k] = open_at.pop()
+    return pairs
+
+
+def member(s, i):
+    """True after a member dot, a Groovy .& or :: method pointer, or a dot then @ or <type arguments>."""
+    j = back(s, i - 1)
+    if j > 0 and s[j] == "&" and s[j - 1] == "." or s[j - 1 : j + 1] == "::":
+        return True
+    if j >= 0 and s[j] == ">":
+        k = angle_pairs(s).get(j)
+        j = -1 if k is None else back(s, k - 1)
+    elif j >= 0 and s[j] == "@":
+        j = back(s, j - 1)
+    return j >= 0 and s[j] == "."
+
+
+def android_only(s):
+    out = []
+    depth, start, pending = 0, 0, False
+    i, n = 0, len(s)
+    while i < n:
+        c = s[i]
+        if (
+            s.startswith("android", i)
+            and (i == 0 or not (name_part(s[i - 1]) or member(s, i)))
+            and not (i + 7 < n and name_part(s[i + 7]))
+        ):
+            pending = True
+            out.append(" " * 7)
+            i += 7
+            continue
+        if c == "{":
+            depth += 1
+            if pending and not start:
+                start = depth
+            pending = False
+            out.append(c)
+        elif c == "}":
+            out.append(c)
+            if start and depth == start:
+                start = 0
+            depth = max(0, depth - 1)
+        else:
+            if not c.isspace():
+                pending = False
+            out.append(c if start or c == "\n" else " ")
+        i += 1
+    return "".join(out)
+
+
+best = None
+for path in sys.argv[1:]:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            text = fh.read(4_000_000)
+        kts = path.endswith(".kts")
+        found = []
+        code = android_only(blank(text, kts))
+        for m in CALL.finditer(code):
+            v = m.group(1)
+            # A call after a member dot on the line before is a call on that object, and more than
+            # six significant digits is no API level.
+            if member(code, m.start()) or len(v.lstrip("0")) > 6:
+                continue
+            # Groovy reads a leading zero as octal, and Kotlin rejects it, so it is skipped there.
+            if len(v) > 1 and v[0] == "0":
+                if kts or not set(v) <= set("01234567"):
+                    continue
+                found.append(int(v, 8))
+            else:
+                found.append(int(v))
+    except Exception:
+        continue
+    if found:
+        best = max(found + ([best] if best is not None else []))
+if best is not None:
+    print(best)
+TSDKPY
+    TSDK="$(grep -E '/build\.gradle(\.kts)?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -I -c "$TSDK_PY" 2>/dev/null | sort -n | tail -1)"
+  fi
   if [ -n "$TSDK" ] && [ "$TSDK" -lt 36 ]; then
     finding critical "GOOGLE-TARGET-API" "targetSdk is $TSDK, below the API 36 floor Play enforces for new apps and updates since 31 August 2026" "Target API 36 or higher (Wear OS and Automotive 35, TV and XR 34), or request the Play Console extension available until 1 November 2026." src 'targetSdk'
   fi
