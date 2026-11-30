@@ -20,6 +20,6 @@
     "pre-submission",
     "agent-skills"
   ],
-  "icon": "./assets/plugin-logo.png",
+  "icon": "./.claude-plugin/icon.png",
   "skills": "./skills/"
 }

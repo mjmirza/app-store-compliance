@@ -62,6 +62,8 @@ FORBIDDEN_MANIFEST_KEYS = {
 CREDENTIAL_RE = re.compile(
     r"os\.environ|process\.env|getenv\s*\(|ENV\[|\$\{?[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)\b"
 )
+# Docs about the guard scripts, which this build does not ship. Links to them point at GitHub.
+SKIP_DOCS = {"docs/FAQ.md", "docs/WHAT-THE-SCAN-PROVES.md", "docs/index.md"}
 LINK_RE = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
 DESCRIPTION = (
     "Pre-submission App Store and Google Play compliance audit: reads the bundled "
@@ -76,7 +78,7 @@ def bundle_map():
         "LICENSE": "LICENSE.txt",
         "NOTICE": "NOTICE.txt",
         "AGENTS.md": "docs/RELEASE-REVIEW-GUIDE.md",
-        "assets/plugin-logo.png": "assets/plugin-logo.png",
+        "assets/plugin-logo.png": ".claude-plugin/icon.png",
         "templates/REVIEW-NOTES-TEMPLATE.md": "templates/REVIEW-NOTES-TEMPLATE.md",
         "templates/app-review-readiness.json": "templates/app-review-readiness.json",
         SOURCE + "/README.md": "README.md",
@@ -85,7 +87,7 @@ def bundle_map():
     }
     for folder, ext in (("docs", ".md"), ("data", ".json")):
         for name in sorted(os.listdir(os.path.join(ROOT, folder))):
-            if name.endswith(ext):
+            if name.endswith(ext) and folder + "/" + name not in SKIP_DOCS:
                 files[folder + "/" + name] = folder + "/" + name
     for base, dirs, names in os.walk(os.path.join(ROOT, "references")):
         dirs.sort()
@@ -134,7 +136,7 @@ def manifest():
     out = {"name": root["name"], "version": root["version"], "description": DESCRIPTION}
     for key in ("author", "homepage", "repository", "license", "keywords"):
         out[key] = root[key]
-    out["icon"] = "./assets/plugin-logo.png"
+    out["icon"] = "./.claude-plugin/icon.png"
     out["skills"] = "./skills/"
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
 

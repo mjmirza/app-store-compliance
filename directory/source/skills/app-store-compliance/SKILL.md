@@ -27,7 +27,7 @@ Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which 
 - `docs/GLOBAL-REGULATORY-2026.md` the USA and other regional legal rules with dated sources.
 - `docs/PLATFORM-MECHANICS-2026.md` the platform mechanics and newer policy rules with dated sources.
 - `docs/CROSS-PLATFORM-FRAMEWORKS.md` Flutter, React Native, Expo, Ionic and Capacitor specifics.
-- `docs/WHAT-THE-SCAN-PROVES.md` what a code scan can and cannot prove.
+- What a code scan can and cannot prove is explained at https://github.com/mjmirza/app-store-compliance/blob/main/docs/WHAT-THE-SCAN-PROVES.md.
 - `templates/REVIEW-NOTES-TEMPLATE.md` the review notes template for a new submission.
 - `templates/app-review-readiness.json` the record of the manual checks.
 
@@ -87,7 +87,7 @@ If time is short, check these two first. They cause the majority of rejections a
 1. A working demo account with a live backend.
 2. A privacy declaration that matches actual runtime behavior, including every SDK.
 
-A code search cannot prove either one. See `docs/WHAT-THE-SCAN-PROVES.md`.
+A code search cannot prove either one. See https://github.com/mjmirza/app-store-compliance/blob/main/docs/WHAT-THE-SCAN-PROVES.md.
 
 ## The automated guard
 

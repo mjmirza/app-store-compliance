@@ -27,7 +27,7 @@ Then work down the page. Do Shared first, then the store you ship to. Skip any s
 - [ ] All in app purchases are live, visible, and complete a real transaction in the review build.
 - [ ] The review notes give the tap path to every feature behind login, region, or payment, so the reviewer never has to search.
 - [ ] The first launch works on the oldest and smallest device you support, signed out, on a slow network. A short screen recording of that first minute attached to the review notes answers most reviewer questions before they are asked.
-- [ ] These checks are recorded in `.app-review-readiness.json` in the app folder, so the guard reads them and blocks on a recorded fail. See [what the scan proves](WHAT-THE-SCAN-PROVES.md).
+- [ ] These checks are recorded in `.app-review-readiness.json` in the app folder, so the guard reads them and blocks on a recorded fail. See [what the scan proves](https://github.com/mjmirza/app-store-compliance/blob/main/docs/WHAT-THE-SCAN-PROVES.md).
 
 ### Privacy and data
 - [ ] A privacy policy is published, reachable from inside the app, and accurate.

@@ -218,9 +218,13 @@ class Drift(unittest.TestCase):
         text = (
             "[guard](../agent-os/hooks/app-store-compliance-guard.sh) [apple](APPLE.md)"
         )
-        out = bdp.rewrite_links(text, "docs/FAQ.md", bdp.bundle_map())
+        out = bdp.rewrite_links(text, "docs/GOOGLE-PLAY.md", bdp.bundle_map())
         self.assertIn(bdp.BLOB + "agent-os/hooks/app-store-compliance-guard.sh", out)
         self.assertIn("(APPLE.md)", out)
+
+    def test_skipped_doc_link_goes_to_github(self):
+        out = bdp.rewrite_links("[faq](FAQ.md)", "docs/GOOGLE-PLAY.md", bdp.bundle_map())
+        self.assertIn(bdp.BLOB + "docs/FAQ.md", out)
 
 
 if __name__ == "__main__":
