@@ -1620,19 +1620,19 @@ mk_braintree() {
   echo "$d"
 }
 D="$(mk_braintree '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
 rm -rf "$D"
 D="$(mk_braintree 'implementation "com.braintreepayments.api:drop-in:6.16.0"')"; rm -f "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
 rm -rf "$D"
 # Plugins that wrap Braintree under other names still fire, as on main.
 for dep in '"cordova-plugin-braintree":"1.0.0"' '"@capgo/capacitor-braintree":"7.0.0"' '"braintree-web-drop-in":"1.43.0"'; do
   D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf '{"dependencies":{"react-native":"0.76.0",%s}}' "$dep" > "$D/package.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-  echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree plugin $dep still fires Play Billing" || bad "Braintree plugin $dep still fires Play Billing"
+  grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Braintree plugin $dep still fires Play Billing" || bad "Braintree plugin $dep still fires Play Billing"
   rm -rf "$D"
 done
 D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf 'dependencies:\n  braintree_flutter_plus: ^4.0.0\n' > "$D/pubspec.yaml"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
 rm -rf "$D"
 # iOS. A type, a local component or a place name called Braintree is not the payment SDK.
 mk_bt_ios() {
@@ -1652,7 +1652,7 @@ grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A local BraintreeView 
 rm -rf "$D"
 # Other @braintree/ helpers are not the payment SDK either.
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
