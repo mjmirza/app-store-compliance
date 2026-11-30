@@ -5628,6 +5628,93 @@ D="$(mk_rn_social ',"@invertase/react-native-apple-authentication":"2.5.1"' 'exp
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-14 a multiline Invertase LOGIN request counts" || bad "siwa-14 a multiline Invertase LOGIN request counts"
 rm -rf "$D"
+# Issue #2378. @react-native-google-signin exports GoogleSignin, lower-case i. No GoogleSignIn import here.
+mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = source, $3 = file name under src (signIn.ts)
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
+  printf '<plist/>' > "$d/ios/App/Info.plist"
+  printf '{"name":"t","dependencies":{"react-native":"0.80.0","@react-native-google-signin/google-signin":"16.0.0"%s}}\n' "$1" > "$d/package.json"
+  # An Invertase dependency comes with its ES import, as in a real app.
+  case "$1" in
+    *@invertase*) printf 'import { appleAuth } from "@invertase/react-native-apple-authentication";\n%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+    *) printf '%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+  esac
+  echo "$d"
+}
+D="$(mk_rn_gsi ',"@invertase/react-native-apple-authentication":"2.5.1"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent" || bad "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi ',"expo-apple-authentication":"7.2.0"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => AppleAuthentication.signInAsync({ requestedScopes: [] });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent" || bad "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const signIn = () => GoogleSignIn.signIn();')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-4 GoogleSignIn with a capital I is still flagged" || bad "gsi-4 GoogleSignIn with a capital I is still flagged"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const n = 1;')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-5 the google-signin package name alone stays silent" || bad "gsi-5 the google-signin package name alone stays silent"
+rm -rf "$D"
+gsi_case() {  # $1 label, $2 extra deps, $3 source, $4 expect present (1) or absent (0), $5 file name
+  local d; d="$(mk_rn_gsi "$2" "$3" "${5:-}")"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if [ "$4" = 1 ]; then rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"
+  else rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"; fi
+  rm -rf "$d"
+}
+gsi_case "gsi-6 GoogleSignin named only in a TODO comment stays silent" '' '// TODO integrate GoogleSignin
+export const n = 1;' 0
+gsi_case "gsi-7 an unused GoogleSignin import stays silent" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const n = 1;' 0
+# A complete call in a comment or a string is not a call, whichever reader runs.
+gsi_case "gsi-16 a complete GoogleSignin call in a line comment stays silent" '' '// GoogleSignin.signIn()
+export const n = 1;' 0
+gsi_case "gsi-17 a complete GoogleSignin call in a string stays silent" '' 'export const doc = "GoogleSignin.signIn()";' 0
+# The Sign in with Apple side reads every file as main does. The parser never removes a finding, so a
+# login form that only the syntax tree could read is still flagged, and a form main reads stays silent.
+EXPO_DEP=',"expo-apple-authentication":"7.2.0"'
+INV_DEP=',"@invertase/react-native-apple-authentication":"2.5.1"'
+GSI_CAP='export const login = () => GoogleSignIn.signIn();'
+gsi_case "gsi-10 a named signInAsync import gets the main answer, flagged" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CAP
+export const apple = () => signInAsync();" 1
+gsi_case "gsi-11 a namespace import not named AppleAuthentication gets the main answer, flagged" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$GSI_CAP
+export const apple = () => Apple.signInAsync();" 1
+gsi_case "gsi-12 a LOGIN options variable gets the main answer, flagged" "$INV_DEP" "$GSI_CAP
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+export const apple = () => appleAuth.performRequest(options);" 1
+gsi_case "gsi-13 a parenthesized TypeScript wrapper gets the main answer, flagged" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: (appleAuth.Operation.LOGIN as any) });" 1
+gsi_case "gsi-14 a LOGIN value followed by as any is read by main and stays silent" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
+gsi_case "gsi-15 a qualified AppleAuthentication.signInAsync call is read by main and stays silent" "$EXPO_DEP" "import * as AppleAuthentication from \"expo-apple-authentication\";
+const providers = { AppleAuthentication };
+$GSI_CAP
+export const apple = () => providers.AppleAuthentication.signInAsync();" 0
+# These need @babel/parser, which CI installs globally. A GoogleSignin call counts only as a CallExpression
+# the parser found, so without a parser, or in a file it cannot read, the lower-case form adds nothing.
+gsi_parser="${BABEL_PARSER_DIR:-}"
+[ -f "$gsi_parser/package.json" ] || gsi_parser="$(npm root -g 2>/dev/null)/@babel/parser"
+if command -v node >/dev/null 2>&1 && [ -f "$gsi_parser/package.json" ]; then
+  gsi_case "gsi-1 a Google-only React Native app using GoogleSignin is flagged" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();' 1
+  gsi_case "gsi-8 GoogleSignin.signInSilently() is flagged" '' 'export const restore = () => GoogleSignin.signInSilently();' 1
+  gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const ready = () => GoogleSignin.hasPlayServices();' 1
+  gsi_case "gsi-23 a file the parser cannot read adds no lower-case trigger" '' 'import data from "./data.json" assert { type: "json" };
+export const pattern = /GoogleSignin.signIn()/;' 0
+  gsi_case "gsi-19 a GoogleSignin call inside a regex literal stays silent" '' 'export const pattern = /GoogleSignin.signIn()/;' 0
+  gsi_case "gsi-20 a GoogleSignin call as text in a nested template stays silent" '' 'export const help = `Example: ${`GoogleSignin.signIn()`}`;' 0
+  gsi_case "gsi-21 a GoogleSignin call written as JSX text stays silent" '' 'export const H = () => <Text>GoogleSignin.signIn()</Text>;' 0 Help.tsx
+  gsi_case "gsi-22 a real GoogleSignin call inside a template interpolation is flagged" '' 'export const go = () => `${GoogleSignin.signIn()}`;' 1
+else
+  printf 'SKIP  gsi-1, gsi-8, gsi-9, gsi-19 to gsi-23 need node and @babel/parser\n'
+fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
 let c = CKContainer.default()')"
@@ -7255,6 +7342,9 @@ export const api = `http://localhost:${port}/v1`;'
   js_case "js-3 a host after a nested \${...} in a template fires" src/api.ts:1 api.ts 'export const api = `${`https://`}${"x"}staging.acme.io/${1 + 1}`;'
   js_case "js-4 a single-quoted URL in a JSX attribute fires" src/App.tsx:1 App.tsx "export const A = () => <WebView source={{ uri: 'http://localhost:8081' }} />;"
   js_case "js-5 a double-quoted URL still fires" src/api.js:1 api.js 'export const api = "http://localhost:3000";'
+  # Issue #2378, the exact two forms it reported. Fixed by #2423, pinned here.
+  js_case "js-5a the single-quoted localhost from #2378 fires" src/api.ts:1 api.ts "export const api = 'http://localhost:3000';"
+  js_case "js-5b the plain template-literal localhost from #2378 fires" src/api.ts:1 api.ts 'export const api = `http://localhost:3000`;'
   js_case "js-6 a host in a comment after an apostrophe string stays silent" 0 api.ts "const s = \"don't\"; // try 'http://localhost:3000'
 export const api = 'https://api.acme.io';"
   js_case "js-7 JSX text that quotes a host stays silent" 0 App.tsx 'export const A = () => <Text>Open "http://localhost:3000" in a browser</Text>;'

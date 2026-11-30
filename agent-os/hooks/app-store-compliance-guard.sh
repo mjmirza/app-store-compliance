@@ -15,7 +15,7 @@ log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compl
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0
-cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
+cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -4274,6 +4274,57 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if code_has 'CNContactStore'; then
     config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
+# GoogleSignin login calls, read by the trusted @babel/parser (#2378). Prints file and 1 or 0, or file and ?
+# when it cannot parse. It only adds the Google trigger and never reads Sign in with Apple.
+LOGIN_CALLS_JS='const fs = require("fs");
+const { parse } = require(process.argv[1]);
+const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
+const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
+const WRAP = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "ParenthesizedExpression"]);
+const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; };
+const member = (c) => { c = bare(c); return c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null; };
+const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property.name : null) : (m.property.type === "StringLiteral" ? m.property.value : null);
+const out = [];
+for (const f of fs.readFileSync(0, "utf8").split("\n")) {
+  if (!f) continue;
+  let code;
+  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  const ts = /\.(ts|tsx|mts|cts)$/.test(f);
+  const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+  let ast;
+  try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
+  catch (e) { out.push(f + "\t?"); continue; }
+  let g = 0;
+  const st = [ast];
+  while (st.length && !g) {
+    const n = st.pop();
+    if (!n || typeof n !== "object") continue;
+    if (Array.isArray(n)) { for (const x of n) st.push(x); continue; }
+    if (n.type === "CallExpression" || n.type === "OptionalCallExpression") {
+      const m = member(n.callee), o = m ? bare(m.object) : null;
+      if (m && o && o.type === "Identifier" && o.name === "GoogleSignin" && GSI.has(prop(m))) g = 1;
+    }
+    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push(n[k]);
+  }
+  out.push(f + "\t" + g);
+}
+process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
+js_login_calls() {  # 0 when $FILELIST.login holds parser results for the current file list
+  local key
+  key="$FILELIST:$(cksum < "$FILELIST" 2>/dev/null)"
+  if [ "${LOGIN_CALLS_KEY:-}" != "$key" ]; then
+    LOGIN_CALLS_KEY="$key"; LOGIN_CALLS_OK=0
+    local parser=""
+    command -v node >/dev/null 2>&1 && parser="$(js_parser)"
+    if [ -n "$parser" ] && : > "$FILELIST.login" 2>/dev/null; then
+      grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | node -e "$LOGIN_CALLS_JS" "$parser" > "$FILELIST.login" 2>/dev/null && LOGIN_CALLS_OK=1
+    fi
+  fi
+  [ "$LOGIN_CALLS_OK" = 1 ]
+}
+login_ast_has() {  # 0 when the parser found a GoogleSignin login call
+  js_login_calls && awk -F'\t' '$2 == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
+}
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
     grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
@@ -4295,10 +4346,16 @@ sys.exit(1)
 SIWAPY
   )" 2>/dev/null
   }
-  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'; then
+  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a call found by the parser counts. A file it
+  # cannot read, or a scan with no parser, adds no lower-case trigger and gives the main answer (#2378).
+  js_google_signin_called() {
+    [ -s "$FILELIST" ] || return 1
+    login_ast_has
+  }
+  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook' || js_google_signin_called; then
     # React Native and Expo sign in with Apple through a JS library. Only a started login counts, read
     # with comments and strings removed. Buttons, enums, options objects and logout do not.
-    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'
+    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GoogleSignin[[:space:]]*[.][[:space:]]*(signIn|signInSilently|hasPlayServices)[[:space:]]*[(]|GIDSignIn|LoginWithFacebook'
   fi
   # Hide My Email relay addresses now also come from private.icloud.com (Apple news 1ptvdtcm, corrected 24 Aug 2026).
   if grep_has 'privaterelay\.appleid\.com' && ! grep_has 'private\.icloud\.com'; then
