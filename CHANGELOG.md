@@ -7,7 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
-- On Windows the installer no longer runs a project `bash.exe` in the current folder that is not Git Bash, since Windows finds that copy before PATH. The hook runner and the OpenCode plugin name the next bash on PATH, or Git Bash, instead. They also read two more WSL launcher failures, `Error: 0x80370102` and `Error: WSL 2 requires an update to its kernel component`, and launcher text printed as UTF-16, as a failure to start rather than the guard's own exit 1 (#2457).
+- On Windows the bash that the installer hook check and the OpenCode plugin start is no longer a project `bash.exe` in the current folder, since Windows finds that copy before PATH. They name the next bash on PATH, or Git Bash, instead. Git Bash is known by its install shape, so a portable or custom Git root in the current folder is kept. A `bash` named inside the hook command itself still resolves through PATH. They also read two more WSL launcher failures, `Error: 0x80370102` and `Error: WSL 2 requires an update to its kernel component`, and launcher text printed as UTF-16, as a failure to start rather than the guard's own exit 1 (#2457).
 - The `generate-timeline.py` import test now checks the encoding and error handler of both stdout and stderr, and a control copy that switches the streams on import proves the check can fail (#2453).
 
 ## 2.5.5 (2026-11-30)

@@ -817,8 +817,22 @@ assert norm(got) == norm(MSYS), got
 got = pick(REPO, [REPO, LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/repo;C:/Windows/System32")))
 assert norm(got) == norm(GIT), got
 # A Git Bash folder as the current folder is Git Bash, left alone.
-got = pick(GIT, [GIT, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
+GITUSR = "C:/Program Files/Git/usr/bin/bash.exe"
+got = pick(GIT, [GIT, GITUSR, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
 assert got == "bash", got
+# Portable or custom Git Bash is known by its install shape, not its folder name.
+OTHER = "C:/other/bin/bash.exe"
+penv = dict(env, PATH=win("C:/PortableGit/bin;C:/other/bin"))
+got = pick("C:/PortableGit/bin/bash.exe", ["C:/PortableGit/bin/bash.exe", "C:/PortableGit/usr/bin/bash.exe", OTHER], ["C:/PortableGit/bin"], penv)
+assert got == "bash", got
+got = pick("C:/tools/MyGit/usr/bin/bash.exe", ["C:/tools/MyGit/usr/bin/bash.exe", "C:/tools/MyGit/mingw64/bin/git.exe", OTHER], ["C:/tools/MyGit/usr/bin"], penv)
+assert got == "bash", got
+# A bin folder without that shape is still a project copy.
+got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
+assert norm(got) == norm(OTHER), got
+# Only the PATH entry that holds the project copy is skipped, never the Git Bash one.
+got = pick(GIT, [GIT, GITUSR, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
+assert norm(got) == norm(GIT), got
 # Controls. No bash in the current folder keeps plain bash, as before.
 assert pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"]) == "bash"
 assert pick(GIT, [GIT], ["C:/repo"]) == "bash"
@@ -826,6 +840,19 @@ assert pick(GIT, [GIT], ["C:/repo"]) == "bash"
 got = pick(LAUNCHER, [LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/Windows/System32")))
 assert norm(got) == norm(GIT), got
 assert ih.bash_executable(name="posix", cwds=["/repo"]) == "bash"
+PY
+
+# 14b off Windows a deleted process folder never stops the hook runner (#2457)
+python3 - <<'PY' && ok "run_hook runs from a deleted process folder off Windows" || bad "run_hook runs from a deleted process folder off Windows"
+import os, sys, tempfile
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+keep = os.getcwd()
+gone = tempfile.mkdtemp()
+os.chdir(gone)
+os.rmdir(gone)
+assert ih.bash_executable() == "bash"
+assert ih.run_hook("echo ok", {}, keep) == (0, "ok")
 PY
 
 # 15 run_hook reads more WSL launcher failures as 126, and never the guard's own exit 1 (#2457)
@@ -873,6 +900,11 @@ PY
   mk16() { printf '#!/bin/bash\necho "%s" >> "%s/ran"\n%s\n' "$2" "$P16" "$3" > "$1/bash"; cp "$1/bash" "$1/bash.exe"; chmod +x "$1/bash" "$1/bash.exe"; }
   mk16 "$P16/proj" project 'exit 0'
   mk16 "$P16/trusted" trusted 'exit 2'
+  mkdir -p "$P16/PortableGit/bin" "$P16/PortableGit/usr/bin" "$P16/MyGit/bin" "$P16/MyGit/usr/bin"
+  mk16 "$P16/PortableGit/bin" portable 'exit 2'
+  mk16 "$P16/PortableGit/usr/bin" portableusr 'exit 2'
+  mk16 "$P16/MyGit/bin" mygit 'exit 2'
+  mk16 "$P16/MyGit/usr/bin" mygitusr 'exit 2'
   mk16 "$P16/Win/System32" vmp 'echo "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2; exit 1'
   # PATH holds only the stub folder here, so the UTF-16 text comes from the printf builtin, not cat
   U16="$(python3 -c 'print("".join("%s%s" % (c, chr(92) + "000") for c in "WslRegisterDistribution failed"))')"
@@ -883,8 +915,10 @@ PY
 import { readFileSync, rmSync } from "node:fs";
 const d = process.env.P16;
 const real = process.platform;
-const go = async (dir, path, root) => {
+const go = async (dir, path, root, cwd) => {
   rmSync(d + "/ran", { force: true });
+  const home = process.cwd();
+  if (cwd) process.chdir(cwd);
   Object.defineProperty(process, "platform", { value: "win32" });
   process.env.PATH = path;
   process.env.SystemRoot = d + "/" + root;
@@ -894,6 +928,7 @@ const go = async (dir, path, root) => {
   let r;
   try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: "fast" + "lane deliver" } }); r = "allowed"; } catch (e) { r = "thrown"; }
   Object.defineProperty(process, "platform", { value: real });
+  process.chdir(home);
   let ran = "none";
   try { ran = readFileSync(d + "/ran", "utf8").trim().replace(/\n/g, "+"); } catch {}
   return r + ":" + ran;
@@ -905,10 +940,13 @@ const out = [
   await go(d + "/plain", d + "/Win2/System32", "Win2"),
   await go(d + "/plain", d + "/Win3/System32", "Win3"),
   await go(d + "/plain", d + "/Win4/System32", "Win4"),
+  await go(d + "/PortableGit/bin", d + "/PortableGit/bin;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/MyGit/bin;" + d + "/trusted", "Win", d + "/MyGit/bin"),
 ];
 console.log(out.join(" "));
 ' 2>/dev/null)"
-  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel"
+  # a semicolon PATH cannot be resolved here, so the kept plain "bash" finds nothing (thrown:none)
+  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel thrown:none thrown:mygit"
   [ "$RES16" = "$WANT16" ] \
     && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
     || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"

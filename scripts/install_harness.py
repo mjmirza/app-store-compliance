@@ -460,18 +460,27 @@ def plugin_source(guard):
         "  return out;\n"
         "};\n"
         "const folderKey = (d) => d.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\").toLowerCase();\n"
-        "const isGitBin = (k) => /\\/git(\\/usr)?\\/bin$/.test(k);\n"
+        "const isGitBash = (dir) => {\n"
+        "  // Git Bash by install shape, so a portable or custom Git root counts too\n"
+        "  const raw = dir.trim().replace(/[\\\\/]+/g, \"/\").replace(/\\/$/, \"\");\n"
+        "  const low = raw.toLowerCase();\n"
+        "  let root, other;\n"
+        "  if (low.endsWith(\"/usr/bin\")) { root = raw.slice(0, -8); other = \"/bin/bash.exe\"; }\n"
+        "  else if (low.endsWith(\"/bin\")) { root = raw.slice(0, -4); other = \"/usr/bin/bash.exe\"; }\n"
+        "  else return false;\n"
+        "  return [other, \"/mingw64/bin/git.exe\", \"/cmd/git.exe\"].some((t) => existsSync(root + t));\n"
+        "};\n"
+        "const processCwd = () => { try { return process.cwd(); } catch { return \"\"; } };\n"
         "const bashCommand = (directory) => {\n"
         "  if (process.platform !== \"win32\") return \"bash\";\n"
         "  // Windows looks in the current folder before PATH, so a project bash.exe there is passed over\n"
-        "  const here = [directory, process.cwd()].filter(Boolean).filter((d) => !isGitBin(folderKey(d)));\n"
-        "  const shadowed = here.some((d) => existsSync(d + \"/bash.exe\"));\n"
+        "  const shadows = [directory, processCwd()].filter((d) => d && existsSync(d + \"/bash.exe\") && !isGitBash(d)).map(folderKey);\n"
         "  const launchers = [folderKey((process.env.SystemRoot || process.env.windir || \"C:/Windows\") + \"/System32\")];\n"
         "  if (process.env.LOCALAPPDATA) launchers.push(folderKey(process.env.LOCALAPPDATA + \"/Microsoft/WindowsApps\"));\n"
         "  for (const raw of pathDirs(process.env.PATH || process.env.Path || \"\")) {\n"
         "    const d = raw.trim();\n"
-        "    if (!d || here.some((h) => folderKey(h) === folderKey(d)) || !existsSync(d + \"/bash.exe\")) continue;\n"
-        "    if (!launchers.includes(folderKey(d))) return shadowed ? d + \"/bash.exe\" : \"bash\";\n"
+        "    if (!d || shadows.includes(folderKey(d)) || !existsSync(d + \"/bash.exe\")) continue;\n"
+        "    if (!launchers.includes(folderKey(d))) return shadows.length ? d + \"/bash.exe\" : \"bash\";\n"
         "    break;\n"
         "  }\n"
         "  const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
@@ -1288,12 +1297,27 @@ def _path_dirs(value):
     return [d.strip() for d in out if d.strip()]
 
 
-def _is_git_bin(folder):
-    key = _folder_key(folder)
-    return key.endswith("/git/bin") or key.endswith("/git/usr/bin")
+def _is_git_bash_dir(folder, isfile):
+    # Git Bash by install shape, so a portable or custom Git root counts too
+    raw = re.sub(r"[\\/]+", "/", folder.strip()).rstrip("/")
+    low = raw.lower()
+    if low.endswith("/usr/bin"):
+        root, other = raw[: -len("/usr/bin")], "/bin/bash.exe"
+    elif low.endswith("/bin"):
+        root, other = raw[: -len("/bin")], "/usr/bin/bash.exe"
+    else:
+        return False
+    return any(isfile(root + t) for t in (other, "/mingw64/bin/git.exe", "/cmd/git.exe"))
 
 
-def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None):
+def _process_cwd():
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None, hook_cwd=None):
     """Plain "bash" unless on Windows it would be the WSL launcher, or a non Git Bash
     bash.exe in the current folder, which Windows runs before PATH (#2445, #2457)."""
     if (name if name is not None else os.name) != "nt":
@@ -1301,20 +1325,18 @@ def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None)
     which = shutil.which if which is None else which
     isfile = os.path.isfile if isfile is None else isfile
     environ = os.environ if environ is None else environ
-    cwds = [os.getcwd()] if cwds is None else [c for c in cwds if c]
-    cwd_keys = {_folder_key(c) for c in cwds}
-    shadowed = any(
-        isfile(os.path.join(c, "bash.exe")) and not _is_git_bin(c) for c in cwds
-    )
+    cwds = [_process_cwd(), hook_cwd] if cwds is None else cwds
+    shadows = {
+        _folder_key(c)
+        for c in cwds
+        if c and isfile(os.path.join(c, "bash.exe")) and not _is_git_bash_dir(c, isfile)
+    }
     found = which("bash")
-    found_dir = _folder_key(found).rsplit("/", 1)[0] if found else None
-    if found_dir in cwd_keys and not _is_git_bin(found_dir):
-        shadowed = True
-    if found and not shadowed and not _is_wsl_launcher(found, environ):
+    if found and not shadows and not _is_wsl_launcher(found, environ):
         return "bash"
-    if shadowed:
+    if shadows:
         for d in _path_dirs(environ.get("PATH") or environ.get("Path") or ""):
-            if _folder_key(d) in cwd_keys:
+            if _folder_key(d) in shadows:
                 continue
             p = os.path.join(d, "bash.exe")
             if isfile(p):
@@ -1342,7 +1364,7 @@ def run_hook(cmd_line, payload, cwd, tool=None):
         for k, v in os.environ.items()
         if k not in ("CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR", "AUGMENT_PROJECT_DIR")
     }
-    argv = [cmd_line] if tool == "auggie" else [bash_executable(cwds=[os.getcwd(), cwd]), "-c", cmd_line]
+    argv = [cmd_line] if tool == "auggie" else [bash_executable(hook_cwd=cwd), "-c", cmd_line]
     try:
         r = subprocess.run(
             argv, input=json.dumps(payload), capture_output=True, text=True,
