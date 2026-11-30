@@ -7419,8 +7419,8 @@ def judge(path):
             if not locked:
                 continue
             if tsdk == 36:
-                opt = opted_out(act)
-                if not (opt if opt is not None else opted_out(app)):
+                # Android reads the application property first, so an activity false cannot cancel it.
+                if not (opted_out(app) or opted_out(act)):
                     continue
             return act.get(A + "name") or ""
         except Unknown:
