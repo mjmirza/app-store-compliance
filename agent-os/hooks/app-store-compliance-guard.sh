@@ -4322,9 +4322,6 @@ js_login_calls() {  # 0 when $FILELIST.login holds parser results for the curren
 login_ast_has() {  # 0 when the parser found a GoogleSignin login call
   js_login_calls && awk -F'\t' '$2 == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
 }
-login_text_files() {  # files read as text. All JS and TS with no parser, only the ones it could not parse otherwise
-  if js_login_calls; then awk -F'\t' '$2 == "?" { print $1 }' "$FILELIST.login"; else grep -E '[.][cm]?[jt]sx?$' "$FILELIST"; fi
-}
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
     grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
@@ -4346,29 +4343,11 @@ sys.exit(1)
 SIWAPY
   )" 2>/dev/null
   }
-  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a login call counts, read by the
-  # parser or, with none, as text without comments, so a TODO or an unused import stays silent (#2378).
+  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a call found by the parser counts. A file it
+  # cannot read, or a scan with no parser, adds no lower-case trigger and gives the main answer (#2378).
   js_google_signin_called() {
     [ -s "$FILELIST" ] || return 1
-    login_ast_has && return 0
-    local tf; tf="$(login_text_files)"; [ -n "$tf" ] || return 1
-    printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'GSIPY'
-import re
-import sys
-
-TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|' + r"'(?:\\.|[^'\\\n])*'|" + r"\x60(?:\\.|[^\x60\\])*\x60|/[*].*?[*]/|//[^\n]*", re.S)
-CALL = re.compile(r"(?<![\w$.])GoogleSignin\s*[.]\s*(?:signIn|signInSilently|hasPlayServices)\s*[(]")
-for path in sys.argv[1:]:
-    try:
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            code = TOKEN.sub(" ", fh.read())
-    except OSError:
-        continue
-    if CALL.search(code):
-        sys.exit(0)
-sys.exit(1)
-GSIPY
-  )" 2>/dev/null
+    login_ast_has
   }
   if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook' || js_google_signin_called; then
     # React Native and Expo sign in with Apple through a JS library. Only a started login counts, read

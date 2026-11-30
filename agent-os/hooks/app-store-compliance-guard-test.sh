@@ -5500,11 +5500,6 @@ mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = source, $3 = file na
   esac
   echo "$d"
 }
-D="$(mk_rn_gsi '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
-export const login = () => GoogleSignin.signIn();')"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-rr_has 'Coverage. complete ios=1' && rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-1 a Google-only React Native app using GoogleSignin is flagged" || bad "gsi-1 a Google-only React Native app using GoogleSignin is flagged"
-rm -rf "$D"
 D="$(mk_rn_gsi ',"@invertase/react-native-apple-authentication":"2.5.1"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
 export const login = () => GoogleSignin.signIn();
 export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN });')"
@@ -5536,8 +5531,6 @@ gsi_case "gsi-6 GoogleSignin named only in a TODO comment stays silent" '' '// T
 export const n = 1;' 0
 gsi_case "gsi-7 an unused GoogleSignin import stays silent" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
 export const n = 1;' 0
-gsi_case "gsi-8 GoogleSignin.signInSilently() is flagged" '' 'export const restore = () => GoogleSignin.signInSilently();' 1
-gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const ready = () => GoogleSignin.hasPlayServices();' 1
 # A complete call in a comment or a string is not a call, whichever reader runs.
 gsi_case "gsi-16 a complete GoogleSignin call in a line comment stays silent" '' '// GoogleSignin.signIn()
 export const n = 1;' 0
@@ -5564,16 +5557,23 @@ gsi_case "gsi-15 a qualified AppleAuthentication.signInAsync call is read by mai
 const providers = { AppleAuthentication };
 $GSI_CAP
 export const apple = () => providers.AppleAuthentication.signInAsync();" 0
-# These need @babel/parser, which CI installs globally. A GoogleSignin call is a CallExpression in the syntax tree.
+# These need @babel/parser, which CI installs globally. A GoogleSignin call counts only as a CallExpression
+# the parser found, so without a parser, or in a file it cannot read, the lower-case form adds nothing.
 gsi_parser="${BABEL_PARSER_DIR:-}"
 [ -f "$gsi_parser/package.json" ] || gsi_parser="$(npm root -g 2>/dev/null)/@babel/parser"
 if command -v node >/dev/null 2>&1 && [ -f "$gsi_parser/package.json" ]; then
+  gsi_case "gsi-1 a Google-only React Native app using GoogleSignin is flagged" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();' 1
+  gsi_case "gsi-8 GoogleSignin.signInSilently() is flagged" '' 'export const restore = () => GoogleSignin.signInSilently();' 1
+  gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const ready = () => GoogleSignin.hasPlayServices();' 1
+  gsi_case "gsi-23 a file the parser cannot read adds no lower-case trigger" '' 'import data from "./data.json" assert { type: "json" };
+export const pattern = /GoogleSignin.signIn()/;' 0
   gsi_case "gsi-19 a GoogleSignin call inside a regex literal stays silent" '' 'export const pattern = /GoogleSignin.signIn()/;' 0
   gsi_case "gsi-20 a GoogleSignin call as text in a nested template stays silent" '' 'export const help = `Example: ${`GoogleSignin.signIn()`}`;' 0
   gsi_case "gsi-21 a GoogleSignin call written as JSX text stays silent" '' 'export const H = () => <Text>GoogleSignin.signIn()</Text>;' 0 Help.tsx
   gsi_case "gsi-22 a real GoogleSignin call inside a template interpolation is flagged" '' 'export const go = () => `${GoogleSignin.signIn()}`;' 1
 else
-  printf 'SKIP  gsi-19 to gsi-22 need node and @babel/parser\n'
+  printf 'SKIP  gsi-1, gsi-8, gsi-9, gsi-19 to gsi-23 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
