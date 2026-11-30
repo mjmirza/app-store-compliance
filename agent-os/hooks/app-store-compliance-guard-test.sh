@@ -1287,6 +1287,16 @@ fl_case "rs-66b an #if DEBUG line inside a template literal does not hide the de
   App/account.ts "const HELP = \`\n#if DEBUG\n\`;\n$TPLDEL"
 fl_case "rs-66c a deletion quoted in a template after an #if 0 line is still no proof" "UNSURE" \
   App/account.ts 'async function deleteAccount() {\n  const example = `\n#if 0\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
+# A template inside a template expression nests, and its closing brace returns to the outer template.
+TPLLIVE='async function deleteAccount() { await axios.delete("/users/me"); }\ndeleteAccount();\n'
+fl_case "rs-66d an #if 0 in a nested template and an #endif in the outer one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer ${`\n#if 0\n`}\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66e an #if 0 in the outer template and an #endif in a nested one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer\n#if 0\n${`\n#endif\n`}`;\n'"$TPLLIVE"
+fl_case "rs-66f an #if 0 after a closed nested template stays in the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `a ${`b`} c\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66g an object literal brace in a template expression keeps the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `${ {k: 1}.k + `\n#if 0\n` }`;\n'"$TPLLIVE"
 # Send ordering. Each case failed a changed copy of the check that every other case passed (#2448).
 fl_case "rs-67 a send earlier on the line that sets DELETE is not a deletion" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  _ = try await URLSession.shared.data(for: request); request.httpMethod = "DELETE"\n}\n' \

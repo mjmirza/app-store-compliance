@@ -5404,6 +5404,51 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
+def tpl_blank(lines):
+    # JS lines with every string and template body turned to spaces. A template expression opens code,
+    # which may open a template of its own, and its closing brace returns to the outer template.
+    text, out, stack, k = NL.join(lines), [], ["code"], 0
+    q, n, dollar = None, len(NL.join(lines)), chr(36)
+    while k < n:
+        ch, top = text[k], stack[-1]
+        if q:
+            if ch == BS and k + 1 < n:
+                out.append("  " if text[k + 1] != NL else " " + NL)
+                k += 2
+                continue
+            if ch == NL or ch == q:
+                q = None
+            out.append(ch if ch in (NL, DQ, SQ) else " ")
+        elif top == "tpl":
+            if ch == BS and k + 1 < n:
+                out.append("  " if text[k + 1] != NL else " " + NL)
+                k += 2
+                continue
+            if ch == BQ:
+                stack.pop()
+                out.append(ch)
+            elif ch == dollar and text[k + 1 : k + 2] == LB:
+                stack.append("expr")
+                out.append(ch + LB)
+                k += 2
+                continue
+            else:
+                out.append(NL if ch == NL else " ")
+        else:
+            if ch in (DQ, SQ):
+                q = ch
+            elif ch == BQ:
+                stack.append("tpl")
+            elif ch == LB:
+                stack.append("brace")
+            elif ch == RB and len(stack) > 1:
+                stack.pop()
+            out.append(ch)
+        k += 1
+    res = "".join(out).split(NL)
+    return res if len(res) == len(lines) else blank_all(lines)
+
+
 def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
@@ -5976,7 +6021,7 @@ def main():
     def pp_lines(p):
         # Lines as a directive reads them. In JS a template literal running over lines hides each # line it holds.
         if p not in pp_memo:
-            pp_memo[p] = blank_all(nocom[p]) if p.endswith(JS_EXT) else nocom[p]
+            pp_memo[p] = tpl_blank(nocom[p]) if p.endswith(JS_EXT) else nocom[p]
         return pp_memo[p]
 
     def debug_lines(p):
