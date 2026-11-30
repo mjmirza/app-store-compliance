@@ -8222,7 +8222,8 @@ TIER3PY
       | LC_ALL=C sort | python3 -I -c "$TIER3_PY" "$DIR" 2>/dev/null | head -1)"
   fi
   if [ -n "$TIER3_AT" ]; then
-    finding medium "GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK" "Launcher activity locks orientation or resizing in the merged release manifest" "Remove the screenOrientation lock and the resizeableActivity opt-out (and the API 36 restricted resizability opt-out), keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators." at "${TIER3_AT#"${DIR%/}"/}"
+    # Advisory only. It stays a manual check and never raises a finding or changes the exit code.
+    TIER3_NOTE="${TIER3_AT#"${DIR%/}"/}"
   fi
 fi
 
@@ -8829,6 +8830,9 @@ print_deadlines
 echo ""
 if [ "${JS_STR_NOPARSER:-0}" = 1 ]; then
   echo "Note. Single-quoted and template strings in JS and TS files were not checked for localhost or staging hosts, because node or @babel/parser was not found. Set BABEL_PARSER_DIR or run npm i -g @babel/parser to check them."
+fi
+if [ -n "${TIER3_NOTE:-}" ]; then
+  echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).

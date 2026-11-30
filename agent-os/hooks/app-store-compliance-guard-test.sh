@@ -10346,7 +10346,7 @@ mk_tier3() {
 t3_case() {  # $1 fire or silent, $2 label, then the mk_tier3 arguments after the dir
   local want="$1" label="$2" d; shift 2; d="$(mktemp -d)"; mk_tier3 "$d" "$@"
   OUT="$(bash "$GUARD" "$d" 2>&1)"
-  if grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
     if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
   else
     if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
@@ -10398,20 +10398,25 @@ mkdir -p "$D/library/build/intermediates/merged_manifest/release/processReleaseM
 printf 'plugins { id "com.android.library" }\nandroid { defaultConfig { targetSdkVersion 35 } }\n' > "$D/library/build.gradle"
 printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/library/build/intermediates/merged_manifest/release/processReleaseManifest/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a locked library beside a free app stays silent" || ok "2415 a locked library beside a free app stays silent"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a locked library beside a free app stays silent" || ok "2415 a locked library beside a free app stays silent"
 printf '<manifest %s package="a.b"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/app/build/intermediates/merged_manifests/release/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a locked app beside a library is reported" || bad "2415 a locked app beside a library is reported"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a locked app beside a library is reported" || bad "2415 a locked app beside a library is reported"
+rm -rf "$D"
+# The orientation lock stays a manual check, so a lock prints a note and never a finding.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK' <<< "$OUT" && bad "2415 the orientation lock never raises a finding" || ok "2415 the orientation lock never raises a finding"
 rm -rf "$D"
 # A module whose manifest sits outside src/ is still judged by its merged value.
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
 mkdir -p "$D/app/manifest"; mv "$D/app/src/main/AndroidManifest.xml" "$D/app/manifest/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a module manifest outside src freed in the merged manifest stays silent" || ok "2415 a module manifest outside src freed in the merged manifest stays silent"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a module manifest outside src freed in the merged manifest stays silent" || ok "2415 a module manifest outside src freed in the merged manifest stays silent"
 rm -rf "$D"
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'file[.] app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
+grep -q 'manifest at app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
 rm -rf "$D"
 # A module that cannot be classified with certainty as an application is skipped (#2415).
 t3_gradle() {  # $1 fire or silent, $2 label, $3 app build.gradle body, $4 optional libs.versions.toml body
@@ -10421,7 +10426,7 @@ t3_gradle() {  # $1 fire or silent, $2 label, $3 app build.gradle body, $4 optio
   printf 'include(":app")\n' > "$d/settings.gradle"
   if [ -n "${4:-}" ]; then mkdir -p "$d/gradle"; printf '%s\n' "$4" > "$d/gradle/libs.versions.toml"; fi
   OUT="$(bash "$GUARD" "$d" 2>&1)"
-  if grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
     if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
   else
     if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
@@ -10492,7 +10497,7 @@ apply plugin: "com.android.application"
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval half = 4 / 2\n' > "$D/app/build.gradle.kts"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
 rm -rf "$D"
 t3_gradle silent "a dollar-slashy string opened with a slash pair stays uncertain" 'plugins { id "com.android.dynamic-feature" }
 def example = $//
@@ -10520,18 +10525,18 @@ android_application = { id = \"com.android.application\", version.ref = \"agp\" 
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\napply<LibraryPlugin>()\n' > "$D/app/build.gradle.kts"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 an unrecognised apply call beside the app plugin is uncertain" || ok "2415 an unrecognised apply call beside the app plugin is uncertain"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 an unrecognised apply call beside the app plugin is uncertain" || ok "2415 an unrecognised apply call beside the app plugin is uncertain"
 rm -rf "$D"
 # The default catalog is read only at the settings root, and only when settings does not redefine catalogs.
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 printf 'plugins { alias(libs.plugins.appPlugin) }\n' > "$D/app/build.gradle"; printf 'include(":app")\n' > "$D/settings.gradle"
 mkdir -p "$D/app/gradle"; printf '[plugins]\nappPlugin = { id = "com.android.application", version = "8.5.0" }\n' > "$D/app/gradle/libs.versions.toml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a catalog outside the settings root is not used" || ok "2415 a catalog outside the settings root is not used"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a catalog outside the settings root is not used" || ok "2415 a catalog outside the settings root is not used"
 mkdir -p "$D/gradle"; mv "$D/app/gradle/libs.versions.toml" "$D/gradle/libs.versions.toml"
 printf 'include(":app")\ndependencyResolutionManagement { versionCatalogs { libs { from(files("other.toml")) } } }\n' > "$D/settings.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a settings file that redefines catalogs is uncertain" || ok "2415 a settings file that redefines catalogs is uncertain"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a settings file that redefines catalogs is uncertain" || ok "2415 a settings file that redefines catalogs is uncertain"
 rm -rf "$D"
 t3_gradle silent "a dollar-slashy string beside a non-Android plugin stays uncertain" 'plugins { id "myorg.android.lib" }
 def example = $//
@@ -10544,7 +10549,7 @@ if (false)
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval flavour = when (1) { 1 -> "a"; else -> "b" }\n' > "$D/app/build.gradle.kts"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
 rm -rf "$D"
 t3_gradle silent "an apply plugin wrapped in false and is uncertain" 'plugins { id "myorg.android.lib" }
 false && (
@@ -10569,7 +10574,7 @@ D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
 rm -f "$D/app/build.gradle"
 printf '%s\n' 'plugins { id("java-library") }' 'val example = """${' '    """' 'apply(plugin = "com.android.application")' '"""' '}"""' > "$D/app/build.gradle.kts"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a nested triple-quoted template is uncertain" || ok "2415 a nested triple-quoted template is uncertain"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a nested triple-quoted template is uncertain" || ok "2415 a nested triple-quoted template is uncertain"
 rm -rf "$D"
 # A merged manifest under two build folders is not classified by the outer module.
 D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
@@ -10577,7 +10582,7 @@ N="$D/app/build/intermediates/staged/lib"; mkdir -p "$N/build/intermediates/merg
 printf 'plugins { id "com.android.library" }\n' > "$N/build.gradle"
 printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$N/build/intermediates/merged_manifests/release/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
 rm -rf "$D"
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
