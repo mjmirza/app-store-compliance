@@ -1315,6 +1315,132 @@ else
 fi
 rm -rf "$CONTEXT_DIR"
 
+# The Reduce Motion check must read code, not comments or string literals.
+CODEVIEW_DIR="$(mktemp -d)"
+mkdir -p "$CODEVIEW_DIR/comments" "$CODEVIEW_DIR/animation"
+cat << 'EOF' > "$CODEVIEW_DIR/comments/V.swift"
+import SwiftUI
+// Use withAnimation for the transition later.
+let hint = "UIView.animate is available in UIKit"
+struct V: View { var body: some View { Text("Hi") } }
+EOF
+cat << 'EOF' > "$CODEVIEW_DIR/animation/V.swift"
+import SwiftUI
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/comments" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "an animation named only in a comment or string is not a Reduce Motion finding"
+else
+  bad "Reduce Motion read a comment or string. Output:"; echo "$OUT"
+fi
+
+OUT=$($AUDIT "$CODEVIEW_DIR/animation" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a real withAnimation call is still reported"
+else
+  bad "a real withAnimation call was not reported. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/commented-check" "$CODEVIEW_DIR/real-check"
+cat << 'EOF' > "$CODEVIEW_DIR/commented-check/V.swift"
+import SwiftUI
+// TODO read UIAccessibility.isReduceMotionEnabled here
+struct V: View { var body: some View { Text("Hi").onAppear { withAnimation { } } } }
+EOF
+cat << 'EOF' > "$CODEVIEW_DIR/real-check/V.swift"
+import SwiftUI
+struct V: View {
+  @Environment(\.accessibilityReduceMotion) var reduceMotion
+  var body: some View { Text("Hi").onAppear { withAnimation { } } }
+}
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/commented-check" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a Reduce Motion check named only in a comment does not count as a check"
+else
+  bad "a commented Reduce Motion check hid the finding. Output:"; echo "$OUT"
+fi
+
+OUT=$($AUDIT "$CODEVIEW_DIR/real-check" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "a real accessibilityReduceMotion read still clears the finding"
+else
+  bad "a real Reduce Motion read was not counted. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/interp"
+cat << 'EOF' > "$CODEVIEW_DIR/interp/V.swift"
+let s = "\(withAnimation { })"
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/interp" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "an animation inside a Swift string interpolation is still code"
+else
+  bad "an animation inside a Swift string interpolation is still code. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/regex"
+cat << 'EOF' > "$CODEVIEW_DIR/regex/V.swift"
+let r = /"/; withAnimation { }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/regex" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a quote in a bare regex literal does not hide the animation after it"
+else
+  bad "a quote in a bare regex literal does not hide the animation after it. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-char"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-char/V.m"
+char q = '"'; id hint = @"withAnimation";
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-char" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Clean. No accessibility compliance regressions found." <<<"$OUT"; then
+  ok "an Objective-C character literal holding a quote does not open a string"
+else
+  bad "an Objective-C character literal holding a quote does not open a string. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-comment"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-comment/V.m"
+/* /* */ [animator withAnimation]; // */
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-comment" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "Objective-C comments do not nest, so code after the first close is read"
+else
+  bad "Objective-C comments do not nest, so code after the first close is read. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/return-regex"
+cat << 'EOF' > "$CODEVIEW_DIR/return-regex/V.swift"
+func f() -> Regex<Substring> {
+  return /"""/
+}
+func g() { withAnimation { } }
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/return-regex" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "a regex after return holding three quotes does not hide later code"
+else
+  bad "a regex after return holding three quotes does not hide later code. Output:"; echo "$OUT"
+fi
+
+mkdir -p "$CODEVIEW_DIR/objc-adjacent"
+cat << 'EOF' > "$CODEVIEW_DIR/objc-adjacent/V.m"
+id hint = @"""quoted";
+[animator withAnimation];
+EOF
+OUT=$($AUDIT "$CODEVIEW_DIR/objc-adjacent" --rule APPLE-ACCESSIBILITY-REDUCEMOTION 2>&1)
+if grep -q "Animations used without checking Reduce Motion state." <<<"$OUT"; then
+  ok "Objective-C has no triple-quoted string"
+else
+  bad "Objective-C has no triple-quoted string. Output:"; echo "$OUT"
+fi
+
+rm -rf "$CODEVIEW_DIR"
+
 echo ""
 echo "Accessibility Compliance test suite complete: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
