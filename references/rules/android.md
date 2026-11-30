@@ -154,7 +154,7 @@ grep -rn 'com.google.android.play:age-signals\|AgeSignalsManager\|AgeSignalsRequ
 - Platform. google
 - Guideline or policy. Target API level
 - Severity. critical
-- What triggers it. targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher.
+- What triggers it. targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher. The guard also reads the `targetSdkVersion(35)` method form, but only when no `targetSdk = 35` form exists, only inside the `android { }` block and never as a call on another object, skipping it inside comments, strings and string templates, reading a Groovy leading-zero number as octal, and only when `python3` is available. The grep recipe below does none of that, so check each hit by eye.
 - How to fix it. Build against the current required Android target API level. From 31 August 2026 that is API 36 or higher. Submissions below the threshold are rejected automatically.
 - Detection signals. targetSdkVersion, targetSdk
 
@@ -163,8 +163,6 @@ How to detect.
 ```bash
 grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
 ```
-
-The guard reads the `targetSdkVersion(35)` form only when no `targetSdk = 35` form exists, only inside the `android { }` block and never as a call on another object, skips it inside comments, strings and string templates, reads a Groovy leading-zero number as octal, and needs `python3` to read it. This grep does neither, so check each hit by eye.
 
 ## GOOGLE-ORG-REGISTRATION-REQUIRED
 
