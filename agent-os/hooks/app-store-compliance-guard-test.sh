@@ -1522,6 +1522,21 @@ rm -rf "$D"
 D="$(mk_flutter_pay '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING' && echo "$OUT" | grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' && ok "Payment SDK with no store plugin still fires both IAP checks" || bad "Payment SDK with no store plugin still fires both IAP checks"
 rm -rf "$D"
+# @braintree/sanitize-url, which mermaid pulls in, is a URL helper, not the Braintree payment SDK.
+mk_braintree() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/android/app/src/main"
+  printf '<manifest package="t"/>' > "$d/android/app/src/main/AndroidManifest.xml"
+  printf 'dependencies { %s }\n' "$1" > "$d/android/app/build.gradle"
+  printf '{"dependencies":{"react-native":"0.76.0","mermaid":"^11.4.0"}}' > "$d/package.json"
+  printf '{"packages":{"node_modules/@braintree/sanitize-url":{"version":"7.1.1"}}}' > "$d/package-lock.json"
+  echo "$d"
+}
+D="$(mk_braintree '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
+rm -rf "$D"
+D="$(mk_braintree 'implementation "com.braintreepayments.api:drop-in:6.16.0"')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING ' && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
+rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
 D="$(mktemp -d)"
