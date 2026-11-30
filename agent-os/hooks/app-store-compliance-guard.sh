@@ -3641,15 +3641,18 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
             redo = rx("~b" + re.escape(v.group(1)) + "~s*~.~s*[A-Za-z]*[Mm]ethod~s*=" + LP + "?!=" + RP)
             # Sent after the method is set, with no later method change in between.
             sent = [k for k, x in send_lines if k > j and vr.search(x)]
-            fresh = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
+            fresh = rx("~b" + re.escape(v.group(1)) + "~s*=" + LP + "?!=" + RP)
             ok = bool(sent) and not any(j < k < sent[0] for k, x in later if redo.search(x) or fresh.search(x))
         else:
             ok = False
         if ok:
             # Only the request construction counts, never another url literal nearby.
             if v:
-                own = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "<?~s*~.~s*<?url|URL>>>>?~s*<?:[^=]*>>?=" + LP + "?!=" + RP)
-                srcs = [t] + [x for x in before if own.search(x)]
+                own = rx(LP + "?<![.~w]" + RP + re.escape(v.group(1)) + "~s*<?:[^=]*>>?=" + LP + "?!=" + RP)
+                touch = rx("~b" + re.escape(v.group(1)) + "<?~s*~.~s*<?url|URL>>>>?~s*=" + LP + "?!=" + RP)
+                mine = [x for x in before if own.search(x)]
+                # One plain construction, nothing else assigning the request or its url.
+                srcs = [t] + mine if len(mine) == 1 and len([x for x in before if touch.search(x)]) == 1 else [t]
             else:
                 srcs = [t]
             for x in srcs:
@@ -3659,6 +3662,7 @@ def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=())
 
 DEADIF = rx("~bif~s*~" + LP + "?~s*<?false|0|NO>>~s*~" + RP + "?~s*<?~" + LB + "|$>>")
 DEADPP = rx("^#if~s+<?0|false>>~s*$")
+DEADWORD = rx("~b<?false|0>>~b")
 # A library call that sends the request it is handed. An app helper may drop the method.
 LIBSEND = rx("~bfetch~s*~" + LP + "|~baxios<?~.[a-z]+>>?~s*~" + LP + "|~bAF~.request~s*~" + LP + "|~bAlamofire~.request~s*~" + LP + "|~bky<?~.[a-z]+>>?~s*~" + LP + "|~bdio~.<?request|delete>>~s*~" + LP + "|~$~.ajax~s*~" + LP)
 
@@ -3672,7 +3676,7 @@ def open_send(text):
     return False
 
 
-def real_lines(lines, region):
+def real_lines(lines, region, full=None):
     # Each line of the region with its kind and the lines its path came from.
     bl = blank_all(lines)
     sends = []
@@ -3680,7 +3684,7 @@ def real_lines(lines, region):
         if SEND.search(bl[j]):
             # A send spans its argument list, which may run on to the next lines.
             sends.append((j, NL.join(bl[j : j + 4])))
-    later = [(j, bl[j]) for j in region]
+    later = [(j, bl[j]) for j in (full if full is not None else region)]
     out = []
     for n, j in enumerate(region):
         before = []
@@ -4559,42 +4563,43 @@ def main():
     dead_memo = {}
 
     def dead_file(p):
-        # Lines inside an if false branch or an #if 0 / #if false span. They never run in any build.
+        # Lines that may never run. Any #if naming false or 0, any if false block and its whole line,
+        # and any text between triple quotes. Wider than exact on purpose, so doubt fires the finding.
         if p in dead_memo:
             return dead_memo[p]
-        out, stack, part, inside = set(), [], {}, False
+        out, stack, inside = set(), [], False
         for j, raw in enumerate(nocom[p]):
             t = raw.strip()
-            was = inside
-            if raw.count(DQ * 3) % 2:
-                inside = not inside
-            if was:
-                pass
-            elif t.startswith("#if"):
-                stack.append(bool(DEADPP.match(t)))
-            elif t.startswith("#else") and stack:
-                stack[-1] = not stack[-1] if stack[-1] else stack[-1]
+            if raw.count(DQ * 3):
+                out.add(j)
+                if raw.count(DQ * 3) % 2:
+                    inside = not inside
+            elif inside:
+                out.add(j)
+            if t.startswith("#if"):
+                bare = bool(DEADPP.match(t))
+                stack.append("dead" if bare else ("all" if DEADWORD.search(t[3:]) else ""))
+                if stack[-1]:
+                    out.add(j)
+            elif t.startswith("#el") and stack:
+                stack[-1] = "" if stack[-1] == "dead" else stack[-1]
+                out.add(j)
             elif t.startswith("#endif") and stack:
                 stack.pop()
             elif any(stack):
                 out.add(j)
             m = DEADIF.search(clean[p][j])
             if m:
-                rows = block(src[p], j, m.start())[0]
-                out.update(q for q in rows if q != j)
-                if clean[p][j][: m.start()].strip():
-                    part[j] = m.start()
-                else:
-                    out.add(j)
-        dead_memo[p] = (out, part)
-        return dead_memo[p]
+                out.update(block(src[p], j, m.start())[0])
+                out.add(j)
+        dead_memo[p] = out
+        return out
 
     def dead_at(p, i, col):
-        full, part = dead_file(p)
-        return i in full or (i in part and col >= part[i])
+        return i in dead_file(p)
 
     def dead_lines(p, region):
-        return dead_file(p)[0] & set(region)
+        return dead_file(p) & set(region)
 
     def proven():
         # A real deletion in Release code the deletion reaches. A users id path also needs the id of the user.
@@ -4610,7 +4615,7 @@ def main():
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
             skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
-            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip]):
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region):
                 if kind == "strong":
                     return True
                 if slot_ok(p, j, near, head, who[0]):

@@ -1223,20 +1223,41 @@ HELPF=App/Help.swift; HELPC='let help = "mailto:help@example.com"\n'
 fl_case "rs-50 a method change under a compound #if false or true still runs" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n#if false || true\n  request.httpMethod = "GET"\n#endif\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
   "$BTN" "$BTNC" "$HELPF" "$HELPC"
-fl_case "rs-51 an #if false inside a multi line string is text" "CLEAN" \
+fl_case "rs-51 an #if false near a multi line string is treated as dead, so it fires as on main" "UNSURE" \
   App/S.swift 'func deleteAccount() {\n  let text = """\n#if false\n"""\n  api.delete("/users/me")\n}\n' \
   "$BTN" "$BTNC" "$HELPF" "$HELPC"
-fl_case "rs-52 setting the request url supplies its path" "CLEAN" \
+fl_case "rs-52 a request whose url is reassigned gives no path proof" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  request.url = URL(string: "https://api.x.io/account")!\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
   "$BTN" "$BTNC" "$HELPF" "$HELPC"
-fl_case "rs-53 a field of another object named request is not the request" "CLEAN" \
+fl_case "rs-53 any assignment ending in the request name drops the method proof" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  var cache: (request: URLRequest?, flag: Bool) = (nil, false)\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  cache.request = nil\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
   "$BTN" "$BTNC" "$HELPF" "$HELPC"
-fl_case "rs-54 an if false after a live button on its line does not hide the button" "CLEAN" \
+fl_case "rs-54 a line holding an if false is dead, button included" "UNSURE" \
   App/S.swift 'func deleteAccount() async throws {\n  try await api.delete("/users/me")\n}\n' \
   App/V.swift 'struct V: View {\n  var body: some View {\n    Button("Delete") { Task { try? await deleteAccount() } }; if false { Text("x") }\n  }\n}\n' \
   App/R.swift '@main\nstruct DemoApp: App {\n  var body: some Scene { WindowGroup { V() } }\n}\n' \
   "$HELPF" "$HELPC"
+fl_case "rs-55 a deletion inside a same line if false is no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  print("noop"); if false { api.delete("/users/me") }\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-56 replacing self.request after its DELETE method drops the method" "UNSURE" \
+  App/S.swift 'struct V {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  mutating func deleteAccount() async throws {\n    request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n    request.httpMethod = "DELETE"\n    self.request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n    _ = try await URLSession.shared.data(for: request)\n  }\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-57 a request built through self gives no path proof and fires as on main" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  self.request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-58 an overwritten request url gives no path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/")!)\n  request.url = URL(string: "https://api.x.io/account")!\n  request.url = URL(string: "https://api.x.io/devices/me")!\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-59 a deletion under a compound #if false and true is dead" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false && true\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-60 a raw string with triple quotes does not revive an #if false" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n  let marker = #"x"""#\n#if false\n  api.delete("/users/me")\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
+fl_case "rs-61 string text inside an #if false is no proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() {\n#if false\n  let text = """\napi.delete("/users/me")\n"""\n#endif\n}\n' \
+  "$BTN" "$BTNC" "$HELPF" "$HELPC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
