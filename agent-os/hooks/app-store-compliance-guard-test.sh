@@ -1311,6 +1311,14 @@ fl_case "rs-66k a line comment holding a template opener keeps the template" "CL
   App/account.ts 'const HELP = `${ 1 // ${\n}\n#if 0\n`;\n'"$TPLLIVE"
 fl_case "rs-66l a real #if 0 outside any template still hides the deletion" "UNSURE" \
   App/account.ts 'const HELP = `x`;\n#if 0\nasync function deleteAccount() { await axios.delete("/users/me"); }\n#endif\ndeleteAccount();\n'
+fl_case "rs-66o a deletion after a closing backtick on the same line is read as code" "CLEAN" \
+  App/account.ts 'async function deleteAccount() {\n  const t = `long\nexample`; await axios.delete("/users/me");\n}\ndeleteAccount();\n'
+fl_case "rs-66p a call to the deletion after a closing backtick on the same line is a use" "CLEAN" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nconst t = `a\nb`; deleteAccount();\n'
+fl_case "rs-66q a path in a template argument of a real call is still read" "CLEAN" \
+  App/account.ts 'const API = "https://api.x.io";\nexport async function deleteAccount() {\n  await fetch(`${API}/users/me`, { method: "DELETE" });\n}\ndeleteAccount();\n'
+fl_case "rs-66r a caller written only in template text does not reach the deletion" "UNSURE" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nfunction openSettings() { deleteAccount(); }\nconst doc = `\nopenSettings();\n`;\n'
 unset ASC_DEL_JS_PARSER
 dw_case "rs-66n the guard finds the parser itself and keeps a template #if 0 from hiding the deletion" quiet \
   App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL" \

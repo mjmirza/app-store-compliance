@@ -5409,50 +5409,78 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
-# Prints the indexes of lines whose first non-space character sits in template literal text, read by
-# the trusted parser. Exits non zero when the file does not parse, so the caller reads it as before.
+# Reads file paths, one per line, and prints a map from each path the trusted parser reads to its text
+# with template literal text turned to spaces. A file that does not parse is left out of the map.
 TPL_JS = """
 const fs = require("fs");
 const parse = require(process.argv[1]).parse;
-const f = process.argv[2];
-const code = fs.readFileSync(f, "utf8");
-const ts = /[.][cm]?tsx?$/.test(f);
-const plugins = ts ? (/[.]tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
-let ast;
-try {
-  ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true,
-    allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true,
-    plugins: plugins.concat(["decorators-legacy"]) });
-} catch (e) { process.exit(3); }
-const spans = [];
-const seen = new Set();
-const todo = [ast.program];
+const files = fs.readFileSync(0, "utf8").split(String.fromCharCode(10)).filter(Boolean);
 const skip = new Set(["loc", "leadingComments", "trailingComments", "innerComments"]);
-while (todo.length) {
-  const n = todo.pop();
-  if (!n || typeof n !== "object" || seen.has(n)) continue;
-  seen.add(n);
-  if (n.type === "TemplateElement") spans.push([n.start, n.end]);
-  for (const k of Object.keys(n)) {
-    if (skip.has(k)) continue;
-    const v = n[k];
-    if (Array.isArray(v)) { for (const x of v) todo.push(x); } else if (v && typeof v === "object") todo.push(v);
+const res = {};
+for (const f of files) {
+  let code, ast;
+  try {
+    code = fs.readFileSync(f, "utf8");
+    const ts = /[.][cm]?tsx?$/.test(f);
+    const plugins = ts ? (/[.]tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+    ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true,
+      allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true,
+      plugins: plugins.concat(["decorators-legacy"]) });
+  } catch (e) { continue; }
+  const inside = new Uint8Array(code.length);
+  const seen = new Set();
+  const todo = [ast.program];
+  while (todo.length) {
+    const n = todo.pop();
+    if (!n || typeof n !== "object" || seen.has(n)) continue;
+    seen.add(n);
+    if (n.type === "TemplateElement") inside.fill(1, n.start, n.end);
+    for (const k of Object.keys(n)) {
+      if (skip.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) todo.push(x); } else if (v && typeof v === "object") todo.push(v);
+    }
   }
+  const out = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code.charCodeAt(i);
+    if (!inside[i] || c === 10 || c === 13) { out.push(code[i]); continue; }
+    out.push(" ");
+    if (c >= 55296 && c <= 56319 && i + 1 < code.length && inside[i + 1]) i++;
+  }
+  res[f] = out.join("");
 }
-const out = [];
-const blankc = new Set([32, 9, 13]);
-let at = 0;
-code.split(String.fromCharCode(10)).forEach(function (line, i) {
-  let m = 0;
-  while (m < line.length && blankc.has(line.charCodeAt(m))) m++;
-  if (m < line.length) {
-    const o = at + m;
-    if (spans.some(function (s) { return s[0] <= o && o < s[1]; })) out.push(i);
-  }
-  at += line.length + 1;
-});
-process.stdout.write(JSON.stringify(out));
+process.stdout.write(JSON.stringify(res));
 """
+
+
+def tpl_masks(paths):
+    # Template text of each JS and TS file read by the trusted parser, blanked. Empty when there is no parser.
+    js, todo = os.environ.get("ASC_DEL_JS_PARSER", ""), []
+    for p in paths:
+        if not p.endswith(JS_EXT):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                if BQ in fh.read():
+                    todo.append(p)
+        except OSError:
+            continue
+    if not js or not todo:
+        return {}
+    try:
+        r = subprocess.run(["node", "-e", TPL_JS, js], input=NL.join(todo), capture_output=True, text=True, timeout=120, cwd="/")
+        got = json.loads(r.stdout) if r.returncode == 0 else {}
+    except Exception:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def masked(text, m):
+    # The blanked text, when it differs from the original only by spaces in place of other characters.
+    if not isinstance(m, str) or len(m) != len(text) or m.count(NL) != text.count(NL):
+        return text
+    return m if all(a == b or b == " " for a, b in zip(text, m)) else text
 
 
 def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
@@ -5531,9 +5559,10 @@ def open_send(text):
     return False
 
 
-def real_lines(lines, region, full=None):
-    # Each line of the region with its kind and the lines its path came from.
-    bl = blank_all(lines)
+def real_lines(lines, region, full=None, masked_lines=None):
+    # Each line of the region with its kind and the lines its path came from. A call is read from
+    # masked_lines when given, where template text is blank, while its path is still read from lines.
+    bl = blank_all(masked_lines if masked_lines is not None else lines)
     sends = []
     for j in region:
         if SEND.search(bl[j]):
@@ -5919,7 +5948,7 @@ def main():
         print("UNSURE")
         return
     src, clean, nocom, where, total, apptypes, typefiles = {}, {}, {}, {}, 0, set(), {}
-    skipped = False
+    skipped, masks, mnocom = False, tpl_masks(paths), {}
     for p in paths:
         try:
             with open(p, encoding="utf-8", errors="replace") as fh:
@@ -5936,6 +5965,9 @@ def main():
             continue
         src[p] = text.split(NL)
         nocom[p] = uncomment(text, p.endswith(NEST_EXT)).split(NL)
+        # Template text never runs, so a directive, a call or a use that starts in it proves nothing.
+        mt = masked(text, masks.get(p))
+        mnocom[p] = nocom[p] if mt is text else uncomment(mt, p.endswith(NEST_EXT)).split(NL)
         clean[p] = [scrub(x) for x in src[p]]
         for i, c in enumerate(clean[p]):
             for t in set(IDENT.findall(c)):
@@ -6011,7 +6043,7 @@ def main():
         print("UNSURE")
         return
     dbg_memo, reach_memo, enc_memo, units_memo, scl_memo, work = {}, {}, {}, {}, {}, [0]
-    depth_memo, pp_memo = {}, {}
+    depth_memo = {}
 
     def spend():
         # A global work budget. Past it nothing is vouched for, so the verdict is UNSURE.
@@ -6021,22 +6053,8 @@ def main():
 
     def scl(p):
         if p not in scl_memo:
-            scl_memo[p] = [scrub(x) for x in nocom[p]]
+            scl_memo[p] = [scrub(x) for x in mnocom[p]]
         return scl_memo[p]
-
-    def tpl_lines(p):
-        # JS lines that open inside template literal text, by the trusted parser. Without it, or when the
-        # file does not parse, no line is set aside and the file is read as before.
-        if p not in pp_memo:
-            got, js = set(), os.environ.get("ASC_DEL_JS_PARSER", "")
-            if js and p.endswith(JS_EXT):
-                try:
-                    r = subprocess.run(["node", "-e", TPL_JS, js, p], capture_output=True, text=True, timeout=20, cwd="/")
-                    got = set(json.loads(r.stdout)) if r.returncode == 0 else set()
-                except Exception:
-                    got = set()
-            pp_memo[p] = got
-        return pp_memo[p]
 
     def debug_lines(p):
         # Lines a Release build may never run. Debug and simulator conditions, previews, dev only branches.
@@ -6044,7 +6062,7 @@ def main():
             return dbg_memo[p]
         out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
-            t = "" if j in tpl_lines(p) else raw.strip()
+            t = mnocom[p][j].strip()
             # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
                 cond = t[3:]
@@ -6437,10 +6455,9 @@ def main():
         # and any text between triple quotes. Wider than exact on purpose, so doubt fires the finding.
         if p in dead_memo:
             return dead_memo[p]
-        # Template text never runs, so a call or a use written in it proves nothing.
-        out, stack, inside = set(tpl_lines(p)), [], False
+        out, stack, inside = set(), [], False
         for j, raw in enumerate(nocom[p]):
-            t = "" if j in tpl_lines(p) else raw.strip()
+            t = mnocom[p][j].strip()
             if raw.count(DQ * 3):
                 out.add(j)
                 if raw.count(DQ * 3) % 2:
@@ -6497,7 +6514,7 @@ def main():
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
             skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
-            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region):
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region, mnocom[p]):
                 if kind == "strong":
                     return True
                 if slot_ok(p, j, near, head, who[0]):
@@ -6525,13 +6542,13 @@ def main():
         for p, i in where.get(name, []):
             if i in own.get(p, ()) or TESTPATH.search(p):
                 continue
-            cc = scrub(nocom[p][i])
+            cc = scrub(mnocom[p][i])
             for m in pat.finditer(cc):
                 if decl_ref(cc, m, cc[: m.start()]):
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
-                if not handed(cc, m, NL.join(scrub(nocom[p][x]) for x in range(max(0, i - 6), i))):
+                if not handed(cc, m, NL.join(scrub(mnocom[p][x]) for x in range(max(0, i - 6), i))):
                     continue
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
