@@ -5960,7 +5960,7 @@ def main():
         print("UNSURE")
         return
     dbg_memo, reach_memo, enc_memo, units_memo, scl_memo, work = {}, {}, {}, {}, {}, [0]
-    depth_memo = {}
+    depth_memo, pp_memo = {}, {}
 
     def spend():
         # A global work budget. Past it nothing is vouched for, so the verdict is UNSURE.
@@ -5973,13 +5973,19 @@ def main():
             scl_memo[p] = [scrub(x) for x in nocom[p]]
         return scl_memo[p]
 
+    def pp_lines(p):
+        # Lines as a directive reads them. In JS a template literal running over lines hides each # line it holds.
+        if p not in pp_memo:
+            pp_memo[p] = blank_all(nocom[p]) if p.endswith(JS_EXT) else nocom[p]
+        return pp_memo[p]
+
     def debug_lines(p):
         # Lines a Release build may never run. Debug and simulator conditions, previews, dev only branches.
         if p in dbg_memo:
             return dbg_memo[p]
         out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
-            t = raw.strip()
+            t = pp_lines(p)[j].strip()
             # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
                 cond = t[3:]
@@ -6374,7 +6380,7 @@ def main():
             return dead_memo[p]
         out, stack, inside = set(), [], False
         for j, raw in enumerate(nocom[p]):
-            t = raw.strip()
+            t = pp_lines(p)[j].strip()
             if raw.count(DQ * 3):
                 out.add(j)
                 if raw.count(DQ * 3) % 2:

@@ -7,6 +7,9 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
+- `APPLE-ACCOUNT-DELETION-WEAK` no longer reads a `#if 0` or `#if DEBUG` line inside a JS or TS template literal as a directive. Such a line used to mark the rest of the file as dead or debug only, so a real deletion after it was never proven and the finding fired. New tests also cover the send ordering, the send window and the reassignment checks, where a changed copy of each check used to pass every test (#2448).
+- The `GOOGLE-TARGET-API` targetSdkVersion() reader has four new tests, each failing a changed copy of the reader that every earlier test passed. A Groovy triple-single string with a dollar ending in four quotes, a lambda after an empty android block, and a doubled dollar before a Kotlin template (#2447).
+- Tests `js-8`, `js-9`, `js-169` and `js-188` of `APPLE-2.1-STAGING-BACKEND` each gain a double-quoted twin. The twins fire when the parser is absent, so they prove the parser keeps these strings silent (#2450).
 
 ## 2.5.5 (2026-11-30)
 
