@@ -7365,6 +7365,8 @@ A = "{http://schemas.android.com/apk/res/android}"
 LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reversePortrait",
          "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
 OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+APP_PLUGIN = re.compile(r"com[.]android[.]application|android[.-]application")
+LIB_PLUGIN = re.compile(r"com[.]android[.]library|android[.-]library")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -7373,16 +7375,25 @@ class Unknown(Exception):
 
 
 def lit(v):
-    # A resource, theme reference, or placeholder is not the shipped value yet.
-    if v is not None and (v.startswith("@") or v.startswith("?") or "${" in v):
+    # A resource, theme reference, or placeholder is not the shipped value yet. AAPT2 trims whitespace.
+    if v is None:
+        return None
+    v = v.strip()
+    if v.startswith("@") or v.startswith("?") or "${" in v:
         raise Unknown()
     return v
+
+
+def low(v):
+    # AAPT2 reads booleans case-insensitively, so True and FALSE count.
+    v = lit(v)
+    return None if v is None else v.lower()
 
 
 def opted_out(node):
     for p in node.findall("property"):
         if p.get(A + "name") == OPT_OUT:
-            return (lit(p.get(A + "value")) or "").lower() == "true"
+            return low(p.get(A + "value")) == "true"
     return None
 
 
@@ -7395,6 +7406,19 @@ def launcher(act):
     return False
 
 
+def app_module(path):
+    # A library merged manifest carries its own target SDK before the app overrides it.
+    mod = path.replace(os.sep, "/").split("/build/intermediates/")[0]
+    text = ""
+    for name in ("build.gradle", "build.gradle.kts"):
+        try:
+            with open(os.path.join(mod, name), encoding="utf-8", errors="replace") as fh:
+                text += fh.read(2_000_000)
+        except OSError:
+            pass
+    return bool(APP_PLUGIN.search(text)) and not LIB_PLUGIN.search(text)
+
+
 def judge(path):
     root = ET.parse(path).getroot()
     sdk = root.find("uses-sdk")
@@ -7403,18 +7427,18 @@ def judge(path):
         return None
     tsdk = int(tsdk)
     app = root.find("application")
-    if tsdk >= 37 or app is None or (lit(app.get(A + "enabled")) or "true") == "false":
+    if tsdk >= 37 or app is None or low(app.get(A + "enabled")) == "false":
         return None
-    if lit(app.get(A + "appCategory")) == "game" or lit(app.get(A + "isGame")) == "true":
+    if low(app.get(A + "appCategory")) == "game" or low(app.get(A + "isGame")) == "true":
         return None
     for act in app.findall("activity"):
         try:
-            if (lit(act.get(A + "enabled")) or "true") == "false" or not launcher(act):
+            if low(act.get(A + "enabled")) == "false" or not launcher(act):
                 continue
             locked = lit(act.get(A + "screenOrientation")) in LOCKS
             res = act.get(A + "resizeableActivity")
-            res = lit(res if res is not None else app.get(A + "resizeableActivity"))
-            pip = (lit(act.get(A + "supportsPictureInPicture")) or "false") == "true"
+            res = low(res if res is not None else app.get(A + "resizeableActivity"))
+            pip = low(act.get(A + "supportsPictureInPicture")) == "true"
             locked = locked or (res == "false" and not pip)
             if not locked:
                 continue
@@ -7437,6 +7461,8 @@ for line in sys.stdin:
     if not variant.endswith("release") or "debug" in variant or "test" in variant:
         continue
     try:
+        if not app_module(path):
+            continue
         name = judge(path)
     except Exception:
         continue
