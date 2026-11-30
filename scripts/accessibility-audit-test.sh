@@ -1478,6 +1478,15 @@ rm_case op-prefix V.swift finding << 'EOF' && ok "2454-7 a file that declares an
 prefix operator /
 _ = 6 ≈ /withAnimation { 4 } / 2
 EOF
+rm_case op-split V.swift finding << 'EOF' && ok "2454-8 an operator declaration split across lines keeps the division reading" || bad "2454-8 an operator declaration split across lines keeps the division reading"
+prefix operator
+/
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
+rm_case op-comment V.swift finding << 'EOF' && ok "2454-9 a comment inside an operator declaration keeps the division reading" || bad "2454-9 a comment inside an operator declaration keeps the division reading"
+prefix /* a comment */ operator /
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
 rm -rf "$RM_DIR"
 
 echo ""

@@ -291,8 +291,8 @@ _SWIFT_OP_HEAD = (
 )
 
 
-# A declared operator holding a slash makes spacing unreliable, so such a file keeps the old reading.
-_SLASH_OPERATOR_DECL = re.compile(r"(?<![\w])(prefix|infix|postfix)[ \t]+operator[ \t]+[^\s{]*/")
+# Any operator declaration may hold a slash, however it is split, so such a file keeps the old reading.
+_OPERATOR_WORD = re.compile(r"(?<![\w])operator(?![\w])")
 
 
 def _swift_operator_char(ch):
@@ -305,7 +305,7 @@ def motion_code(content, objc=False):
     Objective-C comments do not nest, and a character literal never opens a string."""
     out = list(content)
     n = len(content)
-    op_rule = not objc and not _SLASH_OPERATOR_DECL.search(content)
+    op_rule = not objc and not _OPERATOR_WORD.search(content)
 
     def blank(a, b):
         for k in range(a, b):
