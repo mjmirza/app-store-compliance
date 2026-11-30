@@ -4286,12 +4286,12 @@ const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property
 // A key counts only when it is a plain name or a string, never a computed expression.
 const keyOf = (p) => p.key.type === "StringLiteral" ? p.key.value : (!p.computed && p.key.type === "Identifier" ? p.key.name : null);
 const isLogin = (v) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === "appleAuth"; };
-const loginObj = (o, strict) => {
+// Only plain properties with known keys, and exactly one requestedOperation, so no spread or duplicate can override it.
+const loginObj = (o) => {
   o = bare(o);
-  if (!o || o.type !== "ObjectExpression") return false;
-  const ops = o.properties.filter((p) => p.type === "ObjectProperty" && keyOf(p) === "requestedOperation");
-  if (strict && (ops.length !== 1 || o.properties.some((p) => p.type !== "ObjectProperty" || keyOf(p) === null))) return false;
-  return ops.some((p) => isLogin(p.value));
+  if (!o || o.type !== "ObjectExpression" || o.properties.some((p) => p.type !== "ObjectProperty" || keyOf(p) === null)) return false;
+  const ops = o.properties.filter((p) => keyOf(p) === "requestedOperation");
+  return ops.length === 1 && isLogin(ops[0].value);
 };
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
@@ -4376,9 +4376,9 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
     if (obj === "AppleAuthentication" && p === "signInAsync") a = 1;
     if (p === "performRequest") {
       const arg = c.arguments[0], v = name(arg);
-      if (loginObj(arg, false)) a = 1;
+      if (loginObj(arg)) a = 1;
       // An options variable counts only as a const used once, by this call, and never changed or passed on.
-      else if (!android && v && only(v, "const") && loginObj(decls.get(v), true) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
+      else if (!android && v && only(v, "const") && loginObj(decls.get(v)) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
     }
     if (android) continue;
     const callee = bare(c.callee);

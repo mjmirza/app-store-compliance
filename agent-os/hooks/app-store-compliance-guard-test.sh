@@ -5614,13 +5614,17 @@ export const apple = () => Apple.signInAsync();" 1
   return Apple.signInAsync();
 }
 login(() => ({ signInAsync() { return null; } }));" 1
+  gsi_case "gsi-36 a later spread that sets LOGOUT overrides the LOGIN key and is flagged" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN, ...{ requestedOperation: appleAuth.Operation.LOGOUT } });" 1
+  gsi_case "gsi-37 a later duplicate LOGOUT key overrides the LOGIN key and is flagged" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN, requestedOperation: appleAuth.Operation.LOGOUT });" 1
   # Main's own text reading already accepts this one, so it is a control, not proof of unwrapping.
   gsi_case "gsi-29 a LOGIN value followed by as any still counts, as on main" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
   gsi_case "gsi-30 a computed string key requestedOperation still counts" "$INV_DEP" "$GSI_CAP
 export const apple = () => appleAuth.performRequest({ [\"requestedOperation\"]: appleAuth.Operation.LOGIN });" 0
 else
-  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-35 need node and @babel/parser\n'
+  printf 'SKIP  gsi-10 to gsi-12 and gsi-18 to gsi-37 need node and @babel/parser\n'
 fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
