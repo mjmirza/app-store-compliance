@@ -291,6 +291,10 @@ _SWIFT_OP_HEAD = (
 )
 
 
+# A declared operator holding a slash makes spacing unreliable, so such a file keeps the old reading.
+_SLASH_OPERATOR_DECL = re.compile(r"(?<![\w])(prefix|infix|postfix)[ \t]+operator[ \t]+[^\s{]*/")
+
+
 def _swift_operator_char(ch):
     o = ord(ch)
     return any(a <= o <= b for a, b in _SWIFT_OP_HEAD)
@@ -301,6 +305,7 @@ def motion_code(content, objc=False):
     Objective-C comments do not nest, and a character literal never opens a string."""
     out = list(content)
     n = len(content)
+    op_rule = not objc and not _SLASH_OPERATOR_DECL.search(content)
 
     def blank(a, b):
         for k in range(a, b):
@@ -394,7 +399,7 @@ def motion_code(content, objc=False):
             while j < e and content[j] != "/":
                 j += 2 if content[j] == "\\" else 1
             # A slash touching an operator character joins that operator token, so only a spaced slash opens a regex.
-            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or (p < i - 1 and _swift_operator_char(content[p]))
+            starts = p < 0 or content[p] in "\n/" or content[p] in _REGEX_AFTER or (op_rule and p < i - 1 and _swift_operator_char(content[p]))
             word = _REGEX_WORD.search(content, max(0, p - 7), p + 1)
             if j < e and (starts or word or '"' in content[i + 1 : j]):
                 blank(i + 1, j)

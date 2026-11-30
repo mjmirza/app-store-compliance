@@ -1474,6 +1474,10 @@ rm_case op-token V.swift finding << 'EOF' && ok "2454-6 a slash inside a custom 
 infix operator ≈/
 _ = 6≈/withAnimation { 4 }/2
 EOF
+rm_case op-prefix V.swift finding << 'EOF' && ok "2454-7 a file that declares an operator with a slash keeps the division reading" || bad "2454-7 a file that declares an operator with a slash keeps the division reading"
+prefix operator /
+_ = 6 ≈ /withAnimation { 4 } / 2
+EOF
 rm -rf "$RM_DIR"
 
 echo ""

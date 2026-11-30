@@ -3427,8 +3427,22 @@ def resolve_main(b, pkg):
     if not m.startswith(b + os.sep):
         return []
     # Each final file is checked after the extension is added, so a link out of the folder never counts.
-    root = os.path.realpath(b) + os.sep
-    return [x for x in resolve_js(b, "./" + os.path.relpath(m, b)) if os.path.realpath(x).startswith(root)]
+    return [x for x in resolve_js(b, "./" + os.path.relpath(m, b)) if within(x, b)]
+
+
+def within(path, folder):
+    # Containment by file identity, so a case-insensitive volume that spells the folder differently still matches.
+    p = os.path.dirname(os.path.realpath(path))
+    while True:
+        try:
+            if os.path.samefile(p, folder):
+                return True
+        except OSError:
+            return False
+        up = os.path.dirname(p)
+        if up == p:
+            return False
+        p = up
 
 
 TOK_CACHE, PROV_CACHE = {}, {}

@@ -6558,6 +6558,16 @@ mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/sr
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$X/outside.ts"; ln -s "$X/outside.ts" "$D/src/iap/lib/entry.ts"; printf "import '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/gate.ts"
 gs_check "2455-12 a package.json main whose source file links out of the folder is not followed" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 rm -rf "$X"
+# A link that stays in the folder but spells it in another case, which only a case-insensitive volume resolves.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src/iap/lib"; printf '{"name":"iap","main":"lib/entry"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/lib/actual.ts"; ln -s ../../IAP/lib/actual.ts "$D/src/iap/lib/entry.ts"
+if [ -e "$D/src/IAP/lib/actual.ts" ]; then
+  gs_clear "2455-13 a main linked to its own folder under another case stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+else
+  ok "2455-13 skipped, the filesystem is case-sensitive"; rm -rf "$D"
+fi
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
