@@ -186,5 +186,82 @@ class TestGenerateTimeline(unittest.TestCase):
                 os.rename(backup_out_path, real_out_path)
 
 
+class TestWarningTextAsUtf8(unittest.TestCase):
+    """The warning report contains law names and jurisdictions from the database.
+    Those are not always ASCII, so they must survive a cp1252 console pipe."""
+
+    SCRIPT = os.path.join(ROOT, "scripts", "generate-timeline.py")
+
+    def _upcoming(self):
+        day = (datetime.now(timezone.utc) + timedelta(days=5)).strftime("%Y-%m-%d")
+        row = {
+            "id": "TEST-UTF8",
+            "jurisdiction": "Türkiye",
+            "law": "Act 改正 第56号",
+            "requirement": "Fixture",
+            "effective_date": day,
+            "grace_period": "none",
+            "mandatory_date": day,
+            "enforcement_date": day,
+            "affected_repository_sections": "docs/APPLE.md",
+            "priority": "high",
+        }
+        return json.dumps({"deadlines": [row]}, ensure_ascii=False).encode("utf-8")
+
+    def test_non_ascii_warning_survives_a_cp1252_pipe(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "deadlines.json")
+            out = os.path.join(tmp, "timeline.md")
+            with open(db, "wb") as f:
+                f.write(self._upcoming())
+            env = dict(
+                os.environ,
+                DEADLINES_FILE=db,
+                TIMELINE_OUTPUT_FILE=out,
+                PYTHONIOENCODING="cp1252",
+            )
+            result = subprocess.run([sys.executable, self.SCRIPT], capture_output=True, env=env)
+        err = result.stderr.decode("utf-8", "replace")
+        self.assertEqual(result.returncode, 0, err)
+        self.assertIn("改正 第56号".encode("utf-8"), result.stderr)
+        self.assertIn("Türkiye".encode("utf-8"), result.stderr)
+
+    def test_non_ascii_output_path_survives_a_cp1252_pipe(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "deadlines.json")
+            out_dir = os.path.join(tmp, "改")
+            os.mkdir(out_dir)
+            with open(db, "wb") as f:
+                f.write(self._upcoming())
+            env = dict(
+                os.environ,
+                DEADLINES_FILE=db,
+                TIMELINE_OUTPUT_FILE=os.path.join(out_dir, "timeline.md"),
+                PYTHONIOENCODING="cp1252",
+            )
+            result = subprocess.run([sys.executable, self.SCRIPT], capture_output=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertIn("改".encode("utf-8"), result.stdout)
+
+    def test_import_leaves_the_importer_streams_alone(self):
+        code = (
+            "import importlib.util, sys\n"
+            "before = sys.stdout.encoding\n"
+            "spec = importlib.util.spec_from_file_location('gt', sys.argv[1])\n"
+            "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n"
+            "print(before == sys.stdout.encoding, sys.stdout.encoding)\n"
+        )
+        env = dict(os.environ, PYTHONIOENCODING="cp1252")
+        result = subprocess.run(
+            [sys.executable, "-c", code, self.SCRIPT], capture_output=True, env=env
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8", "replace"))
+        self.assertEqual(result.stdout.split()[0], b"True")
+
+
 if __name__ == "__main__":
     unittest.main()
