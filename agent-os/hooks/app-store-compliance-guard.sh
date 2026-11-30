@@ -3483,32 +3483,35 @@ def linked_between(path, folder):
 
 
 BUNDLER_CFG, ALL_FILES = [], []
-BUNDLER_ROOT_FILES = (".babelrc", ".babelrc.json", ".babelrc.js", ".babelrc.cjs", ".babelrc.mjs", "babel.config.cjs",
-                      "babel.config.mjs", "metro.config.cjs", "metro.config.mjs")
+BUNDLER_PREFIXES = (".babelrc", "babel.config.", "metro.config.", "webpack.config.", "vite.config.", "rollup.config.",
+                    "esbuild.config.", "esbuild.", "rspack.config.")
 
 
 def bundler_config():
-    # tsconfig or jsconfig paths, a babel module-resolver alias, or Metro resolver settings anywhere in the project.
+    # Any bundler or babel config anywhere outside node_modules, whatever it says. tsconfig counts with paths or baseUrl.
     if BUNDLER_CFG:
         return BUNDLER_CFG[0]
-    hit = False
     root = os.environ.get("RC_ROOT", "")
-    extra = [os.path.join(root, n) for n in BUNDLER_ROOT_FILES] if root else []
-    for f in ALL_FILES + extra:
-        n = os.path.basename(f)
-        if n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
-            keys = ('"paths"', '"baseUrl"')
-        elif n.startswith(("babel.config.", ".babelrc")):
-            keys = ("module-resolver",)
-        elif n.startswith("metro.config."):
-            keys = ("resolver", "resolveRequest", "extraNodeModules", "sourceExts", "watchFolders")
-        else:
-            continue
-        s = read(f)
-        if s is None and os.path.exists(f):
-            hit = True
-        elif s is not None and any(k in s for k in keys):
-            hit = True
+    hit = not root or not os.path.isdir(root)
+    for d, dirs, names in ([] if hit else os.walk(root)):
+        dirs[:] = [x for x in dirs if x != "node_modules"]
+        for n in names:
+            f = os.path.join(d, n)
+            if n.startswith(BUNDLER_PREFIXES):
+                hit = True
+            elif n.startswith(("tsconfig", "jsconfig")) and n.endswith(".json"):
+                s = read(f)
+                hit = s is None or '"paths"' in s or '"baseUrl"' in s
+            elif n == "package.json":
+                try:
+                    with open(f, encoding="utf-8") as fh:
+                        hit = "babel" in json.load(fh)
+                except (OSError, ValueError, TypeError):
+                    hit = True
+            if hit:
+                break
+        if hit:
+            break
     BUNDLER_CFG.append(hit)
     return hit
 

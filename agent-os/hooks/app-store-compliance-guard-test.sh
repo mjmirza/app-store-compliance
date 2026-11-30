@@ -6628,6 +6628,11 @@ D="$(mk_main_pkg '{"main":"entry.js"}')"; mv "$D/src/iap/entry.js" "$D/src/iap/a
 gs_check "2455-27 a main file that is a link, even inside the folder, gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '{"plugins":[["module-resolver",{"alias":{"./iap":"./src/local"}}]]}\n' > "$D/.babelrc"
 gs_check "2455-28 a module-resolver alias in a root .babelrc, outside the source list, gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"; printf '{"plugins":[["module-resolver",{"alias":{"./iap":"./local"}}]]}\n' > "$D/src/.babelrc"
+gs_check "2455-29 a .babelrc in a nested folder gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(mk_main_pkg '{"main":"entry.js"}')"
+printf '{"dependencies":{"@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"},"babel":{"plugins":[["module-resolver",{"alias":{"./iap":"./src/local"}}]]}}' > "$D/package.json"
+gs_check "2455-30 a babel section in the project package.json gives no clearance" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
