@@ -80,6 +80,11 @@ jobs:
           python3 scripts/test-validate.py
           bash scripts/deadline-checker-test.sh
 
+      - name: Directory plugin build is in sync and follows the directory rules
+        run: |
+          python3 scripts/test-directory-plugin.py
+          python3 scripts/build-directory-plugin.py --check
+
       - name: References are in sync with the taxonomy
         run: |
           python3 scripts/generate-references.py

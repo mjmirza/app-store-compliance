@@ -259,7 +259,11 @@ def check_versions():
             continue
         if got != want:
             errors.append(f"data/{name} says version {got}, VERSION says {want}")
-    for name in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+    for name in (
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        "directory/app-store-compliance/.claude-plugin/plugin.json",
+    ):
         try:
             with open(os.path.join(ROOT, name), encoding="utf-8") as f:
                 got = json.load(f).get("version")
