@@ -7366,12 +7366,15 @@ LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reverseP
          "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
 OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
 Q = chr(34) + chr(39)
-PLUGIN_DECL = re.compile(
-    r"(?:\bid\s*\(?\s*[" + Q + r"]([\w.-]+)[" + Q + r"]"
-    r"|\bapply\s*\(?\s*plugin\s*[:=]\s*[" + Q + r"]([\w.-]+)[" + Q + r"]"
-    r"|\balias\s*\(\s*([\w.]+)\s*\))([^\n]*)"
+PLUGIN_ID = re.compile(r"[A-Za-z0-9_.-]+")
+PLUGINS_OPEN = re.compile(r"plugins\s*\{")
+ID_STMT = re.compile(r"id\s*\(?\s*S(\d+)\s*\)?(?:\s+version\s*\(?\s*S\d+\s*\)?)?")
+KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*S\d+\s*\)(?:\s+version\s*\(?\s*S\d+\s*\)?)?")
+ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
+APPLY_LINE = re.compile(r"apply\s*\(?\s*plugin\s*[:=]\s*S(\d+)\s*\)?")
+ANY_APPLY = re.compile(
+    r"\bapply\s*\(?\s*(?:plugin|from)\b|\bpluginManager\b|\bplugins\s*[{.]"
 )
-APPLY_FALSE = re.compile(r"\bapply\s*\(?\s*false\b")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -7411,35 +7414,117 @@ def launcher(act):
     return False
 
 
-def strip_comments(text):
-    # Blanks // and /* */ comments outside strings, so a commented plugin line never counts.
-    out, i, n, quote = [], 0, len(text), None
+def mask_build(text):
+    # Drops comments (nested block comments too) and swaps each string literal for an S<n> token.
+    out, lits, i, n, depth = [], [], 0, len(text), 0
     while i < n:
         c = text[i]
-        if quote:
-            out.append(c)
-            if c == chr(92) and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if c == quote:
-                quote = None
-        elif c in Q:
-            quote = c
-            out.append(c)
-        elif text.startswith("//", i):
+        if text.startswith("/*", i):
+            nest, i = 1, i + 2
+            while i < n and nest:
+                if text.startswith("/*", i):
+                    nest, i = nest + 1, i + 2
+                elif text.startswith("*/", i):
+                    nest, i = nest - 1, i + 2
+                else:
+                    i += 1
+            if nest:
+                return None
+            out.append(" ")
+            continue
+        if text.startswith("//", i):
             j = text.find(chr(10), i)
             i = n if j < 0 else j
             continue
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-            out.append(" ")
+        if c in Q:
+            delim = c * 3 if text.startswith(c * 3, i) else c
+            j, val = i + len(delim), []
+            while j < n and not text.startswith(delim, j):
+                if len(delim) == 1 and text[j] == chr(92):
+                    if j + 1 >= n:
+                        return None
+                    val.append(text[j + 1])
+                    j += 2
+                    continue
+                if len(delim) == 1 and text[j] == chr(10):
+                    return None
+                val.append(text[j])
+                j += 1
+            if j >= n:
+                return None
+            lits.append("".join(val))
+            out.append(" S" + str(len(lits) - 1) + " ")
+            i = j + len(delim)
             continue
-        else:
-            out.append(c)
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                return None
+        out.append(c)
         i += 1
-    return "".join(out)
+    return ("".join(out), lits) if depth == 0 else None
+
+
+def plugin_ids(text, mod, ceiling):
+    # Plugin ids from the top-level plugins block and apply plugin lines, or None when uncertain.
+    masked = mask_build(text)
+    if masked is None:
+        return None
+    code, lits = masked
+    ids, catalog, depth, lines = set(), False, 0, []
+    for line in code.split(chr(10)):
+        lines.append((depth, line))
+        depth += line.count("{") - line.count("}")
+    blocks = 0
+    k = 0
+    while k < len(lines):
+        depth, line = lines[k]
+        stmt = line.strip()
+        if depth == 0 and PLUGINS_OPEN.match(stmt):
+            blocks += 1
+            body = [stmt[stmt.index("{") + 1 :]]
+            level = 1 + body[0].count("{") - body[0].count("}")
+            while level > 0:
+                k += 1
+                if k >= len(lines):
+                    return None
+                body.append(lines[k][1])
+                level += lines[k][1].count("{") - lines[k][1].count("}")
+            cut = body[-1].rindex("}")
+            if body[-1][cut + 1 :].strip():
+                return None
+            body[-1] = body[-1][:cut]
+            for part in ";".join(body).replace(chr(10), ";").split(";"):
+                part = part.strip()
+                if not part:
+                    continue
+                m = ID_STMT.fullmatch(part)
+                a = ALIAS_STMT.fullmatch(part)
+                if m:
+                    pid = lits[int(m.group(1))]
+                    if not PLUGIN_ID.fullmatch(pid):
+                        return None
+                    ids.add(pid)
+                elif a:
+                    if catalog is False:
+                        catalog = catalog_plugins(mod, ceiling)
+                    pid = (catalog or {}).get(a.group(1))
+                    if pid is None:
+                        return None
+                    ids.add(pid)
+                elif not KOTLIN_STMT.fullmatch(part):
+                    return None
+        elif depth == 0 and APPLY_LINE.fullmatch(stmt):
+            pid = lits[int(APPLY_LINE.fullmatch(stmt).group(1))]
+            if not PLUGIN_ID.fullmatch(pid):
+                return None
+            ids.add(pid)
+        elif ANY_APPLY.search(line):
+            return None
+        k += 1
+    return ids if blocks <= 1 else None
 
 
 def catalog_plugins(mod, ceiling):
@@ -7477,30 +7562,20 @@ def catalog_plugins(mod, ceiling):
 def app_module(path, ceiling):
     # A module counts only when its own build file certainly applies the application plugin.
     mod = path.replace(os.sep, "/").split("/build/intermediates/")[0]
-    text = ""
-    for name in ("build.gradle", "build.gradle.kts"):
-        build = os.path.join(mod, name)
-        if not os.path.isfile(build):
-            continue
-        with open(build, encoding="utf-8", errors="replace") as fh:
-            text += fh.read(2_000_000) + chr(10)
-    ids, catalog = set(), False
-    for m in PLUGIN_DECL.finditer(strip_comments(text)):
-        if APPLY_FALSE.search(m.group(4)):
-            continue
-        if m.group(3):
-            parts = m.group(3).split(".")
-            if len(parts) < 3 or parts[0] != "libs" or parts[1] != "plugins":
-                return False
-            if catalog is False:
-                catalog = catalog_plugins(mod, ceiling)
-            pid = (catalog or {}).get(".".join(parts[2:]))
-            if pid is None:
-                return False
-            ids.add(pid)
-        else:
-            ids.add(m.group(1) or m.group(2))
-    return "com.android.application" in ids and "com.android.library" not in ids
+    builds = [
+        os.path.join(mod, f)
+        for f in ("build.gradle", "build.gradle.kts")
+        if os.path.isfile(os.path.join(mod, f))
+    ]
+    if len(builds) != 1:
+        return False
+    with open(builds[0], encoding="utf-8", errors="replace") as fh:
+        ids = plugin_ids(fh.read(2_000_000), mod, ceiling)
+    return (
+        ids is not None
+        and "com.android.application" in ids
+        and "com.android.library" not in ids
+    )
 
 
 def judge(path):

@@ -10272,6 +10272,29 @@ plugins { id "myorg.android.lib" }'
 t3_gradle silent "an unresolved alias beside the app plugin leaves the module unclassified" 'apply plugin: "com.android.application"
 apply plugin: "kotlin-android"
 plugins { alias(libs.plugins.convention.feature) }'
+t3_gradle silent "an application plugin with apply false on the next line is uncertain" 'plugins {
+    id("com.android.application")
+        .apply(false)
+}'
+t3_gradle silent "an application plugin inside a nested block comment does not count" '/* outer /* inner */ id("com.android.application") */
+plugins { id("myorg.android.lib") }'
+t3_gradle silent "an application plugin inside a string after the plugins block does not count" 'plugins { id("myorg.android.lib") }
+val example = """id("com.android.application")"""'
+t3_gradle silent "a string expression inside the plugins block is uncertain" 'plugins { id("com.android." + "application") }'
+t3_gradle fire   "a multiline Kotlin plugins block with the app plugin is reported" 'plugins {
+    id("com.android.application")
+    kotlin("android")
+}'
+t3_gradle fire   "a Groovy plugins block with the app plugin is reported" "plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}"
+t3_gradle fire   "a nested block comment inside the plugins block is removed whole" 'plugins {
+    id("com.android.application")
+    /* was /* old */ id("com.android.library") */
+}'
+t3_gradle silent "an unterminated block comment is uncertain" 'plugins { id("com.android.application") }
+/* open /* inner */'
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
