@@ -300,11 +300,20 @@ def _swift_operator_char(ch):
     return any(a <= o <= b for a, b in _SWIFT_OP_HEAD)
 
 
+SCAN_ROOT = []
+
+
 def swift_operator_free(files):
-    # An operator may be declared in any Swift file of the project, so one use anywhere keeps the old reading.
-    for f in files:
-        if not f.endswith(".swift"):
-            continue
+    # Every Swift file on disk under the root counts, vendor and Pods included, since the build compiles them.
+    # One use of the word operator, or any read or walk error, keeps the old reading for every file.
+    paths = [f for f in files if f.endswith(".swift")]
+    if SCAN_ROOT:
+        errors = []
+        for d, _, names in os.walk(SCAN_ROOT[0], onerror=errors.append):
+            paths += [os.path.join(d, n) for n in names if n.endswith(".swift")]
+        if errors:
+            return False
+    for f in paths:
         try:
             with open(f, encoding="utf-8", errors="ignore") as fh:
                 if _OPERATOR_WORD.search(fh.read()):
@@ -1091,6 +1100,7 @@ def main():
         return 0
 
     ios_files, android_files = scan_files(args.directory)
+    SCAN_ROOT[:] = [args.directory]
 
     if args.rule and args.rule not in RULE_META:
         print(
