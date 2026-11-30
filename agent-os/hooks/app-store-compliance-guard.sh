@@ -4271,29 +4271,16 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if code_has 'CNContactStore'; then
     config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
-# Real login calls, read by the trusted @babel/parser (#2378). Prints file, g and a, where g is 1 for a
-# GoogleSignin login call and a is 1 for a provable Sign in with Apple start, or file and ? on a parse error.
+# GoogleSignin login calls, read by the trusted @babel/parser (#2378). Prints file and 1 or 0, or file and ?
+# when it cannot parse. It only adds the Google trigger and never reads Sign in with Apple.
 LOGIN_CALLS_JS='const fs = require("fs");
 const { parse } = require(process.argv[1]);
 const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
 const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
-const EXPO_SRC = "expo-apple-authentication", INV_SRC = "@invertase/react-native-apple-authentication";
 const WRAP = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "ParenthesizedExpression"]);
 const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; };
-const name = (n) => { n = bare(n); return n && n.type === "Identifier" ? n.name : null; };
 const member = (c) => { c = bare(c); return c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null; };
 const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property.name : null) : (m.property.type === "StringLiteral" ? m.property.value : null);
-const plainText = (a) => !a ? null : a.type === "StringLiteral" ? a.value : (a.type === "TemplateLiteral" && a.expressions.length === 0) ? a.quasis[0].value.cooked : null;
-// A key counts only when it is a plain name or a string, never a computed expression.
-const keyOf = (p) => p.key.type === "StringLiteral" ? p.key.value : (!p.computed && p.key.type === "Identifier" ? p.key.name : null);
-const isLogin = (v, r) => { const m = member(v); if (!m || prop(m) !== "LOGIN") return false; const o = member(m.object); return !!o && prop(o) === "Operation" && name(o.object) === r; };
-// Only plain properties with known keys, and exactly one requestedOperation, so no spread or duplicate can override it.
-const loginObj = (o, r) => {
-  o = bare(o);
-  if (!o || o.type !== "ObjectExpression" || o.properties.some((p) => p.type !== "ObjectProperty" || keyOf(p) === null)) return false;
-  const ops = o.properties.filter((p) => keyOf(p) === "requestedOperation");
-  return ops.length === 1 && isLogin(ops[0].value, r);
-};
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
@@ -4304,120 +4291,19 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
-  // Every binding of each name in the file, and every place it is used as a value.
-  const calls = [], binds = new Map(), uses = new Map(), decls = new Map(), up = new Map();
-  let loadsModule = false;
-  let dynamic = false;
-  const bind = (v, kind) => { if (v) { if (!binds.has(v)) binds.set(v, []); binds.get(v).push(kind); } };
-  const pat = (p, kind) => {
-    if (!p) return;
-    if (p.type === "Identifier") bind(p.name, kind);
-    else if (p.type === "ObjectPattern") for (const q of p.properties) pat(q.type === "RestElement" ? q.argument : q.value, kind);
-    else if (p.type === "ArrayPattern") for (const q of p.elements) pat(q, kind);
-    else if (p.type === "AssignmentPattern") pat(p.left, kind);
-    else if (p.type === "RestElement") pat(p.argument, kind);
-    else if (p.type === "TSParameterProperty") pat(p.parameter, kind);
-  };
-  const st = [[ast, null, null, null]];
-  while (st.length) {
-    const [n, par, key, gp] = st.pop();
+  let g = 0;
+  const st = [ast];
+  while (st.length && !g) {
+    const n = st.pop();
     if (!n || typeof n !== "object") continue;
-    if (Array.isArray(n)) { for (const x of n) st.push([x, par, key, gp]); continue; }
-    const t = n.type;
-    if (t === "CallExpression" || t === "OptionalCallExpression") {
-      calls.push(n);
-      if (name(n.callee) === "eval") dynamic = true;
-      // A require or dynamic import of the module, or of a name not written out, leaves the file to the main reading.
-      if ((name(n.callee) === "require" || (n.callee && n.callee.type === "Import")) && [null, EXPO_SRC, INV_SRC].includes(plainText(n.arguments[0]))) loadsModule = true;
+    if (Array.isArray(n)) { for (const x of n) st.push(x); continue; }
+    if (n.type === "CallExpression" || n.type === "OptionalCallExpression") {
+      const m = member(n.callee), o = m ? bare(m.object) : null;
+      if (m && o && o.type === "Identifier" && o.name === "GoogleSignin" && GSI.has(prop(m))) g = 1;
     }
-    else if (t === "WithStatement") dynamic = true;
-    else if (t === "ImportDeclaration") {
-      const typed = n.importKind === "type", expo = n.source.value === EXPO_SRC && !typed, inv = n.source.value === INV_SRC && !typed;
-      for (const s of n.specifiers) {
-        let kind = "other";
-        const imported = s.imported ? (s.imported.name || s.imported.value) : null;
-        if (expo && s.type === "ImportSpecifier" && s.importKind !== "type" && imported === "signInAsync") kind = "named";
-        else if (expo && s.type === "ImportNamespaceSpecifier") kind = "space";
-        else if (expo && s.type === "ImportDefaultSpecifier") loadsModule = true;
-        // Invertase exports appleAuth as its default and as a named export.
-        else if (inv && (s.type === "ImportDefaultSpecifier" || (s.type === "ImportSpecifier" && s.importKind !== "type" && imported === "appleAuth"))) kind = "invertase";
-        bind(s.local.name, kind);
-      }
-    } else if (t === "VariableDeclarator") {
-      const i = n.init, id = n.id.type === "Identifier" ? n.id.name : null, isConst = !!par && par.kind === "const";
-      pat(n.id, id && isConst ? "const" : "var");
-      if (id && isConst) decls.set(id, i);
-    } else if (t === "ClassDeclaration" || t === "ClassExpression" || t === "FunctionDeclaration" || t === "FunctionExpression") bind(name(n.id), "other");
-    else if (t === "CatchClause") pat(n.param, "other");
-    else if (t === "TSEnumDeclaration" || t === "TSModuleDeclaration" || t === "TSImportEqualsDeclaration") {
-      bind(name(n.id), "other");
-      if (t === "TSImportEqualsDeclaration" && n.moduleReference.type === "TSExternalModuleReference" && [EXPO_SRC, INV_SRC].includes(n.moduleReference.expression.value)) loadsModule = true;
-    }
-    else if (t === "Identifier") {
-      const keyPos = !!par && (((key === "property" || key === "key") && !par.computed) || (/Specifier$/.test(par.type) && key !== "local" && par.type !== "ExportSpecifier"));
-      if (!keyPos) { if (!uses.has(n.name)) uses.set(n.name, []); uses.get(n.name).push([par, key, gp]); }
-    }
-    if (Array.isArray(n.params)) for (const p of n.params) pat(p, "other");
-    if (par) up.set(n, [par, key]);
-    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push([n[k], n, k, par]);
+    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push(n[k]);
   }
-  // True when node sits anywhere in a write target, through any wrapper, up to its statement or function.
-  const written = (node) => {
-    for (let cur = node, e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
-      const [p, k] = e;
-      if ((p.type === "AssignmentExpression" && k === "left") || ((p.type === "ForInStatement" || p.type === "ForOfStatement") && k === "left") || p.type === "UpdateExpression" || (p.type === "UnaryExpression" && p.operator === "delete")) return true;
-      if (/Statement$|Declaration$|^Program$|Function|Method$/.test(p.type)) return false;
-    }
-    return false;
-  };
-  // The only binding of v in the file is of this kind.
-  const only = (v, kind) => !dynamic && (binds.get(v) || []).length === 1 && binds.get(v)[0] === kind;
-  const declUse = ([par, key]) => !!par && ((par.type === "VariableDeclarator" && key === "id") || (/Specifier$/.test(par.type) && key === "local"));
-  // Every other use of a namespace is a plain member read, never written, updated or deleted.
-  const readsOnly = (v) => (uses.get(v) || []).every((u) => {
-    const [par, key, gp] = u;
-    if (declUse(u)) return true;
-    if (!par || key !== "object" || (par.type !== "MemberExpression" && par.type !== "OptionalMemberExpression")) return false;
-    return !written(par);
-  });
-  const android = /[.]android[.][cm]?[jt]sx?$/.test(f);
-  // The call, or an await of it, is a whole statement, a return value or an arrow body, in blocks only up to its function.
-  const unconditional = (c) => {
-    let cur = c, e = up.get(cur);
-    if (e && e[0].type === "AwaitExpression" && e[1] === "argument") { cur = e[0]; e = up.get(cur); }
-    if (!e) return false;
-    if (e[0].type === "ArrowFunctionExpression" && e[1] === "body") return true;
-    if (!((e[0].type === "ExpressionStatement" && e[1] === "expression") || (e[0].type === "ReturnStatement" && e[1] === "argument"))) return false;
-    for (cur = e[0], e = up.get(cur); e; cur = e[0], e = up.get(cur)) {
-      const [q, k] = e;
-      if (k !== "body") return false;
-      if (q.type === "Program" || /Function|Method$/.test(q.type)) return true;
-      if (q.type !== "BlockStatement") return false;
-    }
-    return false;
-  };
-  // A named import may only be called directly. Any other use, a write, an argument or a store, gives the main result.
-  const callsOnly = (v) => (uses.get(v) || []).every((u) => declUse(u) || (!!u[0] && u[0].type === "CallExpression" && u[1] === "callee"));
-  const imported = (ks) => ks.some((k) => k === "named" || k === "space" || k === "invertase");
-  const intact = (v, ks) => ks.includes("named") ? callsOnly(v) : readsOnly(v);
-  let g = 0, a = 0;
-  for (const c of calls) {
-    const m = member(c.callee), p = m ? prop(m) : null, obj = m ? name(m.object) : null;
-    if (obj === "GoogleSignin" && GSI.has(p)) g = 1;
-    // Every Apple form needs a plain, unconditional call on a receiver or callee bound only by the ES import.
-    if (android || c.type !== "CallExpression" || c.callee.type === "OptionalMemberExpression" || !unconditional(c)) continue;
-    if (p === "performRequest" && obj && m.object.type === "Identifier" && only(obj, "invertase")) {
-      const arg = c.arguments[0], v = name(arg);
-      if (loginObj(arg, obj)) a = 1;
-      // An options variable counts only as a const used once, by this call, and never changed or passed on.
-      else if (v && only(v, "const") && loginObj(decls.get(v), obj) && (uses.get(v) || []).length === 2 && (uses.get(v) || []).some(declUse)) a = 1;
-    }
-    if (c.callee.type === "Identifier" && only(c.callee.name, "named")) a = 1;
-    if (p === "signInAsync" && obj && m.object.type === "Identifier" && only(obj, "space")) a = 1;
-  }
-  // A loaded copy of either module, or any write or other use of an imported binding, gives the main result.
-  if (loadsModule || [...binds].some(([v, ks]) => imported(ks) && !intact(v, ks))) a = 0;
-  out.push(f + "\t" + g + "\t" + a);
+  out.push(f + "\t" + g);
 }
 process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
 js_login_calls() {  # 0 when $FILELIST.login holds parser results for the current file list
@@ -4433,21 +4319,15 @@ js_login_calls() {  # 0 when $FILELIST.login holds parser results for the curren
   fi
   [ "$LOGIN_CALLS_OK" = 1 ]
 }
-login_ast_has() {  # $1 is 2 for a GoogleSignin call, 3 for an Apple login
-  js_login_calls && awk -F'\t' -v c="$1" '$2 != "?" && $c == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
+login_ast_has() {  # 0 when the parser found a GoogleSignin login call
+  js_login_calls && awk -F'\t' '$2 == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
 }
 login_text_files() {  # files read as text. All JS and TS with no parser, only the ones it could not parse otherwise
   if js_login_calls; then awk -F'\t' '$2 == "?" { print $1 }' "$FILELIST.login"; else grep -E '[.][cm]?[jt]sx?$' "$FILELIST"; fi
 }
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
-    # Main's text reading runs on every file first, so the parser forms can only add silence (#2378).
-    js_apple_login_text && return 0
-    login_ast_has 3
-  }
-  js_apple_login_text() {  # main's reading of every JS and TS file, unchanged
-    local tf; tf="$(grep -E '[.][cm]?[jt]sx?$' "$FILELIST")"; [ -n "$tf" ] || return 1
-    printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
+    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
 import re
 import sys
 
@@ -4470,7 +4350,7 @@ SIWAPY
   # parser or, with none, as text without comments, so a TODO or an unused import stays silent (#2378).
   js_google_signin_called() {
     [ -s "$FILELIST" ] || return 1
-    login_ast_has 2 && return 0
+    login_ast_has && return 0
     local tf; tf="$(login_text_files)"; [ -n "$tf" ] || return 1
     printf "%s\n" "$tf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'GSIPY'
 import re
@@ -4620,7 +4500,563 @@ PBXPY
     [ -s "$FILELIST" ] || return 1
     grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null | grep . >/dev/null
   }
-  if podfile_below_ios13 || pbx_below_ios13 || xcconfig_below_ios13; then
+  # A project or xcconfig hit is dropped only when the resolver fully parsed it and proved it never ships (#2401).
+  # Anything it cannot read or attribute keeps the warning.
+  ios13_hits_not_shipped() {
+    [ -s "$FILELIST" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
+import fnmatch
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+FLOOR = 13
+TARGET_KEY = "IPHONEOS_DEPLOYMENT_TARGET"
+GREP_RE = re.compile(
+    r'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?\s*=\s*"?(8|9|10|11|12)(\.[0-9]+)*"?\s*(;|//|$)|platform\s+:ios,\s*.(8|9|10|11|12)(\.[0-9]+)*.'
+)
+HIT_RE = re.compile(r'"?IPHONEOS_DEPLOYMENT_TARGET((?:\[[^\]]*\])*)"?\s*=\s*"?([0-9]+)')
+SKIP_PATH_RE = re.compile(r"(test|framework|pods)", re.I)
+KEY_RE = re.compile(r"^([^\[\]]+?)\s*((?:\[[^\]]*\])*)$")
+XC_LINE_RE = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*((?:\[[^\]]*\])*)\s*=\s*(.*?)\s*;?\s*$"
+)
+INCLUDE_RE = re.compile(r'^\s*#include(\?)?\s*"([^"]+)"\s*$')
+VAR_RE = re.compile(r"^\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]$")
+NUM_RE = re.compile(r"^([0-9]+)(\.[0-9]+)*$")
+NON_IOS_SDK = ("macosx", "watchos", "appletvos", "xros", "driverkit")
+TARGET_ISA = ("PBXNativeTarget", "PBXAggregateTarget", "PBXLegacyTarget")
+ABSTAIN, BELOW, OK, NONE = "abstain", "below", "ok", "none"
+PRUNE = {"Pods", "node_modules", ".git", "build", "DerivedData", "Carthage"}
+
+
+class Unknown(Exception):
+    pass
+
+
+class PDict:
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def get(self, key, default=None):
+        for k, v in reversed(self.pairs):
+            if k == key:
+                return v
+        return default
+
+
+def tokens(text):
+    out, i, n = [], 0, len(text)
+    word = re.compile(r'(?:[^\s{}()=;,"\[]|\[[^\]\n]*\])+')
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise Unknown
+            i = j + 2
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+        elif ch in "{}()=;,":
+            out.append(ch)
+            i += 1
+        elif ch == '"':
+            j, buf = i + 1, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    if text[j + 1] not in "\"\\":
+                        raise Unknown
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            if j >= n:
+                raise Unknown
+            out.append(("s", "".join(buf)))
+            i = j + 1
+        else:
+            tok = word.match(text, i).group(0)
+            if "/*" in tok or "//" in tok:
+                raise Unknown
+            out.append(("s", tok))
+            i += len(tok)
+    return out
+
+
+def parse(text):
+    toks, pos = tokens(text), [0]
+
+    def take():
+        t = toks[pos[0]]
+        pos[0] += 1
+        return t
+
+    def value():
+        t = take()
+        if t == "{":
+            pairs = []
+            while toks[pos[0]] != "}":
+                k = take()
+                if not isinstance(k, tuple) or take() != "=":
+                    raise Unknown
+                v = value()
+                if take() != ";":
+                    raise Unknown
+                pairs.append((k[1], v))
+            take()
+            return PDict(pairs)
+        if t == "(":
+            items = []
+            while toks[pos[0]] != ")":
+                items.append(value())
+                if toks[pos[0]] == ",":
+                    take()
+                elif toks[pos[0]] != ")":
+                    raise Unknown
+            take()
+            return items
+        if isinstance(t, tuple):
+            return t[1]
+        raise Unknown
+
+    root = value()
+    if pos[0] != len(toks) or not isinstance(root, PDict):
+        raise Unknown
+    return root
+
+
+def split_key(key):
+    m = KEY_RE.match(key.strip())
+    if not m:
+        raise Unknown
+    return m.group(1).strip(), m.group(2)
+
+
+def conditions(conds):
+    return [
+        c.replace(" ", "").split("=", 1)
+        for c in re.findall(r"\[([^\]]*)\]", conds)
+    ]
+
+
+def applies(conds, config):
+    # False only when a condition provably keeps the value out of a store build of this configuration.
+    for pair in conditions(conds):
+        if len(pair) != 2:
+            continue
+        k, v = pair[0].lower(), pair[1]
+        if k == "sdk" and v.lower().startswith("iphonesimulator"):
+            return False
+        if k == "arch" and v.lower() in ("x86_64", "i386"):
+            return False
+        if k == "config" and config is not None and not fnmatch.fnmatchcase(config.lower(), v.lower()):
+            return False
+    return True
+
+
+def number(v):
+    m = NUM_RE.match(v.strip().strip('"'))
+    return int(m.group(1)) if m else None
+
+
+def scheme_files(root):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in PRUNE]
+        out.extend(os.path.join(dirpath, f) for f in filenames if f.endswith(".xcscheme"))
+    return out
+
+
+def schemes(pbxproj, files):
+    # Configurations archived by this project's own schemes. None when there are none or any scheme is unclear.
+    bundle = os.path.dirname(pbxproj)
+    name = os.path.basename(bundle)
+    found, seen = set(), False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return None
+        try:
+            tree = ET.fromstring(text)
+        except ET.ParseError:
+            return None
+        refs = [e.get("ReferencedContainer") or "" for e in tree.iter() if e.tag == "BuildableReference"]
+        if not path.startswith(bundle + os.sep):
+            if any(os.path.basename(r.split(":", 1)[-1].rstrip("/")).lower() == name.lower() for r in refs):
+                return None
+            continue
+        if not refs or any(r != "container:" + name for r in refs):
+            return None
+        tags = [e for e in tree.iter() if e.tag == "ArchiveAction"]
+        if not tags:
+            return None
+        for tag in tags:
+            conf = tag.get("buildConfiguration")
+            if not conf:
+                return None
+            found.add(conf)
+        seen = True
+    return found if seen else None
+
+
+class Xc:
+    def __init__(self):
+        self.cache = {}
+
+    def assigns(self, path, depth=0):
+        # One level of #include, resolved relative to the including file. Anything not understood abstains.
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            line = raw.split("//", 1)[0].strip()
+            if not line:
+                continue
+            inc = INCLUDE_RE.match(line)
+            if inc:
+                target = os.path.normpath(
+                    os.path.join(os.path.dirname(path), inc.group(2))
+                )
+                if not os.path.isfile(target):
+                    if inc.group(1):
+                        continue
+                    raise Unknown
+                if depth >= 1:
+                    raise Unknown
+                out.extend(self.assigns(target, depth + 1))
+                continue
+            m = XC_LINE_RE.match(line)
+            if not m:
+                raise Unknown
+            out.append((m.group(1), m.group(2), m.group(3).strip().strip('"')))
+        return out
+
+    def includes(self, path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            inc = INCLUDE_RE.match(raw.split("//", 1)[0])
+            if inc:
+                out.append(
+                    os.path.realpath(os.path.join(os.path.dirname(path), inc.group(2)))
+                )
+            elif raw.strip().startswith("#include"):
+                raise Unknown
+        return out
+
+
+class Project:
+    def __init__(self, path, xc, shipping):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            self.raw = fh.read()
+        root = parse(self.raw)
+        objects = root.get("objects")
+        self.objs = (
+            dict(objects.pairs) if isinstance(objects, PDict) else dict(root.pairs)
+        )
+        self.xc, self.shipping = xc, shipping
+        self.srcroot = os.path.dirname(os.path.dirname(path))
+        self.parent = {}
+        for oid, o in self.objs.items():
+            if isinstance(o, PDict) and o.get("isa") in ("PBXGroup", "PBXVariantGroup"):
+                for child in o.get("children") or []:
+                    self.parent[child] = oid
+        self.configs, self.list_of, self.lists = {}, {}, {}
+        self.targets, self.project_list = [], None
+        for oid, o in self.objs.items():
+            if not isinstance(o, PDict):
+                continue
+            isa = o.get("isa")
+            if isa == "XCBuildConfiguration":
+                settings = o.get("buildSettings")
+                name = o.get("name")
+                if not isinstance(settings, PDict) or not isinstance(name, str):
+                    raise Unknown
+                self.configs[oid] = {
+                    "name": name,
+                    "settings": settings,
+                    "base": o.get("baseConfigurationReference"),
+                }
+            elif isa == "XCConfigurationList":
+                ids = o.get("buildConfigurations") or []
+                self.lists[oid] = ids
+                for i in ids:
+                    self.list_of[i] = oid
+            elif isa in TARGET_ISA:
+                self.targets.append(
+                    (o.get("buildConfigurationList"), o.get("productType") or "")
+                )
+            elif isa == "PBXProject":
+                self.project_list = o.get("buildConfigurationList")
+                sub = o.get("projectDirPath") or ""
+                if sub:
+                    self.srcroot = os.path.join(self.srcroot, sub)
+        self.kind_of = {lst: kind for lst, kind in self.targets}
+
+    def ref_path(self, ref):
+        parts, node = [], ref
+        while True:
+            o = self.objs.get(node)
+            if not isinstance(o, PDict):
+                raise Unknown
+            tree, p = o.get("sourceTree"), o.get("path")
+            if tree == "<absolute>":
+                return os.path.realpath(os.path.join(p or "/", *reversed(parts)))
+            if tree == "SOURCE_ROOT":
+                return os.path.realpath(
+                    os.path.join(self.srcroot, p or "", *reversed(parts))
+                )
+            if tree != "<group>":
+                raise Unknown
+            if p:
+                parts.append(p)
+            if node not in self.parent:
+                return os.path.realpath(os.path.join(self.srcroot, *reversed(parts)))
+            node = self.parent[node]
+
+    def base_path(self, cfg):
+        if cfg["base"] is None:
+            return None
+        path = self.ref_path(cfg["base"])
+        if not os.path.isfile(path):
+            raise Unknown
+        return path
+
+    def inline(self, cfg):
+        out = []
+        for k, v in cfg["settings"].pairs:
+            key, conds = split_key(k)
+            out.append((key, conds, v.strip() if isinstance(v, str) else None))
+        return out
+
+    def project_config(self, name):
+        hits = [
+            self.configs[i]
+            for i in self.lists.get(self.project_list, [])
+            if i in self.configs and self.configs[i]["name"] == name
+        ]
+        if len(hits) != 1:
+            raise Unknown
+        return hits[0]
+
+    def levels(self, cfg):
+        out = [self.inline(cfg)]
+        base = self.base_path(cfg)
+        if base:
+            out.append(self.xc.assigns(base))
+        pc = self.project_config(cfg["name"])
+        if pc is not cfg:
+            out.append(self.inline(pc))
+            base = self.base_path(pc)
+            if base:
+                out.append(self.xc.assigns(base))
+        return out
+
+    def lookup(self, levels, key, config):
+        # A value read through the chain. Any conditional variant must also resolve, or the lookup is unknown.
+        plain = None
+        variants = []
+        for level in levels:
+            for k, c, v in level:
+                if k != key:
+                    continue
+                if v is None:
+                    raise Unknown
+                if c:
+                    variants.append((c, v))
+            vals = [v for k, c, v in level if k == key and not c]
+            if vals and plain is None:
+                plain = vals[-1]
+        return plain, [v for c, v in variants if applies(c, config)]
+
+    def value(self, v, levels, config):
+        if v is None:
+            raise Unknown
+        ref = VAR_RE.match(v.strip().strip('"'))
+        if not ref:
+            n = number(v)
+            if n is None:
+                raise Unknown
+            return n
+        if ref.group(1) == "inherited":
+            raise Unknown
+        plain, variants = self.lookup(levels, ref.group(1), config)
+        if plain is None:
+            raise Unknown
+        nums = [number(x) for x in [plain] + variants]
+        if any(n is None for n in nums):
+            raise Unknown
+        return min(nums)
+
+    def resolve(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            for level in levels:
+                last = {}
+                for k, c, v in level:
+                    if k == TARGET_KEY:
+                        last[c] = v
+                mine = [
+                    (c, v)
+                    for c, v in last.items()
+                    if applies(c, cfg["name"])
+                ]
+                if not mine:
+                    continue
+                for c, v in mine:
+                    if self.value(v, levels, cfg["name"]) < FLOOR:
+                        return BELOW
+                if "" in last:
+                    return OK
+            return NONE
+        except Unknown:
+            return ABSTAIN
+
+    def non_ios(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            sdk, sdk_var = self.lookup(levels, "SDKROOT", cfg["name"])
+            plats, plat_var = self.lookup(levels, "SUPPORTED_PLATFORMS", cfg["name"])
+        except Unknown:
+            return False
+        # Only literal strings prove a target is not iOS. Variables and unexpanded values keep the warning.
+        if sdk is None or sdk_var or plat_var or "$" in sdk or "$" in (plats or ""):
+            return False
+        return (
+            sdk.strip('"').lower() in NON_IOS_SDK
+            and "iphoneos" not in (plats or "").lower()
+        )
+
+    def ships(self, name):
+        # A case-only difference from an archived name counts as shipping.
+        return self.shipping is None or name.lower() in {s.lower() for s in self.shipping}
+
+    def target_ok(self, cfg):
+        return self.non_ios(cfg) or self.resolve(cfg) in (OK, NONE)
+
+    def config_ok(self, cid):
+        # A configuration is harmless when no scheme archives it, it is not iOS, or it resolves to the floor or later.
+        cfg = self.configs[cid]
+        if not self.ships(cfg["name"]):
+            return True
+        lst = self.list_of.get(cid)
+        if lst is None:
+            return False
+        if lst == self.project_list:
+            if not self.targets:
+                return False
+            for tl, kind in self.targets:
+                own = [
+                    i
+                    for i in self.lists.get(tl, [])
+                    if i in self.configs and self.configs[i]["name"] == cfg["name"]
+                ]
+                if len(own) != 1 or not self.target_ok(self.configs[own[0]]):
+                    return False
+            return True
+        if not self.kind_of.get(lst, "").startswith(
+            "com.apple.product-type.application"
+        ):
+            return False
+        return self.target_ok(cfg)
+
+
+def main(paths, root):
+    files = scheme_files(root)
+    xc = Xc()
+    try:
+        projects = [
+            Project(p, xc, schemes(p, files)) for p in paths if p.endswith("project.pbxproj")
+        ]
+    except (Unknown, OSError, IndexError, AttributeError, TypeError):
+        return 1
+    for pr in projects:
+        parsed = 0
+        for cid, cfg in pr.configs.items():
+            for k, v in cfg["settings"].pairs:
+                if not isinstance(v, str):
+                    continue
+                try:
+                    key, conds = split_key(k)
+                except Unknown:
+                    return 1
+                n = re.match(r'"?([0-9]+)', v.strip())
+                if key != TARGET_KEY or not n or int(n.group(1)) >= FLOOR:
+                    continue
+                parsed += 1
+                if applies(conds, cfg["name"]) and not pr.config_ok(cid):
+                    return 1
+        raw = sum(1 for c, v in HIT_RE.findall(pr.raw) if int(v) < FLOOR)
+        if raw != parsed:
+            return 1
+    xcfiles = [p for p in paths if p.endswith(".xcconfig")]
+    for p in xcfiles:
+        if SKIP_PATH_RE.search(p):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                hits = [line for line in fh.read().splitlines() if GREP_RE.search(line)]
+        except OSError:
+            return 1
+        if not hits:
+            continue
+        real = os.path.realpath(p)
+        try:
+            inc = {x: xc.includes(x) for x in xcfiles}
+        except Unknown:
+            return 1
+        includers = [x for x, targets in inc.items() if real in targets]
+        if any(os.path.realpath(y) in inc[z] for y in includers for z in inc):
+            return 1
+        users = []
+        for target in [real] + [os.path.realpath(x) for x in includers]:
+            found = []
+            for pr in projects:
+                for cid, cfg in pr.configs.items():
+                    try:
+                        base = pr.base_path(cfg)
+                    except Unknown:
+                        return 1
+                    if base == target:
+                        found.append((pr, cid))
+            if not found and target != real:
+                return 1
+            users.extend(found)
+        if not users or not all(pr.config_ok(cid) for pr, cid in users):
+            return 1
+    return 0
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        listed = [
+            l.rstrip("\n")
+            for l in fh
+            if l.rstrip("\n").endswith((".xcconfig", "project.pbxproj"))
+        ]
+    sys.exit(main(listed, sys.argv[2]))
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(1)
+I13PY
+  }
+  if podfile_below_ios13 || { { pbx_below_ios13 || xcconfig_below_ios13; } && ! ios13_hits_not_shipped; }; then
     finding high "APPLE-MIN-DEPLOYMENT-TARGET-IOS13" "iOS deployment target below iOS 13" "Raise the app target IPHONEOS_DEPLOYMENT_TARGET and the Podfile platform to 13.0 or later. A lower target on a dependency or test target alone is fine. App Store Connect refuses uploads that target an earlier iOS." src 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.|"IPHONEOS_DEPLOYMENT_TARGET\[sdk=iphoneos[*]\]"[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*'
   fi
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.
