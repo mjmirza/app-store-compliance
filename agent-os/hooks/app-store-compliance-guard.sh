@@ -497,6 +497,7 @@ BRAINTREE_SDK='(^|[^@])braintree'
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
 LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
 nolock_has() {  # grep_has over the source list without lockfiles. Tests the output, never the pipeline exit status
+  # Fast path. no match in any file means no match outside the lockfiles either, so both paths agree.
   grep_has "$1" || return 1
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
@@ -8051,6 +8052,323 @@ ABIPY
       finding critical "ANDROID-HEALTH-PERMISSIONS" "Health or fitness data access without Health Connect declaration" "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy." src 'HealthConnectClient|com\.google\.android\.gms\.permission\.HealthConnect|READ_STEPS|READ_HEART_RATE'
     fi
   fi
+  # Only a merged release manifest shows the value an app ships, so a sources-only tree reports nothing (#2415).
+  TIER3_AT=""
+  if command -v python3 >/dev/null 2>&1; then
+    IFS= read -r -d '' TIER3_PY <<'TIER3PY' || :
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+A = "{http://schemas.android.com/apk/res/android}"
+LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reversePortrait",
+         "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
+OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+Q = chr(34) + chr(39)
+PLUGIN_ID = re.compile(r"[A-Za-z0-9_.-]+")
+PLUGINS_OPEN = re.compile(r"plugins\s*\{")
+ID_STMT = re.compile(r"id\s*\(?\s*\x00(\d+)\x00\s*\)?(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
+KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*\x00\d+\x00\s*\)(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
+ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
+APPLY_LINE = re.compile(r"apply\s+plugin:\s*\x00(\d+)\x00|apply\(plugin\s*=\s*\x00(\d+)\x00\s*\)")
+ANY_APPLY = re.compile(r"\bapply\b|\bpluginManager\b|\bplugins?\b")
+CONTROL = re.compile(r"\b(?:if|else|when|for|while|do|try|catch|switch|return|throw|assert|break|continue)\b|\?|&&|\|\|")
+VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
+
+
+class Unknown(Exception):
+    pass
+
+
+def lit(v):
+    # A resource, theme reference, or placeholder is not the shipped value yet. AAPT2 trims whitespace.
+    if v is None:
+        return None
+    v = v.strip()
+    if v.startswith("@") or v.startswith("?") or "${" in v:
+        raise Unknown()
+    return v
+
+
+def low(v):
+    # AAPT2 reads booleans case-insensitively, so True and FALSE count.
+    v = lit(v)
+    return None if v is None else v.lower()
+
+
+def opted_out(node):
+    for p in node.findall("property"):
+        if p.get(A + "name") == OPT_OUT:
+            return low(p.get(A + "value")) == "true"
+    return None
+
+
+def launcher(act):
+    for f in act.findall("intent-filter"):
+        acts = {lit(x.get(A + "name")) for x in f.findall("action")}
+        cats = {lit(x.get(A + "name")) for x in f.findall("category")}
+        if "android.intent.action.MAIN" in acts and "android.intent.category.LAUNCHER" in cats:
+            return True
+    return False
+
+
+def mask_build(text):
+    # Drops comments (nested block comments too) and swaps each string literal for a NUL-delimited token.
+    # Triple-quoted strings can nest and close early, so any triple quote is uncertain.
+    if chr(0) in text or '"""' in text or "'''" in text:
+        return None
+    out, lits, i, n, depth = [], [], 0, len(text), 0
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            nest, i = 1, i + 2
+            while i < n and nest:
+                if text.startswith("/*", i):
+                    nest, i = nest + 1, i + 2
+                elif text.startswith("*/", i):
+                    nest, i = nest - 1, i + 2
+                else:
+                    i += 1
+            if nest:
+                return None
+            out.append(" ")
+            continue
+        if text.startswith("//", i):
+            j = text.find(chr(10), i)
+            i = n if j < 0 else j
+            continue
+        if c in Q:
+            j, val = i + 1, []
+            while j < n and text[j] != c:
+                if text[j] == chr(92):
+                    if j + 1 >= n:
+                        return None
+                    val.append(text[j + 1])
+                    j += 2
+                    continue
+                if text[j] == chr(10):
+                    return None
+                val.append(text[j])
+                j += 1
+            if j >= n:
+                return None
+            lits.append("".join(val))
+            out.append(" " + chr(0) + str(len(lits) - 1) + chr(0) + " ")
+            i = j + 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                return None
+        out.append(c)
+        i += 1
+    return ("".join(out), lits) if depth == 0 else None
+
+
+def plugin_ids(text, mod, ceiling, groovy):
+    # Plugin ids from the top-level plugins block and apply plugin lines, or None when uncertain.
+    masked = mask_build(text)
+    if masked is None:
+        return None
+    code, lits = masked
+    # A backslash may be a unicode escape, and in Groovy a slash or dollar may open an unmasked string.
+    if chr(92) in code or (groovy and ("/" in code or "$" in code)):
+        return None
+    # Control flow can guard an apply line without braces, so any branch or loop is uncertain.
+    if CONTROL.search(code):
+        return None
+    ids, catalog, depth, nest, lines = set(), False, 0, 0, []
+    for line in code.split(chr(10)):
+        lines.append((depth, nest, line))
+        depth += line.count("{") - line.count("}")
+        nest += line.count("(") + line.count("[") - line.count(")") - line.count("]")
+    if nest:
+        return None
+    blocks = 0
+    k = 0
+    while k < len(lines):
+        depth, nest, line = lines[k]
+        stmt = line.strip()
+        if depth == 0 and PLUGINS_OPEN.match(stmt):
+            blocks += 1
+            body = [stmt[stmt.index("{") + 1 :]]
+            level = 1 + body[0].count("{") - body[0].count("}")
+            while level > 0:
+                k += 1
+                if k >= len(lines):
+                    return None
+                body.append(lines[k][2])
+                level += lines[k][2].count("{") - lines[k][2].count("}")
+            cut = body[-1].rindex("}")
+            if body[-1][cut + 1 :].strip():
+                return None
+            body[-1] = body[-1][:cut]
+            for part in ";".join(body).replace(chr(10), ";").split(";"):
+                part = part.strip()
+                if not part:
+                    continue
+                m = ID_STMT.fullmatch(part)
+                a = ALIAS_STMT.fullmatch(part)
+                if m:
+                    pid = lits[int(m.group(1))]
+                    if not PLUGIN_ID.fullmatch(pid):
+                        return None
+                    ids.add(pid)
+                elif a:
+                    if catalog is False:
+                        catalog = catalog_plugins(mod, ceiling)
+                    pid = (catalog or {}).get(a.group(1))
+                    if pid is None:
+                        return None
+                    ids.add(pid)
+                elif not KOTLIN_STMT.fullmatch(part):
+                    return None
+        elif depth == 0 and APPLY_LINE.fullmatch(stmt):
+            # The line must stand alone, outside any bracket and not continuing an expression.
+            prev = next((p[2].strip() for p in reversed(lines[:k]) if p[2].strip()), "")
+            if nest or (prev and prev[-1] in "=+-*%<>!&|,.([:"):
+                return None
+            m = APPLY_LINE.fullmatch(stmt)
+            pid = lits[int(m.group(1) or m.group(2))]
+            if not PLUGIN_ID.fullmatch(pid):
+                return None
+            ids.add(pid)
+        elif ANY_APPLY.search(line):
+            return None
+        k += 1
+    return ids if blocks <= 1 else None
+
+
+def catalog_plugins(mod, ceiling):
+    # Maps each alias in the default libs catalog at the settings root to its plugin id, or None.
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    d = os.path.abspath(mod)
+    ceiling = os.path.abspath(ceiling)
+    while True:
+        settings = [os.path.join(d, f) for f in ("settings.gradle", "settings.gradle.kts") if os.path.isfile(os.path.join(d, f))]
+        if settings:
+            break
+        if d == ceiling or os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+    if len(settings) != 1:
+        return None
+    try:
+        with open(settings[0], encoding="utf-8", errors="replace") as fh:
+            if "versionCatalogs" in fh.read(2_000_000):
+                return None
+        with open(os.path.join(d, "gradle", "libs.versions.toml"), "rb") as fh:
+            plugins = tomllib.load(fh).get("plugins", {})
+    except (OSError, ValueError):
+        return None
+    ids = {}
+    for key, val in plugins.items():
+        pid = val.get("id") if isinstance(val, dict) else str(val).split(":")[0]
+        if not isinstance(pid, str):
+            return None
+        name = re.sub(r"[-_]", ".", key)
+        if name in ids and ids[name] != pid:
+            return None
+        ids[name] = pid
+    return ids
+
+
+def app_module(path, ceiling):
+    # A module counts only when its own build file certainly applies the application plugin.
+    # A manifest under two build folders may belong to a nested module, so the owner is uncertain.
+    path, root = path.replace(os.sep, "/"), ceiling.replace(os.sep, "/").rstrip("/")
+    rel = path[len(root):] if path.startswith(root + "/") else path
+    if rel.count("/build/") != 1:
+        return False
+    mod = path[: len(path) - len(rel)] + rel.split("/build/")[0]
+    builds = [
+        os.path.join(mod, f)
+        for f in ("build.gradle", "build.gradle.kts")
+        if os.path.isfile(os.path.join(mod, f))
+    ]
+    if len(builds) != 1:
+        return False
+    with open(builds[0], encoding="utf-8", errors="replace") as fh:
+        ids = plugin_ids(fh.read(2_000_000), mod, ceiling, not builds[0].endswith(".kts"))
+    # Any other Android plugin beside the application plugin makes the module type uncertain.
+    return ids is not None and {i for i in ids if i.startswith("com.android.")} == {"com.android.application"}
+
+
+def judge(path):
+    root = ET.parse(path).getroot()
+    sdk = root.find("uses-sdk")
+    tsdk = lit(sdk.get(A + "targetSdkVersion")) if sdk is not None else None
+    if not tsdk or not tsdk.isdigit():
+        return None
+    tsdk = int(tsdk)
+    app = root.find("application")
+    if tsdk >= 37 or app is None or low(app.get(A + "enabled")) == "false":
+        return None
+    if low(app.get(A + "appCategory")) == "game" or low(app.get(A + "isGame")) == "true":
+        return None
+    for act in app.findall("activity"):
+        try:
+            if low(act.get(A + "enabled")) == "false" or not launcher(act):
+                continue
+            locked = lit(act.get(A + "screenOrientation")) in LOCKS
+            res = act.get(A + "resizeableActivity")
+            res = low(res if res is not None else app.get(A + "resizeableActivity"))
+            pip = low(act.get(A + "supportsPictureInPicture")) == "true"
+            locked = locked or (res == "false" and not pip)
+            if not locked:
+                continue
+            if tsdk == 36:
+                # Android reads the application property first, so an activity false cannot cancel it.
+                if not (opted_out(app) or opted_out(act)):
+                    continue
+            return act.get(A + "name") or ""
+        except Unknown:
+            continue
+    return None
+
+
+for line in sys.stdin:
+    path = line.rstrip("\n")
+    m = VARIANT.search(path.replace(os.sep, "/"))
+    if not m:
+        continue
+    variant = m.group(1).lower()
+    if not variant.endswith("release") or "debug" in variant or "test" in variant:
+        continue
+    try:
+        if not app_module(path, sys.argv[1] if len(sys.argv) > 1 else os.sep):
+            continue
+        name = judge(path)
+    except Exception:
+        continue
+    if name is None:
+        continue
+    n = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for i, text in enumerate(fh, 1):
+                if name and ("\"" + name + "\"") in text:
+                    n = ":" + str(i)
+                    break
+    except OSError:
+        pass
+    print(path + n)
+    break
+TIER3PY
+    TIER3_AT="$(find "$DIR" \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name .gradle \) -prune \) \
+      -o -type f -name AndroidManifest.xml -path '*/build/intermediates/merged_manifest*' -print 2>/dev/null \
+      | LC_ALL=C sort | python3 -I -c "$TIER3_PY" "$DIR" 2>/dev/null | head -1)"
+  fi
+  if [ -n "$TIER3_AT" ]; then
+    # Advisory only. It stays a manual check and never raises a finding or changes the exit code.
+    TIER3_NOTE="${TIER3_AT#"${DIR%/}"/}"
+  fi
 fi
 
 # ===== Web checks =====
@@ -8124,7 +8442,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
   # One level only. the target is read with plain find, which never follows a further link, so a cycle cannot loop.
   local t f
   case "${1##*/}" in ios|android) return 1 ;; esac   # a linked platform folder is not followed, see the documented limits
-  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # same names find_app prunes
+  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # find_app's fixed names. app_roots runs output_path first for the rest
   [ -d "$1" ] || return 1
   t="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$t/" in "$ROOT_REAL"/*) return 1 ;; esac   # back into the tree, or the tree itself
@@ -8159,10 +8477,11 @@ bare_native_apart() {  # $1 candidate dir below $DIR
   find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | grep . >/dev/null || return 1
   # Only a shippable app splits off. a library module or a local native module stays with the app that uses it.
+  # Each loop ends in : so a later library file cannot turn an earlier app match into a miss under pipefail.
   find "$1" -maxdepth 5 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
-    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | grep . >/dev/null \
+    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; :; done | grep . >/dev/null \
     || find "$1" -maxdepth 4 \( -type d \( -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
-      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | grep . >/dev/null || return 1
+      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; :; done | grep . >/dev/null || return 1
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   # xargs exits 123 when any grep batch finds nothing, so under pipefail only the last grep may decide.
   find "$1" \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' \
@@ -8656,6 +8975,9 @@ print_deadlines
 echo ""
 if [ "${JS_STR_NOPARSER:-0}" = 1 ]; then
   echo "Note. Single-quoted and template strings in JS and TS files were not checked for localhost or staging hosts, because node or @babel/parser was not found. Set BABEL_PARSER_DIR or run npm i -g @babel/parser to check them."
+fi
+if [ -n "${TIER3_NOTE:-}" ]; then
+  echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
