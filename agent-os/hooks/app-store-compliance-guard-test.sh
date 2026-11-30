@@ -5488,6 +5488,39 @@ D="$(mk_rn_social ',"@invertase/react-native-apple-authentication":"2.5.1"' 'exp
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-14 a multiline Invertase LOGIN request counts" || bad "siwa-14 a multiline Invertase LOGIN request counts"
 rm -rf "$D"
+# Issue #2378. @react-native-google-signin exports GoogleSignin, lower-case i. No GoogleSignIn import here.
+mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = src/signIn.ts
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
+  printf '<plist/>' > "$d/ios/App/Info.plist"
+  printf '{"name":"t","dependencies":{"react-native":"0.80.0","@react-native-google-signin/google-signin":"16.0.0"%s}}\n' "$1" > "$d/package.json"
+  printf '%s\n' "$2" > "$d/src/signIn.ts"
+  echo "$d"
+}
+D="$(mk_rn_gsi '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-1 a Google-only React Native app using GoogleSignin is flagged" || bad "gsi-1 a Google-only React Native app using GoogleSignin is flagged"
+rm -rf "$D"
+D="$(mk_rn_gsi ',"@invertase/react-native-apple-authentication":"2.5.1"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent" || bad "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi ',"expo-apple-authentication":"7.2.0"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => AppleAuthentication.signInAsync({ requestedScopes: [] });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent" || bad "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const signIn = () => GoogleSignIn.signIn();')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-4 GoogleSignIn with a capital I is still flagged" || bad "gsi-4 GoogleSignIn with a capital I is still flagged"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const n = 1;')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-5 the google-signin package name alone stays silent" || bad "gsi-5 the google-signin package name alone stays silent"
+rm -rf "$D"
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
 let c = CKContainer.default()')"
@@ -7115,6 +7148,9 @@ export const api = `http://localhost:${port}/v1`;'
   js_case "js-3 a host after a nested \${...} in a template fires" src/api.ts:1 api.ts 'export const api = `${`https://`}${"x"}staging.acme.io/${1 + 1}`;'
   js_case "js-4 a single-quoted URL in a JSX attribute fires" src/App.tsx:1 App.tsx "export const A = () => <WebView source={{ uri: 'http://localhost:8081' }} />;"
   js_case "js-5 a double-quoted URL still fires" src/api.js:1 api.js 'export const api = "http://localhost:3000";'
+  # Issue #2378, the exact two forms it reported. Fixed by #2423, pinned here.
+  js_case "js-5a the single-quoted localhost from #2378 fires" src/api.ts:1 api.ts "export const api = 'http://localhost:3000';"
+  js_case "js-5b the plain template-literal localhost from #2378 fires" src/api.ts:1 api.ts 'export const api = `http://localhost:3000`;'
   js_case "js-6 a host in a comment after an apostrophe string stays silent" 0 api.ts "const s = \"don't\"; // try 'http://localhost:3000'
 export const api = 'https://api.acme.io';"
   js_case "js-7 JSX text that quotes a host stays silent" 0 App.tsx 'export const A = () => <Text>Open "http://localhost:3000" in a browser</Text>;'

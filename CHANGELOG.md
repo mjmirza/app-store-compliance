@@ -7,6 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - The guard test no longer fails at random on `r4-4b` or `r3-2` when `grep -q` closes its pipe early. `rr_has` reads the captured report from a here-string, so a hit cannot be lost to SIGPIPE under `pipefail` (#2449).
+- `APPLE-4.8-SOCIAL-LOGIN-ONLY` now flags a React Native app that signs in with `GoogleSignin` from `@react-native-google-signin/google-signin`, which spells it with a lower-case i. Tests also pin the single-quoted and template-literal localhost strings that `APPLE-2.1-STAGING-BACKEND` already catches since #2423 (#2378).
 
 ## 2.5.5 (2026-11-30)
 

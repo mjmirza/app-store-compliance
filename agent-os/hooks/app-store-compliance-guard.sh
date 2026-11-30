@@ -4292,10 +4292,11 @@ sys.exit(1)
 SIWAPY
   )" 2>/dev/null
   }
-  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'; then
+  # @react-native-google-signin/google-signin exports GoogleSignin, with a lower-case i (#2378).
+  if grep_has 'FacebookLogin|GoogleSignIn|GoogleSignin|GIDSignIn|LoginWithFacebook'; then
     # React Native and Expo sign in with Apple through a JS library. Only a started login counts, read
     # with comments and strings removed. Buttons, enums, options objects and logout do not.
-    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'
+    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GoogleSignin|GIDSignIn|LoginWithFacebook'
   fi
   # Hide My Email relay addresses now also come from private.icloud.com (Apple news 1ptvdtcm, corrected 24 Aug 2026).
   if grep_has 'privaterelay\.appleid\.com' && ! grep_has 'private\.icloud\.com'; then
