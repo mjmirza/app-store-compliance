@@ -4422,7 +4422,563 @@ PBXPY
     [ -s "$FILELIST" ] || return 1
     grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null | grep . >/dev/null
   }
-  if podfile_below_ios13 || pbx_below_ios13 || xcconfig_below_ios13; then
+  # A project or xcconfig hit is dropped only when the resolver fully parsed it and proved it never ships (#2401).
+  # Anything it cannot read or attribute keeps the warning.
+  ios13_hits_not_shipped() {
+    [ -s "$FILELIST" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
+import fnmatch
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+FLOOR = 13
+TARGET_KEY = "IPHONEOS_DEPLOYMENT_TARGET"
+GREP_RE = re.compile(
+    r'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?\s*=\s*"?(8|9|10|11|12)(\.[0-9]+)*"?\s*(;|//|$)|platform\s+:ios,\s*.(8|9|10|11|12)(\.[0-9]+)*.'
+)
+HIT_RE = re.compile(r'"?IPHONEOS_DEPLOYMENT_TARGET((?:\[[^\]]*\])*)"?\s*=\s*"?([0-9]+)')
+SKIP_PATH_RE = re.compile(r"(test|framework|pods)", re.I)
+KEY_RE = re.compile(r"^([^\[\]]+?)\s*((?:\[[^\]]*\])*)$")
+XC_LINE_RE = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*((?:\[[^\]]*\])*)\s*=\s*(.*?)\s*;?\s*$"
+)
+INCLUDE_RE = re.compile(r'^\s*#include(\?)?\s*"([^"]+)"\s*$')
+VAR_RE = re.compile(r"^\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]$")
+NUM_RE = re.compile(r"^([0-9]+)(\.[0-9]+)*$")
+NON_IOS_SDK = ("macosx", "watchos", "appletvos", "xros", "driverkit")
+TARGET_ISA = ("PBXNativeTarget", "PBXAggregateTarget", "PBXLegacyTarget")
+ABSTAIN, BELOW, OK, NONE = "abstain", "below", "ok", "none"
+PRUNE = {"Pods", "node_modules", ".git", "build", "DerivedData", "Carthage"}
+
+
+class Unknown(Exception):
+    pass
+
+
+class PDict:
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def get(self, key, default=None):
+        for k, v in reversed(self.pairs):
+            if k == key:
+                return v
+        return default
+
+
+def tokens(text):
+    out, i, n = [], 0, len(text)
+    word = re.compile(r'(?:[^\s{}()=;,"\[]|\[[^\]\n]*\])+')
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise Unknown
+            i = j + 2
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+        elif ch in "{}()=;,":
+            out.append(ch)
+            i += 1
+        elif ch == '"':
+            j, buf = i + 1, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    if text[j + 1] not in "\"\\":
+                        raise Unknown
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            if j >= n:
+                raise Unknown
+            out.append(("s", "".join(buf)))
+            i = j + 1
+        else:
+            tok = word.match(text, i).group(0)
+            if "/*" in tok or "//" in tok:
+                raise Unknown
+            out.append(("s", tok))
+            i += len(tok)
+    return out
+
+
+def parse(text):
+    toks, pos = tokens(text), [0]
+
+    def take():
+        t = toks[pos[0]]
+        pos[0] += 1
+        return t
+
+    def value():
+        t = take()
+        if t == "{":
+            pairs = []
+            while toks[pos[0]] != "}":
+                k = take()
+                if not isinstance(k, tuple) or take() != "=":
+                    raise Unknown
+                v = value()
+                if take() != ";":
+                    raise Unknown
+                pairs.append((k[1], v))
+            take()
+            return PDict(pairs)
+        if t == "(":
+            items = []
+            while toks[pos[0]] != ")":
+                items.append(value())
+                if toks[pos[0]] == ",":
+                    take()
+                elif toks[pos[0]] != ")":
+                    raise Unknown
+            take()
+            return items
+        if isinstance(t, tuple):
+            return t[1]
+        raise Unknown
+
+    root = value()
+    if pos[0] != len(toks) or not isinstance(root, PDict):
+        raise Unknown
+    return root
+
+
+def split_key(key):
+    m = KEY_RE.match(key.strip())
+    if not m:
+        raise Unknown
+    return m.group(1).strip(), m.group(2)
+
+
+def conditions(conds):
+    return [
+        c.replace(" ", "").split("=", 1)
+        for c in re.findall(r"\[([^\]]*)\]", conds)
+    ]
+
+
+def applies(conds, config):
+    # False only when a condition provably keeps the value out of a store build of this configuration.
+    for pair in conditions(conds):
+        if len(pair) != 2:
+            continue
+        k, v = pair[0].lower(), pair[1]
+        if k == "sdk" and v.lower().startswith("iphonesimulator"):
+            return False
+        if k == "arch" and v.lower() in ("x86_64", "i386"):
+            return False
+        if k == "config" and config is not None and not fnmatch.fnmatchcase(config.lower(), v.lower()):
+            return False
+    return True
+
+
+def number(v):
+    m = NUM_RE.match(v.strip().strip('"'))
+    return int(m.group(1)) if m else None
+
+
+def scheme_files(root):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in PRUNE]
+        out.extend(os.path.join(dirpath, f) for f in filenames if f.endswith(".xcscheme"))
+    return out
+
+
+def schemes(pbxproj, files):
+    # Configurations archived by this project's own schemes. None when there are none or any scheme is unclear.
+    bundle = os.path.dirname(pbxproj)
+    name = os.path.basename(bundle)
+    found, seen = set(), False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return None
+        try:
+            tree = ET.fromstring(text)
+        except ET.ParseError:
+            return None
+        refs = [e.get("ReferencedContainer") or "" for e in tree.iter() if e.tag == "BuildableReference"]
+        if not path.startswith(bundle + os.sep):
+            if any(os.path.basename(r.split(":", 1)[-1].rstrip("/")).lower() == name.lower() for r in refs):
+                return None
+            continue
+        if not refs or any(r != "container:" + name for r in refs):
+            return None
+        tags = [e for e in tree.iter() if e.tag == "ArchiveAction"]
+        if not tags:
+            return None
+        for tag in tags:
+            conf = tag.get("buildConfiguration")
+            if not conf:
+                return None
+            found.add(conf)
+        seen = True
+    return found if seen else None
+
+
+class Xc:
+    def __init__(self):
+        self.cache = {}
+
+    def assigns(self, path, depth=0):
+        # One level of #include, resolved relative to the including file. Anything not understood abstains.
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            line = raw.split("//", 1)[0].strip()
+            if not line:
+                continue
+            inc = INCLUDE_RE.match(line)
+            if inc:
+                target = os.path.normpath(
+                    os.path.join(os.path.dirname(path), inc.group(2))
+                )
+                if not os.path.isfile(target):
+                    if inc.group(1):
+                        continue
+                    raise Unknown
+                if depth >= 1:
+                    raise Unknown
+                out.extend(self.assigns(target, depth + 1))
+                continue
+            m = XC_LINE_RE.match(line)
+            if not m:
+                raise Unknown
+            out.append((m.group(1), m.group(2), m.group(3).strip().strip('"')))
+        return out
+
+    def includes(self, path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            inc = INCLUDE_RE.match(raw.split("//", 1)[0])
+            if inc:
+                out.append(
+                    os.path.realpath(os.path.join(os.path.dirname(path), inc.group(2)))
+                )
+            elif raw.strip().startswith("#include"):
+                raise Unknown
+        return out
+
+
+class Project:
+    def __init__(self, path, xc, shipping):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            self.raw = fh.read()
+        root = parse(self.raw)
+        objects = root.get("objects")
+        self.objs = (
+            dict(objects.pairs) if isinstance(objects, PDict) else dict(root.pairs)
+        )
+        self.xc, self.shipping = xc, shipping
+        self.srcroot = os.path.dirname(os.path.dirname(path))
+        self.parent = {}
+        for oid, o in self.objs.items():
+            if isinstance(o, PDict) and o.get("isa") in ("PBXGroup", "PBXVariantGroup"):
+                for child in o.get("children") or []:
+                    self.parent[child] = oid
+        self.configs, self.list_of, self.lists = {}, {}, {}
+        self.targets, self.project_list = [], None
+        for oid, o in self.objs.items():
+            if not isinstance(o, PDict):
+                continue
+            isa = o.get("isa")
+            if isa == "XCBuildConfiguration":
+                settings = o.get("buildSettings")
+                name = o.get("name")
+                if not isinstance(settings, PDict) or not isinstance(name, str):
+                    raise Unknown
+                self.configs[oid] = {
+                    "name": name,
+                    "settings": settings,
+                    "base": o.get("baseConfigurationReference"),
+                }
+            elif isa == "XCConfigurationList":
+                ids = o.get("buildConfigurations") or []
+                self.lists[oid] = ids
+                for i in ids:
+                    self.list_of[i] = oid
+            elif isa in TARGET_ISA:
+                self.targets.append(
+                    (o.get("buildConfigurationList"), o.get("productType") or "")
+                )
+            elif isa == "PBXProject":
+                self.project_list = o.get("buildConfigurationList")
+                sub = o.get("projectDirPath") or ""
+                if sub:
+                    self.srcroot = os.path.join(self.srcroot, sub)
+        self.kind_of = {lst: kind for lst, kind in self.targets}
+
+    def ref_path(self, ref):
+        parts, node = [], ref
+        while True:
+            o = self.objs.get(node)
+            if not isinstance(o, PDict):
+                raise Unknown
+            tree, p = o.get("sourceTree"), o.get("path")
+            if tree == "<absolute>":
+                return os.path.realpath(os.path.join(p or "/", *reversed(parts)))
+            if tree == "SOURCE_ROOT":
+                return os.path.realpath(
+                    os.path.join(self.srcroot, p or "", *reversed(parts))
+                )
+            if tree != "<group>":
+                raise Unknown
+            if p:
+                parts.append(p)
+            if node not in self.parent:
+                return os.path.realpath(os.path.join(self.srcroot, *reversed(parts)))
+            node = self.parent[node]
+
+    def base_path(self, cfg):
+        if cfg["base"] is None:
+            return None
+        path = self.ref_path(cfg["base"])
+        if not os.path.isfile(path):
+            raise Unknown
+        return path
+
+    def inline(self, cfg):
+        out = []
+        for k, v in cfg["settings"].pairs:
+            key, conds = split_key(k)
+            out.append((key, conds, v.strip() if isinstance(v, str) else None))
+        return out
+
+    def project_config(self, name):
+        hits = [
+            self.configs[i]
+            for i in self.lists.get(self.project_list, [])
+            if i in self.configs and self.configs[i]["name"] == name
+        ]
+        if len(hits) != 1:
+            raise Unknown
+        return hits[0]
+
+    def levels(self, cfg):
+        out = [self.inline(cfg)]
+        base = self.base_path(cfg)
+        if base:
+            out.append(self.xc.assigns(base))
+        pc = self.project_config(cfg["name"])
+        if pc is not cfg:
+            out.append(self.inline(pc))
+            base = self.base_path(pc)
+            if base:
+                out.append(self.xc.assigns(base))
+        return out
+
+    def lookup(self, levels, key, config):
+        # A value read through the chain. Any conditional variant must also resolve, or the lookup is unknown.
+        plain = None
+        variants = []
+        for level in levels:
+            for k, c, v in level:
+                if k != key:
+                    continue
+                if v is None:
+                    raise Unknown
+                if c:
+                    variants.append((c, v))
+            vals = [v for k, c, v in level if k == key and not c]
+            if vals and plain is None:
+                plain = vals[-1]
+        return plain, [v for c, v in variants if applies(c, config)]
+
+    def value(self, v, levels, config):
+        if v is None:
+            raise Unknown
+        ref = VAR_RE.match(v.strip().strip('"'))
+        if not ref:
+            n = number(v)
+            if n is None:
+                raise Unknown
+            return n
+        if ref.group(1) == "inherited":
+            raise Unknown
+        plain, variants = self.lookup(levels, ref.group(1), config)
+        if plain is None:
+            raise Unknown
+        nums = [number(x) for x in [plain] + variants]
+        if any(n is None for n in nums):
+            raise Unknown
+        return min(nums)
+
+    def resolve(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            for level in levels:
+                last = {}
+                for k, c, v in level:
+                    if k == TARGET_KEY:
+                        last[c] = v
+                mine = [
+                    (c, v)
+                    for c, v in last.items()
+                    if applies(c, cfg["name"])
+                ]
+                if not mine:
+                    continue
+                for c, v in mine:
+                    if self.value(v, levels, cfg["name"]) < FLOOR:
+                        return BELOW
+                if "" in last:
+                    return OK
+            return NONE
+        except Unknown:
+            return ABSTAIN
+
+    def non_ios(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            sdk, sdk_var = self.lookup(levels, "SDKROOT", cfg["name"])
+            plats, plat_var = self.lookup(levels, "SUPPORTED_PLATFORMS", cfg["name"])
+        except Unknown:
+            return False
+        # Only literal strings prove a target is not iOS. Variables and unexpanded values keep the warning.
+        if sdk is None or sdk_var or plat_var or "$" in sdk or "$" in (plats or ""):
+            return False
+        return (
+            sdk.strip('"').lower() in NON_IOS_SDK
+            and "iphoneos" not in (plats or "").lower()
+        )
+
+    def ships(self, name):
+        # A case-only difference from an archived name counts as shipping.
+        return self.shipping is None or name.lower() in {s.lower() for s in self.shipping}
+
+    def target_ok(self, cfg):
+        return self.non_ios(cfg) or self.resolve(cfg) in (OK, NONE)
+
+    def config_ok(self, cid):
+        # A configuration is harmless when no scheme archives it, it is not iOS, or it resolves to the floor or later.
+        cfg = self.configs[cid]
+        if not self.ships(cfg["name"]):
+            return True
+        lst = self.list_of.get(cid)
+        if lst is None:
+            return False
+        if lst == self.project_list:
+            if not self.targets:
+                return False
+            for tl, kind in self.targets:
+                own = [
+                    i
+                    for i in self.lists.get(tl, [])
+                    if i in self.configs and self.configs[i]["name"] == cfg["name"]
+                ]
+                if len(own) != 1 or not self.target_ok(self.configs[own[0]]):
+                    return False
+            return True
+        if not self.kind_of.get(lst, "").startswith(
+            "com.apple.product-type.application"
+        ):
+            return False
+        return self.target_ok(cfg)
+
+
+def main(paths, root):
+    files = scheme_files(root)
+    xc = Xc()
+    try:
+        projects = [
+            Project(p, xc, schemes(p, files)) for p in paths if p.endswith("project.pbxproj")
+        ]
+    except (Unknown, OSError, IndexError, AttributeError, TypeError):
+        return 1
+    for pr in projects:
+        parsed = 0
+        for cid, cfg in pr.configs.items():
+            for k, v in cfg["settings"].pairs:
+                if not isinstance(v, str):
+                    continue
+                try:
+                    key, conds = split_key(k)
+                except Unknown:
+                    return 1
+                n = re.match(r'"?([0-9]+)', v.strip())
+                if key != TARGET_KEY or not n or int(n.group(1)) >= FLOOR:
+                    continue
+                parsed += 1
+                if applies(conds, cfg["name"]) and not pr.config_ok(cid):
+                    return 1
+        raw = sum(1 for c, v in HIT_RE.findall(pr.raw) if int(v) < FLOOR)
+        if raw != parsed:
+            return 1
+    xcfiles = [p for p in paths if p.endswith(".xcconfig")]
+    for p in xcfiles:
+        if SKIP_PATH_RE.search(p):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                hits = [line for line in fh.read().splitlines() if GREP_RE.search(line)]
+        except OSError:
+            return 1
+        if not hits:
+            continue
+        real = os.path.realpath(p)
+        try:
+            inc = {x: xc.includes(x) for x in xcfiles}
+        except Unknown:
+            return 1
+        includers = [x for x, targets in inc.items() if real in targets]
+        if any(os.path.realpath(y) in inc[z] for y in includers for z in inc):
+            return 1
+        users = []
+        for target in [real] + [os.path.realpath(x) for x in includers]:
+            found = []
+            for pr in projects:
+                for cid, cfg in pr.configs.items():
+                    try:
+                        base = pr.base_path(cfg)
+                    except Unknown:
+                        return 1
+                    if base == target:
+                        found.append((pr, cid))
+            if not found and target != real:
+                return 1
+            users.extend(found)
+        if not users or not all(pr.config_ok(cid) for pr, cid in users):
+            return 1
+    return 0
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        listed = [
+            l.rstrip("\n")
+            for l in fh
+            if l.rstrip("\n").endswith((".xcconfig", "project.pbxproj"))
+        ]
+    sys.exit(main(listed, sys.argv[2]))
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(1)
+I13PY
+  }
+  if podfile_below_ios13 || { { pbx_below_ios13 || xcconfig_below_ios13; } && ! ios13_hits_not_shipped; }; then
     finding high "APPLE-MIN-DEPLOYMENT-TARGET-IOS13" "iOS deployment target below iOS 13" "Raise the app target IPHONEOS_DEPLOYMENT_TARGET and the Podfile platform to 13.0 or later. A lower target on a dependency or test target alone is fine. App Store Connect refuses uploads that target an earlier iOS." src 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.|"IPHONEOS_DEPLOYMENT_TARGET\[sdk=iphoneos[*]\]"[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*'
   fi
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.

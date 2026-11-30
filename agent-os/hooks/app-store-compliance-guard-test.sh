@@ -9380,6 +9380,191 @@ gs_check "ios13-quoted-8 a key tied to an old SDK version stays silent" "$D" 'AP
 D="$(gs_ios ok.swift 'let a = 1')"; mkdir -p "$D/App.xcodeproj"
 printf "{\n A1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n PRODUCT_BUNDLE_IDENTIFIER = com.a;\n IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n // \"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]\" = 12.0;\n };\n name = Release;\n };\n}\n" > "$D/App.xcodeproj/project.pbxproj"
 gs_check "ios13-quoted-9 a commented-out quoted key stays silent" "$D" 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' 0
+# iOS 13 floor resolution (#2401). The iOS 15 check of #2374 never merged, so its false-positive shapes are applied here.
+i13_pbx() {  # $1 .xcodeproj dir, $2 project Debug, $3 project Release, $4 app Debug, $5 app Release
+  # $6 app Debug xcconfig, $7 app Release xcconfig, $8 project xcconfig (under Config), $9 set to add a second app
+  local fr='' bd='' br='' bp='' c
+  if [ -n "${9:-}" ]; then
+    fr="T2 = {isa = PBXNativeTarget; buildConfigurationList = L2; name = Two; productType = \"com.apple.product-type.application\"; };
+		L2 = {isa = XCConfigurationList; buildConfigurations = (UDebug, URelease, ); };"
+    for c in Debug Release; do
+      fr="$fr
+		U$c = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.x.two;
+			};
+			name = $c;
+		};"
+    done
+  fi
+  [ -n "${6:-}" ] && { fr="$fr F1 = {isa = PBXFileReference; path = Config/$6; sourceTree = \"<group>\"; };"; bd='baseConfigurationReference = F1;'; }
+  [ -n "${7:-}" ] && { fr="$fr F2 = {isa = PBXFileReference; path = Config/$7; sourceTree = \"<group>\"; };"; br='baseConfigurationReference = F2;'; }
+  [ -n "${8:-}" ] && { fr="$fr F3 = {isa = PBXFileReference; path = Config/$8; sourceTree = \"<group>\"; };"; bp='baseConfigurationReference = F3;'; }
+  mkdir -p "$1"
+  printf '{\n\tobjects = {\n\t\t%s\n\t\tT1 = {\n\t\t\tisa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = L1;\n\t\t\tname = App;\n\t\t\tproductType = "com.apple.product-type.application";\n\t\t};\n\t\tP0 = {\n\t\t\tisa = PBXProject;\n\t\t\tbuildConfigurationList = L0;\n\t\t\ttargets = (\n\t\t\t\tT1,\n\t\t\t);\n\t\t};\n\t\tL0 = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tPD,\n\t\t\t\tPR,\n\t\t\t);\n\t\t};\n\t\tL1 = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tTD,\n\t\t\t\tTR,\n\t\t\t);\n\t\t};\n\t\tPD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tPR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t\tTD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tTR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t};\n}\n' \
+    "$fr" "$bp" "$2" "$bp" "$3" "$bd" "$4" "$br" "$5" > "$1/project.pbxproj"
+}
+i13_dir() { local d; d="$(mk_rr_ios '' 'let ready = true')"; mkdir -p "$d/Config"; echo "$d"; }
+i13_scheme() {  # $1 scheme folder, $2 configuration the archive action builds, $3 project bundle name
+  mkdir -p "$1"; printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference\n      ReferencedContainer = "container:%s">\n   </BuildableReference>\n   <ArchiveAction\n      buildConfiguration = "%s"\n      revealArchiveInOrganizer = "YES">\n   </ArchiveAction>\n</Scheme>\n' "${3:-App.xcodeproj}" "$2" > "$1/App.xcscheme"
+}
+I13='APPLE-MIN-DEPLOYMENT-TARGET-IOS13'
+I13S='App.xcodeproj/xcshareddata/xcschemes'
+# Shape 1. xcconfig inheritance.
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' Base.xcconfig
+gs_check "i13-xc-1 an app target of 15.0 overrides a project xcconfig of 12.0" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-xc-2 an app xcconfig of 15.0 overrides a project value of 12.0" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' '' '' Base.xcconfig
+gs_check "i13-xc-3 control, an app inheriting a project xcconfig of 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-xc-4 control, an app xcconfig of 12.0 over a project 15.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Other.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-xc-5 control, an xcconfig of 12.0 no project references is still flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' Base.xcconfig two
+gs_check "i13-xc-6 control, a second app inheriting a project xcconfig of 12.0 is flagged" "$D" "$I13" 1
+# A configuration is read as a whole object, whatever the key order and comments.
+for t in 'name = Release;\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 12.0;\n\t\t\t};' \
+  'buildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 12.0;\n\t\t\t};\n\t\t\t/* shipping */\n\t\t\tname = Release;'; do
+  D="$(i13_dir)"; mkdir -p "$D/App.xcodeproj"
+  printf "{\n\tobjects = {\n\t\tT1 = {isa = PBXNativeTarget; buildConfigurationList = L1; name = App; productType = \"com.apple.product-type.application\"; };\n\t\tP0 = {isa = PBXProject; buildConfigurationList = L0; targets = (T1, ); };\n\t\tL0 = {isa = XCConfigurationList; buildConfigurations = (PR, ); };\n\t\tL1 = {isa = XCConfigurationList; buildConfigurations = (TD, TR, ); };\n\t\tPR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t\tTD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 15.0;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tTR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t$t\n\t\t};\n\t};\n}\n" > "$D/App.xcodeproj/project.pbxproj"
+  gs_check "i13-obj-1 a Release 12.0 is read whatever the key order or comments" "$D" "$I13" 1
+done
+# Shape 2. Per-configuration values. Only a scheme that archives another configuration makes Debug non-shipping.
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-1 a Debug 12.0 that no scheme archives stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Debug.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/Release.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' Debug.xcconfig Release.xcconfig ''
+gs_check "i13-cfg-2 a Debug xcconfig of 12.0 that no scheme archives stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-cfg-3 control, a Release 12.0 beside a Debug 15.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/Debug.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Release.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' Debug.xcconfig Release.xcconfig ''
+gs_check "i13-cfg-4 control, a Release xcconfig of 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'OTHER_SETTING = 1; IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-cfg-5 control, a Release 12.0 sharing a line with another setting is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-6 control, a Debug 12.0 with no scheme found is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Debug
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-7 control, a Debug 12.0 that a scheme archives is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; i13_scheme "$D/App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes" Debug
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-8 control, a user scheme that archives Debug keeps a Debug 12.0 flagged" "$D" "$I13" 1
+# Shape 3. Conditional keys.
+for c in 'sdk=iphonesimulator*' 'arch=x86_64' 'config=Debug'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-1 an xcconfig 12.0 under [$c] stays silent" "$D" "$I13" 0
+done
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0;' '' '' ''
+gs_check "i13-cond-2 an unquoted simulator-only 12.0 in the project stays silent" "$D" "$I13" 0
+for c in 'sdk=iphoneos*' 'arch=arm64'; do
+  D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-3 control, an xcconfig 12.0 under [$c] is flagged" "$D" "$I13" 1
+done
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[config=Debug] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cond-4 control, a [config=Debug] 12.0 with no scheme found is flagged" "$D" "$I13" 1
+# Shape 4. Mixed-platform projects.
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = macosx;' 'SDKROOT = macosx;' '' '' ''
+gs_check "i13-plat-1 a macOS app inheriting a project 12.0 stays silent" "$D" "$I13" 0
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = iphoneos;' 'SDKROOT = iphoneos;' '' '' ''
+gs_check "i13-plat-2 control, a second iOS app inheriting 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";' 'SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";' '' '' ''
+gs_check "i13-plat-3 control, a multiplatform app that supports iphoneos is flagged" "$D" "$I13" 1
+# Shape 5. Includes and variables.
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nIPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-1 an app xcconfig of 15.0 over an included 12.0 stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nOTHER = 1\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-2 control, an included 12.0 left in place is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Deep.xcconfig"; printf '#include "Deep.xcconfig"\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nOTHER = 1\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-3 control, a 12.0 two includes deep is still flagged" "$D" "$I13" 1
+D="$(i13_dir)"; mkdir -p "$D/Other"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Other/Base.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n#include? "Base.xcconfig"\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-4 control, a missing optional include never borrows a same-named file" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n/*\nIPHONEOS_DEPLOYMENT_TARGET = 15.0\n*/\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cmt-1 control, a block-commented 15.0 in an xcconfig never overrides a live 12.0" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0; /* was; IPHONEOS_DEPLOYMENT_TARGET = 15.0; */' '' '' ''
+gs_check "i13-cmt-2 control, a 15.0 inside a block comment holding a semicolon never overrides a live 12.0" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' '' '' ''
+gs_check "i13-var-1 an app 15.0 set through a variable overrides a project 12.0" "$D" "$I13" 0
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0; "MIN_IOS[arch=arm64]" = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0; "MIN_IOS[arch=arm64]" = 12.0;' '' '' ''
+gs_check "i13-var-2 control, a device variant of 12.0 behind the variable is flagged" "$D" "$I13" 1
+# Second review. Each case warns on main and stays flagged here.
+D="$(i13_dir)"; i13_scheme "$D/A.xcodeproj/xcshareddata/xcschemes" Store A.xcodeproj
+i13_pbx "$D/A.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/B.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-sch-1 control, another project's scheme never decides what this project ships" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-sch-2 control, a scheme name differing only in case still ships Release" "$D" "$I13" 1
+D="$(i13_dir)"; mkdir -p "$D/$I13S"
+printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference ReferencedContainer = "container:App.xcodeproj"></BuildableReference>\n   <ArchiveAction buildConfiguration = "Release &amp; Store"></ArchiveAction>\n</Scheme>\n' > "$D/$I13S/App.xcscheme"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' '' '' ''
+sed 's/name = Release;/name = "Release \& Store";/' "$D/App.xcodeproj/project.pbxproj" > "$D/p.tmp" && mv "$D/p.tmp" "$D/App.xcodeproj/project.pbxproj"
+gs_check "i13-sch-3 control, an XML-escaped archive name matches its configuration" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "\061\062.0";' 'IPHONEOS_DEPLOYMENT_TARGET = "\061\062.0";' '' '' ''
+gs_check "i13-esc-1 control, an escaped 12.0 never reads as an override" "$D" "$I13" 1
+for c in 'config=Rel*' 'config=*'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-5 control, a Release 12.0 under the pattern [$c] is flagged" "$D" "$I13" 1
+done
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[config=*] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cond-6 control, a [config=*] 12.0 with no scheme found is flagged" "$D" "$I13" 1
+for p in 'SUPPORTED_PLATFORMS = "$(PLATS)"; PLATS = "macosx iphoneos iphonesimulator";' 'SUPPORTED_PLATFORMS = (macosx, iphoneos, iphonesimulator, );'; do
+  D="$(i13_dir)"; printf 'SDKROOT = macosx\n' > "$D/Config/Mac.xcconfig"
+  i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' "$p" "$p" Mac.xcconfig Mac.xcconfig ''
+  gs_check "i13-plat-4 control, a platform list that is not a literal string never proves a target is not iOS" "$D" "$I13" 1
+done
+# Final review. Each case warns on main and stays flagged here.
+for ref in "ReferencedContainer='container:App.xcodeproj'" 'ReferencedContainer="container:App&#46;xcodeproj"'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/App.xcworkspace/xcshareddata/xcschemes"
+  printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference %s></BuildableReference>\n   <ArchiveAction buildConfiguration = "Debug"></ArchiveAction>\n</Scheme>\n' "$ref" > "$D/App.xcworkspace/xcshareddata/xcschemes/Debug.xcscheme"
+  i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+  gs_check "i13-sch-4 control, a workspace scheme that archives Debug is read however it quotes the project" "$D" "$I13" 1
+done
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/Other.xcodeproj/xcshareddata/xcschemes"; printf '<Scheme\n' > "$D/Other.xcodeproj/xcshareddata/xcschemes/Broken.xcscheme"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-sch-5 control, a scheme that cannot be parsed keeps every warning" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'SDKROOT = iphoneos\nIPHONEOS_DEPLOYMENT_TARGET = $(MIN_IOS)\nMIN_IOS = 12.0\nIPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-var-3 control, a 12.0 through a variable beside a simulator-only 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n#include "Missing.xcconfig"\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
