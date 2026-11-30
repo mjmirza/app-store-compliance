@@ -10546,6 +10546,24 @@ rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\n
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -Eq '^  \[MEDIUM\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
 rm -rf "$D"
+t3_gradle silent "an apply plugin wrapped in false and is uncertain" 'plugins { id "myorg.android.lib" }
+false && (
+apply(plugin: "com.android.application")
+)'
+t3_gradle silent "an apply plugin wrapped in true or is uncertain" 'plugins { id "myorg.android.lib" }
+true || (
+apply plugin: "com.android.application"
+)'
+t3_gradle silent "an apply plugin line inside brackets is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = [
+apply plugin: "com.android.application"
+]'
+t3_gradle silent "an apply plugin line after an early return is uncertain" 'plugins { id "myorg.android.lib" }
+return
+apply plugin: "com.android.application"'
+t3_gradle silent "an apply plugin line continuing an expression is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = 1 +
+apply plugin: "com.android.application"'
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

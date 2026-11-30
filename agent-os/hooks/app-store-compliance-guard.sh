@@ -7927,9 +7927,9 @@ PLUGINS_OPEN = re.compile(r"plugins\s*\{")
 ID_STMT = re.compile(r"id\s*\(?\s*\x00(\d+)\x00\s*\)?(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
 KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*\x00\d+\x00\s*\)(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
 ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
-APPLY_LINE = re.compile(r"apply\s*\(?\s*plugin\s*[:=]\s*\x00(\d+)\x00\s*\)?")
+APPLY_LINE = re.compile(r"apply\s+plugin:\s*\x00(\d+)\x00|apply\(plugin\s*=\s*\x00(\d+)\x00\s*\)")
 ANY_APPLY = re.compile(r"\bapply\b|\bpluginManager\b|\bplugins?\b")
-CONTROL = re.compile(r"\b(?:if|else|when|for|while|do|try|catch|switch)\b|\?")
+CONTROL = re.compile(r"\b(?:if|else|when|for|while|do|try|catch|switch|return|throw|assert|break|continue)\b|\?|&&|\|\|")
 VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
 
 
@@ -8038,14 +8038,17 @@ def plugin_ids(text, mod, ceiling, groovy):
     # Control flow can guard an apply line without braces, so any branch or loop is uncertain.
     if CONTROL.search(code):
         return None
-    ids, catalog, depth, lines = set(), False, 0, []
+    ids, catalog, depth, nest, lines = set(), False, 0, 0, []
     for line in code.split(chr(10)):
-        lines.append((depth, line))
+        lines.append((depth, nest, line))
         depth += line.count("{") - line.count("}")
+        nest += line.count("(") + line.count("[") - line.count(")") - line.count("]")
+    if nest:
+        return None
     blocks = 0
     k = 0
     while k < len(lines):
-        depth, line = lines[k]
+        depth, nest, line = lines[k]
         stmt = line.strip()
         if depth == 0 and PLUGINS_OPEN.match(stmt):
             blocks += 1
@@ -8055,8 +8058,8 @@ def plugin_ids(text, mod, ceiling, groovy):
                 k += 1
                 if k >= len(lines):
                     return None
-                body.append(lines[k][1])
-                level += lines[k][1].count("{") - lines[k][1].count("}")
+                body.append(lines[k][2])
+                level += lines[k][2].count("{") - lines[k][2].count("}")
             cut = body[-1].rindex("}")
             if body[-1][cut + 1 :].strip():
                 return None
@@ -8082,7 +8085,12 @@ def plugin_ids(text, mod, ceiling, groovy):
                 elif not KOTLIN_STMT.fullmatch(part):
                     return None
         elif depth == 0 and APPLY_LINE.fullmatch(stmt):
-            pid = lits[int(APPLY_LINE.fullmatch(stmt).group(1))]
+            # The line must stand alone, outside any bracket and not continuing an expression.
+            prev = next((p[2].strip() for p in reversed(lines[:k]) if p[2].strip()), "")
+            if nest or (prev and prev[-1] in "=+-*%<>!&|,.([:"):
+                return None
+            m = APPLY_LINE.fullmatch(stmt)
+            pid = lits[int(m.group(1) or m.group(2))]
             if not PLUGIN_ID.fullmatch(pid):
                 return None
             ids.add(pid)
