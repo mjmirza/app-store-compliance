@@ -6750,8 +6750,8 @@ printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.mjs
 gs_clear "subt-281 a Capacitor paywall behind a .mjs barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.cjs"
-gs_clear "subt-282 a Capacitor paywall behind a .cjs barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+printf "module.exports = require('@revenuecat/purchases-capacitor-ui');\n" > "$D/src/iap.cjs"
+gs_check "subt-282 a CommonJS .cjs barrel is not followed, so the paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.cts"
@@ -6761,10 +6761,16 @@ await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src/iap"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/index.mts"
 gs_clear "subt-284 a Capacitor paywall behind an .mts folder index stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
-D="$(subt_cap "import { helper } from './helpers';
-export const PaywallView = () => helper;")"
-printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const helper = 1;\n" > "$D/src/helpers.mjs"
-gs_check "subt-285 a .mjs barrel that imports the UI package without re-exporting it is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap.mjs"
+gs_check "subt-285 a .mjs barrel that imports the UI package but exports its own RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A JS escape in the specifier names a different file: './iap\u007a.mjs' is './iapz.mjs'. Never resolve it.
+D="$(subt_cap "import { RevenueCatUI } from './iap\\u007a.mjs';
+await RevenueCatUI.presentPaywall();")"
+printf "export const helper = 1;\n" > "$D/src/iapz.mjs"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap007a.mjs"
+gs_check "subt-287 an escaped import specifier is not resolved, so the paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"

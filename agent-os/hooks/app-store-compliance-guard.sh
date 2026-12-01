@@ -2782,11 +2782,8 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 # A paywall member on any name, for a file that reaches RevenueCatUI through an aliased barrel import.
 RC_INDIRECT_RE='(^|[^A-Za-z0-9_])(presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView|PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)([^A-Za-z0-9_]|$)'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
-# A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
-# that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
-# One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
-# a Dart part file shares the imports of the library that names it. The barrel may be a file or a folder index,
-# in .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts. The last four are not in the source list.
+# A RevenueCatUI paywall shows the dashboard terms links if its file, an @_exported module, a JS barrel one level away
+# (.js .jsx .ts .tsx .mjs .mts .cts, ESM only, issue #2434) or a Dart part's library imports RevenueCatUI.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
 import os
 import re
@@ -2857,6 +2854,8 @@ def skip_quote(s, i, q):
     j, buf = i + 1, []
     while j < n and s[j] != q:
         if s[j] == "\\":
+            # Kept, not decoded, so an escaped module name never matches and never resolves.
+            buf.append("\\")
             j += 2
             continue
         buf.append(s[j])
@@ -3389,7 +3388,7 @@ def barrel_provides(toks):
 
 def resolve_js(dirn, spec):
     # The platform variant and the plain file both, since which one ships depends on the bundler.
-    if not spec.startswith("."):
+    if not spec.startswith(".") or "\\" in spec:
         return []
     b = os.path.normpath(os.path.join(dirn, spec))
     if os.path.isfile(b):
@@ -3921,7 +3920,7 @@ def main():
 
 sys.exit(main())
 RCPY
-# .mjs, .cjs, .mts and .cts are outside the source list. The resolver reads a barrel in one of them
+# .mjs, .mts and .cts are outside the source list. The resolver reads a barrel in one of them
 # from disk, so the UI import has to count here or that barrel is never followed.
 rc_ui_import_seen() {
   impl_has "$RC_UI_IMPORT_RE" && return 0
@@ -3933,7 +3932,7 @@ rc_ui_import_seen() {
       -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" \
       ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( -name '*.mjs' -o -name '*.cjs' -o -name '*.mts' -o -name '*.cts' \) \
+    -o -type f \( -name '*.mjs' -o -name '*.mts' -o -name '*.cts' \) \
       -exec grep -EIl -e "$RC_UI_IMPORT_RE" {} + 2>/dev/null || true)"
   [ -n "$hit" ]
 }
