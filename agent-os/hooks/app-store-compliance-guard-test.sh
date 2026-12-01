@@ -6870,6 +6870,74 @@ await RevenueCatUI.presentPaywall();")"
 printf "const policy = 'https://realbackend.io/privacy-policy';\nconst subs = await getSubscriptions({skus});\nimport { RevenueCatUI } from './iap';\nconst sep = 'a\xe2\x80\xa8b';\nawait RevenueCatUI.presentPaywall();\n" > "$D/src/paywall.ts"
 printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
 gs_check "subt-310 a U+2028 inside a consumer string stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# With another file importing the UI package, main follows the barrel already, and its reader is kept.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '// \xc2\xa9 2026 Acme GmbH\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-311 an .mjs barrel with a copyright comment stays silent when main follows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '// Zahlungsbildschirm f\xc3\xbcr die App\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
+gs_check "subt-312 an .mjs and a .ts barrel side by side stay silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const label = '"'"'Pro \xe2\x80\x94 monthly'"'"';\n' > "$D/src/iap.mjs"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-313 an .mjs barrel with an em dash string stays silent when main follows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport class Svc {\n  @Input() x = 1;\n}\n' > "$D/src/iap.mts"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-314 an .mts barrel with a member decorator stays silent when main follows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport * from '"'"'./util.mjs'"'"';\n' > "$D/src/iap.mjs"
+printf 'export const helper = 1;\n' > "$D/src/util.mjs"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-315 an .mjs barrel with a second unrelated star stays silent when main follows it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# The .cts cases with the import met elsewhere. Main follows the barrel, reads it as ESM and clears it. This change keeps that gap.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-316 a .cts star barrel with the import met elsewhere stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nmodule.exports = { RevenueCatUI: { presentPaywall() {} } };\n' > "$D/src/iap.cts"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-317 a .cts module.exports barrel with the import met elsewhere stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'exports.RevenueCatUI = { presentPaywall() {} };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-318 a .cts exports assignment barrel with the import met elsewhere stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'./fake'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+printf 'export const RevenueCatUI = {};\n' > "$D/src/fake.ts"
+printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
+gs_check "subt-319 a .cts second star barrel with the import met elsewhere stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# String escapes are decoded as JS decodes them, so an escaped name shadows by its real value.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst Fake = {};\nexport { Fake as "RevenueCat\\u0055I" };\n' > "$D/src/iap.ts"
+gs_check "subt-320 a .ts escaped export name that decodes to RevenueCatUI is flagged, where main cleared it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst a = 1; export { a as "x\\u0079" };\n' > "$D/src/iap.ts"
+gs_check "subt-321 a .ts escaped export name that decodes to an unrelated name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# Strict .mjs reading refuses a dynamic or side-effect import, which may rewrite the UI object.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst m = await import('"'"'@revenuecat/purchases-capacitor-ui'"'"');\nm.RevenueCatUI.presentPaywall = () => {};\n' > "$D/src/iap.mjs"
+gs_check "subt-322 an .mjs barrel with a dynamic import is flagged when only it has the import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'import '"'"'./evil.mjs'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'export {};\n' > "$D/src/evil.mjs"
+gs_check "subt-323 an .mjs barrel with a side-effect import is flagged when only it has the import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"

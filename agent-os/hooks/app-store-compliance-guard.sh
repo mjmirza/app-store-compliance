@@ -2849,18 +2849,41 @@ def read(p):
     return None if len(b) > MAX else b.decode("utf-8", "replace")
 
 
+JS_ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
+LINE_END = ("\r\n", "\n", "\r", "\u2028", "\u2029")
+# Prefixes a string that held an escape: its decoded value can shadow a name, but never matches, resolves or clears.
+ESC_MARK = "\uffff"
+HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
+
+
 def skip_quote(s, i, q):
+    # Decodes escapes as JS does. A malformed or octal escape keeps a backslash, which never resolves or matches.
     n = len(s)
-    j, buf = i + 1, []
+    j, buf, raw_nl, esc = i + 1, [], False, False
     while j < n and s[j] != q:
-        if s[j] == "\\":
-            # Kept, not decoded, so an escaped module name never matches and never resolves.
-            buf.append("\\")
-            j += 2
+        if s[j] != "\\":
+            raw_nl = raw_nl or s[j] == "\n"
+            buf.append(s[j])
+            j += 1
             continue
-        buf.append(s[j])
-        j += 1
-    return j + 1, "".join(buf)
+        nxt = s[j + 1 : j + 2]
+        cont = next((t for t in LINE_END if s.startswith(t, j + 1)), None)
+        m = HEX_ESC.match(s, j + 1)
+        if cont:
+            j += 1 + len(cont)
+            continue
+        esc = True
+        if m:
+            cp = int(next(g for g in m.groups() if g), 16)
+            buf.append(chr(cp) if cp <= 0x10FFFF else "\\")
+            j = m.end()
+        elif nxt in "xu" or (nxt.isdigit() and not (nxt == "0" and not s[j + 2 : j + 3].isdigit())):
+            buf.append("\\" + nxt)
+            j += 2
+        else:
+            buf.append("\0" if nxt == "0" else JS_ESC.get(nxt, nxt))
+            j += 2
+    return j + 1, (ESC_MARK if esc else "") + "".join(buf), raw_nl
 
 
 def skip_template(s, i, jsx=False):
@@ -2950,8 +2973,8 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
                 j = s.find(c, i + 1)
                 i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
             else:
-                i, v = skip_quote(s, i, c)
-                if "\n" in v:
+                i, v, raw_nl = skip_quote(s, i, c)
+                if raw_nl:
                     return toks + [BAD]
             if i > n:
                 return toks + [BAD]
@@ -3238,6 +3261,11 @@ def strict_ok(toks, own, exlist):
             return False
         if is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k):
             return False
+        if t[0] == "id" and t[1] in ("with", "assert") and k and toks[k - 1][0] == "str":
+            return False
+        # A dynamic or side-effect import may load code that rewrites the UI object.
+        if is_(t, "id", "import") and not member_dot(toks, k) and (is_(at(toks, k + 1), "p", "(") or (is_(at(toks, k + 1), "str") and at(toks, k + 1)[1] not in JS_UI)):
+            return False
         if t[0] == "id" and t[1] in own and not member_dot(toks, k) and k not in exlist:
             a, e = own[t[1]]
             if not a <= k < e:
@@ -3272,7 +3300,7 @@ def barrel_provides(toks, strict=False):
                     e += 1
             elif is_(at(toks, k + 1), "id", "default"):
                 exlist.add(k + 2)
-    if strict and not strict_ok(toks, own, exlist):
+    if strict and (any(e[0] not in JS_UI for e in entries) or not strict_ok(toks, own, exlist)):
         return None
 
     def clean(o):
@@ -3293,7 +3321,7 @@ def barrel_provides(toks, strict=False):
             is_(at(toks, j + 1), "p", "{") or is_(at(toks, j + 1), "p", "*")
         ):
             continue
-        if strict and is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id"):
+        if strict and is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id") and not at(toks, j + 1)[2]:
             continue
         if is_(at(toks, j), "p", "*"):
             if (
@@ -3304,7 +3332,7 @@ def barrel_provides(toks, strict=False):
                 nm = at(toks, j + 2)[1]
                 if "\\" in nm or (strict and not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str"))):
                     return None
-                explicit.add(nm)
+                explicit.add(nm.lstrip(ESC_MARK))
                 if (
                     is_(at(toks, j + 3), "id", "from")
                     and is_(at(toks, j + 4), "str")
@@ -3336,7 +3364,7 @@ def barrel_provides(toks, strict=False):
             for o, alias, typ in items:
                 if typ:
                     continue
-                explicit.add(alias)
+                explicit.add(alias.lstrip(ESC_MARK))
                 if spec is not None:
                     if spec in JS_UI and o == JS_UI[spec]:
                         provides[alias] = "obj"
@@ -3346,6 +3374,11 @@ def barrel_provides(toks, strict=False):
         if is_(at(toks, j), "id", "default"):
             explicit.add("default")
             nx = at(toks, j + 2)
+            d1 = at(toks, j + 1)
+            plain = is_(d1, "id") and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id"))
+            if strict and not (plain or (is_(d1, "id") and d1[1] in ("function", "class", "async"))):
+                # Strict reading takes a default export only as a name, a function or a class.
+                return None
             if (
                 is_(at(toks, j + 1), "id")
                 and at(toks, j + 1)[1] in imports
@@ -3463,7 +3496,8 @@ def toks_of(path):
 def provides_of(path):
     real = os.path.realpath(path)
     if real not in PROV_CACHE:
-        strict = path.endswith((".mjs", ".mts"))
+        # Strict only when main would follow no barrel: the UI import is only in an .mjs or .mts file.
+        strict = os.environ.get("RC_STRICT") == "1"
         src = read(path) if strict else ""
         # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
         bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
@@ -3992,7 +4026,9 @@ revenuecat_paywall_present() {
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
   local plat=""
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
-  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  local strict=0
+  impl_has "$RC_UI_IMPORT_RE" || strict=1
+  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
