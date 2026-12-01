@@ -18,6 +18,19 @@
         "mobile",
         "agent-skills"
       ]
+    },
+    {
+      "name": "mjmirza-app-store-compliance",
+      "source": "./directory/app-store-compliance",
+      "description": "Skills only build of the playbook. One audit skill and its reference files, no hooks or programs.",
+      "category": "development",
+      "keywords": [
+        "app-store",
+        "google-play",
+        "compliance",
+        "mobile",
+        "agent-skills"
+      ]
     }
   ]
 }
