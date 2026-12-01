@@ -6771,6 +6771,15 @@ await RevenueCatUI.presentPaywall();")"
 printf "export const helper = 1;\n" > "$D/src/iapz.mjs"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap007a.mjs"
 gs_check "subt-287 an escaped import specifier is not resolved, so the paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# An escaped export name decodes to RevenueCatUI and shadows the star export. Such a barrel is never read.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'const Fake = {};\nexport { Fake as "RevenueCat\\\nUI" };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.js"
+gs_check "subt-288 a line continuation in an export name that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'const Fake = {};\nexport { Fake as "RevenueCat\\u0055I" };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+gs_check "subt-289 a unicode escape in an export name that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"

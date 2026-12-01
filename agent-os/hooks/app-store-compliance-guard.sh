@@ -3283,6 +3283,8 @@ def barrel_provides(toks):
                 and at(toks, j + 2)[0] in ("id", "str")
             ):
                 nm = at(toks, j + 2)[1]
+                if "\\" in nm:
+                    return {}
                 explicit.add(nm)
                 if (
                     is_(at(toks, j + 3), "id", "from")
@@ -3302,6 +3304,9 @@ def barrel_provides(toks):
                 if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
                 else None
             )
+            if any("\\" in o or "\\" in alias for o, alias, _ in items):
+                # An escaped name may decode to a name it shadows: no barrel is read with one.
+                return {}
             for o, alias, typ in items:
                 if typ:
                     continue
