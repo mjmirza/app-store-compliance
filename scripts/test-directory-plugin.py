@@ -49,6 +49,15 @@ class Committed(unittest.TestCase):
         self.assertEqual(built["license"], root["license"])
         self.assertEqual(built["skills"], "./skills/")
 
+    def test_listing_names_its_maker(self):
+        with open(
+            os.path.join(COMMITTED, ".claude-plugin", "plugin.json"), encoding="utf-8"
+        ) as f:
+            built = json.load(f)
+        self.assertNotEqual(built["name"], "app-store-compliance")
+        self.assertIn("mjmirza", built["name"])
+        self.assertIn(built["author"]["name"], built["displayName"])
+
     def test_skill_runs_no_bundled_program(self):
         with open(
             os.path.join(COMMITTED, "skills", "app-store-compliance", "SKILL.md"),
