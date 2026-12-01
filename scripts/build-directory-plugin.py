@@ -19,6 +19,9 @@ TARGET = os.path.join("directory", "app-store-compliance")
 SOURCE = "directory/source"
 REPO_URL = "https://github.com/mjmirza/app-store-compliance"
 BLOB = REPO_URL + "/blob/main/"
+# The directory refuses a bare brand name, so the listing names its maker.
+PLUGIN_NAME = "mjmirza-app-store-compliance"
+DISPLAY_NAME = "Unofficial App Store Compliance by Mirza Iqbal"
 TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
 
@@ -133,7 +136,8 @@ def manifest():
         os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8"
     ) as f:
         root = json.load(f)
-    out = {"name": root["name"], "version": root["version"], "description": DESCRIPTION}
+    out = {"name": PLUGIN_NAME, "displayName": DISPLAY_NAME, "version": root["version"]}
+    out["description"] = DESCRIPTION
     for key in ("author", "homepage", "repository", "license", "keywords"):
         out[key] = root[key]
     out["privacyPolicyUrl"] = BLOB + "docs/PLUGIN-PRIVACY.md"

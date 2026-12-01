@@ -49,6 +49,22 @@ class Committed(unittest.TestCase):
         self.assertEqual(built["license"], root["license"])
         self.assertEqual(built["skills"], "./skills/")
 
+    def test_listing_names_its_maker(self):
+        with open(
+            os.path.join(COMMITTED, ".claude-plugin", "plugin.json"), encoding="utf-8"
+        ) as f:
+            built = json.load(f)
+        self.assertIn("mjmirza", built["name"])
+        self.assertIn(built["author"]["name"], built["displayName"])
+        self.assertTrue(built["displayName"].startswith("Unofficial "))
+
+    def test_readme_holds_no_install_command(self):
+        # The directory flags install commands, which is why FAQ.md is left out of the build.
+        with open(os.path.join(COMMITTED, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("/plugin install", text)
+        self.assertNotIn("plugin marketplace add", text)
+
     def test_skill_runs_no_bundled_program(self):
         with open(
             os.path.join(COMMITTED, "skills", "app-store-compliance", "SKILL.md"),
