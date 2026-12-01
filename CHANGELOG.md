@@ -2,6 +2,12 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## Unreleased
+
+### Fixed
+
+- `APPLE-5.1.1-NO-ACCOUNT-DELETION` no longer fires on `logInterval`, `logIndex`, `logInfo`, `catalogInput` or `designInfo`. The triggers `signIn`, `logIn`, `createAccount` and `signUp` now fire only when the next character is not a lower-case letter, or when they read `signInto` or `logInto`. Calls such as `signIn()`, `signInWithApple`, `logInButton`, `signIntoAccount()`, `resignIn()` and `signIn:` still fire, and `LoginView`, `OAuth` and `FirebaseAuth` match as before. Names where a capital letter follows a trigger, such as `logInFile` or `logInKB`, still fire as before (#2468).
+
 ## 2.5.6 (2026-12-01)
 
 A patch release. A skills only build of the plugin now ships for the plugin directory, named for its maker, with a privacy policy and support links. The citation verifier catches fake Apple Developer links again. The guard flags GoogleSignin in the 4.8 social login check, stops matching the @braintree npm scope as a payment SDK, and reports adaptive orientation locks. The Windows installer skips a project bash.exe.
