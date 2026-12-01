@@ -50,23 +50,25 @@ grep -q "2 distinct URL" <<<"$out" && ok "a relative --files path resolves under
 out="$(python3 - "$VERIFY" <<'PYEOF'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("vc", sys.argv[1]); vc = importlib.util.module_from_spec(spec); spec.loader.exec_module(vc)
-page = lambda u: ('<meta name="omni_page" content="404:' + u + '" /><p>Page Not Found</p>').encode()
-A = "https://developer.apple.com"
-ctrl = vc.fingerprint(page("/news/?id=zzzz-control"), A + "/news/?id=zzzz-control")
-fake = vc.fingerprint(page("/news/?id=fake-slug"), A + "/news/?id=fake-slug")
-amp = vc.fingerprint(page("/news/?id=bad&amp;"), A + "/news/?id=bad&")
-canon = vc.fingerprint(page("/news/?id=zzzz-control"), A + "/news/?id=%7Azzz-control")
-real_body = page("/news/?id=real-story").replace(b"Page Not Found", b"A real article about /news/?id=real-story")
-real = vc.fingerprint(real_body, A + "/news/?id=real-story")
+nav = b'<a href="/xcode/">Xcode</a>'
+page = lambda u: nav + ('<meta name="omni_page" content="404:' + u + '" /><p>Page Not Found</p>').encode()
+ctrl = vc.fingerprint(page("/news/?id=zzzz-control"))
+fake = vc.fingerprint(page("/news/?id=fake-slug"))
+amp = vc.fingerprint(page("/news/?id=bad&amp;"))
+canon = vc.fingerprint(page("/news/?id=%7Azzz-control"))
+short = vc.fingerprint(page("/x"))
+real_body = nav + b'<meta name="omni_page" content="news:real-story" /><h1>A real article about /news/?id=real-story</h1>'
+real = vc.fingerprint(real_body)
 print(" ".join([
     "fake" if fake == ctrl else "FAKE-MISSED",
     "amp" if amp == ctrl else "AMP-MISSED",
     "canon" if canon == ctrl else "CANON-MISSED",
+    "short" if short == ctrl else "SHORT-MISSED",
     "real" if real != ctrl else "REAL-FLAGGED",
 ]))
 PYEOF
 )"
-grep -q "^fake amp canon real$" <<<"$out" && ok "a soft-404 echoing its own path still matches the control" || bad "echoed-path soft-404 ($out)"
+grep -q "^fake amp canon short real$" <<<"$out" && ok "a soft-404 echoing its own path still matches the control" || bad "echoed-path soft-404 ($out)"
 
 if ! net_up; then
   echo "SKIP  network tests (offline)"

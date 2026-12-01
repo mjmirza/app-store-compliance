@@ -8,7 +8,6 @@ import os
 import re
 import sys
 import urllib.error
-import urllib.parse
 import urllib.request
 
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]},`]+")
@@ -92,20 +91,10 @@ def trust_of(host):
     return 4
 
 
-def fingerprint(body, url=""):
-    # A soft-404 page can echo the requested path back (Apple's omni_page meta), so drop it.
-    # It can also rotate a numeric cache-buster on an asset URL, so strip that too.
-    sample = body[:200000]
-    if url:
-        parts = urllib.parse.urlsplit(url)
-        echo = parts.path + ("?" + parts.query if parts.query else "")
-        # Longest form first, so the raw form never eats part of the escaped one.
-        forms = sorted({echo, echo.replace("&", "&amp;")}, key=len, reverse=True)
-        for form in forms:
-            if len(form) > 1:
-                sample = sample.replace(form.encode(), b"")
-    # Apple writes the requested path, possibly canonicalised, into omni_page.
-    sample = re.sub(br'(<meta name="omni_page" content=")[^"]*', lambda m: m.group(1), sample)
+def fingerprint(body):
+    # A soft-404 page can echo the requested link back (Apple's omni_page meta), so blank
+    # that one field. It can also rotate a numeric cache-buster on an asset URL, so strip that.
+    sample = re.sub(br'(<meta name="omni_page" content=")[^"]*', lambda m: m.group(1), body[:200000])
     sample = re.sub(br"\?\d{8,}", b"", sample)
     return hashlib.sha256(sample).hexdigest()[:16]
 
@@ -208,7 +197,7 @@ def main():
     for host, probe in SOFT404_PROBES.items():
         code, body = fetch(probe)
         if code == 200 and body:
-            controls[host] = fingerprint(body, probe)
+            controls[host] = fingerprint(body)
 
     fabricated, dead, blocked, transient, ok = [], [], [], [], 0
     own_controls = set(SOFT404_PROBES.values())
@@ -220,7 +209,7 @@ def main():
         host = host_of(url)
         code, body = fetch(url)
         if code == 200 and body:
-            fp = fingerprint(body, url)
+            fp = fingerprint(body)
             ctrl = controls.get(host)
             if ctrl and fp == ctrl:
                 fabricated.append((url, sorted(urls[url])))
