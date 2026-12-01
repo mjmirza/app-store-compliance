@@ -87,7 +87,7 @@ This report is continuously generated and updated by `scripts/monitor-privacy.py
 
 ### 13. [Privacy Manifest] Apple Mandatory Privacy Manifest Requirements for App Store Submissions
 - **Published Date**: Mon, 15 Jun 2026 10:00:00 PDT
-- **Official Resource**: [https://developer.apple.com/support/privacy-manifest-files](https://developer.apple.com/support/privacy-manifest-files)
+- **Official Resource**: [https://developer.apple.com/documentation/bundleresources/privacy-manifest-files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
 - **Verification Status**: Priority 1 (Verified)
 - **Description**: Apple enforces mandatory Privacy Manifests (PrivacyInfo.xcprivacy) for all newly submitted apps and third-party SDK updates. The manifest must accurately declare data collection, tracking domains, and required reason API usage.
 
@@ -105,7 +105,7 @@ This report is continuously generated and updated by `scripts/monitor-privacy.py
 
 ### 16. [Required Reason APIs] Apple Mandatory Privacy Manifest Requirements for App Store Submissions
 - **Published Date**: Mon, 15 Jun 2026 10:00:00 PDT
-- **Official Resource**: [https://developer.apple.com/support/privacy-manifest-files](https://developer.apple.com/support/privacy-manifest-files)
+- **Official Resource**: [https://developer.apple.com/documentation/bundleresources/privacy-manifest-files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
 - **Verification Status**: Priority 1 (Verified)
 - **Description**: Apple enforces mandatory Privacy Manifests (PrivacyInfo.xcprivacy) for all newly submitted apps and third-party SDK updates. The manifest must accurately declare data collection, tracking domains, and required reason API usage.
 

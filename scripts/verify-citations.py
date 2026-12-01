@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]},`]+")
@@ -91,10 +92,17 @@ def trust_of(host):
     return 4
 
 
-def fingerprint(body):
-    # A soft-404 index can rotate a numeric cache-buster on an asset URL (Apple news
-    # stamps sf-symbol.js?###########), so strip it to keep two fetches equal.
-    sample = re.sub(br"\?\d{8,}", b"", body[:200000])
+def fingerprint(body, url=""):
+    # A soft-404 page can echo the requested path back (Apple's omni_page meta), so drop it.
+    # It can also rotate a numeric cache-buster on an asset URL, so strip that too.
+    sample = body[:200000]
+    if url:
+        parts = urllib.parse.urlsplit(url)
+        echo = parts.path + ("?" + parts.query if parts.query else "")
+        for form in {echo, echo.replace("&", "&amp;")}:
+            if len(form) > 1:
+                sample = sample.replace(form.encode(), b"")
+    sample = re.sub(br"\?\d{8,}", b"", sample)
     return hashlib.sha256(sample).hexdigest()[:16]
 
 
@@ -196,7 +204,7 @@ def main():
     for host, probe in SOFT404_PROBES.items():
         code, body = fetch(probe)
         if code == 200 and body:
-            controls[host] = fingerprint(body)
+            controls[host] = fingerprint(body, probe)
 
     fabricated, dead, blocked, transient, ok = [], [], [], [], 0
     own_controls = set(SOFT404_PROBES.values())
@@ -208,7 +216,7 @@ def main():
         host = host_of(url)
         code, body = fetch(url)
         if code == 200 and body:
-            fp = fingerprint(body)
+            fp = fingerprint(body, url)
             ctrl = controls.get(host)
             if ctrl and fp == ctrl:
                 fabricated.append((url, sorted(urls[url])))

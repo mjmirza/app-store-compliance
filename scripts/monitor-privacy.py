@@ -163,7 +163,7 @@ MOCK_ANNOUNCEMENTS = [
         "category": "Privacy Manifest",
         "title": "Apple Mandatory Privacy Manifest Requirements for App Store Submissions",
         "description": "Apple enforces mandatory Privacy Manifests (PrivacyInfo.xcprivacy) for all newly submitted apps and third-party SDK updates. The manifest must accurately declare data collection, tracking domains, and required reason API usage.",
-        "link": "https://developer.apple.com/support/privacy-manifest-files",
+        "link": "https://developer.apple.com/documentation/bundleresources/privacy-manifest-files",
         "pubDate": "Mon, 15 Jun 2026 10:00:00 PDT"
     },
     {
