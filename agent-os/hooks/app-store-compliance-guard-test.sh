@@ -4492,6 +4492,18 @@ for s in fail bad; do
 done
 rm -rf "$D" "$SHIMS"
 
+# 2471 macOS bare mktemp ignores TMPDIR, so every buffer must be made from a TMPDIR template.
+# The shim logs each call and fails a bare one, as a sandbox that only allows TMPDIR would.
+D="$(mk_ios_clean)"; SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; LOG="$SHIMS/calls.log"; : > "$LOG"
+REAL_MKTEMP="$(command -v mktemp)"
+printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$#" -eq 0 ] && exit 1\nexec "%s" "$@"\n' "$LOG" "$REAL_MKTEMP" > "$SHIMS/mktemp"
+chmod +x "$SHIMS/mktemp"
+ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "2471-1 as a hook the guard scans with a TMPDIR-only mktemp" || bad "2471-1 as a hook the guard scans with a TMPDIR-only mktemp (rc=$RC)"
+! grep -qx '' "$LOG" && [ "$(grep -c "^$TD/ascg" "$LOG")" -ge 2 ] && ok "2471-2 the scan buffer and the report are made from a TMPDIR template" || bad "2471-2 the scan buffer and the report are made from a TMPDIR template (calls. $(tr '\n' '|' < "$LOG"))"
+[ -z "$(ls -A "$TD")" ] && ok "2471-3 the TMPDIR buffers are removed after the scan" || bad "2471-3 the TMPDIR buffers are removed after the scan ($(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD"
+
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json
   local d; d="$(mktemp -d)"

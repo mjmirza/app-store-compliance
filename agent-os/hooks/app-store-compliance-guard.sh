@@ -2378,11 +2378,14 @@ block_unchecked() {
   else cursor_reply 2; fi
   echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; exit 2
 }
-FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
-{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+# macOS mktemp ignores TMPDIR without a template, so name it. A sandbox may allow only TMPDIR.
+ASCG_TMP="${TMPDIR:-/tmp}"; ASCG_TMP="${ASCG_TMP%/}"; [ -n "$ASCG_TMP" ] || ASCG_TMP=/tmp
+FILELIST="$(mktemp "$ASCG_TMP/ascg.XXXXXX" 2>/dev/null)" || FILELIST=""
+{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="$ASCG_TMP/ascg.$$"
+{ : > "$FILELIST"; } 2>/dev/null || FILELIST="/tmp/ascg.$$"
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
-  NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
+  NOTE="NOT CHECKED. The guard could not create its scan buffer in $ASCG_TMP or /tmp, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
   if [ -n "$STDIN_JSON" ]; then block_unchecked "$NOTE"; echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 0; exit 0; fi
   echo "$NOTE"; exit 1
 fi
@@ -8566,9 +8569,10 @@ emit_report() {  # $1 is the exit code about to be returned
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
 trap 'emit_report 2; exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
-  REPORT="$(mktemp 2>/dev/null)" || REPORT=""
-  # An unusable mktemp falls back to /tmp, as the scan buffer does, so the report still reaches stderr.
-  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
+  REPORT="$(mktemp "$ASCG_TMP/ascg-report.XXXXXX" 2>/dev/null)" || REPORT=""
+  # An unusable mktemp falls back to TMPDIR then /tmp, as the scan buffer does, so the report still reaches stderr.
+  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="$ASCG_TMP/ascg-report.$$"
+  { : >"$REPORT"; } 2>/dev/null || REPORT="/tmp/ascg-report.$$"
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
   # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
   if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
