@@ -8,14 +8,6 @@ Full playbook, with the automated guard and the audit scripts. https://github.co
 
 Ask for an app store audit, a pre submission check, or a rejection fix plan. The skill reads your iOS or Android project with the file tools, checks it against the rejection taxonomy and the by app type references, walks the manual checks with you, and ends with a fix plan ranked by severity and a clear verdict.
 
-## Install
-
-In Claude Code, from this repository's marketplace.
-
-```
-/plugin install mjmirza-app-store-compliance --marketplace mjmirza/app-store-compliance
-```
-
 ## Example prompts
 
 - "Audit this iOS app for App Store rejection risks before I submit."

@@ -21,7 +21,7 @@ REPO_URL = "https://github.com/mjmirza/app-store-compliance"
 BLOB = REPO_URL + "/blob/main/"
 # The directory refuses a bare brand name, so the listing names its maker.
 PLUGIN_NAME = "mjmirza-app-store-compliance"
-DISPLAY_NAME = "App Store Compliance by Mirza Iqbal"
+DISPLAY_NAME = "Unofficial App Store Compliance by Mirza Iqbal"
 TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
 

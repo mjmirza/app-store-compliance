@@ -56,6 +56,14 @@ class Committed(unittest.TestCase):
             built = json.load(f)
         self.assertIn("mjmirza", built["name"])
         self.assertIn(built["author"]["name"], built["displayName"])
+        self.assertTrue(built["displayName"].startswith("Unofficial "))
+
+    def test_readme_holds_no_install_command(self):
+        # The directory flags install commands, which is why FAQ.md is left out of the build.
+        with open(os.path.join(COMMITTED, "README.md"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertNotIn("/plugin install", text)
+        self.assertNotIn("plugin marketplace add", text)
 
     def test_skill_runs_no_bundled_program(self):
         with open(
