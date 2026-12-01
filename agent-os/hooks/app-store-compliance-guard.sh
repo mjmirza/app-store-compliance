@@ -2389,7 +2389,7 @@ ASCG_SYSTMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; ASCG_SYSTMP="${ASCG_S
 ASCG_TRIED="$ASCG_TMP"; [ "$ASCG_TMP" = /tmp ] || ASCG_TRIED="$ASCG_TRIED or /tmp"
 [ -z "$ASCG_SYSTMP" ] || [ "$ASCG_SYSTMP" = "$ASCG_TMP" ] || ASCG_TRIED="$ASCG_TRIED or $ASCG_SYSTMP"
 ascg_mktemp() {
-  local d f i p
+  local d f p
   for d in "$ASCG_TMP" /tmp ${ASCG_SYSTMP:+"$ASCG_SYSTMP"}; do
     f="$(mktemp "$d/$1.XXXXXX" 2>/dev/null)" || continue
     if ascg_tmp_ok "$f"; then printf '%s\n' "$f"; return 0; fi
@@ -2397,7 +2397,7 @@ ascg_mktemp() {
   done
   # No working mktemp. mkdir makes a new private folder or fails, so a planted name is never opened.
   for d in "$ASCG_TMP" /tmp ${ASCG_SYSTMP:+"$ASCG_SYSTMP"}; do
-    for i in 1 2 3 4 5; do
+    for _ in 1 2 3 4 5; do
       p="$d/$1.$RANDOM$RANDOM.$$.d"
       ( umask 077; mkdir "$p" ) 2>/dev/null || continue
       if [ -d "$p" ] && [ ! -L "$p" ] && { : > "$p/buf"; } 2>/dev/null && ascg_tmp_ok "$p/buf"; then printf '%s\n' "$p/buf"; return 0; fi
