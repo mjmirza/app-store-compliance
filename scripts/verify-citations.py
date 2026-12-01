@@ -99,9 +99,13 @@ def fingerprint(body, url=""):
     if url:
         parts = urllib.parse.urlsplit(url)
         echo = parts.path + ("?" + parts.query if parts.query else "")
-        for form in {echo, echo.replace("&", "&amp;")}:
+        # Longest form first, so the raw form never eats part of the escaped one.
+        forms = sorted({echo, echo.replace("&", "&amp;")}, key=len, reverse=True)
+        for form in forms:
             if len(form) > 1:
                 sample = sample.replace(form.encode(), b"")
+    # Apple writes the requested path, possibly canonicalised, into omni_page.
+    sample = re.sub(br'(<meta name="omni_page" content=")[^"]*', lambda m: m.group(1), sample)
     sample = re.sub(br"\?\d{8,}", b"", sample)
     return hashlib.sha256(sample).hexdigest()[:16]
 

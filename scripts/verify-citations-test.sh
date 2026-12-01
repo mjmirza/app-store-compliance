@@ -51,13 +51,22 @@ out="$(python3 - "$VERIFY" <<'PYEOF'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("vc", sys.argv[1]); vc = importlib.util.module_from_spec(spec); spec.loader.exec_module(vc)
 page = lambda u: ('<meta name="omni_page" content="404:' + u + '" /><p>Page Not Found</p>').encode()
-a = vc.fingerprint(page("/news/?id=fake-slug"), "https://developer.apple.com/news/?id=fake-slug")
-b = vc.fingerprint(page("/news/?id=zzzz-control"), "https://developer.apple.com/news/?id=zzzz-control")
-c = vc.fingerprint(b"<h1>A real article</h1>", "https://developer.apple.com/news/?id=real")
-print("same" if a == b else "differ", "real-differs" if c != b else "real-matches")
+A = "https://developer.apple.com"
+ctrl = vc.fingerprint(page("/news/?id=zzzz-control"), A + "/news/?id=zzzz-control")
+fake = vc.fingerprint(page("/news/?id=fake-slug"), A + "/news/?id=fake-slug")
+amp = vc.fingerprint(page("/news/?id=bad&amp;"), A + "/news/?id=bad&")
+canon = vc.fingerprint(page("/news/?id=zzzz-control"), A + "/news/?id=%7Azzz-control")
+real_body = page("/news/?id=real-story").replace(b"Page Not Found", b"A real article about /news/?id=real-story")
+real = vc.fingerprint(real_body, A + "/news/?id=real-story")
+print(" ".join([
+    "fake" if fake == ctrl else "FAKE-MISSED",
+    "amp" if amp == ctrl else "AMP-MISSED",
+    "canon" if canon == ctrl else "CANON-MISSED",
+    "real" if real != ctrl else "REAL-FLAGGED",
+]))
 PYEOF
 )"
-grep -q "^same real-differs$" <<<"$out" && ok "a soft-404 echoing its own path still matches the control" || bad "echoed-path soft-404 ($out)"
+grep -q "^fake amp canon real$" <<<"$out" && ok "a soft-404 echoing its own path still matches the control" || bad "echoed-path soft-404 ($out)"
 
 if ! net_up; then
   echo "SKIP  network tests (offline)"
