@@ -4533,7 +4533,7 @@ ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="/nonexistent/ascg-2471
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && grep -qx '/nonexistent/ascg-2471/ascg\.XXXXXX' "$LOG" && grep -qx '/tmp/ascg\.XXXXXX' "$LOG" && ! grep -qx '' "$LOG" && ok "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks" || bad "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks (rc=$RC calls. $(tr '\n' '|' < "$LOG"))"
 rm -rf "$D" "$SHIMS"
 # With no mktemp on PATH at all, a critical finding still blocks. The buffers come from random names made with noclobber.
-D="$(mk_ios_bad)"; NOMK="$(mk_shim_path mktemp '#!/bin/sh' jq)"; rm -f "$NOMK/mktemp"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$NOMK/python3"
+D="$(mk_ios_bad)"; NOMK="$(mk_shim_path mktemp '#!/bin/sh' jq)"; rm -f "$NOMK/mktemp"; ln -s "$(command -v mkdir)" "$NOMK/mkdir"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$NOMK/python3"
 TD="$(mktemp -d)"
 ERR="$(printf '%s' "$J2471" | PATH="$NOMK" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$TD")" ] && ok "2471-5 with no mktemp on PATH a critical finding still blocks the hook" || bad "2471-5 with no mktemp on PATH a critical finding still blocks the hook (rc=$RC err=${ERR:0:100})"
@@ -4544,6 +4544,42 @@ printf '#!/bin/sh\nf="%s/link.$$.$(date +%%s%%N)"\nln -s "%s" "$f" && echo "$f"\
 ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$(cat "$TGT")" = untouched ] && ok "2471-6 a mktemp result that is a link is refused and its target is never written" || bad "2471-6 a mktemp result that is a link is refused and its target is never written (rc=$RC target=$(head -c 40 "$TGT" | tr '\n' ' '))"
 rm -rf "$D" "$SHIMS" "$TD"
+# A bare mktemp on macOS used the per-user temp folder. With TMPDIR unset, empty or stale and /tmp refused, that folder still works.
+P2471T='(version 1)(allow default)(deny file-write* (subpath "/private/tmp"))'
+if command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$P2471T" /usr/bin/true 2>/dev/null; then
+  D="$(mk_ios_bad)"
+  for v in unset empty stale; do
+    case "$v" in
+      unset) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env -u TMPDIR CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+      empty) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env TMPDIR= CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+      stale) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env TMPDIR=/nonexistent/ascg-2471 CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+    esac
+    [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && ok "2471-7 with TMPDIR $v and /tmp refused the per-user temp folder still holds the scan" || bad "2471-7 with TMPDIR $v and /tmp refused the per-user temp folder still holds the scan (rc=$RC err=${ERR:0:100})"
+  done
+  # With every temp folder refused the message names each folder once.
+  P2471N='(version 1)(allow default)(deny file-write* (subpath "/private/tmp") (subpath "/private/var/folders"))'
+  ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471N" /usr/bin/env -u TMPDIR CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED. The guard could not create its scan buffer in /tmp or /' <<<"$ERR" && ! grep -q '/tmp or /tmp' <<<"$ERR" && ok "2471-8 the NOT CHECKED message names each folder it tried once" || bad "2471-8 the NOT CHECKED message names each folder it tried once (rc=$RC err=${ERR:0:160})"
+  rm -rf "$D"
+fi
+# The no-mktemp fallback makes a fresh private folder with mkdir, so a name planted in advance is never opened.
+GSRC="${GUARD#bash }"; FNF2471="$(mktemp -d)/fns.sh"; sed -n '/^ascg_tmp_ok() {/p; /^ascg_mktemp() {/,/^}/p' "$GSRC" > "$FNF2471"
+TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; VD="$(mktemp -d)"; printf 'precious\n' > "$VD/marker"
+BIN2471="$(mktemp -d)"; for b in mkdir rm; do ln -s "$(command -v "$b")" "$BIN2471/$b"; done; BASH2471="$(command -v bash)"
+OUT="$(PATH="$BIN2471" ASCG_TMP="$TD" ASCG_SYSTMP="" FNF="$FNF2471" VD="$VD" "$BASH2471" -c '. "$FNF"
+  RANDOM=11; for i in 1 2 3 4 5; do /bin/ln -s "$VD" "$ASCG_TMP/ascg.$RANDOM$RANDOM.$$.d"; done
+  f="$(RANDOM=11; ascg_mktemp ascg)"; echo "$f"' 2>/dev/null)"
+P2471P="${OUT%/buf}"; M2471="$(ls -ld "$P2471P" 2>/dev/null | cut -c1-10)"
+[ "$(ls -A "$VD")" = marker ] && [ "$(cat "$VD/marker")" = precious ] && [ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && [ "$M2471" = drwx------ ] && ok "2471-9 planted links at the fallback names are never opened and the new folder is private" || bad "2471-9 planted links at the fallback names are never opened and the new folder is private (out=$OUT mode=$M2471 victim=$(ls -A "$VD" | tr '\n' ' '))"
+[ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && rm -rf "$P2471P"
+# A planted link to a FIFO would block a plain open. The fallback never opens it.
+FF2471="$(mktemp -d)"; mkfifo "$FF2471/ff"
+PATH="$BIN2471" ASCG_TMP="$TD" ASCG_SYSTMP="" FNF="$FNF2471" FF="$FF2471/ff" "$BASH2471" -c '. "$FNF"
+  RANDOM=13; /bin/ln -s "$FF" "$ASCG_TMP/ascg.$RANDOM$RANDOM.$$.d"
+  f="$(RANDOM=13; ascg_mktemp ascg)"; [ -n "$f" ] && /bin/rm -rf "${f%/buf}" && echo returned > "$FF.done"' >/dev/null 2>&1 & P2471F=$!
+n=0; while kill -0 "$P2471F" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+if kill -0 "$P2471F" 2>/dev/null; then kill "$P2471F" 2>/dev/null; pkill -P "$P2471F" 2>/dev/null; bad "2471-10 a planted link to a FIFO does not hang the fallback"; else wait "$P2471F" 2>/dev/null; [ -s "$FF2471/ff.done" ] && ok "2471-10 a planted link to a FIFO does not hang the fallback" || bad "2471-10 a planted link to a FIFO does not hang the fallback (no buffer returned)"; fi
+rm -rf "$TD" "$VD" "$BIN2471" "$FF2471" "$(dirname "$FNF2471")"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json
