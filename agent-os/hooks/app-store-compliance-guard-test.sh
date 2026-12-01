@@ -3225,9 +3225,11 @@ OUT="$(printf "$P_UNI" | PYTHONIOENCODING=ascii PATH="$NOJQ" CLAUDE_PROJECT_DIR=
 grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-48 non-ASCII path survives PYTHONIOENCODING=ascii" || bad "610-48 non-ASCII path survives PYTHONIOENCODING=ascii (rc=$RC bytes=${#OUT})"
 rm -rf "$NOJQ"
 
-# 111 with no temp file available the pass report stays on stdout and a block still puts its reason on stderr
-SHIM="$(mk_shim_path mktemp '#!/bin/sh
-exit 1' jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
+# 111 with no report buffer available the pass report stays on stdout and a block still puts its reason on stderr
+# Only the report template fails. With no scan buffer at all the guard says NOT CHECKED, as A24 pins.
+SHIM="$(mk_shim_path mktemp "#!/bin/sh
+case \"\$1\" in */ascg-report.*) exit 1 ;; esac
+exec $(command -v mktemp) \"\$@\"" jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
 ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
 grep -q '^BLOCKED\.' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "610-49 degraded routing still puts the block reason on stderr" || bad "610-49 degraded routing still puts the block reason on stderr (rc=$RC err=${ERR:0:80})"
 rm -rf "$D"
@@ -4478,7 +4480,7 @@ rr_run "$D"
 rr_has 'APPLE-5.1.1-MISSING-USAGE-DESCRIPTION' && ok "rr-A09-4 a standalone scan still covers both stores" || bad "rr-A09-4 a standalone scan still covers both stores"
 rm -rf "$D"
 
-# A24 an unusable mktemp falls back to /tmp, as before 2.0.0, so the scan still runs
+# A24 an unusable mktemp gives NOT CHECKED, never a scan through a fixed file name
 # macOS mktemp ignores an unusable TMPDIR, so a PATH shim stands in. one fails, one hands back a path that cannot be written.
 D="$(mk_ios_clean)"; SHIMS="$(mktemp -d)"; mkdir -p "$SHIMS/fail" "$SHIMS/bad"
 printf '#!/bin/sh\nexit 1\n' > "$SHIMS/fail/mktemp"
@@ -4486,23 +4488,38 @@ printf '#!/bin/sh\necho /nonexistent/ascg-tmp/buffer\n' > "$SHIMS/bad/mktemp"
 chmod +x "$SHIMS/fail/mktemp" "$SHIMS/bad/mktemp"
 for s in fail bad; do
   OUT="$(PATH="$SHIMS/$s:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 0 ] && ! rr_has 'NOT CHECKED' && rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s)" || bad "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s rc=$RC)"
+  [ "$RC" -eq 1 ] && rr_has '^NOT CHECKED' && ! rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp reports NOT CHECKED, never CLEAR (mktemp $s)" || bad "rr-A24-1 an unusable mktemp reports NOT CHECKED, never CLEAR (mktemp $s rc=$RC)"
   ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS/$s:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  ! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s rc=$RC)"
+  [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' <<<"$ERR" && ! grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp says NOT CHECKED and scans nothing (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp says NOT CHECKED and scans nothing (mktemp $s rc=$RC)"
 done
 rm -rf "$D" "$SHIMS"
 
-# 2471 macOS bare mktemp ignores TMPDIR, so every buffer must be made from a TMPDIR template.
-# The shim logs each call and fails a bare one, as a sandbox that only allows TMPDIR would.
-D="$(mk_ios_clean)"; SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; LOG="$SHIMS/calls.log"; : > "$LOG"
-REAL_MKTEMP="$(command -v mktemp)"
-printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$#" -eq 0 ] && exit 1\nexec "%s" "$@"\n' "$LOG" "$REAL_MKTEMP" > "$SHIMS/mktemp"
-chmod +x "$SHIMS/mktemp"
-ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "2471-1 as a hook the guard scans with a TMPDIR-only mktemp" || bad "2471-1 as a hook the guard scans with a TMPDIR-only mktemp (rc=$RC)"
-! grep -qx '' "$LOG" && [ "$(grep -c "^$TD/ascg" "$LOG")" -ge 2 ] && ok "2471-2 the scan buffer and the report are made from a TMPDIR template" || bad "2471-2 the scan buffer and the report are made from a TMPDIR template (calls. $(tr '\n' '|' < "$LOG"))"
-[ -z "$(ls -A "$TD")" ] && ok "2471-3 the TMPDIR buffers are removed after the scan" || bad "2471-3 the TMPDIR buffers are removed after the scan ($(ls -A "$TD" | tr '\n' ' '))"
-rm -rf "$D" "$SHIMS" "$TD"
+# 2471 macOS bare mktemp ignores TMPDIR, so every buffer must come from a random template.
+# The shim logs each call, fails a bare one, and fails a template outside the allowed folder.
+mk_2471_shim() {  # $1 shim dir, $2 log, $3 allowed prefix
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$#" -eq 0 ] && exit 1\ncase "$1" in "%s"/*) exec "%s" "$@" ;; esac\nexit 1\n' "$2" "$3" "$(command -v mktemp)" > "$1/mktemp"
+  chmod +x "$1/mktemp"
+}
+J2471="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))')"
+D="$(mk_ios_bad)"; SHIMS="$(mktemp -d)"; SHIMS="$(cd "$SHIMS" && pwd -P)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; LOG="$SHIMS/calls.log"; : > "$LOG"
+mk_2471_shim "$SHIMS" "$LOG" "$TD"
+# Where sandbox-exec works, writes outside TMPDIR are refused for real, as in the sandbox from the issue. The shim log folder stays writable.
+SBX=""; SBP="(version 1)(allow default)(deny file-write* (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))(allow file-write* (subpath \"$TD\") (subpath \"$SHIMS\"))"
+command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$SBP" /usr/bin/true 2>/dev/null && SBX=1
+if [ -n "$SBX" ]; then
+  ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$SBP" env PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+else
+  ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+fi
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && ok "2471-1 with writes allowed only in TMPDIR a critical finding still blocks the hook${SBX:+ (sandboxed)}" || bad "2471-1 with writes allowed only in TMPDIR a critical finding still blocks the hook${SBX:+ (sandboxed)} (rc=$RC)"
+[ -s "$LOG" ] && ! grep -qvE "^$TD/ascg(-report)?\.XXXXXX$" "$LOG" && [ "$(grep -c '' "$LOG")" -ge 2 ] && ok "2471-2 every buffer is made from a random template in TMPDIR, nothing outside it" || bad "2471-2 every buffer is made from a random template in TMPDIR, nothing outside it (calls. $(tr '\n' '|' < "$LOG"))"
+grep -q "^$TD/ascg\." "$LOG" && [ -z "$(ls -A "$TD")" ] && ok "2471-3 the buffers made in TMPDIR are removed after the scan" || bad "2471-3 the buffers made in TMPDIR are removed after the scan ($(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$SHIMS" "$TD"
+# A TMPDIR that does not exist falls back to a random template in /tmp, never a fixed name.
+SHIMS="$(mktemp -d)"; LOG="$SHIMS/calls.log"; : > "$LOG"; mk_2471_shim "$SHIMS" "$LOG" "/tmp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="/nonexistent/ascg-2471" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && grep -qx '/nonexistent/ascg-2471/ascg\.XXXXXX' "$LOG" && grep -qx '/tmp/ascg\.XXXXXX' "$LOG" && ! grep -qx '' "$LOG" && ok "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks" || bad "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks (rc=$RC calls. $(tr '\n' '|' < "$LOG"))"
+rm -rf "$D" "$SHIMS"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json

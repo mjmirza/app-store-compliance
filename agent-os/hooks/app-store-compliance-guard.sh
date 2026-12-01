@@ -2380,9 +2380,17 @@ block_unchecked() {
 }
 # macOS mktemp ignores TMPDIR without a template, so name it. A sandbox may allow only TMPDIR.
 ASCG_TMP="${TMPDIR:-/tmp}"; ASCG_TMP="${ASCG_TMP%/}"; [ -n "$ASCG_TMP" ] || ASCG_TMP=/tmp
-FILELIST="$(mktemp "$ASCG_TMP/ascg.XXXXXX" 2>/dev/null)" || FILELIST=""
-{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="$ASCG_TMP/ascg.$$"
-{ : > "$FILELIST"; } 2>/dev/null || FILELIST="/tmp/ascg.$$"
+# Random names only. A fixed name could be a planted link that swallows the buffer.
+ascg_mktemp() {
+  local d f
+  for d in "$ASCG_TMP" /tmp; do
+    f="$(mktemp "$d/$1.XXXXXX" 2>/dev/null)" || continue
+    if [ -n "$f" ] && [ -f "$f" ] && [ ! -L "$f" ] && { : > "$f"; } 2>/dev/null; then printf '%s\n' "$f"; return 0; fi
+    [ -n "$f" ] && [ ! -L "$f" ] && rm -f "$f" 2>/dev/null
+  done
+  return 1
+}
+FILELIST="$(ascg_mktemp ascg)" || FILELIST=""
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
   NOTE="NOT CHECKED. The guard could not create its scan buffer in $ASCG_TMP or /tmp, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
@@ -8569,10 +8577,8 @@ emit_report() {  # $1 is the exit code about to be returned
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
 trap 'emit_report 2; exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
-  REPORT="$(mktemp "$ASCG_TMP/ascg-report.XXXXXX" 2>/dev/null)" || REPORT=""
-  # An unusable mktemp falls back to TMPDIR then /tmp, as the scan buffer does, so the report still reaches stderr.
-  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="$ASCG_TMP/ascg-report.$$"
-  { : >"$REPORT"; } 2>/dev/null || REPORT="/tmp/ascg-report.$$"
+  # Made like the scan buffer. With no buffer the report goes straight to stderr.
+  REPORT="$(ascg_mktemp ascg-report)" || REPORT=""
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
   # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
   if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
