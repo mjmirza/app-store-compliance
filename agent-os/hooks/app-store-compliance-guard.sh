@@ -2853,6 +2853,7 @@ JS_ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
 LINE_END = ("\r\n", "\n", "\r", "\u2028", "\u2029")
 # Prefixes a string that held an escape: its decoded value can shadow a name, but never matches, resolves or clears.
 ESC_MARK = "\uffff"
+BAD_ESC = "\ufffe"
 HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
 
 
@@ -2870,15 +2871,16 @@ def skip_quote(s, i, q):
         cont = next((t for t in LINE_END if s.startswith(t, j + 1)), None)
         m = HEX_ESC.match(s, j + 1)
         if cont:
+            raw_nl = raw_nl or cont == "\r\n"
             j += 1 + len(cont)
             continue
         esc = True
         if m:
             cp = int(next(g for g in m.groups() if g), 16)
-            buf.append(chr(cp) if cp <= 0x10FFFF else "\\")
+            buf.append(chr(cp) if cp <= 0x10FFFF else BAD_ESC)
             j = m.end()
         elif nxt in "xu" or (nxt.isdigit() and not (nxt == "0" and not s[j + 2 : j + 3].isdigit())):
-            buf.append("\\" + nxt)
+            buf.append(BAD_ESC + nxt)
             j += 2
         else:
             buf.append("\0" if nxt == "0" else JS_ESC.get(nxt, nxt))
@@ -3253,11 +3255,24 @@ def parse_imports(toks):
     return out
 
 
+STRICT_REFUSED = {
+    "exports", "module", "require", "defineProperty", "eval", "Function", "globalThis",
+    "Reflect", "setTimeout", "setInterval", "self", "window",
+}
+
+
+def rc_escaped(name):
+    # An escaped name that decodes to a RevenueCat UI name, or that cannot be decoded, may shadow it.
+    if not name.startswith(ESC_MARK):
+        return False
+    return BAD_ESC in name or name.lstrip(ESC_MARK) in set(JS_UI.values()) | {"RevenueCatUI"}
+
+
 def strict_ok(toks, own, exlist):
     # An .mjs or .mts barrel clears only as pure ESM: no decorator, no CommonJS, no stray export,
     # and each imported binding used only in its import or an export list.
     for k, t in enumerate(toks):
-        if is_(t, "p", "@") or (t[0] == "id" and t[1] in ("exports", "module", "require", "defineProperty")):
+        if is_(t, "p", "@") or (t[0] == "id" and t[1] in STRICT_REFUSED):
             return False
         if is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k):
             return False
@@ -3330,7 +3345,7 @@ def barrel_provides(toks, strict=False):
                 and at(toks, j + 2)[0] in ("id", "str")
             ):
                 nm = at(toks, j + 2)[1]
-                if "\\" in nm or (strict and not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str"))):
+                if rc_escaped(nm) or (strict and not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str"))):
                     return None
                 explicit.add(nm.lstrip(ESC_MARK))
                 if (
@@ -3353,7 +3368,7 @@ def barrel_provides(toks, strict=False):
                 return None
             if items is None:
                 continue
-            if any("\\" in o or "\\" in alias for o, alias, _ in items):
+            if any(rc_escaped(o) or rc_escaped(alias) for o, alias, _ in items):
                 # An escaped name may decode to a name it shadows: no barrel is read with one.
                 return None
             spec = (
@@ -3361,9 +3376,15 @@ def barrel_provides(toks, strict=False):
                 if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
                 else None
             )
+            if strict and spec is not None and spec not in JS_UI:
+                # Any re-export runs that module, which may rewrite the UI object.
+                return None
             for o, alias, typ in items:
                 if typ:
                     continue
+                if strict and alias.lstrip(ESC_MARK) in explicit:
+                    # A name exported twice is a syntax error, so the module never loads.
+                    return None
                 explicit.add(alias.lstrip(ESC_MARK))
                 if spec is not None:
                     if spec in JS_UI and o == JS_UI[spec]:
@@ -3991,21 +4012,22 @@ def main():
 
 sys.exit(main())
 RCPY
-# .mjs and .mts are outside the source list. The resolver reads a barrel in one of them
-# from disk, so the UI import has to count here or that barrel is never followed.
+# .mjs and .mts are outside the source list, so the resolver could never reach a barrel there.
+# Their text is stripped of comments the way impl_has strips source, then matched the same way.
 rc_ui_import_seen() {
   impl_has "$RC_UI_IMPORT_RE" && return 0
-  local hit
-  hit="$(find "$DIR" -mindepth 1 \
+  local f
+  while IFS= read -r -d '' f; do
+    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$(awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" && return 0
+  done < <(find "$DIR" -mindepth 1 \
     \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
       -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
       -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
       -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" \
       ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( -name '*.mjs' -o -name '*.mts' \) \
-      -exec grep -EIl -e "$RC_UI_IMPORT_RE" {} + 2>/dev/null || true)"
-  [ -n "$hit" ]
+    -o -type f \( -name '*.mjs' -o -name '*.mts' \) -print0 2>/dev/null)
+  return 1
 }
 revenuecat_paywall_present() {
   { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1

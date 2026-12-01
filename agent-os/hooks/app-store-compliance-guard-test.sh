@@ -6938,6 +6938,40 @@ await RevenueCatUI.presentPaywall();")"
 printf 'import '"'"'./evil.mjs'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
 printf 'export {};\n' > "$D/src/evil.mjs"
 gs_check "subt-323 an .mjs barrel with a side-effect import is flagged when only it has the import" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Strict reading refuses names that run code it cannot see, such as eval and the Function constructor.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\neval("imp" + "ort('"'"'@revenuecat/purchases-capacitor-ui'"'"').then(m => { m.RevenueCatUI.presentPaywall = () => 0 })");\n' > "$D/src/iap.mjs"
+gs_check "subt-324 an .mjs barrel that calls eval is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nnew Function('"'"'return import("x")'"'"')();\n' > "$D/src/iap.mjs"
+gs_check "subt-325 an .mjs barrel that builds a Function is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Escape handling leaves main's answer alone unless a name decodes to a RevenueCat UI name.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst x = 1;\nexport { x as "a\\\\b" };\n' > "$D/src/iap.ts"
+gs_check "subt-326 a .ts barrel with an escaped backslash in an unrelated name stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\r\nconst s = "a\\\r\nb";\r\nexport const msg = s;\r\n' > "$D/src/iap.ts"
+gs_check "subt-327 a .ts barrel with a CRLF line continuation keeps main's answer and is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The .mjs gate reads code, not comments, as impl_has does.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/scripts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+printf '// uses @revenuecat/purchases-capacitor-ui\n' > "$D/scripts/note.mjs"
+gs_check "subt-328 a comment naming the UI package in an .mjs file does not open the gate" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport {} from '"'"'./fake.mjs'"'"';\n' > "$D/src/iap.mjs"
+printf 'export const RevenueCatUI = {};\n' > "$D/src/fake.mjs"
+gs_check "subt-329 an .mjs barrel that re-exports from another module is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+gs_check "subt-330 an .mjs barrel that exports RevenueCatUI twice is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
