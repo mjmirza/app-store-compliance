@@ -43,6 +43,16 @@ OUT="$(run)"; RC=$?
 [ "$RC" -eq 0 ] && grep -q "0 problem" <<<"$OUT" && ok "a non-UTF-8 comment byte in install.sh parses" || bad "a non-UTF-8 comment byte in install.sh parses (rc=$RC)"
 printf '#!/usr/bin/env bash\necho ok\n' > "$T/scripts/install.sh"
 
+# A Windows checkout may have no bash on PATH. The script must report the skip, not crash.
+PY="$(command -v python3)"; NOBASH="$T/nobash"; mkdir -p "$NOBASH"; ln -s "$PY" "$NOBASH/python3"
+OUT="$(PATH="$NOBASH" DOCS_ROOT="$T" "$PY" "$CHECK" 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && grep -q "bash not found" <<<"$OUT" && grep -q "0 problem" <<<"$OUT" && ! grep -q Traceback <<<"$OUT" \
+  && ok "no bash on PATH reports the skipped syntax check" || bad "no bash on PATH reports the skipped syntax check (rc=$RC)"
+printf '[x](docs/NOPE.md)\n' > "$T/README.md"
+OUT="$(PATH="$NOBASH" DOCS_ROOT="$T" "$PY" "$CHECK" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q "docs/NOPE.md" <<<"$OUT" && grep -q "1 check(s) skipped" <<<"$OUT" \
+  && ok "no bash on PATH still reports the Markdown problems" || bad "no bash on PATH still reports the Markdown problems (rc=$RC)"
+
 expect_fail "a link to a missing file fails" '[x](docs/NOPE.md)' "docs/NOPE.md"
 expect_fail "a link to a missing heading fails" '[x](docs/GUIDE.md#no-such-part)' "no-such-part"
 expect_fail "a missing image fails" '<img src="assets/gone.png" alt="x" />' "assets/gone.png"

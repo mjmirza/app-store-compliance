@@ -7,6 +7,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `APPLE-5.1.1-NO-ACCOUNT-DELETION` no longer fires on `logInterval`, `logIndex`, `logInfo`, `catalogInput` or `designInfo`. The triggers `signIn`, `logIn`, `createAccount` and `signUp` now fire only when the next character is not a lower-case letter, or when they read `signInto` or `logInto`. Calls such as `signIn()`, `signInWithApple`, `logInButton`, `signIntoAccount()`, `resignIn()` and `signIn:` still fire, and `LoginView`, `OAuth` and `FirebaseAuth` match as before. Names where a capital letter follows a trigger, such as `logInFile` or `logInKB`, still fire as before (#2468).
+- `scripts/check-docs.py` no longer crashes with a traceback when `bash` is not on PATH, as on a Windows checkout without Git Bash or WSL. It skips the `scripts/install.sh` syntax check, prints `bash not found on PATH; skipped the scripts/install.sh syntax check`, and adds `1 check(s) skipped` to the summary. The Markdown checks still run and set the exit code. Reported by @JoAdo07 (#2479).
 
 ## 2.5.6 (2026-12-01)
 
