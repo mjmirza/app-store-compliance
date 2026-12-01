@@ -3247,6 +3247,10 @@ def barrel_provides(toks):
                 kind == "named" and imp == JS_UI[spec]
             ):
                 imports[loc] = "obj"
+    for k, t in enumerate(toks):
+        # A decorator, or an export this reader does not see as a statement, may add or shadow a name.
+        if is_(t, "p", "@") or (is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k)):
+            return None
     exlist = set()
     for k, t in enumerate(toks):
         if is_(t, "id", "export") and stmt_start(toks, k):
@@ -3276,6 +3280,8 @@ def barrel_provides(toks):
             is_(at(toks, j + 1), "p", "{") or is_(at(toks, j + 1), "p", "*")
         ):
             continue
+        if is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id"):
+            continue
         if is_(at(toks, j), "p", "*"):
             if (
                 is_(at(toks, j + 1), "id", "as")
@@ -3283,22 +3289,20 @@ def barrel_provides(toks):
                 and at(toks, j + 2)[0] in ("id", "str")
             ):
                 nm = at(toks, j + 2)[1]
-                if "\\" in nm:
-                    return {}
+                if "\\" in nm or not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str")):
+                    return None
                 explicit.add(nm)
-                if (
-                    is_(at(toks, j + 3), "id", "from")
-                    and is_(at(toks, j + 4), "str")
-                    and at(toks, j + 4)[1] in JS_UI
-                ):
+                if at(toks, j + 4)[1] in JS_UI:
                     provides[nm] = ("ns", {JS_UI[at(toks, j + 4)[1]]: "obj"})
             elif is_(at(toks, j + 1), "id", "from") and is_(at(toks, j + 2), "str"):
                 star.add(at(toks, j + 2)[1])
+            else:
+                return None
             continue
         if is_(at(toks, j), "p", "{"):
             items, e = name_list(toks, j + 1)
-            if items is None:
-                continue
+            if items is None or (is_(at(toks, e), "id", "from") and not is_(at(toks, e + 1), "str")):
+                return None
             spec = (
                 at(toks, e + 1)[1]
                 if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
@@ -3306,7 +3310,7 @@ def barrel_provides(toks):
             )
             if any("\\" in o or "\\" in alias for o, alias, _ in items):
                 # An escaped name may decode to a name it shadows: no barrel is read with one.
-                return {}
+                return None
             for o, alias, typ in items:
                 if typ:
                     continue
@@ -3346,7 +3350,10 @@ def barrel_provides(toks):
             e += 1
         if is_(at(toks, e), "p", "*"):
             e += 1
-        if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
+        if e == j or not (is_(at(toks, e), "id") or is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
+            # An export form this reader does not parse, such as export = or a decorator.
+            return None
+        if any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
             # Each declarator name, and every name in a destructuring pattern, shadows a star export.
             depth, x, head = 0, e, True
             while at(toks, x):
@@ -3376,9 +3383,9 @@ def barrel_provides(toks):
                 elif depth == 0 and is_(t2, "p", ","):
                     head = True
                 x += 1
-        elif e > j and is_(at(toks, e), "id"):
+        elif is_(at(toks, e), "id"):
             explicit.add(at(toks, e)[1])
-        elif e > j and (is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
+        else:
             close = "}" if at(toks, e)[1] == "{" else "]"
             e += 1
             while at(toks, e) and not is_(at(toks, e), "p", close):
@@ -3423,11 +3430,16 @@ def resolve_js(dirn, spec):
 TOK_CACHE, PROV_CACHE = {}, {}
 
 
+def plain_lines(src):
+    # A lone CR, U+2028 or U+2029 ends a // comment, which the lexer reads only up to LF.
+    return "\u2028" not in src and "\u2029" not in src and "\r" not in src.replace("\r\n", "")
+
+
 def toks_of(path):
     real = os.path.realpath(path)
     if real not in TOK_CACHE:
         src = read(path)
-        t = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+        t = None if src is None or not plain_lines(src) else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
         TOK_CACHE[real] = None if t is None or (t and t[-1] is BAD) else t
     return TOK_CACHE[real]
 
@@ -3435,7 +3447,9 @@ def toks_of(path):
 def provides_of(path):
     real = os.path.realpath(path)
     if real not in PROV_CACHE:
-        t = toks_of(path)
+        # A barrel clears only in pure ASCII: the lexer splits a non-ASCII name and skips an NBSP.
+        src = read(path)
+        t = None if src is None or not src.isascii() else toks_of(path)
         PROV_CACHE[real] = None if t is None else barrel_provides(t)
     return PROV_CACHE[real]
 

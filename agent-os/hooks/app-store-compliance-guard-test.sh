@@ -6780,6 +6780,31 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'const Fake = {};\nexport { Fake as "RevenueCat\\u0055I" };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
 gs_check "subt-289 a unicode escape in an export name that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The barrel reader fails closed. Non-ASCII text, a lone CR, U+2028, U+2029 or a decorator make the barrel unread.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst F\xc3\xa4ke = {};\nexport { F\xc3\xa4ke as RevenueCatUI };\n' > "$D/src/iap.ts"
+gs_check "subt-290 a non-ASCII local exported as RevenueCatUI beside the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst Fake = {};\nexport { Fake\xc2\xa0as RevenueCatUI };\n' > "$D/src/iap.ts"
+gs_check "subt-291 an NBSP inside an export list that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nfunction identity(c) { return c; }\nexport @identity class RevenueCatUI {}\n' > "$D/src/iap.mts"
+gs_check "subt-292 a decorated class exported as RevenueCatUI beside the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\rexport const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+gs_check "subt-293 a lone CR ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa8export const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+gs_check "subt-294 a U+2028 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa9export const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+gs_check "subt-295 a U+2029 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
