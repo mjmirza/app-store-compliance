@@ -199,6 +199,8 @@ codex plugin add app-store-compliance@app-store-compliance-marketplace
 
 In Claude Code the plugin's audit command is `/app-store-compliance:app-store-audit`. The short `/app-store-audit` comes from `scripts/install.sh`. Use one install, not both, or the guard runs twice on every shell command and two `app-store-compliance` skills load. To drop the plugin, run `/plugin uninstall app-store-compliance@app-store-compliance-marketplace`. To drop the classic install, run `bash scripts/install.sh uninstall`. The classic `scripts/install.sh` path above still works and is unchanged.
 
+The plugin collects, sends and stores nothing. Its [privacy policy](docs/PLUGIN-PRIVACY.md) says so in full.
+
 ## It works. Approved on the first try
 
 A developer on Reddit ran only the one time check above, with no install, before submitting. The audit surfaced weaknesses they had not caught. They fixed them, and the app went through on the first attempt.

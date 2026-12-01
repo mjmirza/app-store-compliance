@@ -1,0 +1,29 @@
+{
+  "name": "mjmirza-app-store-compliance",
+  "displayName": "Unofficial App Store Compliance by Mirza Iqbal",
+  "version": "2.5.5",
+  "description": "Pre-submission App Store and Google Play compliance audit: reads the bundled rejection rules, walks the checklist, and produces a severity-ranked fix plan before you upload.",
+  "author": {
+    "name": "Mirza Iqbal",
+    "url": "https://github.com/mjmirza"
+  },
+  "homepage": "https://github.com/mjmirza/app-store-compliance",
+  "repository": "https://github.com/mjmirza/app-store-compliance",
+  "license": "LicenseRef-OpenRoots-ORA-2.3",
+  "keywords": [
+    "app-store",
+    "google-play",
+    "compliance",
+    "mobile",
+    "ios",
+    "android",
+    "rejection",
+    "pre-submission",
+    "agent-skills"
+  ],
+  "privacyPolicyUrl": "https://github.com/mjmirza/app-store-compliance/blob/main/docs/PLUGIN-PRIVACY.md",
+  "supportUrl": "https://github.com/mjmirza/app-store-compliance/issues",
+  "documentationUrl": "https://github.com/mjmirza/app-store-compliance#readme",
+  "icon": "./.claude-plugin/icon.png",
+  "skills": "./skills/"
+}

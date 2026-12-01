@@ -92,9 +92,10 @@ def trust_of(host):
 
 
 def fingerprint(body):
-    # A soft-404 index can rotate a numeric cache-buster on an asset URL (Apple news
-    # stamps sf-symbol.js?###########), so strip it to keep two fetches equal.
-    sample = re.sub(br"\?\d{8,}", b"", body[:200000])
+    # A soft-404 page can echo the requested link back (Apple's omni_page meta), so blank
+    # that one field. It can also rotate a numeric cache-buster on an asset URL, so strip that.
+    sample = re.sub(br'(<meta name="omni_page" content=")[^"]*', lambda m: m.group(1), body[:200000])
+    sample = re.sub(br"\?\d{8,}", b"", sample)
     return hashlib.sha256(sample).hexdigest()[:16]
 
 

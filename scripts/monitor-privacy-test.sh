@@ -38,7 +38,7 @@ cat << 'EOF' > "$MOCK_JSON"
     "category": "Privacy Manifest",
     "title": "Apple Mandatory Privacy Manifest Guidelines Update",
     "description": "All submitted apps must bundle an approved Privacy Manifest.",
-    "link": "https://developer.apple.com/support/privacy-manifest-files",
+    "link": "https://developer.apple.com/documentation/bundleresources/privacy-manifest-files",
     "pubDate": "Sat, 16 May 2026 11:00:00 PDT"
   }
 ]

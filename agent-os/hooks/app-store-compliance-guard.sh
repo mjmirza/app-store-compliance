@@ -15,7 +15,7 @@ log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compl
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0
-cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
+cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -490,10 +490,14 @@ permission_at() {
   done <<< "$hits"
 }
 
+# braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
+BRAINTREE_SDK='(^|[^@])braintree'
+
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
 LOCK_RE='/(package-lock[.]json|npm-shrinkwrap[.]json|pnpm-lock[.]yaml)$'
 nolock_has() {  # grep_has over the source list without lockfiles. Tests the output, never the pipeline exit status
+  # Fast path. no match in any file means no match outside the lockfiles either, so both paths agree.
   grep_has "$1" || return 1
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
@@ -4288,6 +4292,57 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if code_has 'CNContactStore'; then
     config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
+# GoogleSignin login calls, read by the trusted @babel/parser (#2378). Prints file and 1 or 0, or file and ?
+# when it cannot parse. It only adds the Google trigger and never reads Sign in with Apple.
+LOGIN_CALLS_JS='const fs = require("fs");
+const { parse } = require(process.argv[1]);
+const SKIP = new Set(["loc", "start", "end", "extra", "range", "comments", "leadingComments", "trailingComments", "innerComments", "tokens"]);
+const GSI = new Set(["signIn", "signInSilently", "hasPlayServices"]);
+const WRAP = new Set(["TSAsExpression", "TSSatisfiesExpression", "TSNonNullExpression", "TSTypeAssertion", "ParenthesizedExpression"]);
+const bare = (n) => { while (n && WRAP.has(n.type)) n = n.expression; return n; };
+const member = (c) => { c = bare(c); return c && (c.type === "MemberExpression" || c.type === "OptionalMemberExpression") ? c : null; };
+const prop = (m) => !m.computed ? (m.property.type === "Identifier" ? m.property.name : null) : (m.property.type === "StringLiteral" ? m.property.value : null);
+const out = [];
+for (const f of fs.readFileSync(0, "utf8").split("\n")) {
+  if (!f) continue;
+  let code;
+  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  const ts = /\.(ts|tsx|mts|cts)$/.test(f);
+  const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+  let ast;
+  try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
+  catch (e) { out.push(f + "\t?"); continue; }
+  let g = 0;
+  const st = [ast];
+  while (st.length && !g) {
+    const n = st.pop();
+    if (!n || typeof n !== "object") continue;
+    if (Array.isArray(n)) { for (const x of n) st.push(x); continue; }
+    if (n.type === "CallExpression" || n.type === "OptionalCallExpression") {
+      const m = member(n.callee), o = m ? bare(m.object) : null;
+      if (m && o && o.type === "Identifier" && o.name === "GoogleSignin" && GSI.has(prop(m))) g = 1;
+    }
+    for (const k of Object.keys(n)) if (!SKIP.has(k)) st.push(n[k]);
+  }
+  out.push(f + "\t" + g);
+}
+process.stdout.write(out.join("\n") + (out.length ? "\n" : ""));'
+js_login_calls() {  # 0 when $FILELIST.login holds parser results for the current file list
+  local key
+  key="$FILELIST:$(cksum < "$FILELIST" 2>/dev/null)"
+  if [ "${LOGIN_CALLS_KEY:-}" != "$key" ]; then
+    LOGIN_CALLS_KEY="$key"; LOGIN_CALLS_OK=0
+    local parser=""
+    command -v node >/dev/null 2>&1 && parser="$(js_parser)"
+    if [ -n "$parser" ] && : > "$FILELIST.login" 2>/dev/null; then
+      grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | node -e "$LOGIN_CALLS_JS" "$parser" > "$FILELIST.login" 2>/dev/null && LOGIN_CALLS_OK=1
+    fi
+  fi
+  [ "$LOGIN_CALLS_OK" = 1 ]
+}
+login_ast_has() {  # 0 when the parser found a GoogleSignin login call
+  js_login_calls && awk -F'\t' '$2 == "1" { f = 1 } END { exit !f }' "$FILELIST.login"
+}
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
     grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
@@ -4309,10 +4364,16 @@ sys.exit(1)
 SIWAPY
   )" 2>/dev/null
   }
-  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'; then
+  # @react-native-google-signin exports GoogleSignin (lower-case i). Only a call found by the parser counts. A file it
+  # cannot read, or a scan with no parser, adds no lower-case trigger and gives the main answer (#2378).
+  js_google_signin_called() {
+    [ -s "$FILELIST" ] || return 1
+    login_ast_has
+  }
+  if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook' || js_google_signin_called; then
     # React Native and Expo sign in with Apple through a JS library. Only a started login counts, read
     # with comments and strings removed. Buttons, enums, options objects and logout do not.
-    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'
+    grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || js_apple_login_started || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GoogleSignin[[:space:]]*[.][[:space:]]*(signIn|signInSilently|hasPlayServices)[[:space:]]*[(]|GIDSignIn|LoginWithFacebook'
   fi
   # Hide My Email relay addresses now also come from private.icloud.com (Apple news 1ptvdtcm, corrected 24 Aug 2026).
   if grep_has 'privaterelay\.appleid\.com' && ! grep_has 'private\.icloud\.com'; then
@@ -4439,7 +4500,563 @@ PBXPY
     [ -s "$FILELIST" ] || return 1
     grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null | grep . >/dev/null
   }
-  if podfile_below_ios13 || pbx_below_ios13 || xcconfig_below_ios13; then
+  # A project or xcconfig hit is dropped only when the resolver fully parsed it and proved it never ships (#2401).
+  # Anything it cannot read or attribute keeps the warning.
+  ios13_hits_not_shipped() {
+    [ -s "$FILELIST" ] || return 1
+    command -v python3 >/dev/null 2>&1 || return 1
+    python3 - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
+import fnmatch
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+FLOOR = 13
+TARGET_KEY = "IPHONEOS_DEPLOYMENT_TARGET"
+GREP_RE = re.compile(
+    r'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?\s*=\s*"?(8|9|10|11|12)(\.[0-9]+)*"?\s*(;|//|$)|platform\s+:ios,\s*.(8|9|10|11|12)(\.[0-9]+)*.'
+)
+HIT_RE = re.compile(r'"?IPHONEOS_DEPLOYMENT_TARGET((?:\[[^\]]*\])*)"?\s*=\s*"?([0-9]+)')
+SKIP_PATH_RE = re.compile(r"(test|framework|pods)", re.I)
+KEY_RE = re.compile(r"^([^\[\]]+?)\s*((?:\[[^\]]*\])*)$")
+XC_LINE_RE = re.compile(
+    r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*((?:\[[^\]]*\])*)\s*=\s*(.*?)\s*;?\s*$"
+)
+INCLUDE_RE = re.compile(r'^\s*#include(\?)?\s*"([^"]+)"\s*$')
+VAR_RE = re.compile(r"^\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]$")
+NUM_RE = re.compile(r"^([0-9]+)(\.[0-9]+)*$")
+NON_IOS_SDK = ("macosx", "watchos", "appletvos", "xros", "driverkit")
+TARGET_ISA = ("PBXNativeTarget", "PBXAggregateTarget", "PBXLegacyTarget")
+ABSTAIN, BELOW, OK, NONE = "abstain", "below", "ok", "none"
+PRUNE = {"Pods", "node_modules", ".git", "build", "DerivedData", "Carthage"}
+
+
+class Unknown(Exception):
+    pass
+
+
+class PDict:
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def get(self, key, default=None):
+        for k, v in reversed(self.pairs):
+            if k == key:
+                return v
+        return default
+
+
+def tokens(text):
+    out, i, n = [], 0, len(text)
+    word = re.compile(r'(?:[^\s{}()=;,"\[]|\[[^\]\n]*\])+')
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            if j < 0:
+                raise Unknown
+            i = j + 2
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j + 1
+        elif ch in "{}()=;,":
+            out.append(ch)
+            i += 1
+        elif ch == '"':
+            j, buf = i + 1, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\" and j + 1 < n:
+                    if text[j + 1] not in "\"\\":
+                        raise Unknown
+                    buf.append(text[j + 1])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            if j >= n:
+                raise Unknown
+            out.append(("s", "".join(buf)))
+            i = j + 1
+        else:
+            tok = word.match(text, i).group(0)
+            if "/*" in tok or "//" in tok:
+                raise Unknown
+            out.append(("s", tok))
+            i += len(tok)
+    return out
+
+
+def parse(text):
+    toks, pos = tokens(text), [0]
+
+    def take():
+        t = toks[pos[0]]
+        pos[0] += 1
+        return t
+
+    def value():
+        t = take()
+        if t == "{":
+            pairs = []
+            while toks[pos[0]] != "}":
+                k = take()
+                if not isinstance(k, tuple) or take() != "=":
+                    raise Unknown
+                v = value()
+                if take() != ";":
+                    raise Unknown
+                pairs.append((k[1], v))
+            take()
+            return PDict(pairs)
+        if t == "(":
+            items = []
+            while toks[pos[0]] != ")":
+                items.append(value())
+                if toks[pos[0]] == ",":
+                    take()
+                elif toks[pos[0]] != ")":
+                    raise Unknown
+            take()
+            return items
+        if isinstance(t, tuple):
+            return t[1]
+        raise Unknown
+
+    root = value()
+    if pos[0] != len(toks) or not isinstance(root, PDict):
+        raise Unknown
+    return root
+
+
+def split_key(key):
+    m = KEY_RE.match(key.strip())
+    if not m:
+        raise Unknown
+    return m.group(1).strip(), m.group(2)
+
+
+def conditions(conds):
+    return [
+        c.replace(" ", "").split("=", 1)
+        for c in re.findall(r"\[([^\]]*)\]", conds)
+    ]
+
+
+def applies(conds, config):
+    # False only when a condition provably keeps the value out of a store build of this configuration.
+    for pair in conditions(conds):
+        if len(pair) != 2:
+            continue
+        k, v = pair[0].lower(), pair[1]
+        if k == "sdk" and v.lower().startswith("iphonesimulator"):
+            return False
+        if k == "arch" and v.lower() in ("x86_64", "i386"):
+            return False
+        if k == "config" and config is not None and not fnmatch.fnmatchcase(config.lower(), v.lower()):
+            return False
+    return True
+
+
+def number(v):
+    m = NUM_RE.match(v.strip().strip('"'))
+    return int(m.group(1)) if m else None
+
+
+def scheme_files(root):
+    out = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in PRUNE]
+        out.extend(os.path.join(dirpath, f) for f in filenames if f.endswith(".xcscheme"))
+    return out
+
+
+def schemes(pbxproj, files):
+    # Configurations archived by this project's own schemes. None when there are none or any scheme is unclear.
+    bundle = os.path.dirname(pbxproj)
+    name = os.path.basename(bundle)
+    found, seen = set(), False
+    for path in files:
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            return None
+        try:
+            tree = ET.fromstring(text)
+        except ET.ParseError:
+            return None
+        refs = [e.get("ReferencedContainer") or "" for e in tree.iter() if e.tag == "BuildableReference"]
+        if not path.startswith(bundle + os.sep):
+            if any(os.path.basename(r.split(":", 1)[-1].rstrip("/")).lower() == name.lower() for r in refs):
+                return None
+            continue
+        if not refs or any(r != "container:" + name for r in refs):
+            return None
+        tags = [e for e in tree.iter() if e.tag == "ArchiveAction"]
+        if not tags:
+            return None
+        for tag in tags:
+            conf = tag.get("buildConfiguration")
+            if not conf:
+                return None
+            found.add(conf)
+        seen = True
+    return found if seen else None
+
+
+class Xc:
+    def __init__(self):
+        self.cache = {}
+
+    def assigns(self, path, depth=0):
+        # One level of #include, resolved relative to the including file. Anything not understood abstains.
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            line = raw.split("//", 1)[0].strip()
+            if not line:
+                continue
+            inc = INCLUDE_RE.match(line)
+            if inc:
+                target = os.path.normpath(
+                    os.path.join(os.path.dirname(path), inc.group(2))
+                )
+                if not os.path.isfile(target):
+                    if inc.group(1):
+                        continue
+                    raise Unknown
+                if depth >= 1:
+                    raise Unknown
+                out.extend(self.assigns(target, depth + 1))
+                continue
+            m = XC_LINE_RE.match(line)
+            if not m:
+                raise Unknown
+            out.append((m.group(1), m.group(2), m.group(3).strip().strip('"')))
+        return out
+
+    def includes(self, path):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = fh.read().splitlines()
+        except OSError:
+            raise Unknown
+        out = []
+        for raw in lines:
+            inc = INCLUDE_RE.match(raw.split("//", 1)[0])
+            if inc:
+                out.append(
+                    os.path.realpath(os.path.join(os.path.dirname(path), inc.group(2)))
+                )
+            elif raw.strip().startswith("#include"):
+                raise Unknown
+        return out
+
+
+class Project:
+    def __init__(self, path, xc, shipping):
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            self.raw = fh.read()
+        root = parse(self.raw)
+        objects = root.get("objects")
+        self.objs = (
+            dict(objects.pairs) if isinstance(objects, PDict) else dict(root.pairs)
+        )
+        self.xc, self.shipping = xc, shipping
+        self.srcroot = os.path.dirname(os.path.dirname(path))
+        self.parent = {}
+        for oid, o in self.objs.items():
+            if isinstance(o, PDict) and o.get("isa") in ("PBXGroup", "PBXVariantGroup"):
+                for child in o.get("children") or []:
+                    self.parent[child] = oid
+        self.configs, self.list_of, self.lists = {}, {}, {}
+        self.targets, self.project_list = [], None
+        for oid, o in self.objs.items():
+            if not isinstance(o, PDict):
+                continue
+            isa = o.get("isa")
+            if isa == "XCBuildConfiguration":
+                settings = o.get("buildSettings")
+                name = o.get("name")
+                if not isinstance(settings, PDict) or not isinstance(name, str):
+                    raise Unknown
+                self.configs[oid] = {
+                    "name": name,
+                    "settings": settings,
+                    "base": o.get("baseConfigurationReference"),
+                }
+            elif isa == "XCConfigurationList":
+                ids = o.get("buildConfigurations") or []
+                self.lists[oid] = ids
+                for i in ids:
+                    self.list_of[i] = oid
+            elif isa in TARGET_ISA:
+                self.targets.append(
+                    (o.get("buildConfigurationList"), o.get("productType") or "")
+                )
+            elif isa == "PBXProject":
+                self.project_list = o.get("buildConfigurationList")
+                sub = o.get("projectDirPath") or ""
+                if sub:
+                    self.srcroot = os.path.join(self.srcroot, sub)
+        self.kind_of = {lst: kind for lst, kind in self.targets}
+
+    def ref_path(self, ref):
+        parts, node = [], ref
+        while True:
+            o = self.objs.get(node)
+            if not isinstance(o, PDict):
+                raise Unknown
+            tree, p = o.get("sourceTree"), o.get("path")
+            if tree == "<absolute>":
+                return os.path.realpath(os.path.join(p or "/", *reversed(parts)))
+            if tree == "SOURCE_ROOT":
+                return os.path.realpath(
+                    os.path.join(self.srcroot, p or "", *reversed(parts))
+                )
+            if tree != "<group>":
+                raise Unknown
+            if p:
+                parts.append(p)
+            if node not in self.parent:
+                return os.path.realpath(os.path.join(self.srcroot, *reversed(parts)))
+            node = self.parent[node]
+
+    def base_path(self, cfg):
+        if cfg["base"] is None:
+            return None
+        path = self.ref_path(cfg["base"])
+        if not os.path.isfile(path):
+            raise Unknown
+        return path
+
+    def inline(self, cfg):
+        out = []
+        for k, v in cfg["settings"].pairs:
+            key, conds = split_key(k)
+            out.append((key, conds, v.strip() if isinstance(v, str) else None))
+        return out
+
+    def project_config(self, name):
+        hits = [
+            self.configs[i]
+            for i in self.lists.get(self.project_list, [])
+            if i in self.configs and self.configs[i]["name"] == name
+        ]
+        if len(hits) != 1:
+            raise Unknown
+        return hits[0]
+
+    def levels(self, cfg):
+        out = [self.inline(cfg)]
+        base = self.base_path(cfg)
+        if base:
+            out.append(self.xc.assigns(base))
+        pc = self.project_config(cfg["name"])
+        if pc is not cfg:
+            out.append(self.inline(pc))
+            base = self.base_path(pc)
+            if base:
+                out.append(self.xc.assigns(base))
+        return out
+
+    def lookup(self, levels, key, config):
+        # A value read through the chain. Any conditional variant must also resolve, or the lookup is unknown.
+        plain = None
+        variants = []
+        for level in levels:
+            for k, c, v in level:
+                if k != key:
+                    continue
+                if v is None:
+                    raise Unknown
+                if c:
+                    variants.append((c, v))
+            vals = [v for k, c, v in level if k == key and not c]
+            if vals and plain is None:
+                plain = vals[-1]
+        return plain, [v for c, v in variants if applies(c, config)]
+
+    def value(self, v, levels, config):
+        if v is None:
+            raise Unknown
+        ref = VAR_RE.match(v.strip().strip('"'))
+        if not ref:
+            n = number(v)
+            if n is None:
+                raise Unknown
+            return n
+        if ref.group(1) == "inherited":
+            raise Unknown
+        plain, variants = self.lookup(levels, ref.group(1), config)
+        if plain is None:
+            raise Unknown
+        nums = [number(x) for x in [plain] + variants]
+        if any(n is None for n in nums):
+            raise Unknown
+        return min(nums)
+
+    def resolve(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            for level in levels:
+                last = {}
+                for k, c, v in level:
+                    if k == TARGET_KEY:
+                        last[c] = v
+                mine = [
+                    (c, v)
+                    for c, v in last.items()
+                    if applies(c, cfg["name"])
+                ]
+                if not mine:
+                    continue
+                for c, v in mine:
+                    if self.value(v, levels, cfg["name"]) < FLOOR:
+                        return BELOW
+                if "" in last:
+                    return OK
+            return NONE
+        except Unknown:
+            return ABSTAIN
+
+    def non_ios(self, cfg):
+        try:
+            levels = self.levels(cfg)
+            sdk, sdk_var = self.lookup(levels, "SDKROOT", cfg["name"])
+            plats, plat_var = self.lookup(levels, "SUPPORTED_PLATFORMS", cfg["name"])
+        except Unknown:
+            return False
+        # Only literal strings prove a target is not iOS. Variables and unexpanded values keep the warning.
+        if sdk is None or sdk_var or plat_var or "$" in sdk or "$" in (plats or ""):
+            return False
+        return (
+            sdk.strip('"').lower() in NON_IOS_SDK
+            and "iphoneos" not in (plats or "").lower()
+        )
+
+    def ships(self, name):
+        # A case-only difference from an archived name counts as shipping.
+        return self.shipping is None or name.lower() in {s.lower() for s in self.shipping}
+
+    def target_ok(self, cfg):
+        return self.non_ios(cfg) or self.resolve(cfg) in (OK, NONE)
+
+    def config_ok(self, cid):
+        # A configuration is harmless when no scheme archives it, it is not iOS, or it resolves to the floor or later.
+        cfg = self.configs[cid]
+        if not self.ships(cfg["name"]):
+            return True
+        lst = self.list_of.get(cid)
+        if lst is None:
+            return False
+        if lst == self.project_list:
+            if not self.targets:
+                return False
+            for tl, kind in self.targets:
+                own = [
+                    i
+                    for i in self.lists.get(tl, [])
+                    if i in self.configs and self.configs[i]["name"] == cfg["name"]
+                ]
+                if len(own) != 1 or not self.target_ok(self.configs[own[0]]):
+                    return False
+            return True
+        if not self.kind_of.get(lst, "").startswith(
+            "com.apple.product-type.application"
+        ):
+            return False
+        return self.target_ok(cfg)
+
+
+def main(paths, root):
+    files = scheme_files(root)
+    xc = Xc()
+    try:
+        projects = [
+            Project(p, xc, schemes(p, files)) for p in paths if p.endswith("project.pbxproj")
+        ]
+    except (Unknown, OSError, IndexError, AttributeError, TypeError):
+        return 1
+    for pr in projects:
+        parsed = 0
+        for cid, cfg in pr.configs.items():
+            for k, v in cfg["settings"].pairs:
+                if not isinstance(v, str):
+                    continue
+                try:
+                    key, conds = split_key(k)
+                except Unknown:
+                    return 1
+                n = re.match(r'"?([0-9]+)', v.strip())
+                if key != TARGET_KEY or not n or int(n.group(1)) >= FLOOR:
+                    continue
+                parsed += 1
+                if applies(conds, cfg["name"]) and not pr.config_ok(cid):
+                    return 1
+        raw = sum(1 for c, v in HIT_RE.findall(pr.raw) if int(v) < FLOOR)
+        if raw != parsed:
+            return 1
+    xcfiles = [p for p in paths if p.endswith(".xcconfig")]
+    for p in xcfiles:
+        if SKIP_PATH_RE.search(p):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                hits = [line for line in fh.read().splitlines() if GREP_RE.search(line)]
+        except OSError:
+            return 1
+        if not hits:
+            continue
+        real = os.path.realpath(p)
+        try:
+            inc = {x: xc.includes(x) for x in xcfiles}
+        except Unknown:
+            return 1
+        includers = [x for x, targets in inc.items() if real in targets]
+        if any(os.path.realpath(y) in inc[z] for y in includers for z in inc):
+            return 1
+        users = []
+        for target in [real] + [os.path.realpath(x) for x in includers]:
+            found = []
+            for pr in projects:
+                for cid, cfg in pr.configs.items():
+                    try:
+                        base = pr.base_path(cfg)
+                    except Unknown:
+                        return 1
+                    if base == target:
+                        found.append((pr, cid))
+            if not found and target != real:
+                return 1
+            users.extend(found)
+        if not users or not all(pr.config_ok(cid) for pr, cid in users):
+            return 1
+    return 0
+
+
+try:
+    with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        listed = [
+            l.rstrip("\n")
+            for l in fh
+            if l.rstrip("\n").endswith((".xcconfig", "project.pbxproj"))
+        ]
+    sys.exit(main(listed, sys.argv[2]))
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(1)
+I13PY
+  }
+  if podfile_below_ios13 || { { pbx_below_ios13 || xcconfig_below_ios13; } && ! ios13_hits_not_shipped; }; then
     finding high "APPLE-MIN-DEPLOYMENT-TARGET-IOS13" "iOS deployment target below iOS 13" "Raise the app target IPHONEOS_DEPLOYMENT_TARGET and the Podfile platform to 13.0 or later. A lower target on a dependency or test target alone is fine. App Store Connect refuses uploads that target an earlier iOS." src 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.|"IPHONEOS_DEPLOYMENT_TARGET\[sdk=iphoneos[*]\]"[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*'
   fi
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.
@@ -4469,8 +5086,8 @@ PBXPY
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
-  if grep_has 'Stripe|PayPalCheckout|braintree|razorpay'; then
-    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src 'Stripe|PayPalCheckout|braintree|razorpay'
+  if grep_has "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
+    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"
   fi
   # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
   # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
@@ -4957,9 +5574,14 @@ ENTPY
   fi
   del_follow() {  # follows the deleting code into the functions and constants it uses. WEAK<tab>file<tab>line, CLEAN or UNSURE
     command -v python3 >/dev/null 2>&1 || { echo UNSURE; return; }
-    python3 -c "$(cat <<'DELPY'
+    # A trusted parser marks JS template text. Without one the follower reads JS as it always has.
+    local djs=""
+    command -v node >/dev/null 2>&1 && grep -qE '\.(js|jsx|ts|tsx|mjs|cjs)$' "$FILELIST" && djs="$(js_parser)"
+    ASC_DEL_JS_PARSER="$djs" python3 -c "$(cat <<'DELPY'
+import json
 import os
 import re
+import subprocess
 import sys
 
 LP, RP, LB, RB, DQ, SQ, BS = (
@@ -5421,6 +6043,80 @@ def blank_all(lines):
     return out if len(out) == len(lines) else [blank(x) for x in lines]
 
 
+# Reads file paths, one per line, and prints a map from each path the trusted parser reads to its text
+# with template literal text turned to spaces. A file that does not parse is left out of the map.
+TPL_JS = """
+const fs = require("fs");
+const parse = require(process.argv[1]).parse;
+const files = fs.readFileSync(0, "utf8").split(String.fromCharCode(10)).filter(Boolean);
+const skip = new Set(["loc", "leadingComments", "trailingComments", "innerComments"]);
+const res = {};
+for (const f of files) {
+  let code, ast;
+  try {
+    code = fs.readFileSync(f, "utf8");
+    const ts = /[.][cm]?tsx?$/.test(f);
+    const plugins = ts ? (/[.]tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+    ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true,
+      allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true,
+      plugins: plugins.concat(["decorators-legacy"]) });
+  } catch (e) { continue; }
+  const inside = new Uint8Array(code.length);
+  const seen = new Set();
+  const todo = [ast.program];
+  while (todo.length) {
+    const n = todo.pop();
+    if (!n || typeof n !== "object" || seen.has(n)) continue;
+    seen.add(n);
+    if (n.type === "TemplateElement") inside.fill(1, n.start, n.end);
+    for (const k of Object.keys(n)) {
+      if (skip.has(k)) continue;
+      const v = n[k];
+      if (Array.isArray(v)) { for (const x of v) todo.push(x); } else if (v && typeof v === "object") todo.push(v);
+    }
+  }
+  const out = [];
+  for (let i = 0; i < code.length; i++) {
+    const c = code.charCodeAt(i);
+    if (!inside[i] || c === 10 || c === 13) { out.push(code[i]); continue; }
+    out.push(" ");
+    if (c >= 55296 && c <= 56319 && i + 1 < code.length && inside[i + 1]) i++;
+  }
+  res[f] = out.join("");
+}
+process.stdout.write(JSON.stringify(res));
+"""
+
+
+def tpl_masks(paths):
+    # Template text of each JS and TS file read by the trusted parser, blanked. Empty when there is no parser.
+    js, todo = os.environ.get("ASC_DEL_JS_PARSER", ""), []
+    for p in paths:
+        if not p.endswith(JS_EXT):
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as fh:
+                if BQ in fh.read():
+                    todo.append(p)
+        except OSError:
+            continue
+    if not js or not todo:
+        return {}
+    try:
+        r = subprocess.run(["node", "-e", TPL_JS, js], input=NL.join(todo), capture_output=True, text=True, timeout=120, cwd="/")
+        got = json.loads(r.stdout) if r.returncode == 0 else {}
+    except Exception:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def masked(text, m):
+    # The blanked text, when it differs from the original only by spaces in place of other characters.
+    if not isinstance(m, str) or len(m) != len(text) or m.count(NL) != text.count(NL):
+        return text
+    return m if all(a == b or b == " " for a, b in zip(text, m)) else text
+
+
 def real_delete(t, b, before=(), send_lines=(), nxt="", lead="", j=-1, later=()):
     # strong is the account itself, generic a users id path that still needs the id to be the signed in user.
     # t is the line, b the same line with strings blanked, lead the lines just before it with strings blanked.
@@ -5497,9 +6193,10 @@ def open_send(text):
     return False
 
 
-def real_lines(lines, region, full=None):
-    # Each line of the region with its kind and the lines its path came from.
-    bl = blank_all(lines)
+def real_lines(lines, region, full=None, masked_lines=None):
+    # Each line of the region with its kind and the lines its path came from. A call is read from
+    # masked_lines when given, where template text is blank, while its path is still read from lines.
+    bl = blank_all(masked_lines if masked_lines is not None else lines)
     sends = []
     for j in region:
         if SEND.search(bl[j]):
@@ -5885,7 +6582,7 @@ def main():
         print("UNSURE")
         return
     src, clean, nocom, where, total, apptypes, typefiles = {}, {}, {}, {}, 0, set(), {}
-    skipped = False
+    skipped, masks, mnocom = False, tpl_masks(paths), {}
     for p in paths:
         try:
             with open(p, encoding="utf-8", errors="replace") as fh:
@@ -5902,6 +6599,9 @@ def main():
             continue
         src[p] = text.split(NL)
         nocom[p] = uncomment(text, p.endswith(NEST_EXT)).split(NL)
+        # Template text never runs, so a directive, a call or a use that starts in it proves nothing.
+        mt = masked(text, masks.get(p))
+        mnocom[p] = nocom[p] if mt is text else uncomment(mt, p.endswith(NEST_EXT)).split(NL)
         clean[p] = [scrub(x) for x in src[p]]
         for i, c in enumerate(clean[p]):
             for t in set(IDENT.findall(c)):
@@ -5987,7 +6687,7 @@ def main():
 
     def scl(p):
         if p not in scl_memo:
-            scl_memo[p] = [scrub(x) for x in nocom[p]]
+            scl_memo[p] = [scrub(x) for x in mnocom[p]]
         return scl_memo[p]
 
     def debug_lines(p):
@@ -5996,7 +6696,7 @@ def main():
             return dbg_memo[p]
         out, stack, lines, cl = set(), [], nocom[p], scl(p)
         for j, raw in enumerate(lines):
-            t = raw.strip()
+            t = mnocom[p][j].strip()
             # Each frame holds whether the current branch is excluded, and whether an else would surely run in Release.
             if t.startswith("#if"):
                 cond = t[3:]
@@ -6391,7 +7091,7 @@ def main():
             return dead_memo[p]
         out, stack, inside = set(), [], False
         for j, raw in enumerate(nocom[p]):
-            t = raw.strip()
+            t = mnocom[p][j].strip()
             if raw.count(DQ * 3):
                 out.add(j)
                 if raw.count(DQ * 3) % 2:
@@ -6448,7 +7148,7 @@ def main():
                 op = t.find(LP, who[1][1])
                 head = params_of(t, op) if op >= 0 else []
             skip = debug_lines(p) | nested(p, region) | dead_lines(p, region)
-            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region):
+            for j, kind, near in real_lines(nocom[p], [j for j in region if j not in skip], region, mnocom[p]):
                 if kind == "strong":
                     return True
                 if slot_ok(p, j, near, head, who[0]):
@@ -6476,13 +7176,13 @@ def main():
         for p, i in where.get(name, []):
             if i in own.get(p, ()) or TESTPATH.search(p):
                 continue
-            cc = scrub(nocom[p][i])
+            cc = scrub(mnocom[p][i])
             for m in pat.finditer(cc):
                 if decl_ref(cc, m, cc[: m.start()]):
                     continue
                 if def_at(src[p], clean[p], i, fn_pats(re.escape(name)), p.endswith(JS_EXT)):
                     continue
-                if not handed(cc, m, NL.join(scrub(nocom[p][x]) for x in range(max(0, i - 6), i))):
+                if not handed(cc, m, NL.join(scrub(mnocom[p][x]) for x in range(max(0, i - 6), i))):
                     continue
                 # Any use site file is read in full for weak paths. Only a Release reachable use clears the deletion.
                 full.add(p)
@@ -6719,8 +7419,8 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
   fi
-  if grep_has 'Stripe|PayPal|braintree|razorpay'; then
-    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src 'Stripe|PayPal|braintree|razorpay'
+  if grep_has "Stripe|PayPal|$BRAINTREE_SDK|razorpay"; then
+    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "Stripe|PayPal|$BRAINTREE_SDK|razorpay"
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.
@@ -7369,6 +8069,323 @@ ABIPY
       finding critical "ANDROID-HEALTH-PERMISSIONS" "Health or fitness data access without Health Connect declaration" "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy." src 'HealthConnectClient|com\.google\.android\.gms\.permission\.HealthConnect|READ_STEPS|READ_HEART_RATE'
     fi
   fi
+  # Only a merged release manifest shows the value an app ships, so a sources-only tree reports nothing (#2415).
+  TIER3_AT=""
+  if command -v python3 >/dev/null 2>&1; then
+    IFS= read -r -d '' TIER3_PY <<'TIER3PY' || :
+import os
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+A = "{http://schemas.android.com/apk/res/android}"
+LOCKS = {"portrait", "landscape", "sensorPortrait", "sensorLandscape", "reversePortrait",
+         "reverseLandscape", "userPortrait", "userLandscape", "nosensor", "locked"}
+OPT_OUT = "android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+Q = chr(34) + chr(39)
+PLUGIN_ID = re.compile(r"[A-Za-z0-9_.-]+")
+PLUGINS_OPEN = re.compile(r"plugins\s*\{")
+ID_STMT = re.compile(r"id\s*\(?\s*\x00(\d+)\x00\s*\)?(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
+KOTLIN_STMT = re.compile(r"kotlin\s*\(\s*\x00\d+\x00\s*\)(?:\s+version\s*\(?\s*\x00\d+\x00\s*\)?)?")
+ALIAS_STMT = re.compile(r"alias\s*\(\s*libs\.plugins\.([\w.]+)\s*\)")
+APPLY_LINE = re.compile(r"apply\s+plugin:\s*\x00(\d+)\x00|apply\(plugin\s*=\s*\x00(\d+)\x00\s*\)")
+ANY_APPLY = re.compile(r"\bapply\b|\bpluginManager\b|\bplugins?\b")
+CONTROL = re.compile(r"\b(?:if|else|when|for|while|do|try|catch|switch|return|throw|assert|break|continue)\b|\?|&&|\|\|")
+VARIANT = re.compile(r"/build/intermediates/merged_manifests?/([^/]+)/(?:[^/]+/)?AndroidManifest\.xml$")
+
+
+class Unknown(Exception):
+    pass
+
+
+def lit(v):
+    # A resource, theme reference, or placeholder is not the shipped value yet. AAPT2 trims whitespace.
+    if v is None:
+        return None
+    v = v.strip()
+    if v.startswith("@") or v.startswith("?") or "${" in v:
+        raise Unknown()
+    return v
+
+
+def low(v):
+    # AAPT2 reads booleans case-insensitively, so True and FALSE count.
+    v = lit(v)
+    return None if v is None else v.lower()
+
+
+def opted_out(node):
+    for p in node.findall("property"):
+        if p.get(A + "name") == OPT_OUT:
+            return low(p.get(A + "value")) == "true"
+    return None
+
+
+def launcher(act):
+    for f in act.findall("intent-filter"):
+        acts = {lit(x.get(A + "name")) for x in f.findall("action")}
+        cats = {lit(x.get(A + "name")) for x in f.findall("category")}
+        if "android.intent.action.MAIN" in acts and "android.intent.category.LAUNCHER" in cats:
+            return True
+    return False
+
+
+def mask_build(text):
+    # Drops comments (nested block comments too) and swaps each string literal for a NUL-delimited token.
+    # Triple-quoted strings can nest and close early, so any triple quote is uncertain.
+    if chr(0) in text or '"""' in text or "'''" in text:
+        return None
+    out, lits, i, n, depth = [], [], 0, len(text), 0
+    while i < n:
+        c = text[i]
+        if text.startswith("/*", i):
+            nest, i = 1, i + 2
+            while i < n and nest:
+                if text.startswith("/*", i):
+                    nest, i = nest + 1, i + 2
+                elif text.startswith("*/", i):
+                    nest, i = nest - 1, i + 2
+                else:
+                    i += 1
+            if nest:
+                return None
+            out.append(" ")
+            continue
+        if text.startswith("//", i):
+            j = text.find(chr(10), i)
+            i = n if j < 0 else j
+            continue
+        if c in Q:
+            j, val = i + 1, []
+            while j < n and text[j] != c:
+                if text[j] == chr(92):
+                    if j + 1 >= n:
+                        return None
+                    val.append(text[j + 1])
+                    j += 2
+                    continue
+                if text[j] == chr(10):
+                    return None
+                val.append(text[j])
+                j += 1
+            if j >= n:
+                return None
+            lits.append("".join(val))
+            out.append(" " + chr(0) + str(len(lits) - 1) + chr(0) + " ")
+            i = j + 1
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth < 0:
+                return None
+        out.append(c)
+        i += 1
+    return ("".join(out), lits) if depth == 0 else None
+
+
+def plugin_ids(text, mod, ceiling, groovy):
+    # Plugin ids from the top-level plugins block and apply plugin lines, or None when uncertain.
+    masked = mask_build(text)
+    if masked is None:
+        return None
+    code, lits = masked
+    # A backslash may be a unicode escape, and in Groovy a slash or dollar may open an unmasked string.
+    if chr(92) in code or (groovy and ("/" in code or "$" in code)):
+        return None
+    # Control flow can guard an apply line without braces, so any branch or loop is uncertain.
+    if CONTROL.search(code):
+        return None
+    ids, catalog, depth, nest, lines = set(), False, 0, 0, []
+    for line in code.split(chr(10)):
+        lines.append((depth, nest, line))
+        depth += line.count("{") - line.count("}")
+        nest += line.count("(") + line.count("[") - line.count(")") - line.count("]")
+    if nest:
+        return None
+    blocks = 0
+    k = 0
+    while k < len(lines):
+        depth, nest, line = lines[k]
+        stmt = line.strip()
+        if depth == 0 and PLUGINS_OPEN.match(stmt):
+            blocks += 1
+            body = [stmt[stmt.index("{") + 1 :]]
+            level = 1 + body[0].count("{") - body[0].count("}")
+            while level > 0:
+                k += 1
+                if k >= len(lines):
+                    return None
+                body.append(lines[k][2])
+                level += lines[k][2].count("{") - lines[k][2].count("}")
+            cut = body[-1].rindex("}")
+            if body[-1][cut + 1 :].strip():
+                return None
+            body[-1] = body[-1][:cut]
+            for part in ";".join(body).replace(chr(10), ";").split(";"):
+                part = part.strip()
+                if not part:
+                    continue
+                m = ID_STMT.fullmatch(part)
+                a = ALIAS_STMT.fullmatch(part)
+                if m:
+                    pid = lits[int(m.group(1))]
+                    if not PLUGIN_ID.fullmatch(pid):
+                        return None
+                    ids.add(pid)
+                elif a:
+                    if catalog is False:
+                        catalog = catalog_plugins(mod, ceiling)
+                    pid = (catalog or {}).get(a.group(1))
+                    if pid is None:
+                        return None
+                    ids.add(pid)
+                elif not KOTLIN_STMT.fullmatch(part):
+                    return None
+        elif depth == 0 and APPLY_LINE.fullmatch(stmt):
+            # The line must stand alone, outside any bracket and not continuing an expression.
+            prev = next((p[2].strip() for p in reversed(lines[:k]) if p[2].strip()), "")
+            if nest or (prev and prev[-1] in "=+-*%<>!&|,.([:"):
+                return None
+            m = APPLY_LINE.fullmatch(stmt)
+            pid = lits[int(m.group(1) or m.group(2))]
+            if not PLUGIN_ID.fullmatch(pid):
+                return None
+            ids.add(pid)
+        elif ANY_APPLY.search(line):
+            return None
+        k += 1
+    return ids if blocks <= 1 else None
+
+
+def catalog_plugins(mod, ceiling):
+    # Maps each alias in the default libs catalog at the settings root to its plugin id, or None.
+    try:
+        import tomllib
+    except ImportError:
+        return None
+    d = os.path.abspath(mod)
+    ceiling = os.path.abspath(ceiling)
+    while True:
+        settings = [os.path.join(d, f) for f in ("settings.gradle", "settings.gradle.kts") if os.path.isfile(os.path.join(d, f))]
+        if settings:
+            break
+        if d == ceiling or os.path.dirname(d) == d:
+            return None
+        d = os.path.dirname(d)
+    if len(settings) != 1:
+        return None
+    try:
+        with open(settings[0], encoding="utf-8", errors="replace") as fh:
+            if "versionCatalogs" in fh.read(2_000_000):
+                return None
+        with open(os.path.join(d, "gradle", "libs.versions.toml"), "rb") as fh:
+            plugins = tomllib.load(fh).get("plugins", {})
+    except (OSError, ValueError):
+        return None
+    ids = {}
+    for key, val in plugins.items():
+        pid = val.get("id") if isinstance(val, dict) else str(val).split(":")[0]
+        if not isinstance(pid, str):
+            return None
+        name = re.sub(r"[-_]", ".", key)
+        if name in ids and ids[name] != pid:
+            return None
+        ids[name] = pid
+    return ids
+
+
+def app_module(path, ceiling):
+    # A module counts only when its own build file certainly applies the application plugin.
+    # A manifest under two build folders may belong to a nested module, so the owner is uncertain.
+    path, root = path.replace(os.sep, "/"), ceiling.replace(os.sep, "/").rstrip("/")
+    rel = path[len(root):] if path.startswith(root + "/") else path
+    if rel.count("/build/") != 1:
+        return False
+    mod = path[: len(path) - len(rel)] + rel.split("/build/")[0]
+    builds = [
+        os.path.join(mod, f)
+        for f in ("build.gradle", "build.gradle.kts")
+        if os.path.isfile(os.path.join(mod, f))
+    ]
+    if len(builds) != 1:
+        return False
+    with open(builds[0], encoding="utf-8", errors="replace") as fh:
+        ids = plugin_ids(fh.read(2_000_000), mod, ceiling, not builds[0].endswith(".kts"))
+    # Any other Android plugin beside the application plugin makes the module type uncertain.
+    return ids is not None and {i for i in ids if i.startswith("com.android.")} == {"com.android.application"}
+
+
+def judge(path):
+    root = ET.parse(path).getroot()
+    sdk = root.find("uses-sdk")
+    tsdk = lit(sdk.get(A + "targetSdkVersion")) if sdk is not None else None
+    if not tsdk or not tsdk.isdigit():
+        return None
+    tsdk = int(tsdk)
+    app = root.find("application")
+    if tsdk >= 37 or app is None or low(app.get(A + "enabled")) == "false":
+        return None
+    if low(app.get(A + "appCategory")) == "game" or low(app.get(A + "isGame")) == "true":
+        return None
+    for act in app.findall("activity"):
+        try:
+            if low(act.get(A + "enabled")) == "false" or not launcher(act):
+                continue
+            locked = lit(act.get(A + "screenOrientation")) in LOCKS
+            res = act.get(A + "resizeableActivity")
+            res = low(res if res is not None else app.get(A + "resizeableActivity"))
+            pip = low(act.get(A + "supportsPictureInPicture")) == "true"
+            locked = locked or (res == "false" and not pip)
+            if not locked:
+                continue
+            if tsdk == 36:
+                # Android reads the application property first, so an activity false cannot cancel it.
+                if not (opted_out(app) or opted_out(act)):
+                    continue
+            return act.get(A + "name") or ""
+        except Unknown:
+            continue
+    return None
+
+
+for line in sys.stdin:
+    path = line.rstrip("\n")
+    m = VARIANT.search(path.replace(os.sep, "/"))
+    if not m:
+        continue
+    variant = m.group(1).lower()
+    if not variant.endswith("release") or "debug" in variant or "test" in variant:
+        continue
+    try:
+        if not app_module(path, sys.argv[1] if len(sys.argv) > 1 else os.sep):
+            continue
+        name = judge(path)
+    except Exception:
+        continue
+    if name is None:
+        continue
+    n = ""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for i, text in enumerate(fh, 1):
+                if name and ("\"" + name + "\"") in text:
+                    n = ":" + str(i)
+                    break
+    except OSError:
+        pass
+    print(path + n)
+    break
+TIER3PY
+    TIER3_AT="$(find "$DIR" \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name .gradle \) -prune \) \
+      -o -type f -name AndroidManifest.xml -path '*/build/intermediates/merged_manifest*' -print 2>/dev/null \
+      | LC_ALL=C sort | python3 -I -c "$TIER3_PY" "$DIR" 2>/dev/null | head -1)"
+  fi
+  if [ -n "$TIER3_AT" ]; then
+    # Advisory only. It stays a manual check and never raises a finding or changes the exit code.
+    TIER3_NOTE="${TIER3_AT#"${DIR%/}"/}"
+  fi
 fi
 
 # ===== Web checks =====
@@ -7442,7 +8459,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
   # One level only. the target is read with plain find, which never follows a further link, so a cycle cannot loop.
   local t f
   case "${1##*/}" in ios|android) return 1 ;; esac   # a linked platform folder is not followed, see the documented limits
-  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # same names find_app prunes
+  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # find_app's fixed names. app_roots runs output_path first for the rest
   [ -d "$1" ] || return 1
   t="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$t/" in "$ROOT_REAL"/*) return 1 ;; esac   # back into the tree, or the tree itself
@@ -7477,10 +8494,11 @@ bare_native_apart() {  # $1 candidate dir below $DIR
   find "$1" -maxdepth 4 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) \
     -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | grep . >/dev/null || return 1
   # Only a shippable app splits off. a library module or a local native module stays with the app that uses it.
+  # Each loop ends in : so a later library file cannot turn an earlier app match into a miss under pipefail.
   find "$1" -maxdepth 5 \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
-    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | grep . >/dev/null \
+    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; :; done | grep . >/dev/null \
     || find "$1" -maxdepth 4 \( -type d \( -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
-      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | grep . >/dev/null || return 1
+      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; :; done | grep . >/dev/null || return 1
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   # xargs exits 123 when any grep batch finds nothing, so under pipefail only the last grep may decide.
   find "$1" \( -type d \( -name Pods -o -name node_modules -o -name build "${OUTPUT_PRUNE[@]}" \) -prune \) -o -type f \( -name '*.swift' -o -name '*.m' -o -name '*.mm' \
@@ -7974,6 +8992,9 @@ print_deadlines
 echo ""
 if [ "${JS_STR_NOPARSER:-0}" = 1 ]; then
   echo "Note. Single-quoted and template strings in JS and TS files were not checked for localhost or staging hosts, because node or @babel/parser was not found. Set BABEL_PARSER_DIR or run npm i -g @babel/parser to check them."
+fi
+if [ -n "${TIER3_NOTE:-}" ]; then
+  echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).

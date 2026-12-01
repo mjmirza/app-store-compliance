@@ -162,17 +162,17 @@ mk_flutter_both_platforms() {
 
 # 1 positive. iOS with violations blocks
 D="$(mk_ios_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'CRITICAL' && [ "$RC" -eq 2 ] && ok "iOS violations block (exit 2, has CRITICAL)" || bad "iOS violations block"
+grep -q 'CRITICAL' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "iOS violations block (exit 2, has CRITICAL)" || bad "iOS violations block"
 rm -rf "$D"
 
 # 2 positive. Android background location blocks
 D="$(mk_android_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' && [ "$RC" -eq 2 ] && ok "Android bg location blocks" || bad "Android bg location blocks"
+grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Android bg location blocks" || bad "Android bg location blocks"
 rm -rf "$D"
 
 # 3 negative. Clean iOS passes
 D="$(mk_ios_clean)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if [ "$RC" -eq 0 ]; then ok "Clean iOS passes (exit 0)"; else bad "Clean iOS passes (got $RC) :: $(echo "$OUT" | grep CRITICAL)"; fi
+if [ "$RC" -eq 0 ]; then ok "Clean iOS passes (exit 0)"; else bad "Clean iOS passes (got $RC) :: $(grep CRITICAL <<<"$OUT")"; fi
 rm -rf "$D"
 
 # 4 override. APP_STORE_GUARD_OK=1 allows despite critical
@@ -186,7 +186,7 @@ OUT="$(printf '{"tool_input":{"command":"ls -la"}}' | bash "$GUARD" 2>&1)"; RC=$
 
 # 6 hook mode. Submission command runs the scan
 D="$(mk_ios_bad)"; OUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "Hook mode runs scan on submission command" || bad "Hook mode runs scan (rc=$RC)"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Hook mode runs scan on submission command" || bad "Hook mode runs scan (rc=$RC)"
 rm -rf "$D"
 
 # 7 a non-existent dir does not crash and never reads as a clean pass
@@ -200,8 +200,7 @@ OUT="$(printf '%s' '{not valid json [[[ command : oops }}}' | bash "$GUARD" 2>&1
 # 9 stress. Empty stdin must not hang, and the named empty directory is not a project.
 D="$(mktemp -d)"
 OUT="$(printf '' | bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && printf '%s
-' "$OUT" | grep -q '^NOT CHECKED\.' && ok "Empty stdin handled" || bad "Empty stdin handled (got $RC)"
+[ "$RC" -eq 1 ] && grep -q '^NOT CHECKED\.' <<<"$OUT" && ok "Empty stdin handled" || bad "Empty stdin handled (got $RC)"
 rm -rf "$D"
 
 # 9b fail-open. Hook mode with an empty payload must not fall back to scanning the working directory
@@ -211,8 +210,8 @@ rm -rf "$D"
 
 # 10 precision. The four known false-positive scenarios must NOT fire (no false alarms).
 D="$(mk_ios_precision_safe)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if echo "$OUT" | grep -Eq 'STAGING-BACKEND|MISSING-USAGE-DESCRIPTION|BOTH-PLACEHOLDER|MISSING-ATT' || [ "$RC" -ne 0 ]; then
-  bad "Precision: false positives silent (rc=$RC, leaked: $(echo "$OUT" | grep -Eo 'STAGING-BACKEND|MISSING-USAGE-DESCRIPTION|BOTH-PLACEHOLDER|MISSING-ATT' | paste -sd, -))"
+if grep -Eq 'STAGING-BACKEND|MISSING-USAGE-DESCRIPTION|BOTH-PLACEHOLDER|MISSING-ATT' <<<"$OUT" || [ "$RC" -ne 0 ]; then
+  bad "Precision: false positives silent (rc=$RC, leaked: $(grep -Eo 'STAGING-BACKEND|MISSING-USAGE-DESCRIPTION|BOTH-PLACEHOLDER|MISSING-ATT' <<<"$OUT" | paste -sd, -))"
 else ok "Precision: #if-DEBUG localhost, INFOPLIST_KEY location, example.com-in-Tests, word Adjust all stay silent"; fi
 rm -rf "$D"
 
@@ -220,21 +219,21 @@ rm -rf "$D"
 D="$(mk_ios_precision_real)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 MISS=""
 for pat in STAGING-BACKEND MISSING-USAGE-DESCRIPTION BOTH-PLACEHOLDER MISSING-ATT; do
-  echo "$OUT" | grep -q "$pat" || MISS="$MISS $pat"
+  grep -q "$pat" <<<"$OUT" || MISS="$MISS $pat"
 done
 [ -z "$MISS" ] && ok "No blind spot: release localhost, no-usage location, AdjustConfig, lorem ipsum all still fire" || bad "No blind spot: missed$MISS"
 rm -rf "$D"
 
 # 12 Apple Privacy Nutrition Labels violation blocks
 D="$(mk_ios_bad_nutrition)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'APPLE-PRIVACY-NUTRITION-LABELS' && ok "Apple missing nutrition labels blocks" || bad "Apple missing nutrition labels blocks"
+grep -q 'APPLE-PRIVACY-NUTRITION-LABELS' <<<"$OUT" && ok "Apple missing nutrition labels blocks" || bad "Apple missing nutrition labels blocks"
 rm -rf "$D"
 
 # 13 Android user disclosures, AD_ID, runtime permission checks, health permissions block
 D="$(mk_android_bad_privacy)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 MISS_AND=""
 for pat in ANDROID-USER-DATA-DISCLOSURE ANDROID-ADVERTISING-ID ANDROID-RUNTIME-PERMISSIONS ANDROID-HEALTH-PERMISSIONS; do
-  echo "$OUT" | grep -q "$pat" || MISS_AND="$MISS_AND $pat"
+  grep -q "$pat" <<<"$OUT" || MISS_AND="$MISS_AND $pat"
 done
 [ -z "$MISS_AND" ] && ok "Android bad privacy checks all fire" || bad "Android bad privacy checks missed:$MISS_AND"
 rm -rf "$D"
@@ -243,17 +242,17 @@ rm -rf "$D"
 D="$(mk_web_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 MISS_WEB=""
 for pat in WEB-GDPR-COMPLIANCE WEB-COOKIE-CONSENT WEB-LOCAL-STORAGE WEB-SESSION-STORAGE WEB-INDEXEDDB WEB-TRACKING-TECHNOLOGIES; do
-  echo "$OUT" | grep -q "$pat" || MISS_WEB="$MISS_WEB $pat"
+  grep -q "$pat" <<<"$OUT" || MISS_WEB="$MISS_WEB $pat"
 done
 [ -z "$MISS_WEB" ] && [ "$RC" -eq 2 ] && ok "Web bad privacy checks all fire (exit 2)" || bad "Web bad privacy checks missed:$MISS_WEB or wrong exit code ($RC)"
 rm -rf "$D"
 
 # 15 Web clean privacy checks pass
 D="$(mk_web_clean)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if [ "$RC" -eq 0 ] && ! echo "$OUT" | grep -q 'WEB-'; then
+if [ "$RC" -eq 0 ] && ! grep -q 'WEB-' <<<"$OUT"; then
   ok "Web clean privacy passes (exit 0)"
 else
-  bad "Web clean privacy passes (got $RC) :: $(echo "$OUT" | grep -E 'WEB-')"
+  bad "Web clean privacy passes (got $RC) :: $(grep -E 'WEB-' <<<"$OUT")"
 fi
 rm -rf "$D"
 
@@ -262,7 +261,7 @@ D="$(mktemp -d)"; mkdir -p "$D"
 printf '{"name":"t"}' > "$D/package.json"
 printf '<html><body>Your subscription auto-renews monthly. Call us to cancel at 1-800-555-0100.</body></html>' > "$D/index.html"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'BOTH-SUBSCRIPTION-HARD-CANCEL' && ok "Subscription phone-only cancel blocks" || bad "Subscription phone-only cancel blocks"
+grep -q 'BOTH-SUBSCRIPTION-HARD-CANCEL' <<<"$OUT" && ok "Subscription phone-only cancel blocks" || bad "Subscription phone-only cancel blocks"
 rm -rf "$D"
 
 # 17 Subscription self-service cancel stays silent
@@ -270,7 +269,7 @@ D="$(mktemp -d)"; mkdir -p "$D"
 printf '{"name":"t"}' > "$D/package.json"
 printf '<html><body>Your membership auto-renews monthly. Cancel any time from Account Settings.</body></html>' > "$D/index.html"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if ! echo "$OUT" | grep -q 'BOTH-SUBSCRIPTION-HARD-CANCEL'; then
+if ! grep -q 'BOTH-SUBSCRIPTION-HARD-CANCEL' <<<"$OUT"; then
   ok "Subscription self-service cancel stays silent"
 else
   bad "Subscription self-service cancel stays silent"
@@ -279,7 +278,7 @@ rm -rf "$D"
 
 # 18 Flutter framework detected + privacy manifest gap blocks
 D="$(mk_flutter_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if echo "$OUT" | grep -q 'Flutter=1' && echo "$OUT" | grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' && [ "$RC" -eq 2 ]; then
+if grep -q 'Flutter=1' <<<"$OUT" && grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' <<<"$OUT" && [ "$RC" -eq 2 ]; then
   ok "Flutter detected, missing privacy manifest blocks"
 else
   bad "Flutter detected, missing privacy manifest blocks (rc=$RC)"
@@ -288,7 +287,7 @@ rm -rf "$D"
 
 # 19 React Native + undisclosed CodePush OTA fires (non-critical, does not block alone)
 D="$(mk_rn_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-if echo "$OUT" | grep -q 'ReactNative/Expo=1' && echo "$OUT" | grep -q 'RN-OTA-UNDECLARED'; then
+if grep -q 'ReactNative/Expo=1' <<<"$OUT" && grep -q 'RN-OTA-UNDECLARED' <<<"$OUT"; then
   ok "React Native detected, undisclosed CodePush OTA fires"
 else
   bad "React Native detected, undisclosed CodePush OTA fires"
@@ -298,7 +297,7 @@ rm -rf "$D"
 # 20 Ionic thin wrapper (WebView, <2 native plugins) fires as HIGH (advisory heuristic, not a
 # hard blocker per council review, since plugin-count is a proxy, not the real Apple 4.2 test)
 D="$(mk_ionic_thin_wrapper)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-if echo "$OUT" | grep -q 'Ionic/Capacitor/Cordova=1' && echo "$OUT" | grep -q 'IONIC-4.2-THIN-WRAPPER'; then
+if grep -q 'Ionic/Capacitor/Cordova=1' <<<"$OUT" && grep -q 'IONIC-4.2-THIN-WRAPPER' <<<"$OUT"; then
   ok "Ionic thin wrapper fires as high-severity advisory on 4.2 minimum functionality"
 else
   bad "Ionic thin wrapper fires as high-severity advisory on 4.2 minimum functionality"
@@ -307,7 +306,7 @@ rm -rf "$D"
 
 # 21 Ionic with 3 distinct native-feel plugins does NOT trip the thin-wrapper false positive
 D="$(mk_ionic_native_shell)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-if ! echo "$OUT" | grep -q 'IONIC-4.2-THIN-WRAPPER'; then
+if ! grep -q 'IONIC-4.2-THIN-WRAPPER' <<<"$OUT"; then
   ok "Ionic with real native plugin shell stays silent on thin-wrapper"
 else
   bad "Ionic with real native plugin shell stays silent on thin-wrapper (false positive)"
@@ -318,13 +317,13 @@ rm -rf "$D"
 MISS_CMD=""
 for cmd in "flutter build ipa --release" "npx cap sync ios" "ionic capacitor build ios --prod" "eas build --platform ios" "cordova build ios --release"; do
   OUT="$(printf '{"tool_input":{"command":"%s"}}' "$cmd" | bash "$GUARD" 2>&1)"
-  echo "$OUT" | grep -q 'App Store Compliance Guard' || MISS_CMD="$MISS_CMD [$cmd]"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" || MISS_CMD="$MISS_CMD [$cmd]"
 done
 [ -z "$MISS_CMD" ] && ok "Submission regex catches flutter/cap/ionic/eas/cordova build commands" || bad "Submission regex missed:$MISS_CMD"
 
 # 23 Council-found bug fix: Flutter Android-only build must NOT trigger the iOS-only privacy check
 D="$(mk_flutter_android_only)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-if ! echo "$OUT" | grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING'; then
+if ! grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' <<<"$OUT"; then
   ok "Flutter Android-only build stays silent on iOS-only privacy check"
 else
   bad "Flutter Android-only build wrongly fired the iOS-only privacy check (rc=$RC)"
@@ -333,7 +332,7 @@ rm -rf "$D"
 
 # 24 Council-found bug fix: monorepo detection scans every package.json, not just the first
 D="$(mk_rn_monorepo)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-if echo "$OUT" | grep -q 'ReactNative/Expo=1'; then
+if grep -q 'ReactNative/Expo=1' <<<"$OUT"; then
   ok "Monorepo React Native detected via nested apps/mobile/package.json"
 else
   bad "Monorepo React Native detected via nested apps/mobile/package.json"
@@ -342,7 +341,7 @@ rm -rf "$D"
 
 # 25 Council-found bug fix: an unrelated config.xml (no Cordova widget marker) must not flip IS_IONIC
 D="$(mk_unrelated_config_xml)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-if echo "$OUT" | grep -q 'Ionic/Capacitor/Cordova=0'; then
+if grep -q 'Ionic/Capacitor/Cordova=0' <<<"$OUT"; then
   ok "Unrelated config.xml (no widget marker) stays silent on Ionic detection"
 else
   bad "Unrelated config.xml (no widget marker) stays silent on Ionic detection"
@@ -353,7 +352,7 @@ rm -rf "$D"
 D="$(mk_flutter_both_platforms)"
 OUT_APK="$(printf '{"tool_input":{"command":"flutter build apk --release"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"
 OUT_IPA="$(printf '{"tool_input":{"command":"flutter build ipa --release"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"
-if ! echo "$OUT_APK" | grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' && echo "$OUT_IPA" | grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING'; then
+if ! grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' <<<"$OUT_APK" && grep -q 'FLUTTER-PRIVACY-MANIFEST-MISSING' <<<"$OUT_IPA"; then
   ok "Command-aware gate: apk build silent, ipa build fires, on the SAME both-platforms repo"
 else
   bad "Command-aware gate: apk build silent, ipa build fires, on the SAME both-platforms repo"
@@ -366,7 +365,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } }\n' > "$D/app/build.gradle"
 printf 'val donate = "https://opencollective.com/example/donate"\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && ok "Open Collective donate link fires the Payments finding" || bad "Open Collective donate link fires the Payments finding"
+grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT" && ok "Open Collective donate link fires the Payments finding" || bad "Open Collective donate link fires the Payments finding"
 rm -rf "$D"
 
 # 28 Play billing with no refund-review handling surfaces the chargeback-liability finding
@@ -375,7 +374,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } }\n' > "$D/app/build.gradle"
 printf 'import com.android.billingclient.api.BillingClient\nval c = BillingClient.newBuilder(ctx)\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-CHARGEBACK-LIABILITY' && ok "Play billing without ReviewRefund handling surfaces chargeback liability" || bad "Play billing without ReviewRefund handling surfaces chargeback liability"
+grep -q 'GOOGLE-PLAY-CHARGEBACK-LIABILITY' <<<"$OUT" && ok "Play billing without ReviewRefund handling surfaces chargeback liability" || bad "Play billing without ReviewRefund handling surfaces chargeback liability"
 rm -rf "$D"
 
 # 29 Play billing WITH refund-review handling stays silent on the chargeback finding
@@ -384,7 +383,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } }\n' > "$D/app/build.gradle"
 printf 'import com.android.billingclient.api.BillingClient\nfun onRtdn(n: PendingRefundReviewNotification) { reviewRefund(n) }\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-PLAY-CHARGEBACK-LIABILITY ' && bad "Play billing with ReviewRefund handling stays silent" || ok "Play billing with ReviewRefund handling stays silent"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-PLAY-CHARGEBACK-LIABILITY ' <<<"$OUT" && bad "Play billing with ReviewRefund handling stays silent" || ok "Play billing with ReviewRefund handling stays silent"
 rm -rf "$D"
 
 # 30 SIWA relay allowlist with only the old domain fires
@@ -392,7 +391,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'let ok = email.hasSuffix("privaterelay.appleid.com")\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-4.0-SIWA-RELAY-DOMAIN' && ok "SIWA relay allowlist missing private.icloud.com fires" || bad "SIWA relay allowlist missing private.icloud.com fires"
+grep -q 'APPLE-4.0-SIWA-RELAY-DOMAIN' <<<"$OUT" && ok "SIWA relay allowlist missing private.icloud.com fires" || bad "SIWA relay allowlist missing private.icloud.com fires"
 rm -rf "$D"
 
 # 31 SIWA relay allowlist with both domains stays silent
@@ -400,7 +399,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'let ok = email.hasSuffix("privaterelay.appleid.com") || email.hasSuffix("private.icloud.com")\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-4\.0-SIWA-RELAY-DOMAIN ' && bad "SIWA relay allowlist with both domains stays silent" || ok "SIWA relay allowlist with both domains stays silent"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-4\.0-SIWA-RELAY-DOMAIN ' <<<"$OUT" && bad "SIWA relay allowlist with both domains stays silent" || ok "SIWA relay allowlist with both domains stays silent"
 rm -rf "$D"
 
 # 32 External purchase link with no storefront gating fires
@@ -408,7 +407,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'ExternalPurchaseLink.open()\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-3.1.1-EXTERNAL-LINK-REGION-GATING' && ok "External purchase link without storefront gating fires" || bad "External purchase link without storefront gating fires"
+grep -q 'APPLE-3.1.1-EXTERNAL-LINK-REGION-GATING' <<<"$OUT" && ok "External purchase link without storefront gating fires" || bad "External purchase link without storefront gating fires"
 rm -rf "$D"
 
 # 33 External purchase link gated on the storefront stays silent
@@ -416,7 +415,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'if Storefront.current?.countryCode == "USA" { ExternalPurchaseLink.open() }\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-3\.1\.1-EXTERNAL-LINK-REGION-GATING ' && bad "External purchase link gated on storefront stays silent" || ok "External purchase link gated on storefront stays silent"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-3\.1\.1-EXTERNAL-LINK-REGION-GATING ' <<<"$OUT" && bad "External purchase link gated on storefront stays silent" || ok "External purchase link gated on storefront stays silent"
 rm -rf "$D"
 
 # 34 Declared Age Range without RESCIND_CONSENT fires
@@ -424,7 +423,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'let r = DeclaredAgeRange.request()\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-5.1.1-RESCIND-CONSENT-UNHANDLED' && ok "Declared Age Range without RESCIND_CONSENT fires" || bad "Declared Age Range without RESCIND_CONSENT fires"
+grep -q 'APPLE-5.1.1-RESCIND-CONSENT-UNHANDLED' <<<"$OUT" && ok "Declared Age Range without RESCIND_CONSENT fires" || bad "Declared Age Range without RESCIND_CONSENT fires"
 rm -rf "$D"
 
 # 35 On-Demand Resources usage fires the deprecation finding
@@ -432,7 +431,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'let req = NSBundleResourceRequest(tags: ["level2"])\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-ODR-DEPRECATED-27' && ok "On-Demand Resources usage fires" || bad "On-Demand Resources usage fires"
+grep -q 'APPLE-ODR-DEPRECATED-27' <<<"$OUT" && ok "On-Demand Resources usage fires" || bad "On-Demand Resources usage fires"
 rm -rf "$D"
 
 # 36 READ_CONTACTS on an API 37 target fires the contact-picker finding
@@ -441,7 +440,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 37 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'val p = "android.permission.READ_CONTACTS"\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-CONTACTS-PICKER-REQUIRED' && ok "READ_CONTACTS at API 37 fires contact-picker finding" || bad "READ_CONTACTS at API 37 fires contact-picker finding"
+grep -q 'GOOGLE-CONTACTS-PICKER-REQUIRED' <<<"$OUT" && ok "READ_CONTACTS at API 37 fires contact-picker finding" || bad "READ_CONTACTS at API 37 fires contact-picker finding"
 rm -rf "$D"
 
 # 37 READ_CONTACTS on an API 36 target stays silent on the API 37 finding
@@ -450,7 +449,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'val p = "android.permission.READ_CONTACTS"\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' && bad "READ_CONTACTS at API 36 stays silent on the API 37 finding" || ok "READ_CONTACTS at API 36 stays silent on the API 37 finding"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-CONTACTS-PICKER-REQUIRED ' <<<"$OUT" && bad "READ_CONTACTS at API 36 stays silent on the API 37 finding" || ok "READ_CONTACTS at API 36 stays silent on the API 37 finding"
 rm -rf "$D"
 
 # 38 Local network discovery on API 37 without ACCESS_LOCAL_NETWORK fires
@@ -459,7 +458,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 37 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'val nsd = getSystemService(NsdManager::class.java)\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'ANDROID-LOCAL-NETWORK-PERMISSION' && ok "NsdManager at API 37 without ACCESS_LOCAL_NETWORK fires" || bad "NsdManager at API 37 without ACCESS_LOCAL_NETWORK fires"
+grep -q 'ANDROID-LOCAL-NETWORK-PERMISSION' <<<"$OUT" && ok "NsdManager at API 37 without ACCESS_LOCAL_NETWORK fires" || bad "NsdManager at API 37 without ACCESS_LOCAL_NETWORK fires"
 rm -rf "$D"
 
 # 39 Foreground service used for geofencing fires
@@ -468,7 +467,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'val perm = "android.permission.FOREGROUND_SERVICE_LOCATION"; fun geofenceLoop() {}\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-FGS-GEOFENCE-REMOVED' && ok "FGS geofencing fires" || bad "FGS geofencing fires"
+grep -q 'GOOGLE-FGS-GEOFENCE-REMOVED' <<<"$OUT" && ok "FGS geofencing fires" || bad "FGS geofencing fires"
 rm -rf "$D"
 
 # 40 Random chat app without minor blocking fires critical
@@ -477,7 +476,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'val tagline = "random chat with strangers"\n' > "$D/app/src/main/java/t/Src.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-ANON-CHAT-MINOR-BLOCK' && ok "Random chat without minor blocking fires" || bad "Random chat without minor blocking fires"
+grep -q 'GOOGLE-ANON-CHAT-MINOR-BLOCK' <<<"$OUT" && ok "Random chat without minor blocking fires" || bad "Random chat without minor blocking fires"
 rm -rf "$D"
 
 # 41 Release build without minifyEnabled true fires the R8 finding
@@ -487,7 +486,7 @@ printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { m
 printf 'val x = 1\n' > "$D/app/src/main/java/t/Src.kt"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled false } } }\n' > "$D/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' && ok "Missing R8 minify fires" || bad "Missing R8 minify fires"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<<"$OUT" && ok "Missing R8 minify fires" || bad "Missing R8 minify fires"
 rm -rf "$D"
 
 # 42 Pipeline script calling the removed ASC age-rating endpoint fires critical
@@ -495,7 +494,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf '// curl https://api.appstoreconnect.apple.com/v1/appStoreVersions/123/ageRatingDeclaration\n' > "$D/App/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED' && ok "Removed ASC age-rating endpoint in a script fires" || bad "Removed ASC age-rating endpoint in a script fires"
+grep -q 'APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED' <<<"$OUT" && ok "Removed ASC age-rating endpoint in a script fires" || bad "Removed ASC age-rating endpoint in a script fires"
 rm -rf "$D"
 
 # 43 A vendored build.gradle.kts under node_modules must not switch the Android section on for an iOS-only app
@@ -503,7 +502,7 @@ D="$(mktemp -d)"; mkdir -p "$D/node_modules/react-native" "$D/ios"
 printf '{"name":"x"}' > "$D/package.json"
 touch "$D/node_modules/react-native/build.gradle.kts" "$D/ios/Podfile"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-if echo "$OUT" | grep -q 'Android=0' && ! echo "$OUT" | grep -Eq '^\s+\[(CRITICAL|HIGH|MEDIUM)\]\s+(ANDROID|GOOGLE)-'; then ok "Vendored gradle file does not flip Android on"; else bad "Vendored gradle file does not flip Android on"; fi
+if grep -q 'Android=0' <<<"$OUT" && ! grep -Eq '^\s+\[(CRITICAL|HIGH|MEDIUM)\]\s+(ANDROID|GOOGLE)-' <<<"$OUT"; then ok "Vendored gradle file does not flip Android on"; else bad "Vendored gradle file does not flip Android on"; fi
 rm -rf "$D"
 
 # 44 NSPrivacyTracking true with no NSPrivacyTrackingDomains is the ITMS-91064 upload rejection and must block
@@ -511,7 +510,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/App/Info.plist"
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><true/><key>NSPrivacyTrackingDomains</key><array/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' && [ "$RC" -eq 2 ] && ok "Tracking true with empty domains blocks" || bad "Tracking true with empty domains blocks (rc=$RC)"
+grep -q 'APPLE-ITMS-91064-TRACKING-NO-DOMAINS' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Tracking true with empty domains blocks" || bad "Tracking true with empty domains blocks (rc=$RC)"
 rm -rf "$D"
 
 # 45 A manifest that is not a plist cannot be compiled by Xcode, so it is a finding, never a silent pass
@@ -519,7 +518,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/App/Info.plist"
 printf '{}' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-MANIFEST-UNREADABLE' && ok "Malformed manifest fires" || bad "Malformed manifest fires"
+grep -q 'APPLE-MANIFEST-UNREADABLE' <<<"$OUT" && ok "Malformed manifest fires" || bad "Malformed manifest fires"
 rm -rf "$D"
 
 # 46 A manifest inside a Tests dir is a fixture, not a shipped manifest, and is not validated
@@ -528,7 +527,7 @@ printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></pl
 printf '%s' "$PLIST_EMPTY" > "$D/App/PrivacyInfo.xcprivacy"
 printf '{}' > "$D/AppTests/Fixtures/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'APPLE-MANIFEST-UNREADABLE' && bad "Manifest fixture under Tests is skipped" || ok "Manifest fixture under Tests is skipped"
+grep -q 'APPLE-MANIFEST-UNREADABLE' <<<"$OUT" && bad "Manifest fixture under Tests is skipped" || ok "Manifest fixture under Tests is skipped"
 
 # 47 A Python virtualenv inside the project is not app source. Its vendored JSON mentions betting,
 # background location, and localhost, none of which the app ships.
@@ -537,7 +536,7 @@ printf '<plist/>' > "$D/App/Info.plist"
 printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf '{"a": "fixed-odds betting", "b": "ACCESS_BACKGROUND_LOCATION", "c": "http://localhost:8080"}\n' > "$D/tool/.venv/lib/python3.12/site-packages/api/discovery.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(APPLE-GAMBLING-BRAZIL-LICENSE|APPLE-2\.1-STAGING-BACKEND|GOOGLE-PERM-BACKGROUND-LOCATION) ' && bad "Virtualenv contents are not scanned as app source" || ok "Virtualenv contents are not scanned as app source"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(APPLE-GAMBLING-BRAZIL-LICENSE|APPLE-2\.1-STAGING-BACKEND|GOOGLE-PERM-BACKGROUND-LOCATION) ' <<<"$OUT" && bad "Virtualenv contents are not scanned as app source" || ok "Virtualenv contents are not scanned as app source"
 rm -rf "$D"
 
 # 48 Many privacy manifests, as every CocoaPods or SPM project has. `find | grep -q .` exited 141
@@ -549,7 +548,7 @@ printf '<plist><dict></dict></plist>' > "$D/ios/Runner/Info.plist"
 printf '{}' > "$D/ios/Runner/PrivacyInfo.xcprivacy"
 for i in $(seq 1 1500); do mkdir -p "$D/ios/Pods/SomeVendoredPod$i/Resources"; printf '{}' > "$D/ios/Pods/SomeVendoredPod$i/Resources/PrivacyInfo.xcprivacy"; done
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(FLUTTER|APPLE)-PRIVACY-MANIFEST-MISSING ' && bad "Existing privacy manifest is found among many (no SIGPIPE under pipefail)" || ok "Existing privacy manifest is found among many (no SIGPIPE under pipefail)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(FLUTTER|APPLE)-PRIVACY-MANIFEST-MISSING ' <<<"$OUT" && bad "Existing privacy manifest is found among many (no SIGPIPE under pipefail)" || ok "Existing privacy manifest is found among many (no SIGPIPE under pipefail)"
 rm -rf "$D"
 
 # 49 A project that itself sits under folders named build and test is still scanned. Exclusions
@@ -557,14 +556,14 @@ rm -rf "$D"
 P="$(mktemp -d)"; D="$P/build/test/app"; mkdir -p "$D"
 S="$(mk_ios_bad)"; cp -R "$S/." "$D/"; rm -rf "$S"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' && [ "$RC" -eq 2 ] && ok "Project under build/ and test/ parent folders is still scanned" || bad "Project under build/ and test/ parent folders is still scanned (rc=$RC)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Project under build/ and test/ parent folders is still scanned" || bad "Project under build/ and test/ parent folders is still scanned (rc=$RC)"
 rm -rf "$P"
 
 # 50 NSPrivacyCollectedDataTypes lives in PrivacyInfo.xcprivacy, so declaring it there satisfies the check.
 D="$(mk_ios_bad_nutrition)"
 printf '<plist><dict><key>NSPrivacyCollectedDataTypes</key><array/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-PRIVACY-NUTRITION-LABELS ' && bad "Privacy manifest declaring collected data types satisfies nutrition labels" || ok "Privacy manifest declaring collected data types satisfies nutrition labels"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-PRIVACY-NUTRITION-LABELS ' <<<"$OUT" && bad "Privacy manifest declaring collected data types satisfies nutrition labels" || ok "Privacy manifest declaring collected data types satisfies nutrition labels"
 rm -rf "$D"
 
 # 51 Lowercase test folders (Flutter test/ and integration_test/, JS tests/) never ship either.
@@ -573,21 +572,21 @@ printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { api.delete("/users/me") }\n' > "$D/App/A.swift"
 printf '// the outgoing page must finish sliding after it is deactivated\n' > "$D/test/T.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "Words in a lowercase test/ folder are not app source" || ok "Words in a lowercase test/ folder are not app source"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && bad "Words in a lowercase test/ folder are not app source" || ok "Words in a lowercase test/ folder are not app source"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { accountService.remove() }\n' > "$D/App/Settings.swift"
 printf 'func remove() { api.post("/users/me/deactivate") }\n' > "$D/App/AccountService.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-split an account deactivation endpoint in another file still counts" || bad "acct-split an account deactivation endpoint in another file still counts"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && ok "acct-split an account deactivation endpoint in another file still counts" || bad "acct-split an account deactivation endpoint in another file still counts"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { UIApplication.shared.open(Links.accountRemoval) }\n' > "$D/App/Settings.swift"
 printf 'enum Links { static let accountRemoval = URL(string: "mailto:help@acme.example.io?subject=Delete")! }\n' > "$D/App/Links.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-mailto a deletion mailto kept in another file still counts" || bad "acct-mailto a deletion mailto kept in another file still counts"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && ok "acct-mailto a deletion mailto kept in another file still counts" || bad "acct-mailto a deletion mailto kept in another file still counts"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
@@ -595,21 +594,21 @@ printf 'func deleteAccount() { api.delete("/me") }\n' > "$D/App/Settings.swift"
 printf 'func disconnectDevice() { api.post("/devices/deactivate") }\n' > "$D/App/Device.swift"
 printf 'let deleteButton = Button("Delete") { deleteAccount() }\n' > "$D/App/DeleteButton.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "acct-device a device deactivation endpoint is not account removal" || ok "acct-device a device deactivation endpoint is not account removal"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && bad "acct-device a device deactivation endpoint is not account removal" || ok "acct-device a device deactivation endpoint is not account removal"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { accountService.remove() }\n' > "$D/App/Settings.swift"
 printf 'func remove() { api.post("/accounts/deactivate") }\n' > "$D/App/AccountService.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-accounts an /accounts/deactivate endpoint in another file still counts" || bad "acct-accounts an /accounts/deactivate endpoint in another file still counts"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && ok "acct-accounts an /accounts/deactivate endpoint in another file still counts" || bad "acct-accounts an /accounts/deactivate endpoint in another file still counts"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { UIApplication.shared.open(Links.accountRemoval) }\n' > "$D/App/Settings.swift"
 printf 'enum Links { static let accountRemoval = URL(string: "mailto:help@acme.example.io")! }\n' > "$D/App/Links.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "acct-const a mailto on an account removal line still counts" || bad "acct-const a mailto on an account removal line still counts"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && ok "acct-const a mailto on an account removal line still counts" || bad "acct-const a mailto on an account removal line still counts"
 rm -rf "$D"
 # A support mailto: link or a deactivate call in another file is not the way the account is removed.
 D="$(mktemp -d)"; mkdir -p "$D/App"
@@ -619,20 +618,20 @@ printf 'let support = URL(string: "mailto:help@acme.example.io")\n' > "$D/App/Su
 printf 'let deleteButton = Button("Delete") { deleteAccount() }\n' > "$D/App/DeleteButton.swift"
 printf 'func pageDidHide() { player.deactivate() }\n' > "$D/App/Pager.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && bad "dw-1 a mailto: or deactivate in another file is not the deletion path" || ok "dw-1 a mailto: or deactivate in another file is not the deletion path"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && bad "dw-1 a mailto: or deactivate in another file is not the deletion path" || ok "dw-1 a mailto: or deactivate in another file is not the deletion path"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'let support = URL(string: "mailto:help@acme.example.io")\n' > "$D/App/Support.swift"
 printf 'func deleteAccount() {\n  open(URL(string: "mailto:help@acme.example.io?subject=Delete")!)\n}\n' > "$D/App/Settings.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -A1 'APPLE-ACCOUNT-DELETION-WEAK' | grep -q 'file\. App/Settings\.swift:2' && ok "dw-2 a deletion that only opens a mailto: link is flagged at that link" || bad "dw-2 a deletion that only opens a mailto: link is flagged at that link"
+grep -q 'file\. App/Settings\.swift:2' <<<"$(grep -A1 'APPLE-ACCOUNT-DELETION-WEAK' <<<"$OUT")" && ok "dw-2 a deletion that only opens a mailto: link is flagged at that link" || bad "dw-2 a deletion that only opens a mailto: link is flagged at that link"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'func deleteAccount() { api.post("/users/me/deactivate") }\n' > "$D/App/Account.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' && ok "dw-3 a deletion that only deactivates is flagged" || bad "dw-3 a deletion that only deactivates is flagged"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT" && ok "dw-3 a deletion that only deactivates is flagged" || bad "dw-3 a deletion that only deactivates is flagged"
 rm -rf "$D"
 # The deletion is followed into the functions and constants it calls in other files.
 dw_case() {  # name expect(fire|quiet) file content [file content ...]
@@ -640,7 +639,7 @@ dw_case() {  # name expect(fire|quiet) file content [file content ...]
   printf '<plist/>' > "$D/App/Info.plist"
   while [ "$#" -ge 2 ]; do mkdir -p "$(dirname "$D/$1")"; printf '%b' "$2" > "$D/$1"; shift 2; done
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  if echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK '; then got=fire; else got=quiet; fi
+  if grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-ACCOUNT-DELETION-WEAK ' <<<"$OUT"; then got=fire; else got=quiet; fi
   [ "$got" = "$want" ] && ok "$name" || bad "$name"
   rm -rf "$D"
 }
@@ -1279,6 +1278,95 @@ fl_case "rs-65 a same named no-op method does not clear another type's deletion"
   App/R.swift "$ZROOT" \
   App/Settings.swift 'struct Settings: View {\n  var body: some View {\n    Button("Delete") { Noop.deleteAccount() }\n  }\n}\n' \
   "$HELPF" "$HELPC"
+# A # line inside a JS template literal is string text, never a directive (#2448). The trusted parser
+# marks template text. Without it the follower reads the file as before, which the last control pins.
+TPLDEL='async function deleteAccount() {\n  const req = new Request("https://api.x.io/users/me", { method: "DELETE" });\n  await fetch(req);\n}\ndeleteAccount();\n'
+TPLLIVE='async function deleteAccount() { await axios.delete("/users/me"); }\ndeleteAccount();\n'
+DELJS="$(cd / && node -e 'process.stdout.write(require.resolve(process.argv[1]))' "${BABEL_PARSER_DIR:-$(npm root -g 2>/dev/null)/@babel/parser}" 2>/dev/null)"
+if [ -n "$DELJS" ]; then
+export ASC_DEL_JS_PARSER="$DELJS"
+fl_case "rs-66 an #if 0 line inside a template literal does not hide the deletion after it" "CLEAN" \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
+fl_case "rs-66b an #if DEBUG line inside a template literal does not hide the deletion after it" "CLEAN" \
+  App/account.ts "const HELP = \`\n#if DEBUG\n\`;\n$TPLDEL"
+fl_case "rs-66c a deletion quoted in a template after an #if 0 line is still no proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `\n#if 0\n    await axios.delete("/users/me");\n  `;\n}\ndeleteAccount();\n'
+# A template inside a template expression nests, and its closing brace returns to the outer template.
+fl_case "rs-66d an #if 0 in a nested template and an #endif in the outer one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer ${`\n#if 0\n`}\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66e an #if 0 in the outer template and an #endif in a nested one both stay string text" "CLEAN" \
+  App/account.ts 'const HELP = `outer\n#if 0\n${`\n#endif\n`}`;\n'"$TPLLIVE"
+fl_case "rs-66f an #if 0 after a closed nested template stays in the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `a ${`b`} c\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66g an object literal brace in a template expression keeps the outer template" "CLEAN" \
+  App/account.ts 'const HELP = `${ {k: 1}.k + `\n#if 0\n` }`;\n'"$TPLLIVE"
+fl_case "rs-66h a deletion inside a nested template is string text, not proof" "UNSURE" \
+  App/account.ts 'async function deleteAccount() {\n  const example = `outer ${`\n#if 0\n    await axios.delete("/users/me");\n`}`;\n}\ndeleteAccount();\n'
+fl_case "rs-66i a regex holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /}/.test("") + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66j a block comment holding a brace in a template expression keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ /* } */ 1 + `\n#if 0\n` }\n#endif\n`;\n'"$TPLLIVE"
+fl_case "rs-66k a line comment holding a template opener keeps the template" "CLEAN" \
+  App/account.ts 'const HELP = `${ 1 // ${\n}\n#if 0\n`;\n'"$TPLLIVE"
+fl_case "rs-66l a real #if 0 outside any template still hides the deletion" "UNSURE" \
+  App/account.ts 'const HELP = `x`;\n#if 0\nasync function deleteAccount() { await axios.delete("/users/me"); }\n#endif\ndeleteAccount();\n'
+fl_case "rs-66o a deletion after a closing backtick on the same line is read as code" "CLEAN" \
+  App/account.ts 'async function deleteAccount() {\n  const t = `long\nexample`; await axios.delete("/users/me");\n}\ndeleteAccount();\n'
+fl_case "rs-66p a call to the deletion after a closing backtick on the same line is a use" "CLEAN" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nconst t = `a\nb`; deleteAccount();\n'
+fl_case "rs-66q a path in a template argument of a real call is still read" "CLEAN" \
+  App/account.ts 'const API = "https://api.x.io";\nexport async function deleteAccount() {\n  await fetch(`${API}/users/me`, { method: "DELETE" });\n}\ndeleteAccount();\n'
+fl_case "rs-66r a caller written only in template text does not reach the deletion" "UNSURE" \
+  App/account.ts 'async function deleteAccount() { await axios.delete("/users/me"); }\nfunction openSettings() { deleteAccount(); }\nconst doc = `\nopenSettings();\n`;\n'
+unset ASC_DEL_JS_PARSER
+dw_case "rs-66n the guard finds the parser itself and keeps a template #if 0 from hiding the deletion" quiet \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL" \
+  App/c.ts 'export const C = "mailto:help@x.io";\n'
+else
+  echo "SKIP  rs-66 to rs-66l need node and @babel/parser"
+fi
+fl_case "rs-66m with no parser an #if 0 inside a template is read as before" "UNSURE" \
+  App/account.ts "const HELP = \`\n#if 0\n\`;\n$TPLDEL"
+# Send ordering. Each case failed a changed copy of the check that every other case passed (#2448).
+fl_case "rs-67 a send earlier on the line that sets DELETE is not a deletion" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  _ = try await URLSession.shared.data(for: request); request.httpMethod = "DELETE"\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67b a request replaced after its send on the same line was still sent with DELETE" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request); request = URLRequest(url: URL(string: "https://api.x.io/health")!)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67c a method changed after the first send keeps the first send a deletion" "CLEAN" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n  request.httpMethod = "GET"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67d a request named only five lines after a send of another request is not sent" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: URLRequest(url: URL(string: "https://api.x.io/health")!))\n  let a = 1\n  let b = 2\n  let c = 3\n  print(request)\n}\n' \
+  "$BTN" "$BTNC"
+fl_case "rs-67e a self.request assignment beside the local request drops the path proof" "UNSURE" \
+  App/S.swift 'func deleteAccount() async throws {\n  var request = URLRequest(url: URL(string: "https://api.x.io/account")!)\n  self.request = URLRequest(url: URL(string: "https://api.x.io/devices/me")!)\n  request.httpMethod = "DELETE"\n  _ = try await URLSession.shared.data(for: request)\n}\n' \
+  "$BTN" "$BTNC"
+# Reassignment of the id handed on. Each case failed a changed copy of the check that every other case passed.
+RAWIPE='func wipe(uid: String) {\n  api.delete("/users/\\(uid)")\n}\n'
+fl_case "rs-67f a user.id set from the signed in auth user stays the user id" "CLEAN" \
+  App/S.swift "func deleteAccount() {\n  user.id = Auth.auth().currentUser!.uid\n  wipe(uid: user.id)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67g a uid set to the user id twice, once under DEBUG, stays the user id" "CLEAN" \
+  App/S.swift "func deleteAccount() {\n  var uid = userId\n#if DEBUG\n  uid = userId\n#endif\n  wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67h a uid set to a friend on the line of the call is not the user id" "UNSURE" \
+  App/S.swift "func deleteAccount() {\n  let uid = friend.id; wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67i a uid set to a friend on the function line is not the user id" "UNSURE" \
+  App/S.swift "func deleteAccount() { let uid = friend.id\n  wipe(uid: uid)\n}\n$RAWIPE" \
+  "$BTN" "$BTNC"
+fl_case "rs-67j a property set to the user id only under DEBUG is not the Release id" "UNSURE" \
+  App/S.swift "class VM {\n  var target = friend.id\n  func deleteAccount() {\n#if DEBUG\n    target = userId\n#endif\n    wipe(uid: target)\n  }\n  func wipe(uid: String) {\n    api.delete(\"/users/\\\\(uid)\")\n  }\n}\n" \
+  "$BTN" "$BTNC"
+# Known gaps, pinned so a change to them is seen (#2448). Both are read as main reads them.
+fl_case "rs-68 a uid argument from outside the function is trusted, a known gap" "CLEAN" \
+  App/S.swift 'func deleteAccount(uid: String) {\n  api.delete("/users/\\(uid)")\n}\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount(uid: uid) }\n'
+fl_case "rs-68b a deletion inside while false is not read as dead, a known gap" "CLEAN" \
+  App/S.swift 'func deleteAccount() {\n  while false {\n    api.delete("/users/me")\n  }\n}\n' \
+  "$BTN" "$BTNC"
 dw_case "rs-12 a sensor deactivate endpoint does not cancel a real deletion" quiet \
   App/S.swift 'func deleteAccount() {\n  api.delete("/users/me")\n}\n' \
   App/Sensor.swift 'func stop() { api.post("/sensors/deactivate") }\n' \
@@ -1517,10 +1605,54 @@ mk_flutter_pay() {
   echo "$d"
 }
 D="$(mk_flutter_pay '  in_app_purchase: ^3.2.0\n')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(GOOGLE-PLAY-BILLING|APPLE-3\.1\.1-EXTERNAL-PAYMENT) ' && bad "Store purchase plugin satisfies both IAP checks" || ok "Store purchase plugin satisfies both IAP checks"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(GOOGLE-PLAY-BILLING|APPLE-3\.1\.1-EXTERNAL-PAYMENT) ' <<<"$OUT" && bad "Store purchase plugin satisfies both IAP checks" || ok "Store purchase plugin satisfies both IAP checks"
 rm -rf "$D"
 D="$(mk_flutter_pay '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING' && echo "$OUT" | grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' && ok "Payment SDK with no store plugin still fires both IAP checks" || bad "Payment SDK with no store plugin still fires both IAP checks"
+grep -q 'GOOGLE-PLAY-BILLING' <<<"$OUT" && grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' <<<"$OUT" && ok "Payment SDK with no store plugin still fires both IAP checks" || bad "Payment SDK with no store plugin still fires both IAP checks"
+rm -rf "$D"
+# @braintree/sanitize-url, which mermaid pulls in, is a URL helper, not the Braintree payment SDK.
+mk_braintree() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/android/app/src/main"
+  printf '<manifest package="t"/>' > "$d/android/app/src/main/AndroidManifest.xml"
+  printf 'dependencies { %s }\n' "$1" > "$d/android/app/build.gradle"
+  printf '{"dependencies":{"react-native":"0.76.0","mermaid":"^11.4.0"}}' > "$d/package.json"
+  printf '{"packages":{"node_modules/@braintree/sanitize-url":{"version":"7.1.1"}}}' > "$d/package-lock.json"
+  echo "$d"
+}
+D="$(mk_braintree '')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/sanitize-url is not a payment SDK" || ok "@braintree/sanitize-url is not a payment SDK"
+rm -rf "$D"
+D="$(mk_braintree 'implementation "com.braintreepayments.api:drop-in:6.16.0"')"; rm -f "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Braintree Android SDK still fires Play Billing" || bad "Braintree Android SDK still fires Play Billing"
+rm -rf "$D"
+# Plugins that wrap Braintree under other names still fire, as on main.
+for dep in '"cordova-plugin-braintree":"1.0.0"' '"@capgo/capacitor-braintree":"7.0.0"' '"braintree-web-drop-in":"1.43.0"'; do
+  D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf '{"dependencies":{"react-native":"0.76.0",%s}}' "$dep" > "$D/package.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Braintree plugin $dep still fires Play Billing" || bad "Braintree plugin $dep still fires Play Billing"
+  rm -rf "$D"
+done
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; printf 'dependencies:\n  braintree_flutter_plus: ^4.0.0\n' > "$D/pubspec.yaml"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Flutter braintree_flutter_plus still fires Play Billing" || bad "Flutter braintree_flutter_plus still fires Play Billing"
+rm -rf "$D"
+# iOS. A type, a local component or a place name called Braintree is not the payment SDK.
+mk_bt_ios() {
+  local d f; d="$(mktemp -d)"; f="$1"; shift; mkdir -p "$d/ios/App"
+  printf '<plist><dict></dict></plist>' > "$d/ios/App/Info.plist"; printf '{}' > "$d/ios/App/PrivacyInfo.xcprivacy"
+  printf '%s\n' "$@" > "$d/ios/App/$f"; echo "$d"
+}
+D="$(mk_bt_ios Town.swift 'import SwiftUI' 'struct BraintreeView: View { var body: some View { Text("Braintree") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "The town name Braintree in UI text is not a payment SDK" || ok "The town name Braintree in UI text is not a payment SDK"
+rm -rf "$D"
+# An Ionic Native import path holds braintree/ after a slash and still fires.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/src"; printf '%s' "import { Braintree } from '@ionic-native/braintree/ngx';" > "$D/src/pay.ts"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && ok "Ionic Native braintree import still fires Play Billing" || bad "Ionic Native braintree import still fires Play Billing"
+rm -rf "$D"
+D="$(mk_bt_ios App.tsx "import BraintreeView from './BraintreeView';" 'export default BraintreeView;')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A local BraintreeView component import is not a payment SDK" || ok "A local BraintreeView component import is not a payment SDK"
+rm -rf "$D"
+# Other @braintree/ helpers are not the payment SDK either.
+D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
@@ -1528,7 +1660,7 @@ D="$(mktemp -d)"
 printf '{"name":"t"}' > "$D/package.json"
 printf '<html><body>Your subscription renews automatically until cancelled in your store account settings.</body></html>' > "$D/index.html"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +BOTH-SUBSCRIPTION-HARD-CANCEL ' && bad "Call inside automatically does not read as call to cancel" || ok "Call inside automatically does not read as call to cancel"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +BOTH-SUBSCRIPTION-HARD-CANCEL ' <<<"$OUT" && bad "Call inside automatically does not read as call to cancel" || ok "Call inside automatically does not read as call to cancel"
 rm -rf "$D"
 
 # 54 and 51, the two fixtures from #542. Prose about files is not a sensitive permission. READ_CONTACTS is.
@@ -1541,11 +1673,11 @@ mk_android_perm() {
 D="$(mk_android_perm '')"
 printf '<html><body>%s</body></html>' "$(for i in $(seq 1 20); do printf 'Export the files. '; done)" > "$D/notes.html"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +ANDROID-USER-DATA-DISCLOSURE ' && bad "#542 fixture A: prose about files stays silent" || ok "#542 fixture A: prose about files stays silent"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +ANDROID-USER-DATA-DISCLOSURE ' <<<"$OUT" && bad "#542 fixture A: prose about files stays silent" || ok "#542 fixture A: prose about files stays silent"
 rm -rf "$D"
 D="$(mk_android_perm '<uses-permission android:name="android.permission.READ_CONTACTS"/>')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'ANDROID-USER-DATA-DISCLOSURE' && ok "#542 fixture B: READ_CONTACTS without disclosure fires" || bad "#542 fixture B: READ_CONTACTS without disclosure fires"
+grep -q 'ANDROID-USER-DATA-DISCLOSURE' <<<"$OUT" && ok "#542 fixture B: READ_CONTACTS without disclosure fires" || bad "#542 fixture B: READ_CONTACTS without disclosure fires"
 rm -rf "$D"
 
 # 56 #542. Bundled web output under dist/ is a build artifact, not source.
@@ -1553,7 +1685,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App" "$D/web/dist/assets"
 printf '<plist/>' > "$D/App/Info.plist"
 printf 'const u="http://localhost:54321/auth/v1";\n' > "$D/web/dist/assets/index-abc123.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-2\.1-STAGING-BACKEND ' && bad "Bundled dist/ output is not scanned as source" || ok "Bundled dist/ output is not scanned as source"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +APPLE-2\.1-STAGING-BACKEND ' <<<"$OUT" && bad "Bundled dist/ output is not scanned as source" || ok "Bundled dist/ output is not scanned as source"
 rm -rf "$D"
 
 # 57 targetSdk lives two levels down in every real project. The old ** glob never read android/app/build.gradle
@@ -1561,10 +1693,10 @@ D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
 printf '<manifest package="t"/>' > "$D/android/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 35 } buildTypes { release { minifyEnabled true } } }\n' > "$D/android/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' && ok "targetSdk 35 two levels deep fires the API 36 floor" || bad "targetSdk 35 two levels deep fires the API 36 floor"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<<"$OUT" && ok "targetSdk 35 two levels deep fires the API 36 floor" || bad "targetSdk 35 two levels deep fires the API 36 floor"
 printf 'android { defaultConfig { targetSdk = 36 } buildTypes { release { isMinifyEnabled = true } } }\n' > "$D/android/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' && bad "targetSdk 36 stays silent" || ok "targetSdk 36 stays silent"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-TARGET-API ' <<<"$OUT" && bad "targetSdk 36 stays silent" || ok "targetSdk 36 stays silent"
 rm -rf "$D"
 
 # 57b The Android Gradle plugin also takes the target as a method call, targetSdkVersion(35). Unread, it left the
@@ -2601,6 +2733,13 @@ tsdk_case "a tab-indented call is read" 'android {
 		targetSdkVersion(35)
 	}
 }' 35
+# Inputs that tell the reader apart from a changed copy of it (#2447). Each one failed a mutant that survived.
+tsdk_case "a Groovy triple-single string with a dollar ends at a run of four quotes" "android { defaultConfig { def x = '''a\$b''''; targetSdkVersion(35) } }" 35 build.gradle
+tsdk_case "a lambda after an empty android block is not the android block" 'android {}
+{ targetSdkVersion(37) }
+android { defaultConfig { targetSdkVersion(35) } }' 35
+tsdk_case "a doubled dollar before an interpolated backtick name keeps the string" 'android { defaultConfig { val s = "$$`a"b`"; targetSdkVersion(35) } }' 35
+tsdk_case "a doubled dollar before a template brace keeps the string" 'android { defaultConfig { val s = "$${1}"; targetSdkVersion(35) } }' 35
 # A module file in the scanned project never runs in place of the standard library.
 D2="$(mktemp -d)"; mkdir -p "$D2/android/app/src/main"
 printf '<manifest package="t"/>' > "$D2/android/app/src/main/AndroidManifest.xml"
@@ -2628,10 +2767,10 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\ndependencies { implementation "com.android.billingclient:billing-ktx:7.1.1" }\n' > "$D/app/build.gradle"
 printf 'val c = BillingClient.newBuilder(ctx)\n' > "$D/app/src/main/java/t/Pay.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-PLAY-BILLING-V8-REQUIRED ' && ok "Billing Library 7 fires the v8 floor" || bad "Billing Library 7 fires the v8 floor"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-PLAY-BILLING-V8-REQUIRED ' <<<"$OUT" && ok "Billing Library 7 fires the v8 floor" || bad "Billing Library 7 fires the v8 floor"
 sed -i.bak 's/billing-ktx:7.1.1/billing-ktx:8.0.0/' "$D/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -Eq '^ +\[CRITICAL\] +GOOGLE-PLAY-BILLING-V8-REQUIRED ' && bad "Billing Library 8 stays silent" || ok "Billing Library 8 stays silent"
+grep -Eq '^ +\[CRITICAL\] +GOOGLE-PLAY-BILLING-V8-REQUIRED ' <<<"$OUT" && bad "Billing Library 8 stays silent" || ok "Billing Library 8 stays silent"
 rm -rf "$D"
 
 # 59 READ_MEDIA_IMAGES without the photo picker surfaces the declaration, with the picker it stays silent
@@ -2639,10 +2778,10 @@ D="$(mktemp -d)"; mkdir -p "$D/app/src/main/java/t"
 printf '<manifest><uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/></manifest>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION' && ok "READ_MEDIA_IMAGES without a picker surfaces the declaration" || bad "READ_MEDIA_IMAGES without a picker surfaces the declaration"
+grep -q 'GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION' <<<"$OUT" && ok "READ_MEDIA_IMAGES without a picker surfaces the declaration" || bad "READ_MEDIA_IMAGES without a picker surfaces the declaration"
 printf 'val p = registerForActivityResult(PickVisualMedia()) {}\n' > "$D/app/src/main/java/t/Pick.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION' && bad "READ_MEDIA_IMAGES with the photo picker stays silent" || ok "READ_MEDIA_IMAGES with the photo picker stays silent"
+grep -q 'GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION' <<<"$OUT" && bad "READ_MEDIA_IMAGES with the photo picker stays silent" || ok "READ_MEDIA_IMAGES with the photo picker stays silent"
 rm -rf "$D"
 
 # 60 an AccountManager import with no declared permission is not a data-collection signal
@@ -2651,7 +2790,7 @@ printf '<manifest><uses-permission android:name="android.permission.INTERNET"/><
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'import android.accounts.AccountManager\n// ContactsContract is not used here\n' > "$D/app/src/main/java/t/A.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'ANDROID-USER-DATA-DISCLOSURE' && bad "Symbol in an import without a declared permission stays silent" || ok "Symbol in an import without a declared permission stays silent"
+grep -q 'ANDROID-USER-DATA-DISCLOSURE' <<<"$OUT" && bad "Symbol in an import without a declared permission stays silent" || ok "Symbol in an import without a declared permission stays silent"
 rm -rf "$D"
 
 # 61 src/dist is an Android product-flavor source set and must be scanned, web/dist is build output and must not
@@ -2660,7 +2799,7 @@ printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 36 } buildTypes { release { minifyEnabled true } } }\n' > "$D/app/build.gradle"
 printf 'import com.stripe.android.Stripe\n' > "$D/app/src/dist/java/t/Pay.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PLAY-BILLING' && ok "Stripe inside a src/dist flavor tree is still seen" || bad "Stripe inside a src/dist flavor tree is still seen"
+grep -q 'GOOGLE-PLAY-BILLING' <<<"$OUT" && ok "Stripe inside a src/dist flavor tree is still seen" || bad "Stripe inside a src/dist flavor tree is still seen"
 rm -rf "$D"
 
 # 62 a privacy manifest whose root is an array fires through the guard, never a silent pass
@@ -2668,7 +2807,7 @@ D="$(mktemp -d)"; mkdir -p "$D/App"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/App/Info.plist"
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><array/></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'APPLE-MANIFEST-UNREADABLE' && [ "$RC" -eq 2 ] && ok "Array-root manifest blocks" || bad "Array-root manifest blocks (rc=$RC)"
+grep -q 'APPLE-MANIFEST-UNREADABLE' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Array-root manifest blocks" || bad "Array-root manifest blocks (rc=$RC)"
 rm -rf "$D"
 
 # ===== Issue #610. The hook payload parser must be JSON-aware. Real Claude Code payloads below =====
@@ -2685,13 +2824,13 @@ P_COMMITMSG='{"tool_input":{"command":"git commit -m '"$BS"'"docs: note that eas
 # 63 a quoted path before the submit command must still be scanned
 D="$(mk_ios_bad)"
 OUT="$(printf '%s' "$P_QUOTED" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-1 quoted path before eas submit is scanned" || bad "610-1 quoted path before eas submit is scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-1 quoted path before eas submit is scanned" || bad "610-1 quoted path before eas submit is scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 64 a backslash-newline continuation must not hide the trigger
 D="$(mk_ios_bad)"
 OUT="$(printf '%s' "$P_CONT" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-2 line continuation before submit is scanned" || bad "610-2 line continuation before submit is scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-2 line continuation before submit is scanned" || bad "610-2 line continuation before submit is scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 65 a bare newline separates commands. "eas" on one line and "submit" on the next is NOT a submit
@@ -2703,46 +2842,46 @@ rm -rf "$D"
 # 66 on a block in hook mode the report reaches stderr (the only stream Claude Code shows on exit 2)
 D="$(mk_ios_bad)"
 ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
-echo "$ERR" | grep -q 'BLOCKED' && echo "$ERR" | grep -q 'CRITICAL' && [ "$RC" -eq 2 ] && ok "610-4 hook-mode block report is on stderr" || bad "610-4 hook-mode block report is on stderr (rc=$RC bytes=${#ERR})"
+grep -q 'BLOCKED' <<<"$ERR" && grep -q 'CRITICAL' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "610-4 hook-mode block report is on stderr" || bad "610-4 hook-mode block report is on stderr (rc=$RC bytes=${#ERR})"
 rm -rf "$D"
 
 # 67 a passing hook-mode scan keeps its report on stdout, and stderr stays quiet
 D="$(mk_ios_clean)"
 STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>/dev/null)"; RC=$?
 ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"
-echo "$STDOUT" | grep -q 'Summary\.' && [ "$RC" -eq 0 ] && ! echo "$ERR" | grep -q 'Summary\.' && ok "610-5 hook-mode pass report stays on stdout" || bad "610-5 hook-mode pass report stays on stdout (rc=$RC)"
+grep -q 'Summary\.' <<<"$STDOUT" && [ "$RC" -eq 0 ] && ! grep -q 'Summary\.' <<<"$ERR" && ok "610-5 hook-mode pass report stays on stdout" || bad "610-5 hook-mode pass report stays on stdout (rc=$RC)"
 rm -rf "$D"
 
 # 68 standalone mode is unchanged. the report is on stdout even when it blocks
 D="$(mk_ios_bad)"
 STDOUT="$(bash "$GUARD" "$D" 2>/dev/null)"; RC=$?
-echo "$STDOUT" | grep -q 'BLOCKED' && [ "$RC" -eq 2 ] && ok "610-6 standalone block report stays on stdout" || bad "610-6 standalone block report stays on stdout (rc=$RC)"
+grep -q 'BLOCKED' <<<"$STDOUT" && [ "$RC" -eq 2 ] && ok "610-6 standalone block report stays on stdout" || bad "610-6 standalone block report stays on stdout (rc=$RC)"
 rm -rf "$D"
 
 # 69 CRLF inside the command and a tab between the words are folded, the trigger still matches
 D="$(mk_ios_bad)"
 OUT="$(printf '%s' "$P_TABCRLF" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-7 tabs and CRLF inside the command still match" || bad "610-7 tabs and CRLF inside the command still match (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-7 tabs and CRLF inside the command still match" || bad "610-7 tabs and CRLF inside the command still match (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 70 without jq the fallback decoder still handles the quoted path (a vendored copy on a runner without jq)
 D="$(mk_ios_bad)"
 NOJQ="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil python3 xmllint dirname basename date; do p="$([ "$b" = python3 ] && pyenv which python3 2>/dev/null || command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOJQ/$b"; done
 OUT="$(printf '%s' "$P_QUOTED" | PATH="$NOJQ" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-8 quoted path is scanned without jq on PATH" || bad "610-8 quoted path is scanned without jq on PATH (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-8 quoted path is scanned without jq on PATH" || bad "610-8 quoted path is scanned without jq on PATH (rc=$RC bytes=${#OUT})"
 rm -rf "$D" "$NOJQ"
 
 # 71 without jq AND python3 the last-resort decoder still unescapes the quoted path and the continuation
 D="$(mk_ios_bad)"
 NOJQ="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil xmllint dirname basename date; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOJQ/$b"; done
 OUT="$(printf '%s' "$P_QUOTED_CONT" | PATH="$NOJQ" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-9 quoted path plus continuation is scanned with neither jq nor python3" || bad "610-9 quoted path plus continuation is scanned with neither jq nor python3 (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-9 quoted path plus continuation is scanned with neither jq nor python3" || bad "610-9 quoted path plus continuation is scanned with neither jq nor python3 (rc=$RC bytes=${#OUT})"
 rm -rf "$D" "$NOJQ"
 
 # 72 a payload with the command at the top level (older hook shape) is still read
 D="$(mk_ios_bad)"
 OUT="$(printf '{"command":"fastlane pilot upload"}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-10 top-level command key is read" || bad "610-10 top-level command key is read (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-10 top-level command key is read" || bad "610-10 top-level command key is read (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 73 malformed JSON payload fails open, silently
@@ -2768,7 +2907,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 PAD="$(head -c 200000 /dev/zero | tr '\0' 'x')"
 OUT="$(printf '{"tool_input":{"description":"%s","command":"npx eas submit --platform ios"}}' "$PAD" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-15 large payload is decoded and scanned" || bad "610-15 large payload is decoded and scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-15 large payload is decoded and scanned" || bad "610-15 large payload is decoded and scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # ===== Issue #610. Counterexamples, pinned =====
@@ -2813,7 +2952,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 for tier in "$PATH" "$NOJQ"; do
   OUT="$(printf '%s' "$P_FALSE" | PATH="$tier" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-20 false tool_input.command falls through to top-level (tier=${tier##*/})" || bad "610-20 false tool_input.command falls through to top-level (tier=${tier##*/} rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-20 false tool_input.command falls through to top-level (tier=${tier##*/})" || bad "610-20 false tool_input.command falls through to top-level (tier=${tier##*/} rc=$RC bytes=${#OUT})"
 done
 rm -rf "$D"
 
@@ -2821,7 +2960,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 for tier in "$PATH" "$NOJQ" "$NOTOOLS"; do
   OUT="$(printf '%s' "$P_UESC" | PATH="$tier" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-21 unicode-escaped trigger is read (tier=${tier##*/})" || bad "610-21 unicode-escaped trigger is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-21 unicode-escaped trigger is read (tier=${tier##*/})" || bad "610-21 unicode-escaped trigger is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
 done
 rm -rf "$D"
 
@@ -2839,7 +2978,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 BIG="$(mktemp)"; { printf '{"tool_input":{"command":"npx eas submit --platform ios","description":"'; head -c 34000000 /dev/zero | tr '\0' 'x'; printf '"}}'; } > "$BIG"
 OUT="$(CLAUDE_PROJECT_DIR="$D" bash "$GUARD" < "$BIG" 2>&1)"; RC=$?; rm -f "$BIG"
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-23 34MB valid payload is read and scanned" || bad "610-23 34MB valid payload is read and scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-23 34MB valid payload is read and scanned" || bad "610-23 34MB valid payload is read and scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 rm -rf "$NOTOOLS" "$NOJQ"
 
@@ -2886,21 +3025,21 @@ rm -rf "$D"
 # 89 a submit wrapped in bash -c "..." is still a submit and is scanned
 D="$(mk_ios_bad)"
 OUT="$(printf '%s' "$P_SHC" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-27 submit inside bash -c is scanned" || bad "610-27 submit inside bash -c is scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-27 submit inside bash -c is scanned" || bad "610-27 submit inside bash -c is scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 90 a leading cd into an app inside the project scopes the scan to that app, quoted and relative forms
 D="$(mk_expo_mono)"
 for p in "$P_CD_APP" "$P_CD_REL"; do
   OUT="$(printf '%s' "$p" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q "^Project\. .*/apps/app$" && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "610-28 leading cd scopes the scan to the app" || bad "610-28 leading cd scopes the scan to the app (rc=$RC)"
+  grep -q "^Project\. .*/apps/app$" <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-28 leading cd scopes the scan to the app" || bad "610-28 leading cd scopes the scan to the app (rc=$RC)"
 done
 rm -rf "$D"
 
 # 91 a leading cd outside the project root is ignored and the root is scanned
 D="$(mk_expo_mono)"
 OUT="$(printf '%s' "$P_CD_OUT" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ok "610-29 cd outside the project root is ignored" || bad "610-29 cd outside the project root is ignored (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ok "610-29 cd outside the project root is ignored" || bad "610-29 cd outside the project root is ignored (rc=$RC)"
 rm -rf "$D"
 
 # 92 a UTF-8 BOM before the payload is read on every tier
@@ -2909,7 +3048,7 @@ NOTOOLS="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat
 NOJQ="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil python3 xmllint dirname basename date; do p="$([ "$b" = python3 ] && pyenv which python3 2>/dev/null || command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOJQ/$b"; done
 for tier in "$PATH" "$NOJQ" "$NOTOOLS"; do
   OUT="$(printf '%s' "$P_BOM" | PATH="$tier" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-30 BOM payload is read (tier=${tier##*/})" || bad "610-30 BOM payload is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-30 BOM payload is read (tier=${tier##*/})" || bad "610-30 BOM payload is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
 done
 rm -rf "$D" "$NOTOOLS" "$NOJQ"
 
@@ -2930,7 +3069,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 BIG="$(mktemp)"; { printf '{"tool_name":"Bash","tool_input":{"command":"npx eas submit --platform ios","description":"'; head -c 5000000 /dev/zero | tr '\0' 'x'; printf '"}}'; } > "$BIG"
 OUT="$(CLAUDE_PROJECT_DIR="$D" bash "$GUARD" < "$BIG" 2>&1)"; RC=$?; rm -f "$BIG"
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-32 5MB valid payload is scanned" || bad "610-32 5MB valid payload is scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-32 5MB valid payload is scanned" || bad "610-32 5MB valid payload is scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # 95 a NUL byte inside the command never leaks a bash warning to stderr on a pass
@@ -2954,14 +3093,14 @@ NOJQ="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm
 D="$(mk_ios_bad)"
 for p in "$P_QSUB" "$P_SEMI_SHC" "$P_PY_OS" "$P_SUBST" "$P_ABS_SH"; do
   OUT="$(printf '%s' "$p" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-34 quoted or wrapped submit is scanned" || bad "610-34 quoted or wrapped submit is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-34 quoted or wrapped submit is scanned" || bad "610-34 quoted or wrapped submit is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
 done
 rm -rf "$D"
 
 # 97 two cd's in one command never scope the scan. the root is scanned as before
 D="$(mk_expo_mono)"
 OUT="$(printf '%s' "$P_TWO_CD" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ok "610-35 two cd's fall back to the project root" || bad "610-35 two cd's fall back to the project root (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ok "610-35 two cd's fall back to the project root" || bad "610-35 two cd's fall back to the project root (rc=$RC)"
 rm -rf "$D"
 
 # 98 two concatenated JSON documents are not one payload. silent on jq and on python3
@@ -2976,7 +3115,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 for tier in "$PATH" "$NOJQ"; do
   OUT="$(printf '%s' "$P_NESTED_TN" | PATH="$tier" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-37 nested tool_name does not mask Bash (tier=${tier##*/})" || bad "610-37 nested tool_name does not mask Bash (tier=${tier##*/} rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-37 nested tool_name does not mask Bash (tier=${tier##*/})" || bad "610-37 nested tool_name does not mask Bash (tier=${tier##*/} rc=$RC bytes=${#OUT})"
 done
 rm -rf "$D" "$NOJQ"
 
@@ -2986,7 +3125,7 @@ D="$(mk_ios_bad)"
 NOTOOLS="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil xmllint dirname basename date; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOTOOLS/$b"; done
 BIG="$(mktemp)"; { printf '{"tool_input":{"command":"npx eas submit --platform ios && echo '; head -c 300000 /dev/zero | tr '\0' 'x'; printf '"}}'; } > "$BIG"
 T0=$(date +%s); OUT="$(PATH="$NOTOOLS" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" < "$BIG" 2>&1)"; RC=$?; T1=$(date +%s); rm -f "$BIG"
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && [ $((T1-T0)) -lt 20 ] && ok "610-38 300KB command is scanned on the no-tools tier in $((T1-T0))s" || bad "610-38 300KB command is scanned on the no-tools tier (rc=$RC secs=$((T1-T0)) bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && [ $((T1-T0)) -lt 20 ] && ok "610-38 300KB command is scanned on the no-tools tier in $((T1-T0))s" || bad "610-38 300KB command is scanned on the no-tools tier (rc=$RC secs=$((T1-T0)) bytes=${#OUT})"
 rm -rf "$D" "$NOTOOLS"
 
 # ===== Issue #610. Fuzz persona. a present but broken parser never disables the guard =====
@@ -3004,7 +3143,7 @@ D="$(mk_ios_bad)"
 for tool in python3 jq; do
   BROKEN="$(mk_broken_tool_path "$tool")"
   OUT="$(printf '%s' "$P_QUOTED" | PATH="$BROKEN" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-39 broken $tool on PATH falls through and the submit is scanned" || bad "610-39 broken $tool on PATH falls through and the submit is scanned (rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-39 broken $tool on PATH falls through and the submit is scanned" || bad "610-39 broken $tool on PATH falls through and the submit is scanned (rc=$RC bytes=${#OUT})"
   rm -rf "$BROKEN"
 done
 rm -rf "$D"
@@ -3014,12 +3153,12 @@ D="$(mk_ios_bad)"
 NOTOOLS="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil xmllint dirname basename date; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOTOOLS/$b"; done
 for tier in "$PATH" "$NOTOOLS"; do
   OUT="$(printf '%s' "$P_FF" | PATH="$tier" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-40 form feed separator is read (tier=${tier##*/})" || bad "610-40 form feed separator is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-40 form feed separator is read (tier=${tier##*/})" || bad "610-40 form feed separator is read (tier=${tier##*/} rc=$RC bytes=${#OUT})"
 done
 
 # 103 a nested object ahead of the command key inside tool_input does not fool the no-tools tier
 OUT="$(printf '%s' "$P_NESTED_TI" | PATH="$NOTOOLS" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-41 nested object inside tool_input is skipped over" || bad "610-41 nested object inside tool_input is skipped over (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-41 nested object inside tool_input is skipped over" || bad "610-41 nested object inside tool_input is skipped over (rc=$RC bytes=${#OUT})"
 rm -rf "$D" "$NOTOOLS"
 
 # ===== Issue #610. an inert text command cannot smuggle a submit =====
@@ -3032,7 +3171,7 @@ P_GIT_MSG='{"tool_input":{"command":"git commit -m '"$BS"'"docs: note that eas s
 D="$(mk_ios_bad)"
 for p in "$P_ECHO_SUBST" "$P_ECHO_PIPE" "$P_GIT_ALIAS"; do
   OUT="$(printf '%s' "$p" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-42 smuggled submit behind a text command is scanned" || bad "610-42 smuggled submit behind a text command is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-42 smuggled submit behind a text command is scanned" || bad "610-42 smuggled submit behind a text command is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
 done
 rm -rf "$D"
 
@@ -3062,7 +3201,7 @@ SHIM="$(mk_shim_path jq '#!/bin/sh
 [ "$1" = "-n" ] && exit 0
 echo "jq: error: segfault" >&2; exit 2' python3)"
 OUT="$(printf '%s' "$P_QUOTED" | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-45 jq that fails on real input falls through" || bad "610-45 jq that fails on real input falls through (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-45 jq that fails on real input falls through" || bad "610-45 jq that fails on real input falls through (rc=$RC bytes=${#OUT})"
 rm -rf "$SHIM"
 
 # 108 a python3 that answers the probe but dies on real input falls through to the regex tier and the submit is scanned
@@ -3070,7 +3209,7 @@ SHIM="$(mk_shim_path python3 '#!/bin/sh
 [ "$2" = "pass" ] && exit 0
 echo "Fatal Python error" >&2; exit 1' none)"
 OUT="$(printf '%s' "$P_QUOTED" | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-46 python3 that fails on real input falls through" || bad "610-46 python3 that fails on real input falls through (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-46 python3 that fails on real input falls through" || bad "610-46 python3 that fails on real input falls through (rc=$RC bytes=${#OUT})"
 rm -rf "$SHIM"
 
 # 109 a genuinely invalid payload rejected by python3 stays silent (rejection is authoritative, not a crash)
@@ -3083,18 +3222,18 @@ rm -rf "$SHIM"
 # 110 PYTHONIOENCODING=ascii never drops a command with a non-ASCII path on the python3 tier
 NOJQ="$(mktemp -d)"; for b in bash grep sed awk find xargs tr head mktemp cat rm printf wc sort uniq cut plutil python3 xmllint dirname basename date; do p="$([ "$b" = python3 ] && pyenv which python3 2>/dev/null || command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NOJQ/$b"; done
 OUT="$(printf "$P_UNI" | PYTHONIOENCODING=ascii PATH="$NOJQ" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-48 non-ASCII path survives PYTHONIOENCODING=ascii" || bad "610-48 non-ASCII path survives PYTHONIOENCODING=ascii (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-48 non-ASCII path survives PYTHONIOENCODING=ascii" || bad "610-48 non-ASCII path survives PYTHONIOENCODING=ascii (rc=$RC bytes=${#OUT})"
 rm -rf "$NOJQ"
 
 # 111 with no temp file available the pass report stays on stdout and a block still puts its reason on stderr
 SHIM="$(mk_shim_path mktemp '#!/bin/sh
 exit 1' jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
 ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
-echo "$ERR" | grep -q '^BLOCKED\.' && [ "$RC" -eq 2 ] && ok "610-49 degraded routing still puts the block reason on stderr" || bad "610-49 degraded routing still puts the block reason on stderr (rc=$RC err=${ERR:0:80})"
+grep -q '^BLOCKED\.' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "610-49 degraded routing still puts the block reason on stderr" || bad "610-49 degraded routing still puts the block reason on stderr (rc=$RC err=${ERR:0:80})"
 rm -rf "$D"
 D="$(mk_ios_clean)"
 STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>/dev/null)"; RC=$?
-echo "$STDOUT" | grep -q 'Summary\.' && [ "$RC" -eq 0 ] && ok "610-50 degraded routing keeps the pass report on stdout" || bad "610-50 degraded routing keeps the pass report on stdout (rc=$RC bytes=${#STDOUT})"
+grep -q 'Summary\.' <<<"$STDOUT" && [ "$RC" -eq 0 ] && ok "610-50 degraded routing keeps the pass report on stdout" || bad "610-50 degraded routing keeps the pass report on stdout (rc=$RC bytes=${#STDOUT})"
 rm -rf "$D" "$SHIM"
 
 # ===== Issue #610. a backslash before a letter is the letter =====
@@ -3105,7 +3244,7 @@ P_CONT_ESC='{"tool_input":{"command":"eas '"$BS$BS$BS"'n'"$BS$BS"'submit --platf
 D="$(mk_ios_bad)"
 for p in "$P_LETTER_ESC" "$P_CONT_ESC"; do
   OUT="$(printf '%s' "$p" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-51 letter escape inside the verb is scanned" || bad "610-51 letter escape inside the verb is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-51 letter escape inside the verb is scanned" || bad "610-51 letter escape inside the verb is scanned (rc=$RC bytes=${#OUT} payload=${p:0:60})"
 done
 rm -rf "$D"
 
@@ -3127,12 +3266,12 @@ done
 # 114 a heredoc handed to an interpreter, directly, through a pipe, or inside docker exec, is scanned
 for p in "$P_HD_BASH" "$P_HD_PIPE" "$P_HD_DOCKER"; do
   OUT="$(printf '%s' "$p" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-53 heredoc fed to an interpreter is scanned" || bad "610-53 heredoc fed to an interpreter is scanned (rc=$RC bytes=${#OUT} payload=${p:0:50})"
+  grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-53 heredoc fed to an interpreter is scanned" || bad "610-53 heredoc fed to an interpreter is scanned (rc=$RC bytes=${#OUT} payload=${p:0:50})"
 done
 
 # 115 a real submit on the line after a heredoc terminator is still scanned
 OUT="$(printf '%s' "$P_HD_THEN" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'App Store Compliance Guard' && [ "$RC" -eq 2 ] && ok "610-54 submit after a heredoc terminator is scanned" || bad "610-54 submit after a heredoc terminator is scanned (rc=$RC bytes=${#OUT})"
+grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-54 submit after a heredoc terminator is scanned" || bad "610-54 submit after a heredoc terminator is scanned (rc=$RC bytes=${#OUT})"
 rm -rf "$D"
 
 # ===== Issue #612. Sibling apps in a monorepo are scanned on their own, deep apps are detected =====
@@ -3193,13 +3332,13 @@ P_ROOT_SUBMIT='{"tool_input":{"command":"npx eas submit --platform ios"}}'
 # 116 a clean sibling app never vouches for a broken one. each app root is scanned on its own
 D="$(mk_pooled_mono)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-NCRIT="$(echo "$OUT" | grep -c '^  \[CRITICAL\] ')"
-[ "$RC" -eq 2 ] && [ "$NCRIT" -eq 2 ] && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && echo "$OUT" | grep -q 'EXTERNAL-PAYMENT' && ok "612-1 sibling app cannot vouch for a broken app" || bad "612-1 sibling app cannot vouch for a broken app (rc=$RC criticals=$NCRIT)"
-echo "$OUT" | grep -q "^Project\. $D$" && [ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && ok "612-2 monorepo report keeps the root Project line and adds one App section per root" || bad "612-2 monorepo report keeps the root Project line and adds one App section per root"
+NCRIT="$(grep -c '^  \[CRITICAL\] ' <<<"$OUT")"
+[ "$RC" -eq 2 ] && [ "$NCRIT" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && grep -q 'EXTERNAL-PAYMENT' <<<"$OUT" && ok "612-1 sibling app cannot vouch for a broken app" || bad "612-1 sibling app cannot vouch for a broken app (rc=$RC criticals=$NCRIT)"
+grep -q "^Project\. $D$" <<<"$OUT" && [ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && ok "612-2 monorepo report keeps the root Project line and adds one App section per root" || bad "612-2 monorepo report keeps the root Project line and adds one App section per root"
 # the findings sit under the app they belong to, never under the clean sibling
 APP_SECTION="$(echo "$OUT" | awk '/^App\. .*\/apps\/app$/{p=1;next} /^App\. /{p=0} p')"
 KIOSK_SECTION="$(echo "$OUT" | awk '/^App\. .*\/apps\/kiosk$/{p=1;next} /^App\. |^Summary\.|^== Regulatory/{p=0} p')"
-echo "$APP_SECTION" | grep -q '\[CRITICAL\]' && ! echo "$KIOSK_SECTION" | grep -q '\[CRITICAL\]' && ok "612-3 findings sit under their own app section" || bad "612-3 findings sit under their own app section"
+grep -q '\[CRITICAL\]' <<<"$APP_SECTION" && ! grep -q '\[CRITICAL\]' <<<"$KIOSK_SECTION" && ok "612-3 findings sit under their own app section" || bad "612-3 findings sit under their own app section"
 rm -rf "$D"
 
 # 117 in hook mode the per-app report is buffered and a block goes to stderr in full
@@ -3211,40 +3350,40 @@ rm -rf "$D" "$ERR"
 # 118 a leading cd into one app still scopes the scan to that app alone, no App sections
 D="$(mk_pooled_mono)"
 OUT="$(printf '%s' "$P_CD_REL" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. .*/apps/app$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-5 cd into an app scopes to that app with a plain report" || bad "612-5 cd into an app scopes to that app with a plain report (rc=$RC)"
+grep -q "^Project\. .*/apps/app$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-5 cd into an app scopes to that app with a plain report" || bad "612-5 cd into an app scopes to that app with a plain report (rc=$RC)"
 rm -rf "$D"
 
 # 119 an Xcode project six levels down is still an iOS target
 D="$(mk_deep_ios)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'Platforms\. iOS=1' && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-6 Xcode project seven levels down is detected as iOS" || bad "612-6 Xcode project seven levels down is detected as iOS (rc=$RC)"
+grep -q 'Platforms\. iOS=1' <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-6 Xcode project seven levels down is detected as iOS" || bad "612-6 Xcode project seven levels down is detected as iOS (rc=$RC)"
 rm -rf "$D"
 
 # 120 an app's own ios/ and android/ folders are parts of that app, so a single-app project keeps the plain report
 D="$(mk_nested_native)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && echo "$OUT" | grep -q 'Platforms\. iOS=1 Android=1' && ok "612-7 nested ios and android folders never split one app" || bad "612-7 nested ios and android folders never split one app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && grep -q 'Platforms\. iOS=1 Android=1' <<<"$OUT" && ok "612-7 nested ios and android folders never split one app" || bad "612-7 nested ios and android folders never split one app (rc=$RC)"
 rm -rf "$D"
 
 # 121 two native projects side by side each get their own section and their own platform line
 D="$(mk_two_native)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$OUT" | grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-8 side by side native projects are scanned separately" || bad "612-8 side by side native projects are scanned separately (rc=$RC)"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-8 side by side native projects are scanned separately" || bad "612-8 side by side native projects are scanned separately (rc=$RC)"
 IOS_SECTION="$(echo "$OUT" | awk '/^App\. .*\/ios-app$/{p=1;next} /^App\. |^Summary\.|^== Regulatory/{p=0} p')"
-echo "$IOS_SECTION" | grep -q 'Platforms\. iOS=1 Android=0' && ok "612-9 each section reports its own platforms" || bad "612-9 each section reports its own platforms"
+grep -q 'Platforms\. iOS=1 Android=0' <<<"$IOS_SECTION" && ok "612-9 each section reports its own platforms" || bad "612-9 each section reports its own platforms"
 rm -rf "$D"
 
 # 122 a Swift package library next to one app is not a second app. one root means the plain whole-tree report
 D="$(mk_app_plus_lib)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-10 a library package never becomes an app section" || bad "612-10 a library package never becomes an app section (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-10 a library package never becomes an app section" || bad "612-10 a library package never becomes an app section (rc=$RC)"
 rm -rf "$D"
 
 # 123 a binary file is still skipped by the source scan
 D="$(mk_ios_clean)"
 printf 'fixed-odds\000\000betting\000' > "$D/App/blob.plist"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-! echo "$OUT" | grep -q 'GAMBLING' && [ "$RC" -eq 0 ] && ok "612-11 binary files never feed the source scan" || bad "612-11 binary files never feed the source scan (rc=$RC)"
+! grep -q 'GAMBLING' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "612-11 binary files never feed the source scan" || bad "612-11 binary files never feed the source scan (rc=$RC)"
 rm -rf "$D"
 
 # 124 a symbol in one file and its mitigation in another still pair up
@@ -3252,7 +3391,7 @@ D="$(mk_ios_clean)"
 printf '<plist><dict><key>CFBundleURLSchemes</key><array><string>acme</string></array></dict></plist>' > "$D/App/Scheme.plist"
 printf 'let x = "https://acme.example.io/.well-known/apple-app-site-association"\n' > "$D/App/C.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-! echo "$OUT" | grep -q 'UNSAFE-DEEPLINK' && [ "$RC" -eq 0 ] && ok "612-12 a mitigation in another file still pairs with its trigger" || bad "612-12 a mitigation in another file still pairs with its trigger (rc=$RC)"
+! grep -q 'UNSAFE-DEEPLINK' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "612-12 a mitigation in another file still pairs with its trigger" || bad "612-12 a mitigation in another file still pairs with its trigger (rc=$RC)"
 rm -rf "$D"
 # The app side of Universal Links is the associated domains entitlement. The apple-app-site-association file is on the website.
 # Only the entitlements a Release configuration of the app target signs with count. dl_pbx DIR DEBUG RELEASE [RELEASE-EXTRA].
@@ -3269,7 +3408,7 @@ dl_pbx() {
 }
 dl_check() {  # dl_check NAME DIR WANT, where WANT 1 means the finding fires
   local out; out="$(bash "$GUARD" "$2" 2>&1)"
-  if echo "$out" | grep -q 'BOTH-UNSAFE-DEEPLINK'; then [ "$3" = 1 ] && ok "$1" || bad "$1"
+  if grep -q 'BOTH-UNSAFE-DEEPLINK' <<<"$out"; then [ "$3" = 1 ] && ok "$1" || bad "$1"
   else [ "$3" = 0 ] && ok "$1" || bad "$1"; fi
   rm -rf "$2"
 }
@@ -3545,55 +3684,55 @@ D="$(mk_root_app_plus_child)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 ROOT_SECTION="$(echo "$OUT" | awk -v r="App. $D" '$0==r{p=1;next} /^App\. /{p=0} p')"
 CHILD_SECTION="$(echo "$OUT" | awk '/^App\. .*\/apps\/child$/{p=1;next} /^App\. |^Summary\.|^== Regulatory/{p=0} p')"
-[ "$RC" -eq 2 ] && [ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$ROOT_SECTION" | grep -q 'MISSING-USAGE-DESCRIPTION' && ! echo "$CHILD_SECTION" | grep -q '\[CRITICAL\]' && ok "612-13 root app plus nested app are scanned apart" || bad "612-13 root app plus nested app are scanned apart (rc=$RC)"
+[ "$RC" -eq 2 ] && [ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ROOT_SECTION" && ! grep -q '\[CRITICAL\]' <<<"$CHILD_SECTION" && ok "612-13 root app plus nested app are scanned apart" || bad "612-13 root app plus nested app are scanned apart (rc=$RC)"
 rm -rf "$D"
 
 # 126 a demo Xcode project nested under a root native app stays part of that app. documented, pinned
 D="$(mk_root_xcode_plus_demo)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-14 a nested demo Xcode project never splits a root native app" || bad "612-14 a nested demo Xcode project never splits a root native app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-14 a nested demo Xcode project never splits a root native app" || bad "612-14 a nested demo Xcode project never splits a root native app (rc=$RC)"
 rm -rf "$D"
 
 # 127 a Pods tree under a root ios folder cannot make the root an app
 D="$(mk_pods_at_root)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-15 Pods under a root ios folder never re-pool the apps" || bad "612-15 Pods under a root ios folder never re-pool the apps (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-15 Pods under a root ios folder never re-pool the apps" || bad "612-15 Pods under a root ios folder never re-pool the apps (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -rf "$D"
 
 # 128 an app.json that is not Expo or React Native is not an app
 D="$(mk_heroku_json_sibling)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-16 a Heroku app.json never becomes an app section" || bad "612-16 a Heroku app.json never becomes an app section (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-16 a Heroku app.json never becomes an app section" || bad "612-16 a Heroku app.json never becomes an app section (rc=$RC)"
 rm -rf "$D"
 
 # 129 a Flutter package without a platform folder is a library, not an app
 D="$(mk_flutter_pkg_sibling)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && ok "612-17 a Flutter package never becomes an app section" || bad "612-17 a Flutter package never becomes an app section (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ok "612-17 a Flutter package never becomes an app section" || bad "612-17 a Flutter package never becomes an app section (rc=$RC)"
 rm -rf "$D"
 
 # 130 two bare native projects under ios/ and android/ with nothing at the root are two apps
 D="$(mk_bare_ios_android)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$OUT" | grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-18 bare ios and android projects side by side are two apps" || bad "612-18 bare ios and android projects side by side are two apps (rc=$RC)"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q 'GOOGLE-PERM-BACKGROUND-LOCATION' <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-18 bare ios and android projects side by side are two apps" || bad "612-18 bare ios and android projects side by side are two apps (rc=$RC)"
 rm -rf "$D"
 
 # 131 the deadline section cannot be skipped from the environment
 D="$(mk_ios_clean)"
 OUT="$(DEADLINE_DONE=1 bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'Regulatory Compliance Deadline Status' && ok "612-19 DEADLINE_DONE from the environment is ignored" || bad "612-19 DEADLINE_DONE from the environment is ignored (rc=$RC)"
+grep -q 'Regulatory Compliance Deadline Status' <<<"$OUT" && ok "612-19 DEADLINE_DONE from the environment is ignored" || bad "612-19 DEADLINE_DONE from the environment is ignored (rc=$RC)"
 rm -rf "$D"
 
 # 132 a project path with a space still splits into its apps
 B="$(mktemp -d)"; D="$B/my app"; mkdir -p "$D"; SRC="$(mk_pooled_mono)"; cp -R "$SRC"/. "$D"/; rm -rf "$SRC"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-20 a path with a space still splits into apps" || bad "612-20 a path with a space still splits into apps (rc=$RC)"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-20 a path with a space still splits into apps" || bad "612-20 a path with a space still splits into apps (rc=$RC)"
 rm -rf "$B"
 
 # 133 a truncated blob falls back to the per-file scan instead of passing silently
 D="$(mk_ios_bad)"
 OUT="$( ( ulimit -f 1; bash "$GUARD" "$D" 2>&1 ) )"; RC=$?
-echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-21 a blob that cannot be written falls back and still blocks" || bad "612-21 a blob that cannot be written falls back and still blocks (rc=$RC)"
+grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-21 a blob that cannot be written falls back and still blocks" || bad "612-21 a blob that cannot be written falls back and still blocks (rc=$RC)"
 rm -rf "$D"
 
 # 134 a multi-app scan leaves no temp files behind
@@ -3605,7 +3744,7 @@ rm -rf "$D" "$T"
 # 135 a workspace inside an Xcode project bundle never becomes an app of its own
 D="$(mk_ios_precision_safe)"; mkdir -p "$D/App.xcodeproj/project.xcworkspace"; printf '<Workspace/>' > "$D/App.xcodeproj/project.xcworkspace/contents.xcworkspacedata"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 0 ] && ok "612-23 a workspace inside the project bundle never splits the app" || bad "612-23 a workspace inside the project bundle never splits the app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "612-23 a workspace inside the project bundle never splits the app" || bad "612-23 a workspace inside the project bundle never splits the app (rc=$RC)"
 rm -rf "$D"
 
 # ===== Issue #612. Pinned =====
@@ -3613,7 +3752,7 @@ rm -rf "$D"
 D="$(mk_root_app_plus_child)"
 OUT="$(bash "$GUARD" "$D/" 2>&1)"; RC=$?
 ROOT_SECTION="$(echo "$OUT" | awk -v r="App. $D/" '$0==r{p=1;next} /^App\. /{p=0} p')"
-[ "$RC" -eq 2 ] && echo "$ROOT_SECTION" | grep -q 'MISSING-USAGE-DESCRIPTION' && ok "612-24 a trailing slash on the project path changes nothing" || bad "612-24 a trailing slash on the project path changes nothing (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ROOT_SECTION" && ok "612-24 a trailing slash on the project path changes nothing" || bad "612-24 a trailing slash on the project path changes nothing (rc=$RC)"
 rm -rf "$D"
 
 # 137 a nested app's privacy manifest never vouches for the root app
@@ -3621,7 +3760,7 @@ D="$(mk_root_app_plus_child)"
 printf 'let d = UserDefaults.standard\n' > "$D/ios/App/B.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 ROOT_SECTION="$(echo "$OUT" | awk -v r="App. $D" '$0==r{p=1;next} /^App\. /{p=0} p')"
-echo "$ROOT_SECTION" | grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' && ok "612-25 a nested app's privacy manifest never vouches for the root" || bad "612-25 a nested app's privacy manifest never vouches for the root (rc=$RC)"
+grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' <<<"$ROOT_SECTION" && ok "612-25 a nested app's privacy manifest never vouches for the root" || bad "612-25 a nested app's privacy manifest never vouches for the root (rc=$RC)"
 rm -rf "$D"
 
 # 138 a nested app's release minification never vouches for the root Android app
@@ -3636,7 +3775,7 @@ printf 'android { buildTypes { release { minifyEnabled true } } }\n' > "$D/apps/
 printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>' > "$D/apps/child/android/app/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 ROOT_SECTION="$(echo "$OUT" | awk -v r="App. $D" '$0==r{p=1;next} /^App\. /{p=0} p')"
-echo "$ROOT_SECTION" | grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' && ok "612-26 a nested app's minification never vouches for the root" || bad "612-26 a nested app's minification never vouches for the root (rc=$RC)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<<"$ROOT_SECTION" && ok "612-26 a nested app's minification never vouches for the root" || bad "612-26 a nested app's minification never vouches for the root (rc=$RC)"
 rm -rf "$D"
 
 # 139 a Flutter plugin has platform folders and is still a library
@@ -3647,7 +3786,7 @@ printf 'import CoreLocation\nlet m=CLLocationManager()\n' > "$D/apps/mobile/ios/
 printf 'name: camera_plugin\nflutter:\n  plugin:\n    platforms:\n      ios:\n        pluginClass: CameraPlugin\n' > "$D/packages/camera_plugin/pubspec.yaml"
 printf 'final class CameraPlugin {}\n' > "$D/packages/camera_plugin/ios/Classes/CameraPlugin.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-27 a Flutter plugin never becomes an app section" || bad "612-27 a Flutter plugin never becomes an app section (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-27 a Flutter plugin never becomes an app section" || bad "612-27 a Flutter plugin never becomes an app section (rc=$RC)"
 rm -rf "$D"
 
 # 140 a source file that ends with the old static marker text cannot forge a complete blob
@@ -3656,7 +3795,7 @@ printf '<plist><dict></dict></plist>' > "$D/App/Info.plist"
 printf '%*s%s' 494 '' '~~ascg~blob~end~~' > "$D/App/a.swift"
 printf 'import CoreLocation\nlet m=CLLocationManager()\n' > "$D/App/z.swift"
 OUT="$( ( ulimit -f 1; bash "$GUARD" "$D" 2>&1 ) )"; RC=$?
-echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-28 a forged end marker never certifies a truncated blob" || bad "612-28 a forged end marker never certifies a truncated blob (rc=$RC)"
+grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-28 a forged end marker never certifies a truncated blob" || bad "612-28 a forged end marker never certifies a truncated blob (rc=$RC)"
 rm -rf "$D"
 
 # 141 an app eleven levels down is still detected, and the tree is scanned in one piece
@@ -3665,14 +3804,14 @@ printf 'X=1;\n' > "$P/Acme.xcodeproj/project.pbxproj"
 printf '<plist><dict></dict></plist>' > "$P/Acme/Info.plist"
 printf 'import CoreLocation\nlet m=CLLocationManager()\n' > "$P/Acme/A.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'Platforms\. iOS=1' && [ "$RC" -eq 2 ] && ok "612-29 an app eleven levels down is detected" || bad "612-29 an app eleven levels down is detected (rc=$RC)"
+grep -q 'Platforms\. iOS=1' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-29 an app eleven levels down is detected" || bad "612-29 an app eleven levels down is detected (rc=$RC)"
 rm -rf "$D"
 
 # 142 an Android app with no Gradle file at all still gets the R8 finding, as it always did
 D="$(mktemp -d)"; mkdir -p "$D/android/app/src/main"
 printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>' > "$D/android/app/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' && ok "612-30 no Gradle file still means the R8 finding" || bad "612-30 no Gradle file still means the R8 finding (rc=$RC)"
+grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<<"$OUT" && ok "612-30 no Gradle file still means the R8 finding" || bad "612-30 no Gradle file still means the R8 finding (rc=$RC)"
 rm -rf "$D"
 
 # ===== Issue #612. Pinned =====
@@ -3685,7 +3824,7 @@ printf '{"expo":{"name":"child"}}' > "$D/apps/[child]/app.json"
 printf '<plist><dict><key>NSLocationWhenInUseUsageDescription</key><string>Stores</string></dict></plist>' > "$D/apps/[child]/ios/Child/Info.plist"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 ROOT_SECTION="$(echo "$OUT" | awk -v r="App. $D" '$0==r{p=1;next} /^App\. /{p=0} p')"
-echo "$ROOT_SECTION" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-31 a nested app named with brackets is still pruned from the root scan" || bad "612-31 a nested app named with brackets is still pruned from the root scan (rc=$RC)"
+grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ROOT_SECTION" && [ "$RC" -eq 2 ] && ok "612-31 a nested app named with brackets is still pruned from the root scan" || bad "612-31 a nested app named with brackets is still pruned from the root scan (rc=$RC)"
 rm -rf "$D"
 
 # 144 a Flutter plugin with an android folder under a root app is part of the repo, never a second app
@@ -3696,7 +3835,7 @@ printf 'import CoreLocation\nlet m=CLLocationManager()\n' > "$D/ios/App/A.swift"
 printf 'name: plugin\nflutter:\n  plugin:\n    platforms:\n      android:\n        package: com.example.plugin\n' > "$D/packages/plugin/pubspec.yaml"
 printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>' > "$D/packages/plugin/android/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-32 a Flutter plugin's android folder never becomes an app" || bad "612-32 a Flutter plugin's android folder never becomes an app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-32 a Flutter plugin's android folder never becomes an app" || bad "612-32 a Flutter plugin's android folder never becomes an app (rc=$RC)"
 rm -rf "$D"
 
 # 145 two Android app modules with no settings file are two apps, and the clean one never vouches
@@ -3707,7 +3846,7 @@ printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></m
 printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>' > "$D/apps/b/app/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 A_SECTION="$(echo "$OUT" | awk '/^App\. .*\/apps\/a\/app$/{p=1;next} /^App\. |^Summary\.|^== Regulatory/{p=0} p')"
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$A_SECTION" | grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' && ok "612-33 Android app modules without a settings file are two apps" || bad "612-33 Android app modules without a settings file are two apps (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<<"$A_SECTION" && ok "612-33 Android app modules without a settings file are two apps" || bad "612-33 Android app modules without a settings file are two apps (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -rf "$D"
 
 # 146 a React Native native module (peerDependencies, an android folder, no app config) next to one app is a library
@@ -3719,7 +3858,7 @@ printf '{"name":"rn-lib","peerDependencies":{"react-native":"*"}}' > "$D/package
 printf "plugins { id 'com.android.library' }\nandroid { }\n" > "$D/packages/rn-lib/android/build.gradle"
 printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></manifest>' > "$D/packages/rn-lib/android/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "612-34 a React Native module never becomes an app section" || bad "612-34 a React Native module never becomes an app section (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-34 a React Native module never becomes an app section" || bad "612-34 a React Native module never becomes an app section (rc=$RC)"
 rm -rf "$D"
 
 # ===== Issue #612. Hook-contract persona findings, pinned =====
@@ -3728,13 +3867,13 @@ D="$(mk_ios_bad)"; mkdir -p "$D/__tests__/fixtures/android/app/src/main"
 printf '<manifest><uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/></manifest>' > "$D/__tests__/fixtures/android/app/src/main/AndroidManifest.xml"
 printf "plugins { id 'com.android.application' }\n" > "$D/__tests__/fixtures/android/app/build.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && ! echo "$OUT" | grep -q 'BACKGROUND-LOCATION' && ok "612-35 a test fixture never becomes an app root" || bad "612-35 a test fixture never becomes an app root (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ! grep -q 'BACKGROUND-LOCATION' <<<"$OUT" && ok "612-35 a test fixture never becomes an app root" || bad "612-35 a test fixture never becomes an app root (rc=$RC)"
 rm -rf "$D"
 
 # 148 a project path that is a symlink is scanned through its target instead of passing silently
 REAL="$(mk_ios_bad)"; LINK="$(mktemp -d)/link"; ln -s "$REAL" "$LINK"
 OUT="$(bash "$GUARD" "$LINK" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "612-36 a symlinked project path is scanned" || bad "612-36 a symlinked project path is scanned (rc=$RC)"
+grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "612-36 a symlinked project path is scanned" || bad "612-36 a symlinked project path is scanned (rc=$RC)"
 rm -rf "$REAL" "$(dirname "$LINK")"
 
 # 149 an app whose package.json carries a peer dependency is still an app when it owns its platform projects
@@ -3748,7 +3887,7 @@ printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android"></m
 printf '{"expo":{"name":"other"}}' > "$D/apps/other/app.json"
 printf '<plist><dict></dict></plist>' > "$D/apps/other/ios/Other/Info.plist"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-37 an app with a peer dependency and its own platform projects is an app" || bad "612-37 an app with a peer dependency and its own platform projects is an app (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && [ "$RC" -eq 2 ] && ok "612-37 an app with a peer dependency and its own platform projects is an app" || bad "612-37 an app with a peer dependency and its own platform projects is an app (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -rf "$D"
 
 # ===== Issues #655, #656, #657. App root detection edges left open by #614 =====
@@ -3768,24 +3907,24 @@ mk_rn_pkg_member() {
 # 655 a React Native or Expo app with no app.json or app.config is an app when package.json depends on it and it owns a native folder
 D="$(mk_rn_pkg_member ios react-native)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$OUT" | grep -q "^App\. $D/apps/b$" && ok "655-1 a React Native workspace member with an ios folder is its own app" || bad "655-1 a React Native workspace member with an ios folder is its own app (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q "^App\. $D/apps/b$" <<<"$OUT" && ok "655-1 a React Native workspace member with an ios folder is its own app" || bad "655-1 a React Native workspace member with an ios folder is its own app (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -rf "$D"
 D="$(mk_rn_pkg_member android expo)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$OUT" | grep -q "^App\. $D/apps/b$" && ok "655-2 an Expo workspace member with only an android folder is its own app" || bad "655-2 an Expo workspace member with only an android folder is its own app (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q "^App\. $D/apps/b$" <<<"$OUT" && ok "655-2 an Expo workspace member with only an android folder is its own app" || bad "655-2 an Expo workspace member with only an android folder is its own app (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -rf "$D"
 # a native-module library. peerDependencies, react-native only as a dev dependency, ios and android source folders
 D="$(mk_rn_pkg_member none react)"; rm -rf "$D/apps/b"; mkdir -p "$D/packages/rn-lib/ios" "$D/packages/rn-lib/android/src/main/java"
 printf '{"name":"rn-lib","peerDependencies":{"react-native":"*"},"devDependencies":{"react-native":"0.75.0"}}' > "$D/packages/rn-lib/package.json"
 printf '#import <React/RCTBridgeModule.h>\n' > "$D/packages/rn-lib/ios/RNLib.m"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && ok "655-3 a native-module library with peerDependencies is still not an app" || bad "655-3 a native-module library with peerDependencies is still not an app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ok "655-3 a native-module library with peerDependencies is still not an app" || bad "655-3 a native-module library with peerDependencies is still not an app (rc=$RC)"
 # react-native only as a dev dependency, no peerDependencies, an ios folder. a tooling package, not an app
 rm -rf "$D/packages/rn-lib"; mkdir -p "$D/tools/e2e/ios"
 printf '{"name":"e2e","devDependencies":{"react-native":"0.75.0","detox":"20.0.0"}}' > "$D/tools/e2e/package.json"
 printf 'describe("x", () => {})\n' > "$D/tools/e2e/ios/flow.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && ok "655-4 react-native as a dev dependency only never makes an app" || bad "655-4 react-native as a dev dependency only never makes an app (rc=$RC)"
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ok "655-4 react-native as a dev dependency only never makes an app" || bad "655-4 react-native as a dev dependency only never makes an app (rc=$RC)"
 rm -rf "$D"
 
 # 656 a bare Xcode project in an examples folder under a root Expo app stays part of the root scan
@@ -3796,7 +3935,7 @@ printf 'import CoreLocation\nlet m=CLLocationManager()\n' > "$D/ios/App/A.swift"
 printf 'X=1;\n' > "$D/examples/NativeDemo/Demo.xcodeproj/project.pbxproj"
 printf '<plist><dict></dict></plist>' > "$D/examples/NativeDemo/Demo/Info.plist"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Project\. $D$" && ! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "656-1 a nested demo Xcode project never splits a root framework app" || { bad "656-1 a nested demo Xcode project never splits a root framework app (rc=$RC)"; echo "$OUT" | grep -E '^(Project|Apps?)\. ' | head -5 | sed 's/^/    | /'; }
+grep -q "^Project\. $D$" <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "656-1 a nested demo Xcode project never splits a root framework app" || { bad "656-1 a nested demo Xcode project never splits a root framework app (rc=$RC)"; grep -E '^(Project|Apps?)\. ' <<<"$OUT" | head -5 | sed 's/^/    | /'; }
 rm -rf "$D"
 
 # 657 an app directory linked into the tree from outside it is followed one level and scanned
@@ -3812,46 +3951,46 @@ printf '{"expo":{"name":"a"}}' > "$D/apps/a/app.json"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$D/apps/a/ios/App/Info.plist"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 LINK_SECTION="$(echo "$OUT" | awk '/^App\. .*\/apps\/linked$/{p=1;next} /^App\. |^Summary\.|^== Regulatory/{p=0} p')"
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$LINK_SECTION" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "657-1 a linked app beside a real app is scanned on its own" || bad "657-1 a linked app beside a real app is scanned on its own (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$LINK_SECTION" && [ "$RC" -eq 2 ] && ok "657-1 a linked app beside a real app is scanned on its own" || bad "657-1 a linked app beside a real app is scanned on its own (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm_linked "$D"
 D="$(mk_linked_app)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^App\. $D/apps/linked$" && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "657-2 a linked app that is the only app is still scanned" || bad "657-2 a linked app that is the only app is still scanned (rc=$RC)"
+grep -q "^App\. $D/apps/linked$" <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "657-2 a linked app that is the only app is still scanned" || bad "657-2 a linked app that is the only app is still scanned (rc=$RC)"
 rm_linked "$D"
 # a clean linked app must never replace the scan of the project's own unmarked source 
 D="$(mk_ios_bad)"; EXT="$(mk_ios_clean)"; mkdir -p "$EXT/App.xcodeproj" "$D/apps"; printf 'X=1;\n' > "$EXT/App.xcodeproj/project.pbxproj"
 ln -s "$EXT" "$D/apps/linked"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^App\. $D/apps/linked$" && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "657-4 a clean linked app does not hide the project's own critical findings" || bad "657-4 a clean linked app does not hide the project's own critical findings (rc=$RC)"
+grep -q "^App\. $D/apps/linked$" <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "657-4 a clean linked app does not hide the project's own critical findings" || bad "657-4 a clean linked app does not hide the project's own critical findings (rc=$RC)"
 rm -rf "$D" "$EXT"
 D="$(mktemp -d)"; EXT="$(mk_ios_clean)"; mkdir -p "$EXT/App.xcodeproj" "$D/apps"; printf 'X=1;\n' > "$EXT/App.xcodeproj/project.pbxproj"
 ln -s "$EXT" "$D/apps/linked"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q '^CLEAR\.' && ! echo "$OUT" | grep -q 'NOT CHECKED' && [ "$RC" -eq 0 ] && ok "657-5 an empty project root beside a clean linked app is CLEAR, not NOT CHECKED" || bad "657-5 an empty project root beside a clean linked app is CLEAR, not NOT CHECKED (rc=$RC)"
+grep -q '^CLEAR\.' <<<"$OUT" && ! grep -q 'NOT CHECKED' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "657-5 an empty project root beside a clean linked app is CLEAR, not NOT CHECKED" || bad "657-5 an empty project root beside a clean linked app is CLEAR, not NOT CHECKED (rc=$RC)"
 rm -rf "$D" "$EXT"
 D="$(mktemp -d)"; U="$(mktemp -d)"; mkdir -p "$D/apps" "$U/ProjectSettings" "$U/Assets"
 printf 'm_EditorVersion: 6000.0.1f1\n' > "$U/ProjectSettings/ProjectVersion.txt"
 printf 'using UnityEngine;\nclass A { void S(){ var u="https://staging.example.com"; } }\n' > "$U/Assets/A.cs"
 ln -s "$U" "$D/apps/game"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^App\. $D/apps/game$" && ok "657-6 a linked Unity project is followed like any other app" || bad "657-6 a linked Unity project is followed like any other app (rc=$RC)"
+grep -q "^App\. $D/apps/game$" <<<"$OUT" && ok "657-6 a linked Unity project is followed like any other app" || bad "657-6 a linked Unity project is followed like any other app (rc=$RC)"
 rm -rf "$D" "$U"
 D="$(mktemp -d)"; EXT="$(mk_ios_bad)"; mkdir -p "$EXT/App.xcodeproj" "$D/apps"; printf 'X=1;\n' > "$EXT/App.xcodeproj/project.pbxproj"
 ln -s "$EXT" "$D/apps/one"; ln -s "$EXT" "$D/apps/two"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -cE "^App\. $D/apps/(one|two)$")" -eq 1 ] && [ "$RC" -eq 2 ] && ok "657-7 two links to one app scan it once" || bad "657-7 two links to one app scan it once (rc=$RC sections=$(echo "$OUT" | grep -cE '^App\. '))"
+[ "$(grep -cE "^App\. $D/apps/(one|two)$" <<<"$OUT")" -eq 1 ] && [ "$RC" -eq 2 ] && ok "657-7 two links to one app scan it once" || bad "657-7 two links to one app scan it once (rc=$RC sections=$(grep -cE '^App\. ' <<<"$OUT"))"
 rm -rf "$D" "$EXT"
 D="$(mktemp -d)"; EXT="$(mktemp -d)"; mkdir -p "$D/apps/flutter/lib" "$EXT/App.xcodeproj"
 printf 'name: f\nflutter:\n  uses-material-design: true\n' > "$D/apps/flutter/pubspec.yaml"; printf 'void main() {}\n' > "$D/apps/flutter/lib/main.dart"
 printf 'X=1;\n' > "$EXT/App.xcodeproj/project.pbxproj"; ln -s "$EXT" "$D/apps/linked"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q '^NOT CHECKED' && ! echo "$OUT" | grep -q '^CLEAR' && [ "$RC" -eq 1 ] && ok "657-9 a Flutter app with no native folder beside a clean linked app is NOT CHECKED, never CLEAR" || bad "657-9 a Flutter app with no native folder beside a clean linked app is NOT CHECKED, never CLEAR (rc=$RC)"
+grep -q '^NOT CHECKED' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "657-9 a Flutter app with no native folder beside a clean linked app is NOT CHECKED, never CLEAR" || bad "657-9 a Flutter app with no native folder beside a clean linked app is NOT CHECKED, never CLEAR (rc=$RC)"
 rm -rf "$D" "$EXT"
 for EXCL in vendor build node_modules; do
   D="$(mktemp -d)"; EXT="$(mk_ios_bad)"; mkdir -p "$EXT/App.xcodeproj"; printf 'X=1;\n' > "$EXT/App.xcodeproj/project.pbxproj"
   ln -s "$EXT" "$D/$EXCL"
   OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  ! echo "$OUT" | grep -q "^App\. $D/$EXCL$" && [ "$RC" -ne 2 ] && ok "657-8 an app linked as $EXCL stays excluded like a real $EXCL folder" || bad "657-8 an app linked as $EXCL stays excluded like a real $EXCL folder (rc=$RC)"
+  ! grep -q "^App\. $D/$EXCL$" <<<"$OUT" && [ "$RC" -ne 2 ] && ok "657-8 an app linked as $EXCL stays excluded like a real $EXCL folder" || bad "657-8 an app linked as $EXCL stays excluded like a real $EXCL folder (rc=$RC)"
   rm -rf "$D" "$EXT"
 done
 # links that point back into the tree, above it, or at themselves must not hang the scan or become apps
@@ -3861,21 +4000,21 @@ OUTF="$(mktemp)"; bash "$GUARD" "$D" > "$OUTF" 2>&1 & GPID=$!
 i=0; while kill -0 "$GPID" 2>/dev/null && [ "$i" -lt 120 ]; do sleep 0.5; i=$((i+1)); done
 if kill -0 "$GPID" 2>/dev/null; then kill "$GPID" 2>/dev/null; wait "$GPID" 2>/dev/null; bad "657-3 self-referencing links do not hang the scan (killed after 60s)"
 else wait "$GPID"; RC=$?; OUT="$(cat "$OUTF")"
-  ! echo "$OUT" | grep -q '^App\. ' && echo "$OUT" | grep -q 'MISSING-USAGE-DESCRIPTION' && [ "$RC" -eq 2 ] && ok "657-3 self-referencing links do not hang the scan or become apps" || bad "657-3 self-referencing links do not hang the scan or become apps (rc=$RC)"
+  ! grep -q '^App\. ' <<<"$OUT" && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "657-3 self-referencing links do not hang the scan or become apps" || bad "657-3 self-referencing links do not hang the scan or become apps (rc=$RC)"
 fi
 rm -rf "$D" "$OUTF"
 
 # ===== Issue #658. The run reports how long it took, and says so when it nears the hook timeout =====
 D="$(mk_ios_bad)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -qE '^Scan time\. [0-9]+s$' && ok "658-1 the scan time is printed" || bad "658-1 the scan time is printed"
-echo "$OUT" | grep -q 'hook timeout' && bad "658-2 a fast run prints no timeout hint" || ok "658-2 a fast run prints no timeout hint"
+grep -qE '^Scan time\. [0-9]+s$' <<<"$OUT" && ok "658-1 the scan time is printed" || bad "658-1 the scan time is printed"
+grep -q 'hook timeout' <<<"$OUT" && bad "658-2 a fast run prints no timeout hint" || ok "658-2 a fast run prints no timeout hint"
 OUT="$(APP_STORE_GUARD_SLOW_SECS=0 bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'hook timeout' && echo "$OUT" | grep -q '"timeout"' && ok "658-3 a run past the slow threshold names the timeout setting to raise" || bad "658-3 a run past the slow threshold names the timeout setting to raise"
+grep -q 'hook timeout' <<<"$OUT" && grep -q '"timeout"' <<<"$OUT" && ok "658-3 a run past the slow threshold names the timeout setting to raise" || bad "658-3 a run past the slow threshold names the timeout setting to raise"
 ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | APP_STORE_GUARD_SLOW_SECS=0 CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
-echo "$ERR" | grep -qE '^Scan time\. [0-9]+s$' && echo "$ERR" | grep -q 'hook timeout' && [ "$RC" -eq 2 ] && ok "658-4 a hook-mode block carries the scan time and the hint on stderr" || bad "658-4 a hook-mode block carries the scan time and the hint on stderr (rc=$RC)"
+grep -qE '^Scan time\. [0-9]+s$' <<<"$ERR" && grep -q 'hook timeout' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "658-4 a hook-mode block carries the scan time and the hint on stderr" || bad "658-4 a hook-mode block carries the scan time and the hint on stderr (rc=$RC)"
 OUT="$(APP_STORE_GUARD_SLOW_SECS=abc bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -qE '^Scan time\. [0-9]+s$' && ! echo "$OUT" | grep -q 'hook timeout' && [ "$RC" -eq 2 ] && ok "658-5 a non-numeric threshold falls back to the default" || bad "658-5 a non-numeric threshold falls back to the default (rc=$RC)"
+grep -qE '^Scan time\. [0-9]+s$' <<<"$OUT" && ! grep -q 'hook timeout' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "658-5 a non-numeric threshold falls back to the default" || bad "658-5 a non-numeric threshold falls back to the default (rc=$RC)"
 rm -rf "$D"
 
 # ===== Submit commands that reach the store through a wrapper or a custom lane (#836) =====
@@ -3919,34 +4058,34 @@ rm -rf "$D"
 
 # An explicit path that is not a directory is an error the person must see, never a silent pass.
 ERR="$(bash "$GUARD" /no/such/dir/here 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$ERR" | grep -q "not a directory" && ok "836-path a missing project path exits 1 with a reason" || bad "836-path a missing project path exits 1 with a reason (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q "not a directory" <<<"$ERR" && ok "836-path a missing project path exits 1 with a reason" || bad "836-path a missing project path exits 1 with a reason (rc=$RC)"
 
 # Without python3 the deadline list is skipped with a note, never a command-not-found error.
 D="$(mk_ios_bad)"; SHIM="$(mktemp -d)"
 for b in bash cat grep sed awk find xargs tr head tail mktemp wc sort uniq cut dirname basename date rm ls env printf cmp mkdir plutil xmllint file od comm tee sleep expr touch; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
 OUT="$(PATH="$SHIM" bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "python3: command not found" && bad "836-nopy no raw python3 error without python3" || ok "836-nopy no raw python3 error without python3"
-echo "$OUT" | grep -q "python3 not found" && [ "$RC" -eq 2 ] && ok "836-nopy2 the skipped deadline list is named and the scan still blocks" || bad "836-nopy2 the skipped deadline list is named and the scan still blocks (rc=$RC)"
+grep -q "python3: command not found" <<<"$OUT" && bad "836-nopy no raw python3 error without python3" || ok "836-nopy no raw python3 error without python3"
+grep -q "python3 not found" <<<"$OUT" && [ "$RC" -eq 2 ] && ok "836-nopy2 the skipped deadline list is named and the scan still blocks" || bad "836-nopy2 the skipped deadline list is named and the scan still blocks (rc=$RC)"
 rm -rf "$D" "$SHIM"
 
 # ===== The run always ends with a verdict a person can read. A silent exit 0 is not a verdict. =====
 D="$(mk_ios_clean)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^CLEAR\. 0 critical' && ok "verdict-1 a clean app ends with a CLEAR line" || bad "verdict-1 a clean app ends with a CLEAR line (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q '^CLEAR\. 0 critical' <<<"$OUT" && ok "verdict-1 a clean app ends with a CLEAR line" || bad "verdict-1 a clean app ends with a CLEAR line (rc=$RC)"
 rm -rf "$D"
 D="$(mktemp -d)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^NOT CHECKED\.' && ! echo "$OUT" | grep -q '^CLEAR' && ok "verdict-2 an empty folder is NOT CHECKED with exit 1, never a pass" || bad "verdict-2 an empty folder is NOT CHECKED with exit 1 (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q '^NOT CHECKED\.' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && ok "verdict-2 an empty folder is NOT CHECKED with exit 1, never a pass" || bad "verdict-2 an empty folder is NOT CHECKED with exit 1 (rc=$RC)"
 printf '{"expo":{"name":"x","slug":"x"}}' > "$D/app.json"; printf '{"dependencies":{"expo":"~52.0.0","react-native":"0.76.0"}}' > "$D/package.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'expo prebuild' && ok "verdict-3 an Expo app with no native folders is told to prebuild" || bad "verdict-3 an Expo app with no native folders is told to prebuild (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q 'expo prebuild' <<<"$OUT" && ok "verdict-3 an Expo app with no native folders is told to prebuild" || bad "verdict-3 an Expo app with no native folders is told to prebuild (rc=$RC)"
 ERR="$(printf '{"tool_name":"Bash","tool_input":{"command":"eas submit -p ios"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$ERR" | grep -q 'NOT CHECKED' && ok "verdict-4 as a hook an unscannable project is reported and never blocked" || bad "verdict-4 as a hook an unscannable project is reported and never blocked (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' <<<"$ERR" && ok "verdict-4 as a hook an unscannable project is reported and never blocked" || bad "verdict-4 as a hook an unscannable project is reported and never blocked (rc=$RC)"
 printf '{"tool_name":"Bash","tool_input":{"command":"eas submit -p ios"}}' | APP_STORE_GUARD_BLOCK_UNCHECKED=1 CLAUDE_PROJECT_DIR="$D" bash "$GUARD" >"$D/v.out" 2>"$D/v.err"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'APP_STORE_GUARD_BLOCK_UNCHECKED=1' "$D/v.err" && grep -q '^BLOCKED\. Nothing was checked' "$D/v.err" && [ ! -s "$D/v.out" ] && ok "verdict-7 as a hook an unscannable project blocks on stderr when BLOCK_UNCHECKED is set" || bad "verdict-7 as a hook an unscannable project blocks on stderr when BLOCK_UNCHECKED is set (rc=$RC)"
 OUT="$(APP_STORE_GUARD_BLOCK_UNCHECKED=1 bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^NOT CHECKED\.' && ! echo "$OUT" | grep -q '^BLOCKED' && ok "verdict-8 run by hand BLOCK_UNCHECKED keeps the NOT CHECKED exit 1" || bad "verdict-8 run by hand BLOCK_UNCHECKED keeps the NOT CHECKED exit 1 (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q '^NOT CHECKED\.' <<<"$OUT" && ! grep -q '^BLOCKED' <<<"$OUT" && ok "verdict-8 run by hand BLOCK_UNCHECKED keeps the NOT CHECKED exit 1" || bad "verdict-8 run by hand BLOCK_UNCHECKED keeps the NOT CHECKED exit 1 (rc=$RC)"
 rm -rf "$D"
 D="$(mk_ios_bad)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && echo "$OUT" | grep -q 'run the same command again' && ok "verdict-5 a block says what to do next" || bad "verdict-5 a block says what to do next (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q 'run the same command again' <<<"$OUT" && ok "verdict-5 a block says what to do next" || bad "verdict-5 a block says what to do next (rc=$RC)"
 rm -rf "$D"
 
 # ===== Each case failed before its fix. =====
@@ -3959,14 +4098,14 @@ r3_hook 'npm install `fastlane deliver`' "$D"; RC=$?
 r3_hook 'npm install bundletool fastlane' "$D"; RC=$?
 [ "$RC" -eq 0 ] && ok "r3-3 a plain install of a package named like a submit tool stays silent" || bad "r3-3 a plain install of a package named like a submit tool stays silent (rc=$RC)"
 OUT="$(env -u HOME bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && ! echo "$OUT" | grep -q "unbound variable" && ok "r3-4 an unset HOME does not crash the guard" || bad "r3-4 an unset HOME does not crash the guard (rc=$RC)"
+[ "$RC" -eq 2 ] && ! grep -q "unbound variable" <<<"$OUT" && ok "r3-4 an unset HOME does not crash the guard" || bad "r3-4 an unset HOME does not crash the guard (rc=$RC)"
 rm -rf "$D"
 # A monorepo with one scannable app and one Expo app with no native folders is never CLEAR.
 D="$(mktemp -d)"; mkdir -p "$D/apps/native/App.xcodeproj" "$D/apps/expo"
 N="$(mk_ios_clean)"; cp -R "$N/App" "$D/apps/native/"; rm -rf "$N"
 printf '{"expo":{"name":"x","slug":"x"}}' > "$D/apps/expo/app.json"; printf '{"dependencies":{"expo":"~52.0.0","react-native":"0.76.0"}}' > "$D/apps/expo/package.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^Apps. 2 app roots" && ! echo "$OUT" | grep -q '^CLEAR' && echo "$OUT" | grep '^NOT CHECKED' | grep -q 'apps/expo' && [ "$RC" -eq 1 ] && ok "r3-5 an unscanned sibling app stops CLEAR and is named" || bad "r3-5 an unscanned sibling app stops CLEAR and is named (rc=$RC)"
+grep -q "^Apps. 2 app roots" <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && grep -q 'apps/expo' <<<"$(grep '^NOT CHECKED' <<<"$OUT")" && [ "$RC" -eq 1 ] && ok "r3-5 an unscanned sibling app stops CLEAR and is named" || bad "r3-5 an unscanned sibling app stops CLEAR and is named (rc=$RC)"
 r3_hook 'fastlane deliver' "$D" "$D/err.txt"; RC=$?
 [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$D/err.txt" && ok "r3-6 as a hook the unscanned sibling is reported and never blocks" || bad "r3-6 as a hook the unscanned sibling is reported and never blocks (rc=$RC)"
 rm -rf "$D"
@@ -3975,10 +4114,10 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | awk '/^  \[CRITICAL\]/{ if (lower) bad=1; c++ } /^  \[(HIGH|MEDIUM)\]/{ lower=1 } END { exit (bad || c == 0) }' && ok "842-1 every critical finding prints above the first high or medium one" || bad "842-1 every critical finding prints above the first high or medium one"
-FIRST_F="$(echo "$OUT" | grep -n '^  \[' | head -1 | cut -d: -f1)"; DL="$(echo "$OUT" | grep -n 'Regulatory Compliance Deadline Status' | head -1 | cut -d: -f1)"
+FIRST_F="$(grep -n '^  \[' <<<"$OUT" | head -1 | cut -d: -f1)"; DL="$(grep -n 'Regulatory Compliance Deadline Status' <<<"$OUT" | head -1 | cut -d: -f1)"
 [ -n "$FIRST_F" ] && [ -n "$DL" ] && [ "$FIRST_F" -lt "$DL" ] && ok "842-2 findings print above the deadline list" || bad "842-2 findings print above the deadline list (finding=$FIRST_F deadlines=$DL)"
-echo "$OUT" | grep -A1 'APPLE-2.1-STAGING-BACKEND' | grep -q '^      file\. App/X\.swift:4$' && ok "842-3 a finding names the file and line that triggered it" || bad "842-3 a finding names the file and line that triggered it"
-echo "$OUT" | grep -A2 'APPLE-2.1-STAGING-BACKEND' | grep -q '^      fix\. ' && ok "842-4 the fix line still follows the finding" || bad "842-4 the fix line still follows the finding"
+grep -q '^      file\. App/X\.swift:4$' <<<"$(grep -A1 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")" && ok "842-3 a finding names the file and line that triggered it" || bad "842-3 a finding names the file and line that triggered it"
+grep -q '^      fix\. ' <<<"$(grep -A2 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")" && ok "842-4 the fix line still follows the finding" || bad "842-4 the fix line still follows the finding"
 rm -rf "$D"
 # Deadlines follow the stores the project ships to. Laws that bind every app stay.
 DLF="$(mktemp)"
@@ -3991,10 +4130,10 @@ with open(sys.argv[1], "w", encoding="utf-8") as f:
     json.dump({"deadlines": out}, f)
 PYT
 D="$(mk_android_bad)"; OUT="$(DEADLINES_FILE="$DLF" bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'Play rule' && echo "$OUT" | grep -q 'Android rule' && echo "$OUT" | grep -q 'EU law' && ! echo "$OUT" | grep -q 'Apple rule' && echo "$OUT" | grep -q '^1 deadline(s) for a store this project does not ship to' && ok "842-5 an Android-only project sees no Apple store deadline and is told one was left out" || bad "842-5 an Android-only project sees no Apple store deadline and is told one was left out"
+grep -q 'Play rule' <<<"$OUT" && grep -q 'Android rule' <<<"$OUT" && grep -q 'EU law' <<<"$OUT" && ! grep -q 'Apple rule' <<<"$OUT" && grep -q '^1 deadline(s) for a store this project does not ship to' <<<"$OUT" && ok "842-5 an Android-only project sees no Apple store deadline and is told one was left out" || bad "842-5 an Android-only project sees no Apple store deadline and is told one was left out"
 rm -rf "$D"
 D="$(mk_ios_bad)"; OUT="$(DEADLINES_FILE="$DLF" bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'Apple rule' && echo "$OUT" | grep -q 'EU law' && ! echo "$OUT" | grep -q 'Play rule' && ! echo "$OUT" | grep -q 'Android rule' && ok "842-6 an iOS-only project sees no Google Play or Android deadline" || bad "842-6 an iOS-only project sees no Google Play or Android deadline"
+grep -q 'Apple rule' <<<"$OUT" && grep -q 'EU law' <<<"$OUT" && ! grep -q 'Play rule' <<<"$OUT" && ! grep -q 'Android rule' <<<"$OUT" && ok "842-6 an iOS-only project sees no Google Play or Android deadline" || bad "842-6 an iOS-only project sees no Google Play or Android deadline"
 rm -rf "$D" "$DLF"
 
 # ===== Issue 837. Unity, .NET MAUI, Tauri mobile and Kotlin Multiplatform. One bad and one clean project each. =====
@@ -4032,13 +4171,13 @@ mk_kmp() {
 f837() {  # name, builder, framework label, source path, submit command
   local D OUT RC
   D="$("$2" "$BAD_SRC")"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 2 ] && echo "$OUT" | grep -q "^Frameworks\. .*$3=1" && echo "$OUT" | grep -A1 'APPLE-2.1-STAGING-BACKEND' | grep -q "file\. $4:1" \
+  [ "$RC" -eq 2 ] && grep -q "^Frameworks\. .*$3=1" <<<"$OUT" && grep -q "file\. $4:1" <<<"$(grep -A1 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")" \
     && ok "837 $1 bad project is recognised, blocked, and the finding names $4" || bad "837 $1 bad project is recognised, blocked, and the finding names $4 (rc=$RC)"
   r3_hook "$5" "$D"; RC=$?
   [ "$RC" -eq 2 ] && ok "837 $1 submit command runs the scan" || bad "837 $1 submit command runs the scan (rc=$RC)"
   rm -rf "$D"
   D="$("$2" "$GOOD_SRC")"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^CLEAR\. ' && ! echo "$OUT" | grep -q '^Apps\. ' \
+  [ "$RC" -eq 0 ] && grep -q '^CLEAR\. ' <<<"$OUT" && ! grep -q '^Apps\. ' <<<"$OUT" \
     && ok "837 $1 clean project is CLEAR and scanned as one app" || bad "837 $1 clean project is CLEAR and scanned as one app (rc=$RC)"
   r3_hook "$5" "$D"; RC=$?
   [ "$RC" -eq 0 ] && ok "837 $1 submit command passes on the clean project" || bad "837 $1 submit command passes on the clean project (rc=$RC)"
@@ -4050,7 +4189,7 @@ f837 "Tauri" mk_tauri "Tauri" "src-tauri/src/lib.rs" "cargo tauri ios build"
 f837 "KMP" mk_kmp "KotlinMultiplatform" "shared/src/commonMain/kotlin/Api.kt" "xcodebuild -scheme iosApp archive"
 # A Unity project has no Info.plist or Gradle file until it is exported, so the two checks that read them stay silent.
 D="$(mk_unity "$GOOD_SRC")"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-! echo "$OUT" | grep -qE 'APPLE-EXPORT-COMPLIANCE-MISSING|ANDROID-R8-OPTIMIZATION-MISSING' && echo "$OUT" | grep -q '^Unity\. ' && ok "837 Unity is not blamed for files that exist only after export, and is told so" || bad "837 Unity is not blamed for files that exist only after export, and is told so"
+! grep -qE 'APPLE-EXPORT-COMPLIANCE-MISSING|ANDROID-R8-OPTIMIZATION-MISSING' <<<"$OUT" && grep -q '^Unity\. ' <<<"$OUT" && ok "837 Unity is not blamed for files that exist only after export, and is told so" || bad "837 Unity is not blamed for files that exist only after export, and is told so"
 r3_hook "Unity -batchmode -buildTarget StandaloneOSX -executeMethod Build.Run" "$D"; RC=$?
 [ "$RC" -eq 0 ] && ok "837 a Unity desktop build is not a store submit" || bad "837 a Unity desktop build is not a store submit (rc=$RC)"
 rm -rf "$D"
@@ -4067,11 +4206,11 @@ D="$(mk_ios_clean)"
 printf 'let plan = "monthly subscription"\n' > "$D/App/Aaa.swift"
 printf 'let help = "call support to cancel"\n' > "$D/App/Zzz.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -A1 'BOTH-SUBSCRIPTION-HARD-CANCEL' | grep -q 'file\. App/Zzz\.swift:1' && ok "c2-1 a two-condition finding names the file of the specific condition" || bad "c2-1 a two-condition finding names the file of the specific condition"
+grep -q 'file\. App/Zzz\.swift:1' <<<"$(grep -A1 'BOTH-SUBSCRIPTION-HARD-CANCEL' <<<"$OUT")" && ok "c2-1 a two-condition finding names the file of the specific condition" || bad "c2-1 a two-condition finding names the file of the specific condition"
 # A broken privacy manifest is still reported now that findings are buffered.
 printf '<plist><dict><key>NSPrivacyTracking</key><true/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -qE '^  \[(CRITICAL|HIGH|MEDIUM)\] APPLE-[A-Z0-9.-]*(MANIFEST|TRACKING)' && ok "c2-2 privacy manifest validator findings survive the buffering" || bad "c2-2 privacy manifest validator findings survive the buffering"
+grep -qE '^  \[(CRITICAL|HIGH|MEDIUM)\] APPLE-[A-Z0-9.-]*(MANIFEST|TRACKING)' <<<"$OUT" && ok "c2-2 privacy manifest validator findings survive the buffering" || bad "c2-2 privacy manifest validator findings survive the buffering"
 rm -rf "$D"
 D="$(mk_maui "$BAD_SRC")"
 r3_hook "dotnet publish --framework net8.0-maccatalyst --configuration Debug" "$D"; RC=$?
@@ -4089,17 +4228,17 @@ rm -rf "$D"
 D="$(mktemp -d)"
 printf '{"dependencies":{"@capacitor/core":"^6.0.0"}}' > "$D/package.json"; printf 'export default {};' > "$D/capacitor.config.ts"; printf '<html></html>' > "$D/index.html"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^NOT CHECKED' && echo "$OUT" | grep -q 'npx cap add' && ! echo "$OUT" | grep -q '^CLEAR' && ok "c3-3 a Capacitor app with no native folders is NOT CHECKED and told to add one" || bad "c3-3 a Capacitor app with no native folders is NOT CHECKED and told to add one (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q '^NOT CHECKED' <<<"$OUT" && grep -q 'npx cap add' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && ok "c3-3 a Capacitor app with no native folders is NOT CHECKED and told to add one" || bad "c3-3 a Capacitor app with no native folders is NOT CHECKED and told to add one (rc=$RC)"
 r3_hook "npx cap build ios" "$D" "$D/err.txt"; RC=$?
 [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$D/err.txt" && ok "c3-4 as a hook the Capacitor app is reported and not blocked" || bad "c3-4 as a hook the Capacitor app is reported and not blocked (rc=$RC)"
 rm -rf "$D"
 D="$(mktemp -d)"; mkdir -p "$D/lib"
 printf 'name: x\ndependencies:\n  flutter:\n    sdk: flutter\n' > "$D/pubspec.yaml"; printf 'void main() {}\n' > "$D/lib/main.dart"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^NOT CHECKED' && echo "$OUT" | grep -q 'flutter create' && ok "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them" || bad "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q '^NOT CHECKED' <<<"$OUT" && grep -q 'flutter create' <<<"$OUT" && ok "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them" || bad "c3-5 a Flutter app with no platform folders is NOT CHECKED and told to create them (rc=$RC)"
 rm -rf "$D"
 D="$(mk_web_clean)"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^CLEAR' && ok "c3-6 a plain web project still ends CLEAR" || bad "c3-6 a plain web project still ends CLEAR (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q '^CLEAR' <<<"$OUT" && ok "c3-6 a plain web project still ends CLEAR" || bad "c3-6 a plain web project still ends CLEAR (rc=$RC)"
 rm -rf "$D"
 
 # ===== Fourth attack pass. Each case failed before its fix. =====
@@ -4109,10 +4248,10 @@ N="$(mk_ios_clean)"; cp -R "$N/App" "$D/apps/native/"; rm -rf "$N"
 printf 'name: fl\ndependencies:\n  flutter:\n    sdk: flutter\n' > "$D/apps/fl/pubspec.yaml"; printf 'void main() {}\n' > "$D/apps/fl/lib/main.dart"
 printf 'name: util\n' > "$D/packages/util/pubspec.yaml"; printf 'int one() => 1;\n' > "$D/packages/util/lib/util.dart"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep '^NOT CHECKED' | grep -q 'apps/fl' && ! echo "$OUT" | grep '^NOT CHECKED' | grep -q 'packages/util' && ! echo "$OUT" | grep -q '^CLEAR' && ok "c4-1 a Flutter app with no platform folders beside a native app stops CLEAR" || bad "c4-1 a Flutter app with no platform folders beside a native app stops CLEAR (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q 'apps/fl' <<<"$(grep '^NOT CHECKED' <<<"$OUT")" && ! grep -q 'packages/util' <<<"$(grep '^NOT CHECKED' <<<"$OUT")" && ! grep -q '^CLEAR' <<<"$OUT" && ok "c4-1 a Flutter app with no platform folders beside a native app stops CLEAR" || bad "c4-1 a Flutter app with no platform folders beside a native app stops CLEAR (rc=$RC)"
 rm -rf "$D/apps/fl"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^CLEAR' && ok "c4-2 a plain Dart package beside a native app does not stop CLEAR" || bad "c4-2 a plain Dart package beside a native app does not stop CLEAR (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q '^CLEAR' <<<"$OUT" && ok "c4-2 a plain Dart package beside a native app does not stop CLEAR" || bad "c4-2 a plain Dart package beside a native app does not stop CLEAR (rc=$RC)"
 rm -rf "$D"
 
 # Harness payloads (2.0.0). Codex, Gemini CLI, Cursor, Copilot CLI and OpenCode each send the shell command
@@ -4349,7 +4488,7 @@ for s in fail bad; do
   OUT="$(PATH="$SHIMS/$s:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
   [ "$RC" -eq 0 ] && ! rr_has 'NOT CHECKED' && rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s)" || bad "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s rc=$RC)"
   ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS/$s:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  ! printf '%s' "$ERR" | grep -q 'NOT CHECKED' && printf '%s' "$ERR" | grep -q 'App Store Compliance Guard' && ok "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s rc=$RC)"
+  ! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s rc=$RC)"
 done
 rm -rf "$D" "$SHIMS"
 
@@ -4543,7 +4682,7 @@ rm -rf "$D"
 D="$(mk_ios_bad)"
 P_CS="$(cx_payload copilot-str "$FL deliver" "$D")"
 OUT="$( cd /tmp && printf '%s' "$P_CS" | env CLAUDE_PROJECT_DIR="$D" PATH="$CX_NOTOOLS" bash "$GUARD" 2>&1 )"; RC=$?
-[ "$RC" -eq 2 ] && printf '%s' "$OUT" | grep -q 'App Store Compliance Guard' && ok "cx17-1 a Copilot toolArgs string is parsed on the no-tools tier" || bad "cx17-1 a Copilot toolArgs string is parsed on the no-tools tier (rc=$RC bytes=${#OUT})"
+[ "$RC" -eq 2 ] && grep -q 'App Store Compliance Guard' <<<"$OUT" && ok "cx17-1 a Copilot toolArgs string is parsed on the no-tools tier" || bad "cx17-1 a Copilot toolArgs string is parsed on the no-tools tier (rc=$RC bytes=${#OUT})"
 P_CS="$(cx_payload copilot-str "ls -la" "$D")"
 OUT="$( cd /tmp && printf '%s' "$P_CS" | env CLAUDE_PROJECT_DIR="$D" PATH="$CX_NOTOOLS" bash "$GUARD" 2>&1 )"; RC=$?
 [ "$RC" -eq 0 ] && [ -z "$OUT" ] && ok "cx17-2 an ordinary Copilot command stays silent on the no-tools tier" || bad "cx17-2 an ordinary Copilot command stays silent on the no-tools tier (rc=$RC)"
@@ -4579,10 +4718,10 @@ mk_fw_root_plus_native() {
 }
 D="$(mk_fw_root_plus_native)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$(echo "$OUT" | grep -c '^App\. ')" -eq 2 ] && echo "$OUT" | grep -q "^App\. $D/native/Legacy$" && [ "$RC" -eq 2 ] && ok "i656-1 a bare Xcode project under a root Expo app is scanned on its own" || bad "i656-1 a bare Xcode project under a root Expo app is scanned on its own (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q "^App\. $D/native/Legacy$" <<<"$OUT" && [ "$RC" -eq 2 ] && ok "i656-1 a bare Xcode project under a root Expo app is scanned on its own" || bad "i656-1 a bare Xcode project under a root Expo app is scanned on its own (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 mkdir -p "$D/ios/App.xcworkspace"; printf '<Workspace><FileRef location="group:../native/Legacy/Legacy.xcodeproj"></FileRef></Workspace>\n' > "$D/ios/App.xcworkspace/contents.xcworkspacedata"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-! echo "$OUT" | grep -q '^App\. ' && [ "$RC" -eq 2 ] && ok "i656-2 a nested project the root workspace references stays merged" || bad "i656-2 a nested project the root workspace references stays merged (rc=$RC)"
+! grep -q '^App\. ' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "i656-2 a nested project the root workspace references stays merged" || bad "i656-2 a nested project the root workspace references stays merged (rc=$RC)"
 rm -rf "$D"
 D="$(mk_fw_root_plus_native)"; rm -rf "$D/native"
 mkdir -p "$D/android/app" "$D/libs/legacy/src/main"
@@ -4591,10 +4730,64 @@ printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradl
 printf 'apply plugin: "com.android.application"\nandroid { defaultConfig { targetSdkVersion 36 } }\n' > "$D/libs/legacy/build.gradle"
 printf '<manifest/>' > "$D/libs/legacy/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-! echo "$OUT" | grep -q '^App\. ' && ok "i656-3 an Android project the root settings.gradle includes stays merged" || bad "i656-3 an Android project the root settings.gradle includes stays merged (rc=$RC sections=$(echo "$OUT" | grep -c '^App\. '))"
+! grep -q '^App\. ' <<<"$OUT" && ok "i656-3 an Android project the root settings.gradle includes stays merged" || bad "i656-3 an Android project the root settings.gradle includes stays merged (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
 rm -f "$D/android/settings.gradle"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-echo "$OUT" | grep -q "^App\. $D/libs/legacy$" && ok "i656-4 the same Android project with no shared build file is its own app" || bad "i656-4 the same Android project with no shared build file is its own app (rc=$RC)"
+grep -q "^App\. $D/libs/legacy$" <<<"$OUT" && ok "i656-4 the same Android project with no shared build file is its own app" || bad "i656-4 the same Android project with no shared build file is its own app (rc=$RC)"
+rm -rf "$D"
+# 2446 an app project found before a library project still splits off. Under pipefail the loop status came from the last file.
+D="$(mk_fw_root_plus_native)"; rm -rf "$D/native/Legacy/Legacy.xcodeproj"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mkdir -p "$D/native/Legacy/Libs/L$i/L$i.xcodeproj"
+  printf 'productType = "com.apple.product-type.framework";\n' > "$D/native/Legacy/Libs/L$i/L$i.xcodeproj/project.pbxproj"
+done
+mkdir -p "$D/native/Legacy/Legacy.xcodeproj"; printf 'productType = "com.apple.product-type.application";\n' > "$D/native/Legacy/Legacy.xcodeproj/project.pbxproj"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "^App\. $D/native/Legacy$" <<<"$OUT" && ! grep -q "^App\. $D/native/Legacy/Libs" <<<"$OUT" && ok "2446-1 an Xcode app beside twelve library projects is still its own app" || bad "2446-1 an Xcode app beside twelve library projects is still its own app (rc=$RC)"
+rm -rf "$D"
+D="$(mk_fw_root_plus_native)"; rm -rf "$D/native"
+mkdir -p "$D/android/app" "$D/libs/legacy/src/main"
+printf 'apply plugin: "com.android.application"\n' > "$D/android/app/build.gradle"
+printf '<manifest/>' > "$D/libs/legacy/src/main/AndroidManifest.xml"
+for i in 01 02 03 04 05 06 07 08 09 10 11 12; do
+  mkdir -p "$D/libs/legacy/m$i"; printf 'apply plugin: "com.android.library"\n' > "$D/libs/legacy/m$i/build.gradle"
+done
+printf 'apply plugin: "com.android.application"\nandroid { defaultConfig { targetSdkVersion 36 } }\n' > "$D/libs/legacy/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "^App\. $D/libs/legacy$" <<<"$OUT" && ok "2446-2 an Android app beside twelve library modules is still its own app" || bad "2446-2 an Android app beside twelve library modules is still its own app (rc=$RC)"
+# Control. the same tree with only library modules stays in the root scan.
+printf 'apply plugin: "com.android.library"\n' > "$D/libs/legacy/build.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+! grep -q '^App\. ' <<<"$OUT" && ok "2446-3 a nested tree of library modules only stays in the root scan" || bad "2446-3 a nested tree of library modules only stays in the root scan (rc=$RC)"
+# A native host that names only DefaultReactNativeHost embeds the root app, so it stays in the root scan.
+printf 'apply plugin: "com.android.application"\n' > "$D/libs/legacy/build.gradle"
+mkdir -p "$D/libs/legacy/src/main/java"; printf 'class MainApplication { val host = object : DefaultReactNativeHost(this) {} }\n' > "$D/libs/legacy/src/main/java/MainApplication.kt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+! grep -q '^App\. ' <<<"$OUT" && ok "2446-4 a host naming only DefaultReactNativeHost stays in the root scan" || bad "2446-4 a host naming only DefaultReactNativeHost stays in the root scan (rc=$RC)"
+rm -rf "$D"
+# Scanning a folder named src through a cache-named path keeps the root. Only the src variant of the prune reads it.
+D="$(mktemp -d)"; mkdir -p "$D/real/src"
+printf '<html></html>' > "$D/real/src/index.html"; printf 'document.cookie = "a=1";\n' > "$D/real/src/app.js"
+ln -s "$D/real/src" "$D/.next"
+OUT="$(bash "$GUARD" "$D/.next//" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2446-5 a folder named src reached as .next// is scanned, not pruned" || bad "2446-5 a folder named src reached as .next// is scanned, not pruned"
+rm -rf "$D"
+# Glob characters in the scanned path are escaped, so a root named like a cache is still walked whole.
+D="$(mktemp -d)"; P="$D/a[x]b?c/.next"; mkdir -p "$P/app/src/main"; printf '<manifest/>' > "$P/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion 36 }\n buildTypes { release { minifyEnabled true } } }\n' > "$P/app/build.gradle"
+OUT="$(bash "$GUARD" "$P" 2>&1)"
+grep -q 'Android=1' <<<"$OUT" && ! grep -q 'ANDROID-R8-OPTIMIZATION-MISSING' <<<"$OUT" && ok "2446-6 a root named .next under a path with [ ] and ? keeps its gradle files" || bad "2446-6 a root named .next under a path with [ ] and ? keeps its gradle files"
+rm -rf "$D"
+# nolock_has gives the same answer with and without its grep_has shortcut, in all three cases.
+D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'export const x = 1;\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<<"$OUT" && bad "2446-7 no tracker anywhere stays silent" || ok "2446-7 no tracker anywhere stays silent"
+printf '{"packages":{"node_modules/x":{"resolved":"https://r.example/hotjar.tgz"}}}\n' > "$D/package-lock.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<<"$OUT" && bad "2446-8 a tracker named only in a lockfile stays silent" || ok "2446-8 a tracker named only in a lockfile stays silent"
+printf 'hotjar.init(1);\n' > "$D/app.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-TRACKING-TECHNOLOGIES' <<<"$OUT" && ok "2446-9 the same tracker in app code fires" || bad "2446-9 the same tracker in app code fires"
 rm -rf "$D"
 
 # R3 round 3 review. every input below is one where main scanned or reported, and the branch must too
@@ -5224,7 +5417,7 @@ printf 'let title = "Monthly subscription"\n' > "$D/Shared/Pricing.swift"
 printf 'let cancel = "Call us to cancel"\n' > "$D/Native/Cancel.swift"
 rr_run "$D"
 rr_has 'BOTH-SUBSCRIPTION-HARD-CANCEL' && ok "r17-2 evidence split across a split native app still counts" || bad "r17-2 evidence split across a split native app still counts (rc=$RC)"
-[ "$(printf '%s' "$OUT" | grep -c 'BOTH-SUBSCRIPTION-HARD-CANCEL')" -le 1 ] && ok "r17-2b the pooled pass never lists a finding twice" || bad "r17-2b the pooled pass never lists a finding twice"
+[ "$(grep -c 'BOTH-SUBSCRIPTION-HARD-CANCEL' <<<"$OUT")" -le 1 ] && ok "r17-2b the pooled pass never lists a finding twice" || bad "r17-2b the pooled pass never lists a finding twice"
 rm -rf "$D"
 # R18
 # R18-1 a submit quoted inside any shell, by path or behind env or sudo, never takes the outer Android arguments
@@ -5247,7 +5440,7 @@ rr_hook "nx run x:ship" "$D"
 [ "$RC" -eq 2 ] && ok "r18-2 an Nx target with an env object is still a submit" || bad "r18-2 an Nx target with an env object is still a submit (rc=$RC)"
 rm -rf "$D"
 # R19 the guard itself on macOS bash 3.2, which reads the \001 separator as a quoting byte
-if [ -x /bin/bash ] && /bin/bash --version 2>/dev/null | grep -q 'version 3\.'; then
+if [ -x /bin/bash ] && grep -q 'version 3\.' <<<"$(/bin/bash --version 2>/dev/null)"; then
   D="$(mk_rr_ios '' 'import AVFoundation
 let dev = AVCaptureDevice.default(for: .video)')"
   EA="eas"" submit"
@@ -5488,6 +5681,93 @@ D="$(mk_rn_social ',"@invertase/react-native-apple-authentication":"2.5.1"' 'exp
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-14 a multiline Invertase LOGIN request counts" || bad "siwa-14 a multiline Invertase LOGIN request counts"
 rm -rf "$D"
+# Issue #2378. @react-native-google-signin exports GoogleSignin, lower-case i. No GoogleSignIn import here.
+mk_rn_gsi() {  # $1 = extra package.json dependencies, $2 = source, $3 = file name under src (signIn.ts)
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/App" "$d/src"
+  printf '<plist/>' > "$d/ios/App/Info.plist"
+  printf '{"name":"t","dependencies":{"react-native":"0.80.0","@react-native-google-signin/google-signin":"16.0.0"%s}}\n' "$1" > "$d/package.json"
+  # An Invertase dependency comes with its ES import, as in a real app.
+  case "$1" in
+    *@invertase*) printf 'import { appleAuth } from "@invertase/react-native-apple-authentication";\n%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+    *) printf '%s\n' "$2" > "$d/src/${3:-signIn.ts}" ;;
+  esac
+  echo "$d"
+}
+D="$(mk_rn_gsi ',"@invertase/react-native-apple-authentication":"2.5.1"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent" || bad "gsi-2 GoogleSignin with Invertase Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi ',"expo-apple-authentication":"7.2.0"' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();
+export const apple = () => AppleAuthentication.signInAsync({ requestedScopes: [] });')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent" || bad "gsi-3 GoogleSignin with Expo Sign in with Apple stays silent"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const signIn = () => GoogleSignIn.signIn();')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-4 GoogleSignIn with a capital I is still flagged" || bad "gsi-4 GoogleSignIn with a capital I is still flagged"
+rm -rf "$D"
+D="$(mk_rn_gsi '' 'export const n = 1;')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "gsi-5 the google-signin package name alone stays silent" || bad "gsi-5 the google-signin package name alone stays silent"
+rm -rf "$D"
+gsi_case() {  # $1 label, $2 extra deps, $3 source, $4 expect present (1) or absent (0), $5 file name
+  local d; d="$(mk_rn_gsi "$2" "$3" "${5:-}")"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if [ "$4" = 1 ]; then rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"
+  else rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "$1" || bad "$1"; fi
+  rm -rf "$d"
+}
+gsi_case "gsi-6 GoogleSignin named only in a TODO comment stays silent" '' '// TODO integrate GoogleSignin
+export const n = 1;' 0
+gsi_case "gsi-7 an unused GoogleSignin import stays silent" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const n = 1;' 0
+# A complete call in a comment or a string is not a call, whichever reader runs.
+gsi_case "gsi-16 a complete GoogleSignin call in a line comment stays silent" '' '// GoogleSignin.signIn()
+export const n = 1;' 0
+gsi_case "gsi-17 a complete GoogleSignin call in a string stays silent" '' 'export const doc = "GoogleSignin.signIn()";' 0
+# The Sign in with Apple side reads every file as main does. The parser never removes a finding, so a
+# login form that only the syntax tree could read is still flagged, and a form main reads stays silent.
+EXPO_DEP=',"expo-apple-authentication":"7.2.0"'
+INV_DEP=',"@invertase/react-native-apple-authentication":"2.5.1"'
+GSI_CAP='export const login = () => GoogleSignIn.signIn();'
+gsi_case "gsi-10 a named signInAsync import gets the main answer, flagged" "$EXPO_DEP" "import { signInAsync } from \"expo-apple-authentication\";
+$GSI_CAP
+export const apple = () => signInAsync();" 1
+gsi_case "gsi-11 a namespace import not named AppleAuthentication gets the main answer, flagged" "$EXPO_DEP" "import * as Apple from \"expo-apple-authentication\";
+$GSI_CAP
+export const apple = () => Apple.signInAsync();" 1
+gsi_case "gsi-12 a LOGIN options variable gets the main answer, flagged" "$INV_DEP" "$GSI_CAP
+const options = { requestedOperation: appleAuth.Operation.LOGIN };
+export const apple = () => appleAuth.performRequest(options);" 1
+gsi_case "gsi-13 a parenthesized TypeScript wrapper gets the main answer, flagged" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: (appleAuth.Operation.LOGIN as any) });" 1
+gsi_case "gsi-14 a LOGIN value followed by as any is read by main and stays silent" "$INV_DEP" "$GSI_CAP
+export const apple = () => appleAuth.performRequest({ requestedOperation: appleAuth.Operation.LOGIN as any });" 0
+gsi_case "gsi-15 a qualified AppleAuthentication.signInAsync call is read by main and stays silent" "$EXPO_DEP" "import * as AppleAuthentication from \"expo-apple-authentication\";
+const providers = { AppleAuthentication };
+$GSI_CAP
+export const apple = () => providers.AppleAuthentication.signInAsync();" 0
+# These need @babel/parser, which CI installs globally. A GoogleSignin call counts only as a CallExpression
+# the parser found, so without a parser, or in a file it cannot read, the lower-case form adds nothing.
+gsi_parser="${BABEL_PARSER_DIR:-}"
+[ -f "$gsi_parser/package.json" ] || gsi_parser="$(npm root -g 2>/dev/null)/@babel/parser"
+if command -v node >/dev/null 2>&1 && [ -f "$gsi_parser/package.json" ]; then
+  gsi_case "gsi-1 a Google-only React Native app using GoogleSignin is flagged" '' 'import { GoogleSignin } from "@react-native-google-signin/google-signin";
+export const login = () => GoogleSignin.signIn();' 1
+  gsi_case "gsi-8 GoogleSignin.signInSilently() is flagged" '' 'export const restore = () => GoogleSignin.signInSilently();' 1
+  gsi_case "gsi-9 GoogleSignin.hasPlayServices() is flagged" '' 'export const ready = () => GoogleSignin.hasPlayServices();' 1
+  gsi_case "gsi-23 a file the parser cannot read adds no lower-case trigger" '' 'import data from "./data.json" assert { type: "json" };
+export const pattern = /GoogleSignin.signIn()/;' 0
+  gsi_case "gsi-19 a GoogleSignin call inside a regex literal stays silent" '' 'export const pattern = /GoogleSignin.signIn()/;' 0
+  gsi_case "gsi-20 a GoogleSignin call as text in a nested template stays silent" '' 'export const help = `Example: ${`GoogleSignin.signIn()`}`;' 0
+  gsi_case "gsi-21 a GoogleSignin call written as JSX text stays silent" '' 'export const H = () => <Text>GoogleSignin.signIn()</Text>;' 0 Help.tsx
+  gsi_case "gsi-22 a real GoogleSignin call inside a template interpolation is flagged" '' 'export const go = () => `${GoogleSignin.signIn()}`;' 1
+else
+  printf 'SKIP  gsi-1, gsi-8, gsi-9, gsi-19 to gsi-23 need node and @babel/parser\n'
+fi
 
 D="$(gs_ios H.swift 'let s = HKHealthStore()
 let c = CKContainer.default()')"
@@ -6489,6 +6769,33 @@ D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
 gs_clear "subt-286 a Dart PaywallFooterView in a part file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# 2455 a PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_clear "2455-8 a PaywallFooterView in a Dart part file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
+printf "import 'package:flutter/material.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_check "2455-9 the same part file under a library with no RevenueCat import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A PaywallFooterView in a Dart part file shares its library's RevenueCat import, like the full paywall.
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
+printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_clear "2455-8 a PaywallFooterView in a Dart part file stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_flutter "part of 'main.dart';
+Widget footer() => PaywallFooterView(contentCreator: (p) => const SizedBox());")"
+printf "import 'package:flutter/material.dart';\npart 'paywall.dart';\nvoid main() => runApp(const App());\n" > "$D/lib/main.dart"
+gs_check "2455-9 the same part file under a library with no RevenueCat import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export const helper = 1;\n" > "$D/src/iap.ts"; mkdir -p "$D/src/iap"; printf '{"name":"iap","main":"entry.js"}\n' > "$D/src/iap/package.json"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap/entry.js"
+gs_check "2455-10 a file next to the folder wins over the folder's main, as in Node, and is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "export const helper = 1;\n" > "$D/src/iap.ts"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/other.mjs"
+gs_check "2455-11 a .mjs file the paywall never imports does not clear it" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 
 D="$(mk_android_perm '<application android:debuggable="true"/>')"
 gs_check "dbg-1 debuggable true is flagged" "$D" 'ANDROID-DEBUGGABLE-RELEASE' 1
@@ -7041,6 +7348,15 @@ mk_rn_ship() {  # a React Native app whose src/$1 holds $2
   echo "$d"
 }
 sh_at() { grep -q -e "^      file\. $1\$" <<<"$(grep -A1 -e 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")"; }
+# 2459 a hit near the top of a 2 MB output. A pipe into grep -q dies of SIGPIPE here and reads it as a miss.
+SAVED_OUT="$OUT"
+OUT="$(printf '  [HIGH] APPLE-2.1-STAGING-BACKEND x\n      file. App/X.swift:4\n'; head -c 2000000 /dev/zero | tr '\0' 'x' | fold -w 100)"
+[ "${#OUT}" -gt 65536 ] && rr_has 'STAGING-BACKEND' && sh_at 'App/X\.swift:4' && grep -q 'STAGING-BACKEND' <<<"$OUT" \
+  && grep -q 'file\. App/X\.swift:4' <<<"$(grep -A1 'STAGING-BACKEND' <<<"$OUT")" && ok "2459-1 the helpers and the inline here-string form find a top hit in a 2 MB output" || bad "2459-1 the helpers and the inline here-string form find a top hit in a 2 MB output"
+OUT="$SAVED_OUT"; unset SAVED_OUT
+# 2459 the suite itself holds no pipe into a quiet grep outside a comment, so a reverted assertion fails here.
+PIPED="$(grep -nE '\|[[:space:]]*grep[[:space:]]+(-[A-Za-z]*q|--quiet)' "$HERE/app-store-compliance-guard-test.sh" | grep -vE '^[0-9]+:[[:space:]]*#')"
+[ -z "$PIPED" ] && ok "2459-2 no assertion pipes into grep -q" || bad "2459-2 no assertion pipes into grep -q: $(head -3 <<<"$PIPED")"
 D="$(mk_ship 'import Foundation
 
 let base = "http://localhost:3000"')"
@@ -7141,6 +7457,9 @@ export const api = `http://localhost:${port}/v1`;'
   js_case "js-3 a host after a nested \${...} in a template fires" src/api.ts:1 api.ts 'export const api = `${`https://`}${"x"}staging.acme.io/${1 + 1}`;'
   js_case "js-4 a single-quoted URL in a JSX attribute fires" src/App.tsx:1 App.tsx "export const A = () => <WebView source={{ uri: 'http://localhost:8081' }} />;"
   js_case "js-5 a double-quoted URL still fires" src/api.js:1 api.js 'export const api = "http://localhost:3000";'
+  # Issue #2378, the exact two forms it reported. Fixed by #2423, pinned here.
+  js_case "js-5a the single-quoted localhost from #2378 fires" src/api.ts:1 api.ts "export const api = 'http://localhost:3000';"
+  js_case "js-5b the plain template-literal localhost from #2378 fires" src/api.ts:1 api.ts 'export const api = `http://localhost:3000`;'
   js_case "js-6 a host in a comment after an apostrophe string stays silent" 0 api.ts "const s = \"don't\"; // try 'http://localhost:3000'
 export const api = 'https://api.acme.io';"
   js_case "js-7 JSX text that quotes a host stays silent" 0 App.tsx 'export const A = () => <Text>Open "http://localhost:3000" in a browser</Text>;'
@@ -7148,8 +7467,15 @@ export const api = 'https://api.acme.io';"
   | 'https://staging.acme.io'
   | 'https://api.acme.io';
 export const env: Env = 'https://api.acme.io';"
+  # Each b case repeats its test with double quotes, which the scan without the parser reads and flags (#2450).
+  js_case "js-8b the same union type alias in double quotes stays silent" 0 env.ts 'type Env =
+  | "https://staging.acme.io"
+  | "https://api.acme.io";
+export const env: Env = "https://api.acme.io";'
   js_case "js-9 an interface with generic arguments stays silent" 0 cfg.ts "interface Cfg extends Base<'http://localhost:1'> { url: 'http://localhost:3000' }
 export const n = 1;"
+  js_case "js-9b the same interface in double quotes stays silent" 0 cfg.ts 'interface Cfg extends Base<"http://localhost:1"> { url: "http://localhost:3000" }
+export const n = 1;'
   js_case "js-10 typeof in a type position stays silent" 0 map.ts "const MAP = { a: 1 };
 type K = (typeof MAP)['http://localhost:3000'];
 export const k = 1;"
@@ -7375,6 +7701,8 @@ if (process.env.NODE_ENV !== 'production') { api = 'http://localhost:3000'; }"
   js_case "js-168 a localhost after __DEV__ && stays silent" 0 a.ts "export const api = __DEV__ && 'http://localhost:8081';"
   js_case "js-169 a localhost under a const bound to __DEV__ stays silent" 0 a.ts "const isDev = __DEV__;
 export const api = isDev ? 'http://localhost:3000' : 'https://api.acme.io';"
+  js_case "js-169b the same dev const in double quotes stays silent" 0 a.ts 'const isDev = __DEV__;
+export const api = isDev ? "http://localhost:3000" : "https://api.acme.io";'
   js_at "js-170 a localhost in a root mocks folder stays silent" 0 mocks/handlers.ts "export const h = http.get('http://localhost:3000/user', r);"
   js_at "js-171 a localhost in a root scripts folder stays silent" 0 scripts/mock-server.js "const port = 4000;
 app.listen(port, () => console.log(\`Mock API at http://localhost:\${port}\`));"
@@ -7418,6 +7746,7 @@ try { run(); } catch (isDev) { fetch(isDev ? 'http://localhost:3000' : 'https://
     rm -rf "$D"
   done
   js_case "js-188 a localhost after !__DEV__ || stays silent" 0 a.ts "!__DEV__ || connect('http://localhost:8081');"
+  js_case "js-188b the same guard in double quotes stays silent" 0 a.ts '!__DEV__ || connect("http://localhost:8081");'
   js_case "js-189 a localhost in the false branch of an env PROD test stays silent" 0 a.ts "export const api = import.meta.env.PROD ? 'https://api.acme.io' : 'http://localhost:3000';"
   js_case "js-190 a declare const emits nothing and stays silent" 0 a.ts "declare const BASE = 'https://staging.acme.io';"
   js_case "js-191 a define value after the deps fires" src/a.ts:1 a.ts "define('cfg', [], 'staging.acme.io');"
@@ -9406,6 +9735,191 @@ gs_check "ios13-quoted-8 a key tied to an old SDK version stays silent" "$D" 'AP
 D="$(gs_ios ok.swift 'let a = 1')"; mkdir -p "$D/App.xcodeproj"
 printf "{\n A1 = {\n isa = XCBuildConfiguration;\n buildSettings = {\n PRODUCT_BUNDLE_IDENTIFIER = com.a;\n IPHONEOS_DEPLOYMENT_TARGET = 15.0;\n // \"IPHONEOS_DEPLOYMENT_TARGET[sdk=iphoneos*]\" = 12.0;\n };\n name = Release;\n };\n}\n" > "$D/App.xcodeproj/project.pbxproj"
 gs_check "ios13-quoted-9 a commented-out quoted key stays silent" "$D" 'APPLE-MIN-DEPLOYMENT-TARGET-IOS13' 0
+# iOS 13 floor resolution (#2401). The iOS 15 check of #2374 never merged, so its false-positive shapes are applied here.
+i13_pbx() {  # $1 .xcodeproj dir, $2 project Debug, $3 project Release, $4 app Debug, $5 app Release
+  # $6 app Debug xcconfig, $7 app Release xcconfig, $8 project xcconfig (under Config), $9 set to add a second app
+  local fr='' bd='' br='' bp='' c
+  if [ -n "${9:-}" ]; then
+    fr="T2 = {isa = PBXNativeTarget; buildConfigurationList = L2; name = Two; productType = \"com.apple.product-type.application\"; };
+		L2 = {isa = XCConfigurationList; buildConfigurations = (UDebug, URelease, ); };"
+    for c in Debug Release; do
+      fr="$fr
+		U$c = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_BUNDLE_IDENTIFIER = com.x.two;
+			};
+			name = $c;
+		};"
+    done
+  fi
+  [ -n "${6:-}" ] && { fr="$fr F1 = {isa = PBXFileReference; path = Config/$6; sourceTree = \"<group>\"; };"; bd='baseConfigurationReference = F1;'; }
+  [ -n "${7:-}" ] && { fr="$fr F2 = {isa = PBXFileReference; path = Config/$7; sourceTree = \"<group>\"; };"; br='baseConfigurationReference = F2;'; }
+  [ -n "${8:-}" ] && { fr="$fr F3 = {isa = PBXFileReference; path = Config/$8; sourceTree = \"<group>\"; };"; bp='baseConfigurationReference = F3;'; }
+  mkdir -p "$1"
+  printf '{\n\tobjects = {\n\t\t%s\n\t\tT1 = {\n\t\t\tisa = PBXNativeTarget;\n\t\t\tbuildConfigurationList = L1;\n\t\t\tname = App;\n\t\t\tproductType = "com.apple.product-type.application";\n\t\t};\n\t\tP0 = {\n\t\t\tisa = PBXProject;\n\t\t\tbuildConfigurationList = L0;\n\t\t\ttargets = (\n\t\t\t\tT1,\n\t\t\t);\n\t\t};\n\t\tL0 = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tPD,\n\t\t\t\tPR,\n\t\t\t);\n\t\t};\n\t\tL1 = {\n\t\t\tisa = XCConfigurationList;\n\t\t\tbuildConfigurations = (\n\t\t\t\tTD,\n\t\t\t\tTR,\n\t\t\t);\n\t\t};\n\t\tPD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tPR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t\tTD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tTR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t%s\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\t%s\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t};\n}\n' \
+    "$fr" "$bp" "$2" "$bp" "$3" "$bd" "$4" "$br" "$5" > "$1/project.pbxproj"
+}
+i13_dir() { local d; d="$(mk_rr_ios '' 'let ready = true')"; mkdir -p "$d/Config"; echo "$d"; }
+i13_scheme() {  # $1 scheme folder, $2 configuration the archive action builds, $3 project bundle name
+  mkdir -p "$1"; printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference\n      ReferencedContainer = "container:%s">\n   </BuildableReference>\n   <ArchiveAction\n      buildConfiguration = "%s"\n      revealArchiveInOrganizer = "YES">\n   </ArchiveAction>\n</Scheme>\n' "${3:-App.xcodeproj}" "$2" > "$1/App.xcscheme"
+}
+I13='APPLE-MIN-DEPLOYMENT-TARGET-IOS13'
+I13S='App.xcodeproj/xcshareddata/xcschemes'
+# Shape 1. xcconfig inheritance.
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' Base.xcconfig
+gs_check "i13-xc-1 an app target of 15.0 overrides a project xcconfig of 12.0" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-xc-2 an app xcconfig of 15.0 overrides a project value of 12.0" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' '' '' Base.xcconfig
+gs_check "i13-xc-3 control, an app inheriting a project xcconfig of 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-xc-4 control, an app xcconfig of 12.0 over a project 15.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Other.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-xc-5 control, an xcconfig of 12.0 no project references is still flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' Base.xcconfig two
+gs_check "i13-xc-6 control, a second app inheriting a project xcconfig of 12.0 is flagged" "$D" "$I13" 1
+# A configuration is read as a whole object, whatever the key order and comments.
+for t in 'name = Release;\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 12.0;\n\t\t\t};' \
+  'buildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 12.0;\n\t\t\t};\n\t\t\t/* shipping */\n\t\t\tname = Release;'; do
+  D="$(i13_dir)"; mkdir -p "$D/App.xcodeproj"
+  printf "{\n\tobjects = {\n\t\tT1 = {isa = PBXNativeTarget; buildConfigurationList = L1; name = App; productType = \"com.apple.product-type.application\"; };\n\t\tP0 = {isa = PBXProject; buildConfigurationList = L0; targets = (T1, ); };\n\t\tL0 = {isa = XCConfigurationList; buildConfigurations = (PR, ); };\n\t\tL1 = {isa = XCConfigurationList; buildConfigurations = (TD, TR, ); };\n\t\tPR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t};\n\t\t\tname = Release;\n\t\t};\n\t\tTD = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.x.app;\n\t\t\t\tIPHONEOS_DEPLOYMENT_TARGET = 15.0;\n\t\t\t};\n\t\t\tname = Debug;\n\t\t};\n\t\tTR = {\n\t\t\tisa = XCBuildConfiguration;\n\t\t\t$t\n\t\t};\n\t};\n}\n" > "$D/App.xcodeproj/project.pbxproj"
+  gs_check "i13-obj-1 a Release 12.0 is read whatever the key order or comments" "$D" "$I13" 1
+done
+# Shape 2. Per-configuration values. Only a scheme that archives another configuration makes Debug non-shipping.
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-1 a Debug 12.0 that no scheme archives stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Debug.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/Release.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' Debug.xcconfig Release.xcconfig ''
+gs_check "i13-cfg-2 a Debug xcconfig of 12.0 that no scheme archives stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-cfg-3 control, a Release 12.0 beside a Debug 15.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/Debug.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Release.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' Debug.xcconfig Release.xcconfig ''
+gs_check "i13-cfg-4 control, a Release xcconfig of 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'OTHER_SETTING = 1; IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-cfg-5 control, a Release 12.0 sharing a line with another setting is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-6 control, a Debug 12.0 with no scheme found is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Debug
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-7 control, a Debug 12.0 that a scheme archives is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; i13_scheme "$D/App.xcodeproj/xcuserdata/me.xcuserdatad/xcschemes" Debug
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-cfg-8 control, a user scheme that archives Debug keeps a Debug 12.0 flagged" "$D" "$I13" 1
+# Shape 3. Conditional keys.
+for c in 'sdk=iphonesimulator*' 'arch=x86_64' 'config=Debug'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-1 an xcconfig 12.0 under [$c] stays silent" "$D" "$I13" 0
+done
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0;' '' '' ''
+gs_check "i13-cond-2 an unquoted simulator-only 12.0 in the project stays silent" "$D" "$I13" 0
+for c in 'sdk=iphoneos*' 'arch=arm64'; do
+  D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-3 control, an xcconfig 12.0 under [$c] is flagged" "$D" "$I13" 1
+done
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[config=Debug] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cond-4 control, a [config=Debug] 12.0 with no scheme found is flagged" "$D" "$I13" 1
+# Shape 4. Mixed-platform projects.
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = macosx;' 'SDKROOT = macosx;' '' '' ''
+gs_check "i13-plat-1 a macOS app inheriting a project 12.0 stays silent" "$D" "$I13" 0
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = iphoneos;' 'SDKROOT = iphoneos;' '' '' ''
+gs_check "i13-plat-2 control, a second iOS app inheriting 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";' 'SDKROOT = macosx;
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";' '' '' ''
+gs_check "i13-plat-3 control, a multiplatform app that supports iphoneos is flagged" "$D" "$I13" 1
+# Shape 5. Includes and variables.
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nIPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-1 an app xcconfig of 15.0 over an included 12.0 stays silent" "$D" "$I13" 0
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nOTHER = 1\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-2 control, an included 12.0 left in place is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n' > "$D/Config/Deep.xcconfig"; printf '#include "Deep.xcconfig"\n' > "$D/Config/Base.xcconfig"; printf '#include "Base.xcconfig"\nOTHER = 1\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-3 control, a 12.0 two includes deep is still flagged" "$D" "$I13" 1
+D="$(i13_dir)"; mkdir -p "$D/Other"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\n' > "$D/Other/Base.xcconfig"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n#include? "Base.xcconfig"\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-4 control, a missing optional include never borrows a same-named file" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 12.0\n/*\nIPHONEOS_DEPLOYMENT_TARGET = 15.0\n*/\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cmt-1 control, a block-commented 15.0 in an xcconfig never overrides a live 12.0" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0; /* was; IPHONEOS_DEPLOYMENT_TARGET = 15.0; */' '' '' ''
+gs_check "i13-cmt-2 control, a 15.0 inside a block comment holding a semicolon never overrides a live 12.0" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0;' '' '' ''
+gs_check "i13-var-1 an app 15.0 set through a variable overrides a project 12.0" "$D" "$I13" 0
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0; "MIN_IOS[arch=arm64]" = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "$(MIN_IOS)"; MIN_IOS = 15.0; "MIN_IOS[arch=arm64]" = 12.0;' '' '' ''
+gs_check "i13-var-2 control, a device variant of 12.0 behind the variable is flagged" "$D" "$I13" 1
+# Second review. Each case warns on main and stays flagged here.
+D="$(i13_dir)"; i13_scheme "$D/A.xcodeproj/xcshareddata/xcschemes" Store A.xcodeproj
+i13_pbx "$D/A.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+i13_pbx "$D/B.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-sch-1 control, another project's scheme never decides what this project ships" "$D" "$I13" 1
+D="$(i13_dir)"; i13_scheme "$D/$I13S" release
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' ''
+gs_check "i13-sch-2 control, a scheme name differing only in case still ships Release" "$D" "$I13" 1
+D="$(i13_dir)"; mkdir -p "$D/$I13S"
+printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference ReferencedContainer = "container:App.xcodeproj"></BuildableReference>\n   <ArchiveAction buildConfiguration = "Release &amp; Store"></ArchiveAction>\n</Scheme>\n' > "$D/$I13S/App.xcscheme"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' '' '' '' '' ''
+sed 's/name = Release;/name = "Release \& Store";/' "$D/App.xcodeproj/project.pbxproj" > "$D/p.tmp" && mv "$D/p.tmp" "$D/App.xcodeproj/project.pbxproj"
+gs_check "i13-sch-3 control, an XML-escaped archive name matches its configuration" "$D" "$I13" 1
+D="$(i13_dir)"
+i13_pbx "$D/App.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = "\061\062.0";' 'IPHONEOS_DEPLOYMENT_TARGET = "\061\062.0";' '' '' ''
+gs_check "i13-esc-1 control, an escaped 12.0 never reads as an override" "$D" "$I13" 1
+for c in 'config=Rel*' 'config=*'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[%s] = 12.0\n' "$c" > "$D/Config/App.xcconfig"
+  i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+  gs_check "i13-cond-5 control, a Release 12.0 under the pattern [$c] is flagged" "$D" "$I13" 1
+done
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET = 15.0\nIPHONEOS_DEPLOYMENT_TARGET[config=*] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-cond-6 control, a [config=*] 12.0 with no scheme found is flagged" "$D" "$I13" 1
+for p in 'SUPPORTED_PLATFORMS = "$(PLATS)"; PLATS = "macosx iphoneos iphonesimulator";' 'SUPPORTED_PLATFORMS = (macosx, iphoneos, iphonesimulator, );'; do
+  D="$(i13_dir)"; printf 'SDKROOT = macosx\n' > "$D/Config/Mac.xcconfig"
+  i13_pbx "$D/Mac.xcodeproj" 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' "$p" "$p" Mac.xcconfig Mac.xcconfig ''
+  gs_check "i13-plat-4 control, a platform list that is not a literal string never proves a target is not iOS" "$D" "$I13" 1
+done
+# Final review. Each case warns on main and stays flagged here.
+for ref in "ReferencedContainer='container:App.xcodeproj'" 'ReferencedContainer="container:App&#46;xcodeproj"'; do
+  D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/App.xcworkspace/xcshareddata/xcschemes"
+  printf '<?xml version="1.0"?>\n<Scheme>\n   <BuildableReference %s></BuildableReference>\n   <ArchiveAction buildConfiguration = "Debug"></ArchiveAction>\n</Scheme>\n' "$ref" > "$D/App.xcworkspace/xcshareddata/xcschemes/Debug.xcscheme"
+  i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+  gs_check "i13-sch-4 control, a workspace scheme that archives Debug is read however it quotes the project" "$D" "$I13" 1
+done
+D="$(i13_dir)"; i13_scheme "$D/$I13S" Release; mkdir -p "$D/Other.xcodeproj/xcshareddata/xcschemes"; printf '<Scheme\n' > "$D/Other.xcodeproj/xcshareddata/xcschemes/Broken.xcscheme"
+i13_pbx "$D/App.xcodeproj" '' '' 'IPHONEOS_DEPLOYMENT_TARGET = 12.0;' 'IPHONEOS_DEPLOYMENT_TARGET = 15.0;' '' '' ''
+gs_check "i13-sch-5 control, a scheme that cannot be parsed keeps every warning" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'SDKROOT = iphoneos\nIPHONEOS_DEPLOYMENT_TARGET = $(MIN_IOS)\nMIN_IOS = 12.0\nIPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-var-3 control, a 12.0 through a variable beside a simulator-only 12.0 is flagged" "$D" "$I13" 1
+D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n#include "Missing.xcconfig"\n' > "$D/Config/App.xcconfig"
+i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
+gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
@@ -9413,13 +9927,13 @@ for VD in grafana-data graphify-out .superpowers .next dist-dev; do
   D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"
   mkdir -p "$D/$VD/deep"; printf 'document.cookie = "a=1";\n' > "$D/$VD/deep/plugin.js"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && bad "2431-1 a cookie write under $VD is not app source" || ok "2431-1 a cookie write under $VD is not app source"
+  grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2431-1 a cookie write under $VD is not app source" || ok "2431-1 a cookie write under $VD is not app source"
   rm -rf "$D"
 done
 # The control: the same cookie write in app source still fires.
 D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'document.cookie = "a=1";\n' > "$D/app.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'WEB-COOKIE-CONSENT' && ok "2431-2 the same cookie write in app source still fires" || bad "2431-2 the same cookie write in app source still fires"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2431-2 the same cookie write in app source still fires" || bad "2431-2 the same cookie write in app source still fires"
 rm -rf "$D"
 # A funding field in a lockfile is dependency metadata, not an in-app donation link.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
@@ -9427,7 +9941,7 @@ printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
 printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && bad "2431-3 a lockfile funding field is not an in-app donation link" || ok "2431-3 a lockfile funding field is not an in-app donation link"
+grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT" && bad "2431-3 a lockfile funding field is not an in-app donation link" || ok "2431-3 a lockfile funding field is not an in-app donation link"
 rm -rf "$D"
 # The control: a donation URL in app code still fires, and package.json still counts as a manifest.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
@@ -9435,7 +9949,7 @@ printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
 printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
 printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-echo "$OUT" | grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' && ok "2431-4 the same donation URL in app source still fires" || bad "2431-4 the same donation URL in app source still fires"
+grep -q 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT" && ok "2431-4 the same donation URL in app source still fires" || bad "2431-4 the same donation URL in app source still fires"
 rm -rf "$D"
 # With a lockfile funding field next to it, the finding names the app file, never the lockfile.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
@@ -9444,7 +9958,7 @@ printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gra
 printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/package-lock.json"
 printf 'val url = "https://github.com/sponsors/me"\n' > "$D/Donate.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] Donate[.]kt' && ok "2431-5 the donation finding names the app file, not the lockfile" || bad "2431-5 the donation finding names the app file, not the lockfile"
+grep -q 'file[.] Donate[.]kt' <<<"$(grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT")" && ok "2431-5 the donation finding names the app file, not the lockfile" || bad "2431-5 the donation finding names the app file, not the lockfile"
 rm -rf "$D"
 # A tracker named in lockfile metadata is not a tracker the web app loads. The same name in app code still fires.
 D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
@@ -9472,7 +9986,7 @@ grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-9 a lockfile registr
 printf 'const API = "http://localhost:4873/api";\n' > "$D/App.tsx"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && ok "2431-10 the same host in app source still fires" || bad "2431-10 the same host in app source still fires"
-grep -A1 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" | grep -q 'file[.] App[.]tsx' && ok "2431-11 the staging finding names the app file" || bad "2431-11 the staging finding names the app file"
+grep -q 'file[.] App[.]tsx' <<<"$(grep -A1 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")" && ok "2431-11 the staging finding names the app file" || bad "2431-11 the staging finding names the app file"
 rm -rf "$D"
 D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '{"name":"w"}\n' > "$D/package.json"
 printf '{"packages":{"node_modules/x":{"funding":"https://example.com/fund"}}}\n' > "$D/package-lock.json"
@@ -9759,7 +10273,7 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<< "$OUT" && bad "2431-49 a cookie library named only in the lockfile is not a cookie write" || ok "2431-49 a cookie library named only in the lockfile is not a cookie write"
 printf 'import Cookies from "js-cookie";\nCookies.set("a", "1");\n' > "$D/app.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -A1 'WEB-COOKIE-CONSENT' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-50 a real js-cookie use still fires and names the app file" || bad "2431-50 a real js-cookie use still fires and names the app file"
+grep -q 'file[.] app[.]js' <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2431-50 a real js-cookie use still fires and names the app file" || bad "2431-50 a real js-cookie use still fires and names the app file"
 rm -rf "$D"
 # Twenty lockfiles carry the same URL, so a finding that read them would name one of them, never the app file.
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main"
@@ -9767,7 +10281,7 @@ printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { 
 for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf '{"packages":{"x":{"funding":["https://github.com/sponsors/y"]}}}\n' > "$D/p$i/package-lock.json"; done
 printf 'val url = "https://github.com/sponsors/me"\n' > "$D/app/Donate.kt"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-51 with twenty lockfiles the donation finding still names the app file" || bad "2431-51 with twenty lockfiles the donation finding still names the app file"
+grep -q 'file[.] app/Donate[.]kt' <<<"$(grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT")" && ok "2431-51 with twenty lockfiles the donation finding still names the app file" || bad "2431-51 with twenty lockfiles the donation finding still names the app file"
 rm -rf "$D"
 # An ios folder whose only project file sits in a cache is not a second app.
 D="$(mktemp -d)"; mkdir -p "$D/mobile/ios/App" "$D/other/ios/.next"
@@ -9850,12 +10364,12 @@ for LK in package-lock.json npm-shrinkwrap.json pnpm-lock.yaml; do
   for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'funding: https://github.com/sponsors/y gtag\n' > "$D/p$i/$LK"; done
   printf 'val url = "https://github.com/sponsors/me"\n' > "$D/app/Donate.kt"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-62 with twenty $LK files the donation finding names the app file" || bad "2431-62 with twenty $LK files the donation finding names the app file"
+  grep -q 'file[.] app/Donate[.]kt' <<<"$(grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT")" && ok "2431-62 with twenty $LK files the donation finding names the app file" || bad "2431-62 with twenty $LK files the donation finding names the app file"
   rm -rf "$D"
   D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'gtag("config", "G-1");\n' > "$D/app.js"
   for i in $(seq 1 20); do mkdir -p "$D/p$i"; printf 'gtag\n' > "$D/p$i/$LK"; done
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-63 with twenty $LK files the tracking finding names the app file" || bad "2431-63 with twenty $LK files the tracking finding names the app file"
+  grep -q 'file[.] app[.]js' <<<"$(grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<<"$OUT")" && ok "2431-63 with twenty $LK files the tracking finding names the app file" || bad "2431-63 with twenty $LK files the tracking finding names the app file"
   rm -rf "$D"
 done
 # Scanning src: a nested dist-dev output is skipped, a dist-dev directly under a nested src is read.
@@ -9898,21 +10412,21 @@ for U in opencollective.com/me ko-fi.com/me patreon.com/me buymeacoffee.com/me g
   D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"; printf 'android { defaultConfig { targetSdkVersion 35 } }\n' > "$D/app/build.gradle"
   printf 'val url = "https://%s"\n' "$U" > "$D/app/Donate.kt"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<< "$OUT" | grep -q 'file[.] app/Donate[.]kt' && ok "2431-70 a $U link fires and names the file" || bad "2431-70 a $U link fires and names the file"
+  grep -q 'file[.] app/Donate[.]kt' <<<"$(grep -A1 'GOOGLE-PAYMENTS-DONATION-LINK' <<<"$OUT")" && ok "2431-70 a $U link fires and names the file" || bad "2431-70 a $U link fires and names the file"
   rm -rf "$D"
 done
 # Every cookie API in app source fires on its own.
 for C in 'document.cookie = "a=1";' 'setCookie("a", "1");' 'cookieStore.set("a", "1");' 'import Cookies from "js-cookie";' 'const cookieConsent = load();'; do
   D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$C" > "$D/app.js"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 'WEB-COOKIE-CONSENT' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-71 a cookie write ($C) fires and names the file" || bad "2431-71 a cookie write ($C) fires and names the file"
+  grep -q 'file[.] app[.]js' <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2431-71 a cookie write ($C) fires and names the file" || bad "2431-71 a cookie write ($C) fires and names the file"
   rm -rf "$D"
 done
 # Every tracker in app source fires on its own.
 for K in 'gtag("config", "G-1");' 'fbq("init", "1");' 'load("https://www.google-analytics.com/a");' 'trackingPixel();' 'load("/analytics.js");' 'hotjar.init(1);'; do
   D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf '%s\n' "$K" > "$D/app.js"
   OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<< "$OUT" | grep -q 'file[.] app[.]js' && ok "2431-72 a tracker ($K) fires and names the file" || bad "2431-72 a tracker ($K) fires and names the file"
+  grep -q 'file[.] app[.]js' <<<"$(grep -A1 'WEB-TRACKING-TECHNOLOGIES' <<<"$OUT")" && ok "2431-72 a tracker ($K) fires and names the file" || bad "2431-72 a tracker ($K) fires and names the file"
   rm -rf "$D"
 done
 # A top-level dist-dev symlink under an ordinary root is output, not another app.
@@ -9941,7 +10455,7 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" && bad "2431-75 an app/ lockfile under Expo Router is not read" || ok "2431-75 an app/ lockfile under Expo Router is not read"
 printf 'export default function T() { fetch("http://localhost:3000/x"); return null }\n' > "$D/app/debug.test.tsx"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -A1 'APPLE-2.1-STAGING-BACKEND' <<< "$OUT" | grep -q 'file[.] app/debug[.]test[.]tsx' && ok "2431-76 a test-named Expo Router route is still read" || bad "2431-76 a test-named Expo Router route is still read"
+grep -q 'file[.] app/debug[.]test[.]tsx' <<<"$(grep -A1 'APPLE-2.1-STAGING-BACKEND' <<<"$OUT")" && ok "2431-76 a test-named Expo Router route is still read" || bad "2431-76 a test-named Expo Router route is still read"
 rm -rf "$D"
 # A name that only looks like document.cookie is not a cookie write, and a real one is critical.
 D="$(mktemp -d)"; printf '<html></html>' > "$D/index.html"; printf 'const document_cookie = 1;\n' > "$D/app.js"
@@ -10171,6 +10685,261 @@ NL=$'\n'; mkdir -p "$D/Native/e$NL$X"; : > "$D/Native/e$NL$X/m.swift${NL}t.mm"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q '^Apps[.] ' <<< "$OUT" && ok "2431-100 a newline in a file name does not read outside the project" || bad "2431-100 a newline in a file name does not read outside the project"
 rm -rf "$D" "$X"
+# GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK reads only a merged release manifest (#2415).
+T3_NS='xmlns:android="http://schemas.android.com/apk/res/android"'
+T3_LAUNCH='<intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>'
+# $1 dir, $2 merged path below app/build/intermediates or "", $3 targetSdk, $4 application attrs, $5 application body
+mk_tier3() {
+  mkdir -p "$1/app/src/main"
+  printf 'apply plugin: "com.android.application"\nandroid { defaultConfig { targetSdkVersion %s } }\n' "$3" > "$1/app/build.gradle"
+  printf '<manifest %s package="a.b"><application><activity android:name=".Main" android:screenOrientation="portrait">%s</activity></application></manifest>\n' "$T3_NS" "$T3_LAUNCH" > "$1/app/src/main/AndroidManifest.xml"
+  if [ -n "$2" ]; then
+    mkdir -p "$1/app/build/intermediates/$2"
+    printf '<manifest %s package="a.b"><uses-sdk android:minSdkVersion="24" android:targetSdkVersion="%s"/><application %s>%s</application></manifest>\n' "$T3_NS" "$3" "$4" "$5" > "$1/app/build/intermediates/$2/AndroidManifest.xml"
+  fi
+}
+t3_case() {  # $1 fire or silent, $2 label, then the mk_tier3 arguments after the dir
+  local want="$1" label="$2" d; shift 2; d="$(mktemp -d)"; mk_tier3 "$d" "$@"
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_ACT_PORT="<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+T3_ACT_NORES="<activity android:name=\".Main\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+T3_ACT_FREE="<activity android:name=\".Main\">$T3_LAUNCH</activity>"
+T3_OPT='<property android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY" android:value="true"/>'
+t3_case fire   "SDK 35 launcher with a portrait lock is reported" merged_manifests/release 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 35 launcher with resizeableActivity false is reported" merged_manifests/release 35 "" "$T3_ACT_NORES"
+t3_case fire   "SDK 35 application resizeableActivity false is reported" merged_manifests/release 35 'android:resizeableActivity="false"' "$T3_ACT_FREE"
+t3_case fire   "the newer merged_manifest variant task path is read" merged_manifest/release/processReleaseMainManifest 35 "" "$T3_ACT_PORT"
+t3_case fire   "a flavor release variant is read" merged_manifests/prodRelease 35 "" "$T3_ACT_PORT"
+t3_case fire   "SDK 36 lock with the activity opt-out property is reported" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case fire   "SDK 36 lock with the application opt-out property is reported" merged_manifests/release 36 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "SDK 36 lock without the opt-out property stays silent" merged_manifests/release 36 "" "$T3_ACT_PORT"
+t3_case silent "SDK 36 opt-out set to false stays silent" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"false\"/>$T3_LAUNCH</activity>"
+t3_case silent "SDK 37 lock with the opt-out property stays silent" merged_manifests/release 37 "" "$T3_OPT$T3_ACT_PORT"
+t3_case silent "a sources-only project reports nothing" "" 35 "" ""
+t3_case silent "a debug-only merged manifest reports nothing" merged_manifests/debug 35 "" "$T3_ACT_PORT"
+t3_case silent "a merged orientation that frees the lock stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"fullSensor\">$T3_LAUNCH</activity>"
+t3_case silent "a merged launcher replaced to disabled stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"false\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a library supportsPictureInPicture true frees resizeableActivity false" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"true\">$T3_LAUNCH</activity>"
+t3_case silent "an application resizeableActivity resource abstains" merged_manifests/release 35 'android:resizeableActivity="@bool/can_resize"' "$T3_ACT_FREE"
+t3_case silent "a screenOrientation placeholder abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"\${orientation}\">$T3_LAUNCH</activity>"
+t3_case silent "a screenOrientation theme reference abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"?attr/orient\">$T3_LAUNCH</activity>"
+t3_case silent "an enabled resource on a locked launcher abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"@bool/on\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case silent "a supportsPictureInPicture resource abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"@bool/pip\">$T3_LAUNCH</activity>"
+t3_case silent "an SDK 36 opt-out value placeholder abstains" merged_manifests/release 36 "" "<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"\${optout}\"/>$T3_LAUNCH</activity>"
+t3_case fire   "SDK 36 application opt-out true wins over an activity false" merged_manifests/release 36 "" "$T3_OPT<activity android:name=\".Main\" android:screenOrientation=\"portrait\"><property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"false\"/>$T3_LAUNCH</activity>"
+t3_case silent "a placeholder orientation with resizeableActivity false abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"\${orientation}\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+t3_case silent "a theme orientation with resizeableActivity false abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"?attr/orient\" android:resizeableActivity=\"false\">$T3_LAUNCH</activity>"
+t3_case silent "supportsPictureInPicture True frees resizeableActivity false" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\"True\">$T3_LAUNCH</activity>"
+t3_case silent "enabled False on a locked launcher stays silent" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:enabled=\"False\" android:screenOrientation=\"portrait\">$T3_LAUNCH</activity>"
+t3_case fire   "resizeableActivity FALSE with whitespace is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\" FALSE \">$T3_LAUNCH</activity>"
+t3_case silent "a supportsPictureInPicture resource with whitespace abstains" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:resizeableActivity=\"false\" android:supportsPictureInPicture=\" @bool/pip \">$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out resource with whitespace abstains at SDK 36" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\" @bool/optout \"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out resource with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"@bool/optout\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out placeholder with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"\${optout}\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "an application opt-out theme reference with an activity opt-out true abstains" merged_manifests/release 36 "" "<property android:name=\"android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY\" android:value=\"?attr/optout\"/><activity android:name=\".Main\" android:screenOrientation=\"portrait\">$T3_OPT$T3_LAUNCH</activity>"
+t3_case silent "a launcher alias retargeted to a resizable activity stays silent" merged_manifests/release 35 "" "<activity android:name=\".Locked\" android:screenOrientation=\"portrait\"/><activity android:name=\".Free\"/><activity-alias android:name=\".Start\" android:targetActivity=\".Free\">$T3_LAUNCH</activity-alias>"
+t3_case silent "a locked activity that is not a launcher stays silent" merged_manifests/release 35 "" "$T3_ACT_FREE<activity android:name=\".Player\" android:screenOrientation=\"landscape\"/>"
+t3_case silent "a game is left to the separate games bar" merged_manifests/release 35 'android:appCategory="game"' "$T3_ACT_PORT"
+# A library merged manifest keeps its own target SDK, so only application modules are judged.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+mkdir -p "$D/library/build/intermediates/merged_manifest/release/processReleaseManifest"
+printf 'plugins { id "com.android.library" }\nandroid { defaultConfig { targetSdkVersion 35 } }\n' > "$D/library/build.gradle"
+printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/library/build/intermediates/merged_manifest/release/processReleaseManifest/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a locked library beside a free app stays silent" || ok "2415 a locked library beside a free app stays silent"
+printf '<manifest %s package="a.b"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$D/app/build/intermediates/merged_manifests/release/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a locked app beside a library is reported" || bad "2415 a locked app beside a library is reported"
+rm -rf "$D"
+# The orientation lock stays a manual check, so a lock prints a note and never a finding.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK' <<< "$OUT" && bad "2415 the orientation lock never raises a finding" || ok "2415 the orientation lock never raises a finding"
+rm -rf "$D"
+# A module whose manifest sits outside src/ is still judged by its merged value.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+mkdir -p "$D/app/manifest"; mv "$D/app/src/main/AndroidManifest.xml" "$D/app/manifest/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a module manifest outside src freed in the merged manifest stays silent" || ok "2415 a module manifest outside src freed in the merged manifest stays silent"
+rm -rf "$D"
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'manifest at app/build/intermediates/merged_manifests/release/AndroidManifest[.]xml:1' <<< "$OUT" && ok "2415 the finding names the merged manifest" || bad "2415 the finding names the merged manifest"
+rm -rf "$D"
+# A module that cannot be classified with certainty as an application is skipped (#2415).
+t3_gradle() {  # $1 fire or silent, $2 label, $3 app build.gradle body, $4 optional libs.versions.toml body
+  local want="$1" label="$2" d; d="$(mktemp -d)"
+  mk_tier3 "$d" merged_manifests/release 35 "" "$T3_ACT_PORT"
+  printf '%s\n' "$3" > "$d/app/build.gradle"
+  printf 'include(":app")\n' > "$d/settings.gradle"
+  if [ -n "${4:-}" ]; then mkdir -p "$d/gradle"; printf '%s\n' "$4" > "$d/gradle/libs.versions.toml"; fi
+  OUT="$(bash "$GUARD" "$d" 2>&1)"
+  if grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT"; then
+    if [ "$want" = fire ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  else
+    if [ "$want" = silent ]; then ok "2415 $label"; else bad "2415 $label"; fi
+  fi
+  rm -rf "$d"
+}
+T3_CAT_HEAD='[versions]
+agp = "8.5.0"
+
+[plugins]'
+t3_gradle fire   "a commented former library plugin does not hide an app" '// Previously com.android.library
+apply plugin: "com.android.application"'
+t3_gradle silent "a commented former application plugin does not make a library report" '// was com.android.application
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "a block-commented application plugin does not count" '/* id "com.android.application" */
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an application plugin marked apply false does not count" 'plugins { id("com.android.application") version "8.5.0" apply false }'
+t3_gradle fire   "alias androidApplication resolves to the app plugin" 'plugins { alias(libs.plugins.androidApplication) }' "$T3_CAT_HEAD
+androidApplication = { id = \"com.android.application\", version.ref = \"agp\" }"
+t3_gradle fire   "alias android.application resolves through a dashed catalog key" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = \"com.android.application:8.5.0\""
+t3_gradle fire   "a custom-named alias resolves to the app plugin" 'plugins { alias(libs.plugins.appPlugin) }' "$T3_CAT_HEAD
+appPlugin = { id = \"com.android.application\", version = \"8.5.0\" }"
+t3_gradle silent "a library alias is skipped" 'plugins { alias(libs.plugins.android.library) }' "$T3_CAT_HEAD
+android-library = { id = \"com.android.library\", version.ref = \"agp\" }"
+t3_gradle silent "an alias with no catalog is skipped" 'plugins { alias(libs.plugins.android.application) }'
+t3_gradle silent "an alias missing from the catalog is skipped" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+kotlin-android = { id = \"org.jetbrains.kotlin.android\", version = \"2.0.0\" }"
+t3_gradle fire   "a line-commented library plugin id does not hide an app" '// id "com.android.library"
+apply plugin: "com.android.application"'
+t3_gradle silent "a line-commented application plugin does not make a library report" '// apply plugin: "com.android.application"
+plugins { id "myorg.android.lib" }'
+t3_gradle silent "an unresolved alias beside the app plugin leaves the module unclassified" 'apply plugin: "com.android.application"
+apply plugin: "kotlin-android"
+plugins { alias(libs.plugins.convention.feature) }'
+t3_gradle silent "an application plugin with apply false on the next line is uncertain" 'plugins {
+    id("com.android.application")
+        .apply(false)
+}'
+t3_gradle silent "an application plugin inside a nested block comment does not count" '/* outer /* inner */ id("com.android.application") */
+plugins { id("myorg.android.lib") }'
+t3_gradle silent "an application plugin inside a string after the plugins block does not count" 'plugins { id("myorg.android.lib") }
+val example = """id("com.android.application")"""'
+t3_gradle silent "a string expression inside the plugins block is uncertain" 'plugins { id("com.android." + "application") }'
+t3_gradle fire   "a multiline Kotlin plugins block with the app plugin is reported" 'plugins {
+    id("com.android.application")
+    kotlin("android")
+}'
+t3_gradle fire   "a Groovy plugins block with the app plugin is reported" "plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}"
+t3_gradle fire   "a nested block comment inside the plugins block is removed whole" 'plugins {
+    id("com.android.application")
+    /* was /* old */ id("com.android.library") */
+}'
+t3_gradle silent "an unterminated block comment is uncertain" 'plugins { id("com.android.application") }
+/* open /* inner */'
+t3_gradle silent "an apply plugin line inside a Groovy slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = /
+apply plugin: "com.android.application"
+/'
+t3_gradle silent "an apply plugin line inside a Groovy dollar-slashy string does not count" 'plugins { id "myorg.android.lib" }
+def s = $/
+apply plugin: "com.android.application"
+/$'
+# Kotlin has no slashy strings, so a division in build.gradle.kts stays classified.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval half = 4 / 2\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && ok "2415 a division in build.gradle.kts keeps the app classified" || bad "2415 a division in build.gradle.kts keeps the app classified"
+rm -rf "$D"
+t3_gradle silent "a dollar-slashy string opened with a slash pair stays uncertain" 'plugins { id "com.android.dynamic-feature" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
+t3_gradle silent "an apply plugin argument that is a variable is uncertain" 'def example = "com.android.application"
+def S0 = "com.android.library"
+apply plugin: S0'
+t3_gradle silent "a backslash in a triple-quoted string is uncertain" 'apply plugin: "com.android.application"
+def note = """a\"""
+apply plugin: "com.android.library"
+"""'
+t3_gradle silent "a unicode escape outside strings is uncertain" 'plugins { id "myorg.android.lib" }
+def x = \u0022
+apply plugin: "com.android.application"
+\u0022'
+t3_gradle silent "another Android plugin beside the app plugin is uncertain" 'plugins {
+    id "com.android.application"
+    id "com.android.dynamic-feature"
+}'
+t3_gradle silent "two catalog keys naming one alias with different ids are uncertain" 'plugins { alias(libs.plugins.android.application) }' "$T3_CAT_HEAD
+android-application = { id = \"com.android.library\", version.ref = \"agp\" }
+android_application = { id = \"com.android.application\", version.ref = \"agp\" }"
+# An apply call the reader does not recognise, here the Kotlin typed form, leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\napply<LibraryPlugin>()\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 an unrecognised apply call beside the app plugin is uncertain" || ok "2415 an unrecognised apply call beside the app plugin is uncertain"
+rm -rf "$D"
+# The default catalog is read only at the settings root, and only when settings does not redefine catalogs.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+printf 'plugins { alias(libs.plugins.appPlugin) }\n' > "$D/app/build.gradle"; printf 'include(":app")\n' > "$D/settings.gradle"
+mkdir -p "$D/app/gradle"; printf '[plugins]\nappPlugin = { id = "com.android.application", version = "8.5.0" }\n' > "$D/app/gradle/libs.versions.toml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a catalog outside the settings root is not used" || ok "2415 a catalog outside the settings root is not used"
+mkdir -p "$D/gradle"; mv "$D/app/gradle/libs.versions.toml" "$D/gradle/libs.versions.toml"
+printf 'include(":app")\ndependencyResolutionManagement { versionCatalogs { libs { from(files("other.toml")) } } }\n' > "$D/settings.gradle"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a settings file that redefines catalogs is uncertain" || ok "2415 a settings file that redefines catalogs is uncertain"
+rm -rf "$D"
+t3_gradle silent "a dollar-slashy string beside a non-Android plugin stays uncertain" 'plugins { id "myorg.android.lib" }
+def example = $//
+apply plugin: "com.android.application"
+// /$'
+t3_gradle silent "an apply plugin line guarded by an unbraced if is uncertain" 'plugins { id "myorg.android.lib" }
+if (false)
+    apply plugin: "com.android.application"'
+# Kotlin control flow such as when also leaves the module uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"; printf 'plugins { id("com.android.application") }\nval flavour = when (1) { 1 -> "a"; else -> "b" }\n' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a Kotlin when expression in the build file is uncertain" || ok "2415 a Kotlin when expression in the build file is uncertain"
+rm -rf "$D"
+t3_gradle silent "an apply plugin wrapped in false and is uncertain" 'plugins { id "myorg.android.lib" }
+false && (
+apply(plugin: "com.android.application")
+)'
+t3_gradle silent "an apply plugin wrapped in true or is uncertain" 'plugins { id "myorg.android.lib" }
+true || (
+apply plugin: "com.android.application"
+)'
+t3_gradle silent "an apply plugin line inside brackets is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = [
+apply plugin: "com.android.application"
+]'
+t3_gradle silent "an apply plugin line after an early return is uncertain" 'plugins { id "myorg.android.lib" }
+return
+apply plugin: "com.android.application"'
+t3_gradle silent "an apply plugin line continuing an expression is uncertain" 'plugins { id "myorg.android.lib" }
+def unused = 1 +
+apply plugin: "com.android.application"'
+# A triple-quoted string nested in a template closes early, so any triple quote is uncertain.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_PORT"
+rm -f "$D/app/build.gradle"
+printf '%s\n' 'plugins { id("java-library") }' 'val example = """${' '    """' 'apply(plugin = "com.android.application")' '"""' '}"""' > "$D/app/build.gradle.kts"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a nested triple-quoted template is uncertain" || ok "2415 a nested triple-quoted template is uncertain"
+rm -rf "$D"
+# A merged manifest under two build folders is not classified by the outer module.
+D="$(mktemp -d)"; mk_tier3 "$D" merged_manifests/release 35 "" "$T3_ACT_FREE"
+N="$D/app/build/intermediates/staged/lib"; mkdir -p "$N/build/intermediates/merged_manifests/release"
+printf 'plugins { id "com.android.library" }\n' > "$N/build.gradle"
+printf '<manifest %s package="c.d"><uses-sdk android:targetSdkVersion="35"/><application>%s</application></manifest>\n' "$T3_NS" "$T3_ACT_PORT" > "$N/build/intermediates/merged_manifests/release/AndroidManifest.xml"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
+rm -rf "$D"
+t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
