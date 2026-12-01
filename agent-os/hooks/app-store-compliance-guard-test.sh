@@ -10980,6 +10980,48 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -Eq '^Note[.] GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK ' <<< "$OUT" && bad "2415 a library nested under a build folder is not read as the app" || ok "2415 a library nested under a build folder is not read as the app"
 rm -rf "$D"
 t3_case fire   "a mixed-case sensorPortrait lock is reported" merged_manifests/release 35 "" "<activity android:name=\".Main\" android:screenOrientation=\"sensorPortrait\">$T3_LAUNCH</activity>"
+# Issue #2468. An account trigger is a whole identifier piece, so logInterval or designInfo is not a login.
+ad_case() {  # $1 expect fire|silent, $2 file name under App/, $3 source line
+  local d; d="$(mk_rr_ios '' 'let x = 1')"
+  printf '%s\n' "$3" > "$d/App/$2"
+  rr_run "$d"
+  if [ "$1" = fire ]; then
+    rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "2468 fires. $3" || bad "2468 fires. $3 (rc=$RC)"
+  else
+    ! rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "2468 silent. $3" || bad "2468 silent. $3 (rc=$RC)"
+  fi
+  rm -rf "$d"
+}
+ad_case silent Log.swift 'struct Log { let logInterval: Int }'
+ad_case silent Log.swift 'let logIndex = 0'
+ad_case silent Log.swift 'func logInfo(_ s: String) {}'
+ad_case silent Cat.swift 'let catalogInput = ""'
+ad_case silent Ui.swift 'let designInfo = ""'
+ad_case silent log.kt 'val logInterval = 5'
+ad_case silent log.js 'const designInfo = {}; const catalogInput = 1;'
+ad_case silent log.dart 'final logIndex = 0;'
+ad_case fire A.swift 'class A { func signIn() {} }'
+ad_case fire A.swift 'Button("Apple") { signInWithApple() }'
+ad_case fire A.swift 'let logInButton = UIButton()'
+ad_case fire A.swift 'Auth.auth().signIn(withEmail: e, password: p)'
+ad_case fire A.swift 'api.createAccount(user)'
+ad_case fire A.swift 'func signUp() {}'
+ad_case fire A.swift 'struct LoginView: View { var body: some View { Text("x") } }'
+ad_case fire A.swift 'let client = OAuthClient()'
+ad_case fire A.swift 'import FirebaseAuth'
+ad_case fire A.swift 'self._signIn()'
+ad_case fire A.swift 'func logIn() {}'
+ad_case fire A.swift 'let signIn2FA = true'
+ad_case fire A.swift 'func signIntoAccount() {}'
+ad_case fire A.swift 'func logIntoAccount() {}'
+ad_case fire A.swift 'func resignIn() {}'
+ad_case fire A.swift 'btnsignIn()'
+ad_case fire A.m '[client signIn:credentials];'
+ad_case fire a.js 'await firebase.auth().signInWithEmailAndPassword(e, p)'
+ad_case fire a.js 'await supabase.auth.signInWithPassword({ email, password })'
+ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
+ad_case fire a.js 'await signUp(email, password)'
+ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

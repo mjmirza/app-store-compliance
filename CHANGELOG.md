@@ -4,6 +4,14 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Fixed
+
+- `APPLE-5.1.1-NO-ACCOUNT-DELETION` no longer fires on `logInterval`, `logIndex`, `logInfo`, `catalogInput` or `designInfo`. The triggers `signIn`, `logIn`, `createAccount` and `signUp` now fire only when the next character is not a lower-case letter, or when they read `signInto` or `logInto`. Calls such as `signIn()`, `signInWithApple`, `logInButton`, `signIntoAccount()`, `resignIn()` and `signIn:` still fire, and `LoginView`, `OAuth` and `FirebaseAuth` match as before. Names where a capital letter follows a trigger, such as `logInFile` or `logInKB`, still fire as before (#2468).
+
+## 2.5.6 (2026-12-01)
+
+A patch release. A skills only build of the plugin now ships for the plugin directory, named for its maker, with a privacy policy and support links. The citation verifier catches fake Apple Developer links again. The guard flags GoogleSignin in the 4.8 social login check, stops matching the @braintree npm scope as a payment SDK, and reports adaptive orientation locks. The Windows installer skips a project bash.exe.
+
 ### Added
 
 - A skills only build of the plugin in `directory/app-store-compliance`, for the plugin directory. It holds one skill that audits an app by reading the bundled taxonomy, references and checklists with the agent's own file tools, plus those Markdown and JSON files, the licence and the icon. It carries no hook, script or server, because the directory accepts only Markdown, text, JSON, YAML and images from an organization that is not Verified. `scripts/build-directory-plugin.py` rebuilds it from the repository, and `scripts/test-directory-plugin.py` fails when the committed folder differs from a fresh build or holds a file type, a `#!` line, an agent instruction file or a manifest key the directory refuses. It leaves out `docs/FAQ.md`, `docs/WHAT-THE-SCAN-PROVES.md` and `docs/index.md`, which describe the guard scripts and hold install commands the directory flags, and links to them point at GitHub. The icon sits at `.claude-plugin/icon.png`, where the directory looks for it. Its version follows the root plugin (#2441).
