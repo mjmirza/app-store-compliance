@@ -2,7 +2,9 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
-## Unreleased
+## 2.5.6 (2026-12-01)
+
+A patch release. A skills only build of the plugin now ships for the plugin directory, named for its maker, with a privacy policy and support links. The citation verifier catches fake Apple Developer links again. The guard flags GoogleSignin in the 4.8 social login check, stops matching the @braintree npm scope as a payment SDK, and reports adaptive orientation locks. The Windows installer skips a project bash.exe.
 
 ### Added
 
