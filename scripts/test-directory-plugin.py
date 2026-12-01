@@ -54,7 +54,6 @@ class Committed(unittest.TestCase):
             os.path.join(COMMITTED, ".claude-plugin", "plugin.json"), encoding="utf-8"
         ) as f:
             built = json.load(f)
-        self.assertNotEqual(built["name"], "app-store-compliance")
         self.assertIn("mjmirza", built["name"])
         self.assertIn(built["author"]["name"], built["displayName"])
 
