@@ -2379,7 +2379,7 @@ block_unchecked() {
   echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; exit 2
 }
 FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
-{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="${TMPDIR:-/tmp}/ascg.$$"
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
   NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
@@ -8567,8 +8567,8 @@ emit_report() {  # $1 is the exit code about to be returned
 trap 'emit_report 2; exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
   REPORT="$(mktemp 2>/dev/null)" || REPORT=""
-  # An unusable mktemp falls back to /tmp, as the scan buffer does, so the report still reaches stderr.
-  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
+  # An unusable mktemp falls back to TMPDIR, as the scan buffer does, so the report still reaches stderr.
+  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="${TMPDIR:-/tmp}/ascg-report.$$"
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
   # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
   if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
