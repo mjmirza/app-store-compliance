@@ -6755,7 +6755,7 @@ gs_check "subt-282 a CommonJS .cjs barrel is not followed, so the paywall is fla
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap.cts"
-gs_clear "subt-283 a Capacitor paywall behind a .cts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-283 a .cts barrel is not followed, so the paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src/iap"
@@ -6783,11 +6783,11 @@ gs_check "subt-289 a unicode escape in an export name that shadows the star expo
 # The barrel reader fails closed. Non-ASCII text, a lone CR, U+2028, U+2029 or a decorator make the barrel unread.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst F\xc3\xa4ke = {};\nexport { F\xc3\xa4ke as RevenueCatUI };\n' > "$D/src/iap.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst F\xc3\xa4ke = {};\nexport { F\xc3\xa4ke as RevenueCatUI };\n' > "$D/src/iap.mjs"
 gs_check "subt-290 a non-ASCII local exported as RevenueCatUI beside the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst Fake = {};\nexport { Fake\xc2\xa0as RevenueCatUI };\n' > "$D/src/iap.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst Fake = {};\nexport { Fake\xc2\xa0as RevenueCatUI };\n' > "$D/src/iap.mjs"
 gs_check "subt-291 an NBSP inside an export list that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
@@ -6795,16 +6795,81 @@ printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nfunction id
 gs_check "subt-292 a decorated class exported as RevenueCatUI beside the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\rexport const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\rexport const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
 gs_check "subt-293 a lone CR ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa8export const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa8export const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
 gs_check "subt-294 a U+2028 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa9export const RevenueCatUI = {};\n' > "$D/src/iap.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa9export const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
 gs_check "subt-295 a U+2029 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# .cts and CommonJS barrels are not followed, and an .mjs barrel is read only as pure ESM.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nmodule.exports = { RevenueCatUI: { presentPaywall() {} } };\n' > "$D/src/iap.cts"
+gs_check "subt-296 a .cts barrel that also assigns module.exports is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'exports.RevenueCatUI = { presentPaywall() {} };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+gs_check "subt-297 a .cts barrel that assigns exports.RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'./fake'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
+printf 'export const RevenueCatUI = {};\n' > "$D/src/fake.ts"
+gs_check "subt-298 a .cts barrel with a second star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'./fake.mjs'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'export const RevenueCatUI = {};\n' > "$D/src/fake.mjs"
+gs_check "subt-299 an .mjs barrel with a second star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'import { RevenueCatUI as R } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nR.presentPaywall = () => {};\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+gs_check "subt-300 an .mjs barrel that rewrites a member of the imported UI object is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nObject.defineProperty(globalThis, '"'"'x'"'"', {});\n' > "$D/src/iap.mjs"
+gs_check "subt-301 an .mjs barrel that calls Object.defineProperty is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A .ts barrel keeps the reader main has. Each of these stays silent, as on main.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '// \xc2\xa9 2026 Acme GmbH\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
+gs_check "subt-302 a copyright sign in a .ts barrel comment stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf '// Zahlungsbildschirm f\xc3\xbcr die App\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
+gs_check "subt-303 a German comment in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const label = '"'"'Pro \xe2\x80\x94 monthly'"'"';\n' > "$D/src/iap.ts"
+gs_check "subt-304 an em dash in a .ts barrel string stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'import { Injectable } from '"'"'@angular/core'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n@Injectable({ providedIn: '"'"'root'"'"' })\nexport class PaywallService {}\n' > "$D/src/iap.ts"
+gs_check "subt-305 an Angular decorator in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport class Svc {\n  @Input() x = 1;\n}\n' > "$D/src/iap.ts"
+gs_check "subt-306 a member decorator in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport as namespace Iap;\n' > "$D/src/iap.ts"
+gs_check "subt-307 export as namespace in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport declare module '"'"'./x'"'"' { interface A {} }\n' > "$D/src/iap.ts"
+gs_check "subt-308 export declare module in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cfg = { export: true };\n' > "$D/src/iap.ts"
+gs_check "subt-309 an export object key in a .ts barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf "const policy = 'https://realbackend.io/privacy-policy';\nconst subs = await getSubscriptions({skus});\nimport { RevenueCatUI } from './iap';\nconst sep = 'a\xe2\x80\xa8b';\nawait RevenueCatUI.presentPaywall();\n" > "$D/src/paywall.ts"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
+gs_check "subt-310 a U+2028 inside a consumer string stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"

@@ -2783,7 +2783,7 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 RC_INDIRECT_RE='(^|[^A-Za-z0-9_])(presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView|PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)([^A-Za-z0-9_]|$)'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
 # A RevenueCatUI paywall shows the dashboard terms links if its file, an @_exported module, a JS barrel one level away
-# (.js .jsx .ts .tsx .mjs .mts .cts, ESM only, issue #2434) or a Dart part's library imports RevenueCatUI.
+# (.js .jsx .ts .tsx, or a strictly read .mjs .mts, issue #2434) or a Dart part's library imports RevenueCatUI.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
 import os
 import re
@@ -3230,7 +3230,22 @@ def parse_imports(toks):
     return out
 
 
-def barrel_provides(toks):
+def strict_ok(toks, own, exlist):
+    # An .mjs or .mts barrel clears only as pure ESM: no decorator, no CommonJS, no stray export,
+    # and each imported binding used only in its import or an export list.
+    for k, t in enumerate(toks):
+        if is_(t, "p", "@") or (t[0] == "id" and t[1] in ("exports", "module", "require", "defineProperty")):
+            return False
+        if is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k):
+            return False
+        if t[0] == "id" and t[1] in own and not member_dot(toks, k) and k not in exlist:
+            a, e = own[t[1]]
+            if not a <= k < e:
+                return False
+    return True
+
+
+def barrel_provides(toks, strict=False):
     # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
     imports, own, seen = {}, {}, {}
     entries = parse_imports(toks)
@@ -3247,10 +3262,6 @@ def barrel_provides(toks):
                 kind == "named" and imp == JS_UI[spec]
             ):
                 imports[loc] = "obj"
-    for k, t in enumerate(toks):
-        # A decorator, or an export this reader does not see as a statement, may add or shadow a name.
-        if is_(t, "p", "@") or (is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k)):
-            return None
     exlist = set()
     for k, t in enumerate(toks):
         if is_(t, "id", "export") and stmt_start(toks, k):
@@ -3261,6 +3272,8 @@ def barrel_provides(toks):
                     e += 1
             elif is_(at(toks, k + 1), "id", "default"):
                 exlist.add(k + 2)
+    if strict and not strict_ok(toks, own, exlist):
+        return None
 
     def clean(o):
         # Bound once, and used only in its import, an export list, or as o.member.
@@ -3280,7 +3293,7 @@ def barrel_provides(toks):
             is_(at(toks, j + 1), "p", "{") or is_(at(toks, j + 1), "p", "*")
         ):
             continue
-        if is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id"):
+        if strict and is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id"):
             continue
         if is_(at(toks, j), "p", "*"):
             if (
@@ -3289,28 +3302,37 @@ def barrel_provides(toks):
                 and at(toks, j + 2)[0] in ("id", "str")
             ):
                 nm = at(toks, j + 2)[1]
-                if "\\" in nm or not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str")):
+                if "\\" in nm or (strict and not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str"))):
                     return None
                 explicit.add(nm)
-                if at(toks, j + 4)[1] in JS_UI:
+                if (
+                    is_(at(toks, j + 3), "id", "from")
+                    and is_(at(toks, j + 4), "str")
+                    and at(toks, j + 4)[1] in JS_UI
+                ):
                     provides[nm] = ("ns", {JS_UI[at(toks, j + 4)[1]]: "obj"})
             elif is_(at(toks, j + 1), "id", "from") and is_(at(toks, j + 2), "str"):
+                if strict and at(toks, j + 2)[1] not in JS_UI:
+                    # Another star export may also provide the name, and which one wins is not read here.
+                    return None
                 star.add(at(toks, j + 2)[1])
-            else:
+            elif strict:
                 return None
             continue
         if is_(at(toks, j), "p", "{"):
             items, e = name_list(toks, j + 1)
-            if items is None or (is_(at(toks, e), "id", "from") and not is_(at(toks, e + 1), "str")):
+            if strict and (items is None or (is_(at(toks, e), "id", "from") and not is_(at(toks, e + 1), "str"))):
+                return None
+            if items is None:
+                continue
+            if any("\\" in o or "\\" in alias for o, alias, _ in items):
+                # An escaped name may decode to a name it shadows: no barrel is read with one.
                 return None
             spec = (
                 at(toks, e + 1)[1]
                 if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
                 else None
             )
-            if any("\\" in o or "\\" in alias for o, alias, _ in items):
-                # An escaped name may decode to a name it shadows: no barrel is read with one.
-                return None
             for o, alias, typ in items:
                 if typ:
                     continue
@@ -3350,10 +3372,9 @@ def barrel_provides(toks):
             e += 1
         if is_(at(toks, e), "p", "*"):
             e += 1
-        if e == j or not (is_(at(toks, e), "id") or is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
-            # An export form this reader does not parse, such as export = or a decorator.
+        if strict and (e == j or not (is_(at(toks, e), "id") or is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "["))):
             return None
-        if any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
+        if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
             # Each declarator name, and every name in a destructuring pattern, shadows a star export.
             depth, x, head = 0, e, True
             while at(toks, x):
@@ -3383,9 +3404,9 @@ def barrel_provides(toks):
                 elif depth == 0 and is_(t2, "p", ","):
                     head = True
                 x += 1
-        elif is_(at(toks, e), "id"):
+        elif e > j and is_(at(toks, e), "id"):
             explicit.add(at(toks, e)[1])
-        else:
+        elif e > j and (is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "[")):
             close = "}" if at(toks, e)[1] == "{" else "]"
             e += 1
             while at(toks, e) and not is_(at(toks, e), "p", close):
@@ -3430,16 +3451,11 @@ def resolve_js(dirn, spec):
 TOK_CACHE, PROV_CACHE = {}, {}
 
 
-def plain_lines(src):
-    # A lone CR, U+2028 or U+2029 ends a // comment, which the lexer reads only up to LF.
-    return "\u2028" not in src and "\u2029" not in src and "\r" not in src.replace("\r\n", "")
-
-
 def toks_of(path):
     real = os.path.realpath(path)
     if real not in TOK_CACHE:
         src = read(path)
-        t = None if src is None or not plain_lines(src) else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
+        t = None if src is None else js_tokens(src, path.endswith((".jsx", ".tsx", ".js", ".mjs", ".cjs")))
         TOK_CACHE[real] = None if t is None or (t and t[-1] is BAD) else t
     return TOK_CACHE[real]
 
@@ -3447,10 +3463,12 @@ def toks_of(path):
 def provides_of(path):
     real = os.path.realpath(path)
     if real not in PROV_CACHE:
-        # A barrel clears only in pure ASCII: the lexer splits a non-ASCII name and skips an NBSP.
-        src = read(path)
-        t = None if src is None or not src.isascii() else toks_of(path)
-        PROV_CACHE[real] = None if t is None else barrel_provides(t)
+        strict = path.endswith((".mjs", ".mts"))
+        src = read(path) if strict else ""
+        # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
+        bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
+        t = None if bad else toks_of(path)
+        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
     return PROV_CACHE[real]
 
 
@@ -3939,7 +3957,7 @@ def main():
 
 sys.exit(main())
 RCPY
-# .mjs, .mts and .cts are outside the source list. The resolver reads a barrel in one of them
+# .mjs and .mts are outside the source list. The resolver reads a barrel in one of them
 # from disk, so the UI import has to count here or that barrel is never followed.
 rc_ui_import_seen() {
   impl_has "$RC_UI_IMPORT_RE" && return 0
@@ -3951,7 +3969,7 @@ rc_ui_import_seen() {
       -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" \
       ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( -name '*.mjs' -o -name '*.mts' -o -name '*.cts' \) \
+    -o -type f \( -name '*.mjs' -o -name '*.mts' \) \
       -exec grep -EIl -e "$RC_UI_IMPORT_RE" {} + 2>/dev/null || true)"
   [ -n "$hit" ]
 }
