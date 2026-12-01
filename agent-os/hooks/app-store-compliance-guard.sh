@@ -2381,19 +2381,30 @@ block_unchecked() {
 # macOS mktemp ignores TMPDIR without a template, so name it. A sandbox may allow only TMPDIR.
 ASCG_TMP="${TMPDIR:-/tmp}"; ASCG_TMP="${ASCG_TMP%/}"; [ -n "$ASCG_TMP" ] || ASCG_TMP=/tmp
 # Random names only. A fixed name could be a planted link that swallows the buffer.
+ascg_tmp_ok() { [ -n "$1" ] && [ -f "$1" ] && [ ! -L "$1" ] && [ -w "$1" ] && { : > "$1"; } 2>/dev/null; }
 ascg_mktemp() {
-  local d f
+  local d f i
   for d in "$ASCG_TMP" /tmp; do
     f="$(mktemp "$d/$1.XXXXXX" 2>/dev/null)" || continue
-    if [ -n "$f" ] && [ -f "$f" ] && [ ! -L "$f" ] && { : > "$f"; } 2>/dev/null; then printf '%s\n' "$f"; return 0; fi
+    if ascg_tmp_ok "$f"; then printf '%s\n' "$f"; return 0; fi
     [ -n "$f" ] && [ ! -L "$f" ] && rm -f "$f" 2>/dev/null
+  done
+  # No working mktemp. noclobber creates only a new file (O_EXCL), under a random name.
+  for d in "$ASCG_TMP" /tmp; do
+    for i in 1 2 3 4 5; do
+      f="$d/$1.$RANDOM$RANDOM.$$"
+      ( set -C; : > "$f" ) 2>/dev/null || continue
+      if ascg_tmp_ok "$f"; then printf '%s\n' "$f"; return 0; fi
+      [ ! -L "$f" ] && rm -f "$f" 2>/dev/null
+    done
   done
   return 1
 }
 FILELIST="$(ascg_mktemp ascg)" || FILELIST=""
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
-  NOTE="NOT CHECKED. The guard could not create its scan buffer in $ASCG_TMP or /tmp, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
+  ASCG_WHY="Point TMPDIR at a writable folder and run it again."; command -v mktemp >/dev/null 2>&1 || ASCG_WHY="mktemp is not on PATH, so restore it or point TMPDIR at a writable folder, and run it again."
+  NOTE="NOT CHECKED. The guard could not create its scan buffer in $ASCG_TMP or /tmp, so nothing was scanned. $ASCG_WHY"
   if [ -n "$STDIN_JSON" ]; then block_unchecked "$NOTE"; echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 0; exit 0; fi
   echo "$NOTE"; exit 1
 fi

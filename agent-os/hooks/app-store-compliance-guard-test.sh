@@ -3226,17 +3226,29 @@ grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-48 
 rm -rf "$NOJQ"
 
 # 111 with no report buffer available the pass report stays on stdout and a block still puts its reason on stderr
-# Only the report template fails. With no scan buffer at all the guard says NOT CHECKED, as A24 pins.
+# Where sandbox-exec works every ascg-report write is refused, so the report really degrades. Elsewhere only the shim refuses it.
+L610="$(mktemp -d)"; L610="$(cd "$L610" && pwd -P)/calls.log"; : > "$L610"
 SHIM="$(mk_shim_path mktemp "#!/bin/sh
+printf '%s\\n' \"\$*\" >> \"$L610\"
 case \"\$1\" in */ascg-report.*) exit 1 ;; esac
 exec $(command -v mktemp) \"\$@\"" jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
-ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
+P610='(version 1)(allow default)(deny file-write* (regex #"/ascg-report\."))'
+SB610=""; command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$P610" /usr/bin/true 2>/dev/null && SB610=1
+run610() { if [ -n "$SB610" ]; then sandbox-exec -p "$P610" /usr/bin/env PATH="$SHIM" CLAUDE_PROJECT_DIR="$1" bash "$GUARD"; else PATH="$SHIM" CLAUDE_PROJECT_DIR="$1" bash "$GUARD"; fi; }
+ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | run610 "$D" 2>&1 >/dev/null)"; RC=$?
 grep -q '^BLOCKED\.' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "610-49 degraded routing still puts the block reason on stderr" || bad "610-49 degraded routing still puts the block reason on stderr (rc=$RC err=${ERR:0:80})"
-rm -rf "$D"
+if [ -n "$SB610" ]; then
+  grep -q 'no temp file available for buffering' <<<"$ERR" && ok "610-49b the block really took the unbuffered path" || bad "610-49b the block really took the unbuffered path (err=${ERR:0:120})"
+fi
+rm -rf "$D"; : > "$L610"
 D="$(mk_ios_clean)"
-STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>/dev/null)"; RC=$?
+STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | run610 "$D" 2>/dev/null)"; RC=$?
 grep -q 'Summary\.' <<<"$STDOUT" && [ "$RC" -eq 0 ] && ok "610-50 degraded routing keeps the pass report on stdout" || bad "610-50 degraded routing keeps the pass report on stdout (rc=$RC bytes=${#STDOUT})"
-rm -rf "$D" "$SHIM"
+if [ -n "$SB610" ]; then
+  P610T="$(dirname "$L610")/ascg-report.probe"
+  ! sandbox-exec -p "$P610" /bin/sh -c ": > '$P610T'" 2>/dev/null && grep -q 'ascg-report\.' "$L610" && ok "610-50b the pass report had no buffer it could write" || bad "610-50b the pass report had no buffer it could write (calls. $(tr '\n' '|' < "$L610"))"
+fi
+rm -rf "$D" "$SHIM" "$(dirname "$L610")"
 
 # ===== Issue #610. a backslash before a letter is the letter =====
 P_LETTER_ESC='{"tool_input":{"command":"eas s'"$BS$BS"'ubmit --platform ios"}}'
@@ -4480,7 +4492,7 @@ rr_run "$D"
 rr_has 'APPLE-5.1.1-MISSING-USAGE-DESCRIPTION' && ok "rr-A09-4 a standalone scan still covers both stores" || bad "rr-A09-4 a standalone scan still covers both stores"
 rm -rf "$D"
 
-# A24 an unusable mktemp gives NOT CHECKED, never a scan through a fixed file name
+# A24 an unusable mktemp falls back to a random name made without it, so the scan still runs
 # macOS mktemp ignores an unusable TMPDIR, so a PATH shim stands in. one fails, one hands back a path that cannot be written.
 D="$(mk_ios_clean)"; SHIMS="$(mktemp -d)"; mkdir -p "$SHIMS/fail" "$SHIMS/bad"
 printf '#!/bin/sh\nexit 1\n' > "$SHIMS/fail/mktemp"
@@ -4488,9 +4500,9 @@ printf '#!/bin/sh\necho /nonexistent/ascg-tmp/buffer\n' > "$SHIMS/bad/mktemp"
 chmod +x "$SHIMS/fail/mktemp" "$SHIMS/bad/mktemp"
 for s in fail bad; do
   OUT="$(PATH="$SHIMS/$s:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 1 ] && rr_has '^NOT CHECKED' && ! rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp reports NOT CHECKED, never CLEAR (mktemp $s)" || bad "rr-A24-1 an unusable mktemp reports NOT CHECKED, never CLEAR (mktemp $s rc=$RC)"
+  [ "$RC" -eq 0 ] && ! rr_has 'NOT CHECKED' && rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp falls back to a random name and still scans (mktemp $s)" || bad "rr-A24-1 an unusable mktemp falls back to a random name and still scans (mktemp $s rc=$RC)"
   ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS/$s:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' <<<"$ERR" && ! grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp says NOT CHECKED and scans nothing (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp says NOT CHECKED and scans nothing (mktemp $s rc=$RC)"
+  ! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp still scans through a random name (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through a random name (mktemp $s rc=$RC)"
 done
 rm -rf "$D" "$SHIMS"
 
@@ -4520,6 +4532,18 @@ SHIMS="$(mktemp -d)"; LOG="$SHIMS/calls.log"; : > "$LOG"; mk_2471_shim "$SHIMS" 
 ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="/nonexistent/ascg-2471" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && grep -qx '/nonexistent/ascg-2471/ascg\.XXXXXX' "$LOG" && grep -qx '/tmp/ascg\.XXXXXX' "$LOG" && ! grep -qx '' "$LOG" && ok "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks" || bad "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks (rc=$RC calls. $(tr '\n' '|' < "$LOG"))"
 rm -rf "$D" "$SHIMS"
+# With no mktemp on PATH at all, a critical finding still blocks. The buffers come from random names made with noclobber.
+D="$(mk_ios_bad)"; NOMK="$(mk_shim_path mktemp '#!/bin/sh' jq)"; rm -f "$NOMK/mktemp"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$NOMK/python3"
+TD="$(mktemp -d)"
+ERR="$(printf '%s' "$J2471" | PATH="$NOMK" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$TD")" ] && ok "2471-5 with no mktemp on PATH a critical finding still blocks the hook" || bad "2471-5 with no mktemp on PATH a critical finding still blocks the hook (rc=$RC err=${ERR:0:100})"
+rm -rf "$NOMK" "$TD"
+# A mktemp that hands back a link is refused, and the file the link points at is never written.
+SHIMS="$(mktemp -d)"; SHIMS="$(cd "$SHIMS" && pwd -P)"; TD="$(mktemp -d)"; TGT="$SHIMS/target"; printf 'untouched\n' > "$TGT"
+printf '#!/bin/sh\nf="%s/link.$$.$(date +%%s%%N)"\nln -s "%s" "$f" && echo "$f"\n' "$TD" "$TGT" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$(cat "$TGT")" = untouched ] && ok "2471-6 a mktemp result that is a link is refused and its target is never written" || bad "2471-6 a mktemp result that is a link is refused and its target is never written (rc=$RC target=$(head -c 40 "$TGT" | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json
