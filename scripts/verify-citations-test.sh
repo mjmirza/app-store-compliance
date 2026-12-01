@@ -46,6 +46,30 @@ out="$(cd / && python3 "$VERIFY" --dir "$WORK" --files no-such-folder/ --offline
 out="$(cd / && python3 "$VERIFY" --dir "$WORK" --files a.md --offline 2>&1)"
 grep -q "2 distinct URL" <<<"$out" && ok "a relative --files path resolves under --dir from any directory" || bad "a relative --files path resolves under --dir from any directory"
 
+# 3d. a soft-404 that echoes the requested path still matches the control fingerprint
+out="$(python3 - "$VERIFY" <<'PYEOF'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("vc", sys.argv[1]); vc = importlib.util.module_from_spec(spec); spec.loader.exec_module(vc)
+nav = b'<a href="/xcode/">Xcode</a>'
+page = lambda u: nav + ('<meta name="omni_page" content="404:' + u + '" /><p>Page Not Found</p>').encode()
+ctrl = vc.fingerprint(page("/news/?id=zzzz-control"))
+fake = vc.fingerprint(page("/news/?id=fake-slug"))
+amp = vc.fingerprint(page("/news/?id=bad&amp;"))
+canon = vc.fingerprint(page("/news/?id=%7Azzz-control"))
+short = vc.fingerprint(page("/x"))
+real_body = nav + b'<meta name="omni_page" content="news:real-story" /><h1>A real article about /news/?id=real-story</h1>'
+real = vc.fingerprint(real_body)
+print(" ".join([
+    "fake" if fake == ctrl else "FAKE-MISSED",
+    "amp" if amp == ctrl else "AMP-MISSED",
+    "canon" if canon == ctrl else "CANON-MISSED",
+    "short" if short == ctrl else "SHORT-MISSED",
+    "real" if real != ctrl else "REAL-FLAGGED",
+]))
+PYEOF
+)"
+grep -q "^fake amp canon short real$" <<<"$out" && ok "a soft-404 echoing its own path still matches the control" || bad "echoed-path soft-404 ($out)"
+
 if ! net_up; then
   echo "SKIP  network tests (offline)"
 else
@@ -69,7 +93,7 @@ else
   mkdir -p "$WORK/good"
   cat > "$WORK/good/ok.md" <<'EOF'
 https://support.google.com/googleplay/android-developer/answer/10787469
-https://developer.apple.com/support/privacy-manifest-files
+https://developer.apple.com/documentation/bundleresources/privacy-manifest-files
 EOF
   out="$(python3 "$VERIFY" --dir "$WORK/good" 2>&1)"
   rc=$?
