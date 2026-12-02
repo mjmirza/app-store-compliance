@@ -204,7 +204,8 @@ def production_steps(release, state, receipt):
     tasks, followups = [], []
     if matches and remote_state in REVIEW_REJECTED:
         tasks.append(step("review_feedback", "審査結果を確認", "operator", "blocked",
-                          f"最新のストア状態は {remote_state} です。", "公式画面で指摘と対象版を確認して対応する。"))
+                          f"最新のストア状態は {remote_state} です。", "公式画面（Resolution Center）で指摘と対象版を確認して対応する。"
+                          f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。"))
     for check in state["checks"]:
         name = check["name"]
         if check["state"] == "pass" or name == "publication":

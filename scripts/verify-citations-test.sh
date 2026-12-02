@@ -46,6 +46,21 @@ out="$(cd / && python3 "$VERIFY" --dir "$WORK" --files no-such-folder/ --offline
 out="$(cd / && python3 "$VERIFY" --dir "$WORK" --files a.md --offline 2>&1)"
 echo "$out" | grep -q "2 distinct URL" && ok "a relative --files path resolves under --dir from any directory" || bad "a relative --files path resolves under --dir from any directory"
 
+# 3d. an error page that echoes the requested path still matches its control, and a real page does not (no network)
+out="$(python3 - "$VERIFY" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("verify_citations", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+error_page = b'<title>Page Not Found</title><meta name="omni_page" content="404:%s" />'
+one = module.fingerprint(error_page % b"/news/?id=one", "https://developer.apple.com/news/?id=one")
+two = module.fingerprint(error_page % b"/news/?id=two", "https://developer.apple.com/news/?id=two")
+real = module.fingerprint(b'<title>Real article</title><meta content="/news/?id=two" />', "https://developer.apple.com/news/?id=two")
+print(("echo-matches" if one == two else "echo-differs"), ("real-differs" if real != two else "real-collides"))
+PY
+)"
+[ "$out" = "echo-matches real-differs" ] && ok "an error page that echoes the requested path matches its control, a real page does not" || bad "an error page that echoes the requested path matches its control, a real page does not ($out)"
+
 if ! net_up; then
   echo "SKIP  network tests (offline)"
 else
@@ -69,7 +84,7 @@ else
   mkdir -p "$WORK/good"
   cat > "$WORK/good/ok.md" <<'EOF'
 https://support.google.com/googleplay/android-developer/answer/10787469
-https://developer.apple.com/support/privacy-manifest-files
+https://developer.apple.com/documentation/bundleresources/privacy-manifest-files
 EOF
   out="$(python3 "$VERIFY" --dir "$WORK/good" 2>&1)"
   rc=$?

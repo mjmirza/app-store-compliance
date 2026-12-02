@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+import appleauth
+
 
 class StoreError(ValueError):
     def __init__(self, message, uncertain=False, status=None):
@@ -26,10 +28,34 @@ class Client:
     def __init__(self, base, target):
         self.base = base
         name = target.get("auth_env")
-        self.token = os.environ.get(name, "") if name else ""
-        if not self.token:
-            raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡してください。")
+        supplied = os.environ.get(name, "").strip() if name else ""
+        self.minter = None
+        apple = urlparse(base).netloc == "api.appstoreconnect.apple.com"
+        if supplied and not supplied.startswith("op://"):
+            self._token = supplied
+        elif apple and (shared := appleauth.env_credentials()):
+            # The shared key arrives as environment variables (for example through `op run`). It is used from memory only.
+            self.minter = appleauth.Minter(shared[0], shared[1], key_pem=shared[2])
+            self._token = ""
+        elif apple and appleauth.find_key(
+                target.get("transporter_key_id")) and target.get("issuer_id"):
+            # No runner-supplied token: mint one from the local API key. It never leaves this process.
+            self.minter = appleauth.Minter(target["transporter_key_id"], target["issuer_id"])
+            self._token = ""
+        else:
+            raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡すか、"
+                             f"{appleauth.KEY_ID_ENV}・{appleauth.ISSUER_ENV}・{appleauth.KEY_CONTENT_ENV} を環境変数で渡すか、"
+                             f"APIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定してください。")
         self.opener = build_opener(NoRedirect())
+
+    @property
+    def token(self):
+        if self.minter:
+            try:
+                return self.minter.token()
+            except appleauth.AuthError as exc:
+                raise StoreError(str(exc)) from None
+        return self._token
 
     def request(self, path, method="GET", data=None, params=None, *, media=None):
         url = path if path.startswith("https://") else self.base + path
@@ -106,6 +132,55 @@ def review_contact_from_env():
     return contact
 
 
+REVIEW_NOTES_FILE = "review_information/notes.txt"
+REVIEW_NOTES_LIMIT = 4000
+
+
+def review_notes_from_pack(release):
+    """App Review notes are version-wide, so they live beside the locale folders of the listing."""
+    path = Path(release["metadata"]) / REVIEW_NOTES_FILE
+    if not path.is_file():
+        raise StoreError(f"審査メモの原稿 {REVIEW_NOTES_FILE} を掲載原稿フォルダに用意してください。")
+    notes = path.read_text().strip()
+    if not notes:
+        raise StoreError("審査メモの原稿が空です。")
+    if len(notes) > REVIEW_NOTES_LIMIT:
+        raise StoreError(f"審査メモは{REVIEW_NOTES_LIMIT}文字以内にしてください。")
+    return notes
+
+
+RELEASE_TYPES = {"manual": "MANUAL", "automatic": "AFTER_APPROVAL"}
+DECLARATIONS_FILE = "apple_declarations.json"
+
+
+def apple_declarations_from_pack(release):
+    """The owner's answers for the questionnaires the API can set, kept beside the listing text."""
+    path = Path(release["metadata"]) / DECLARATIONS_FILE
+    if not path.is_file():
+        raise StoreError(f"申告の回答 {DECLARATIONS_FILE} を掲載原稿フォルダに用意してください。")
+    try:
+        data = json.loads(path.read_text())
+    except ValueError:
+        raise StoreError(f"{DECLARATIONS_FILE} をJSONとして読めません。") from None
+    age = data.get("ageRating") if isinstance(data, dict) else None
+    if not isinstance(age, dict) or not age or not all(
+            re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", key) and (value is None or isinstance(value, (str, bool)))
+            for key, value in age.items()):
+        raise StoreError("ageRating に年齢制限の回答(項目名と値)を入れてください。")
+    if not isinstance(data.get("usesNonExemptEncryption"), bool):
+        raise StoreError("usesNonExemptEncryption に true か false を入れてください。")
+    answers = {"ageRating": age, "usesNonExemptEncryption": data["usesNonExemptEncryption"]}
+    if "baseTerritory" in data:
+        if not isinstance(data["baseTerritory"], str) or not re.fullmatch(r"[A-Z]{3}", data["baseTerritory"]):
+            raise StoreError("baseTerritory には JPN のような3文字の地域IDを入れてください。")
+        answers["baseTerritory"] = data["baseTerritory"]
+    if "copyright" in data:
+        if not isinstance(data["copyright"], str) or not data["copyright"].strip() or len(data["copyright"]) > 200:
+            raise StoreError("copyright には200文字以内の文字列を入れてください。")
+        answers["copyright"] = data["copyright"].strip()
+    return answers
+
+
 def apple_storefront(app, bundle, platform, region):
     query = urlencode({"id": app, "country": region.lower(),
                        "entity": "macSoftware" if platform == "macos" else "software"})
@@ -140,8 +215,8 @@ def apple_storefront(app, bundle, platform, region):
 
 class Apple:
     def __init__(self, target):
-        if not target.get("store_id") or not target.get("provider"):
-            raise StoreError("App Store ConnectのアプリIDと配信プロバイダを登録してください。")
+        if not target.get("store_id"):
+            raise StoreError("App Store ConnectのアプリIDを登録してください。")
         self.target = target
         self.client = Client("https://api.appstoreconnect.apple.com", target)
         self.app = target["store_id"]
@@ -265,6 +340,8 @@ class Apple:
         return apple_storefront(self.app, self.target["bundle"], self.target["platform"], region)
 
     def transporter(self, path):
+        if not self.target.get("provider"):
+            raise StoreError("ビルドの投入には、Transporterの配信プロバイダの登録が必要です。")
         issuer = self.target.get("issuer_id")
         key = self.target.get("transporter_key_id")
         try:
@@ -315,7 +392,8 @@ class Apple:
             raise StoreError("App Store Connectから読み戻した掲載原稿が一致しません。")
         return {"state": "draft_verified", "localizations": sorted(changes), "screenshots": len(images)}
 
-    def sync_review_contact(self, release, contact):
+    def sync_review_details(self, release, attributes, state, label):
+        """Write App Review fields on the version draft and read them back. Only changed fields are sent."""
         remote = self.status(release)
         if (remote.get("state") != "PREPARE_FOR_SUBMISSION" or remote.get("build") != release["build"]
                 or remote.get("build_state") != "VALID"):
@@ -323,21 +401,166 @@ class Apple:
         version_id = remote["version_id"]
         path = f"/v1/appStoreVersions/{version_id}/appStoreReviewDetail"
         kind = "appStoreReviewDetails"
-        fields = {f"fields[{kind}]": ",".join(contact)}
+        fields = {f"fields[{kind}]": ",".join(attributes)}
         previous = self.client.request(path, params=fields)["data"]
         if previous is None:
             self.client.request(f"/v1/{kind}", "POST", object_data(
-                kind, attributes=contact, relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
+                kind, attributes=attributes, relationships={"appStoreVersion": ref("appStoreVersions", version_id)}))
         else:
-            patch = {key: value for key, value in contact.items() if previous["attributes"].get(key) != value}
+            patch = {key: value for key, value in attributes.items() if previous["attributes"].get(key) != value}
             if not patch:
-                return {"state": "review_contact_verified"}
+                return {"state": state}
             self.client.request(f"/v1/{kind}/{previous['id']}", "PATCH",
                                 object_data(kind, id=previous["id"], attributes=patch))
         actual = self.client.request(path, params=fields)["data"]
-        if not actual or any(actual["attributes"].get(key) != value for key, value in contact.items()):
-            raise StoreError("App Store Connectから読み戻した審査連絡先が一致しません。")
-        return {"state": "review_contact_verified"}
+        if not actual or any(actual["attributes"].get(key) != value for key, value in attributes.items()):
+            raise StoreError(f"App Store Connectから読み戻した{label}が一致しません。")
+        return {"state": state}
+
+    def sync_review_contact(self, release, contact):
+        return self.sync_review_details(release, contact, "review_contact_verified", "審査連絡先")
+
+    def sync_review_notes(self, release, notes):
+        return self.sync_review_details(release, {"notes": notes}, "review_notes_verified", "審査メモ")
+
+    def editable_app_info(self):
+        infos = list(self.client.elements(f"/v1/apps/{self.app}/appInfos"))
+        editable = [row for row in infos if (row["attributes"].get("state") or row["attributes"].get("appStoreState"))
+                    == "PREPARE_FOR_SUBMISSION"]
+        return get_one(editable, "App Store Connectで編集可能なアプリ情報を一意に特定できません。")
+
+    def create_version(self, release):
+        """Create the App Store version record when the app has none, with the release method set."""
+        remote = self.status(release)
+        if remote["state"] != "registration_required":
+            return {"state": "version_verified"}
+        expected = RELEASE_TYPES.get(release.get("publication"))
+        if not expected:
+            raise StoreError("公開方式(manual か automatic)を決めてから版を作成してください。")
+        self.client.request("/v1/appStoreVersions", "POST", object_data(
+            "appStoreVersions", attributes={"platform": remote["platform"], "versionString": release["version"],
+                                            "releaseType": expected},
+            relationships={"app": ref("apps", self.app)}))
+        actual = self.status(release)
+        if actual.get("state") != "PREPARE_FOR_SUBMISSION" or actual.get("release_type") != expected:
+            raise StoreError("App Store Connectから読み戻した版の状態が一致しません。")
+        return {"state": "version_created"}
+
+    def sync_version_terms(self, release, copyright=None):
+        """Set the release method (and copyright when given) on the editable version draft."""
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        expected = RELEASE_TYPES.get(release.get("publication"))
+        if not expected:
+            raise StoreError("公開方式(manual か automatic)を決めてください。")
+        wanted = {"releaseType": expected, **({"copyright": copyright} if copyright else {})}
+        path = f"/v1/appStoreVersions/{remote['version_id']}"
+        current = self.client.request(path)["data"]["attributes"]
+        patch = {key: value for key, value in wanted.items() if current.get(key) != value}
+        if not patch:
+            return {"state": "version_terms_verified"}
+        self.client.request(path, "PATCH", object_data("appStoreVersions", id=remote["version_id"], attributes=patch))
+        actual = self.client.request(path)["data"]["attributes"]
+        if any(actual.get(key) != value for key, value in wanted.items()):
+            raise StoreError("App Store Connectから読み戻した公開方式・著作権が一致しません。")
+        return {"state": "version_terms_verified", "changed": sorted(patch)}
+
+    def free_price_state(self):
+        """(base territory, whether every manual price is free) for the app's price schedule; (None, None) if unset."""
+        try:
+            schedule = self.client.request(f"/v1/apps/{self.app}/appPriceSchedule", params={"include": "baseTerritory"})["data"]
+        except StoreError as exc:
+            if exc.status == 404:
+                return None, None
+            raise
+        if not schedule:
+            return None, None
+        base = ((schedule.get("relationships") or {}).get("baseTerritory", {}).get("data") or {}).get("id")
+        amounts = []
+        params = {"include": "appPricePoint", "fields[appPricePoints]": "customerPrice", "limit": 200}
+        for page in self.client.pages(f"/v1/appPriceSchedules/{schedule['id']}/manualPrices", params):
+            included = {(item["type"], item["id"]): item["attributes"] for item in page.get("included", [])}
+            for item in page["data"]:
+                point = item["relationships"]["appPricePoint"]["data"]
+                amounts.append(included[("appPricePoints", point["id"])]["customerPrice"])
+        return base, (all(float(amount) == 0 for amount in amounts) if amounts else None)
+
+    def sync_free_price(self, release, base_territory=None):
+        """Make the app free. A priced app is never overwritten; that decision stays with the owner."""
+        if str(release.get("price") or "").strip().lower() != "free":
+            raise StoreError("無料以外の価格はApp Store Connectの公式画面で設定してください。")
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        base, free = self.free_price_state()
+        if free:
+            return {"state": "price_verified"}
+        if free is False:
+            raise StoreError("既存の価格が無料ではありません。有料から無料への変更は公式画面で確認してください。")
+        territory = base or base_territory
+        if not territory or not re.fullmatch(r"[A-Z]{3}", territory):
+            raise StoreError("基準地域(3文字の地域ID)を apple_declarations.json の baseTerritory に入れてください。")
+        points = [row for row in self.client.elements(f"/v1/apps/{self.app}/appPricePoints", {
+            "filter[territory]": territory, "fields[appPricePoints]": "customerPrice", "limit": 200})
+            if float(row["attributes"]["customerPrice"]) == 0]
+        point = get_one(points, f"{territory} の無料の価格ポイントを一意に特定できません。")
+        temporary = "${price-0}"
+        self.client.request("/v1/appPriceSchedules", "POST", {
+            "data": {"type": "appPriceSchedules", "attributes": {},
+                     "relationships": {"app": ref("apps", self.app), "baseTerritory": ref("territories", territory),
+                                       "manualPrices": {"data": [{"type": "appPrices", "id": temporary}]}}},
+            "included": [{"type": "appPrices", "id": temporary, "attributes": {"startDate": None},
+                          "relationships": {"appPricePoint": ref("appPricePoints", point["id"])}}]})
+        base, free = self.free_price_state()
+        if free is not True or base != territory:
+            raise StoreError("App Store Connectから読み戻した価格が無料になっていません。")
+        return {"state": "price_verified", "base_territory": territory}
+
+    def sync_age_rating(self, release, answers):
+        """Set the age-rating questionnaire answers on the editable app info and read them back."""
+        remote = self.status(release)
+        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+            raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
+        info = self.editable_app_info()
+        path = f"/v1/appInfos/{info['id']}/ageRatingDeclaration"
+        previous = self.client.request(path)["data"]
+        patch = {key: value for key, value in answers.items() if previous["attributes"].get(key) != value}
+        if not patch:
+            return {"state": "age_rating_verified"}
+        self.client.request(f"/v1/ageRatingDeclarations/{previous['id']}", "PATCH",
+                            object_data("ageRatingDeclarations", id=previous["id"], attributes=patch))
+        actual = self.client.request(path)["data"]
+        if any(actual["attributes"].get(key) != value for key, value in answers.items()):
+            raise StoreError("App Store Connectから読み戻した年齢制限の回答が一致しません。")
+        return {"state": "age_rating_verified", "changed": sorted(patch)}
+
+    def sync_build_encryption(self, release, uses_non_exempt):
+        """Answer the build's export-compliance question. Only the 'no non-exempt encryption' answer is automated."""
+        if uses_non_exempt is not False:
+            raise StoreError("非免除の暗号化を使う場合は、輸出コンプライアンスの書類が必要です。公式画面で申告してください。")
+        remote = self.status(release)
+        if remote.get("build") != release["build"] or remote.get("build_state") != "VALID" or not remote.get("build_id"):
+            raise StoreError("ストアに紐づいた有効なビルドを対象版と照合してください。")
+        path = f"/v1/builds/{remote['build_id']}"
+        if self.client.request(path)["data"]["attributes"].get("usesNonExemptEncryption") is False:
+            return {"state": "export_compliance_verified"}
+        self.client.request(path, "PATCH", object_data(
+            "builds", id=remote["build_id"], attributes={"usesNonExemptEncryption": False}))
+        if self.client.request(path)["data"]["attributes"].get("usesNonExemptEncryption") is not False:
+            raise StoreError("App Store Connectから読み戻した輸出コンプライアンスの回答が一致しません。")
+        return {"state": "export_compliance_verified"}
+
+    def review_submission_state(self, remote):
+        """State of the review submission that carries this version, or None when no submission does."""
+        target = ref("appStoreVersions", remote["version_id"])["data"]
+        for row in self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}):
+            if row["attributes"].get("platform") != remote.get("platform"):
+                continue
+            items = self.client.elements(f"/v1/reviewSubmissions/{row['id']}/items", {"include": "appStoreVersion"})
+            if any(item.get("relationships", {}).get("appStoreVersion", {}).get("data") == target for item in items):
+                return row["attributes"].get("state")
+        return None
 
     def review_draft(self, remote, create=False):
         rows = list(self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}))

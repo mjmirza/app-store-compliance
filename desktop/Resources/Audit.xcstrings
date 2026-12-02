@@ -330,6 +330,28 @@
           }
         }
       }
+    },
+    "finding.APPLE-2.1-REVIEW-NOTES-INCOMPLETE.message": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "審査メモに、初回の提出で求められる項目が足りません(画面録画、アプリの目的、アクセス手順とテスト情報、外部サービス、地域差、規制分野の資料)。"
+          }
+        }
+      }
+    },
+    "finding.APPLE-2.1-REVIEW-NOTES-INCOMPLETE.fix": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "審査メモに、templates/REVIEW-NOTES-TEMPLATE.md の6項目をすべて書いてください。各項目の見出しか近い言葉があるかを確認します。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -266,5 +266,47 @@ rm -rf "$GREQ"
 OUT="$($AUDIT --name Journal --privacy_url https://j.test/privacy --support_url https://j.test/help 2>&1)"
 echo "$OUT" | grep -q 'Partial field audit' && ! echo "$OUT" | grep -q 'MISSING-REQUIRED-METADATA\|^Clean' && ok "explicit fields remain a partial audit without new listing requirements" || bad "explicit fields remain a partial audit without new listing requirements"
 
+# Guideline 2.1 review notes. Six sections are expected for a first submission.
+RN="$(mktemp -d)"; mkdir -p "$RN/ja" "$RN/review_information"
+printf 'Journal' > "$RN/ja/name.txt"
+printf 'Capture daily thoughts and organize them by date.' > "$RN/ja/description.txt"
+FULL_NOTES='1. SCREEN RECORDING
+Demo video URL: https://example.test/demo
+2. APP PURPOSE
+Problem it solves: keeping notes offline.
+3. ACCESS INSTRUCTIONS AND TEST CREDENTIALS
+No sign-in is required. Open the app and tap Samples.
+4. EXTERNAL SERVICES
+None. All processing stays on the device.
+5. REGIONAL DIFFERENCES
+This app works the same in every region.
+6. REGULATED INDUSTRY DOCUMENTATION
+Not applicable.'
+printf '%s' "$FULL_NOTES" > "$RN/review_information/notes.txt"
+OUT="$($AUDIT "$RN" 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "complete review notes pass" || ok "complete review notes pass"
+printf 'No sign-in is needed.' > "$RN/review_information/notes.txt"
+OUT="$($AUDIT "$RN" 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && echo "$OUT" | grep -q 'screen recording' && echo "$OUT" | grep -q 'regional differences' && ok "incomplete review notes name the missing sections" || bad "incomplete review notes name the missing sections"
+printf '%s' '1. 画面録画: https://example.test/demo
+2. アプリの目的: 端末内でPDFを読む
+3. ログイン手順: ログイン不要。サンプルを開く
+4. 外部サービス: なし
+5. 地域差: すべての地域で同じ
+6. 規制分野: 該当なし' > "$RN/review_information/notes.txt"
+OUT="$($AUDIT "$RN" 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "Japanese review notes covering all six sections pass" || ok "Japanese review notes covering all six sections pass"
+rm "$RN/review_information/notes.txt"
+OUT="$($AUDIT "$RN" 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "missing review notes are not flagged unless required" || ok "missing review notes are not flagged unless required"
+OUT="$($AUDIT "$RN" --require-review-notes 2>&1)"
+[ "$(echo "$OUT" | grep -c 'REVIEW-NOTES-INCOMPLETE')" -eq 1 ] && ok "missing review notes are flagged once when required" || bad "missing review notes are flagged once when required"
+printf '%s' "$FULL_NOTES" > "$RN/review_information/notes.txt"
+OUT="$($AUDIT "$RN" --require-review-notes 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "required review notes that are complete pass" || ok "required review notes that are complete pass"
+OUT="$($AUDIT "$RN" --platform google --require-review-notes 2>&1)"
+echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && bad "review notes are an Apple only rule" || ok "review notes are an Apple only rule"
+rm -rf "$RN"
+
 echo "metadata-audit-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

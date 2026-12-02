@@ -60,6 +60,7 @@ For a deep-dive reference across platform best practices, see the [mobile securi
 ## Apple specific
 
 - [ ] Notes for Review explains every non obvious feature and every in app purchase.
+- [ ] For a first submission, Notes for Review covers all six sections of `templates/REVIEW-NOTES-TEMPLATE.md`: a screen recording captured on a physical device, the app's purpose, access steps and test credentials, external services, regional differences, and regulated industry documentation (write "not applicable" when none). `scripts/metadata-audit.py` checks that each section appears (`APPLE-2.1-REVIEW-NOTES-INCOMPLETE`); it cannot check that the recording exists or is good, so confirm that yourself.
 - [ ] No hidden, dormant, or undocumented feature, and no remote flag that turns on functionality App Review did not see (Apple 2.5.19, bait-and-switch, 16 October 2026).
 - [ ] Privacy nutrition labels match the app's real data collection and the SDKs.
 - [ ] App Tracking Transparency prompt is implemented before any cross app tracking.

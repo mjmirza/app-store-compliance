@@ -112,6 +112,28 @@ RANKING = ["#1", "number one", "best app", "top app", "free", "no.1", "no. 1"]
 CURSE = ["fuck", "shit", "asshole", "bitch", "bastard"]
 
 
+# The six sections templates/REVIEW-NOTES-TEMPLATE.md asks for. A section counts as covered when its heading or a
+# close synonym appears, in English or Japanese. This is a keyword check, so it cannot judge the quality of an answer
+# and cannot confirm that a recording exists.
+REVIEW_SECTIONS = (
+    ("screen recording", ("screen recording", "recording", "demo video", "video", "画面録画", "録画", "動画")),
+    ("app purpose", ("purpose", "problem", "value", "目的", "用途", "概要")),
+    ("access instructions and test credentials", (
+        "access", "credential", "test account", "demo account", "sign in", "sign-in", "login", "log in", "steps",
+        "how to", "no account", "アクセス", "ログイン", "サインイン", "アカウント", "手順", "使い方")),
+    ("external services", ("external service", "third-party", "third party", "services", "外部サービス", "外部", "サードパーティ")),
+    ("regional differences", ("region", "country", "countries", "worldwide", "locale", "地域", "国")),
+    ("regulated industry documentation", (
+        "regulated", "licen", "authorization", "authorisation", "not applicable", "n/a", "規制", "許可", "免許",
+        "認可", "該当なし", "非該当", "該当しません")),
+)
+
+
+def missing_review_sections(notes):
+    text = (notes or "").lower()
+    return [name for name, words in REVIEW_SECTIONS if not any(word in text for word in words)]
+
+
 def add(findings, sev, rule, field, msg, fix):
     findings.append(
         {"severity": sev, "rule": rule, "field": field, "message": msg, "fix": fix}
@@ -164,9 +186,23 @@ def lc(s):
     return (s or "").lower()
 
 
-def audit_fields(fields, check_urls=False, platform="apple", require_listing=False):
+def audit_fields(fields, check_urls=False, platform="apple", require_listing=False, require_review_notes=False):
     findings = []
     apple = platform == "apple"
+    notes = fields.get("review_notes", "").strip()
+    if apple and (notes or require_review_notes):
+        absent = missing_review_sections(notes)
+        if absent:
+            add(
+                findings,
+                "high",
+                "APPLE-2.1-REVIEW-NOTES-INCOMPLETE",
+                "review_notes",
+                ("review notes are missing or empty for a first submission"
+                 if not notes else "review notes do not cover: " + ", ".join(absent)),
+                "Fill all six sections of templates/REVIEW-NOTES-TEMPLATE.md in the App Review notes. "
+                "The check looks for each section's heading or a close synonym, so use the template headings",
+            )
     name = fields.get("name", "")
     subtitle = fields.get("subtitle", "")
     keywords = fields.get("keywords", "")
@@ -630,7 +666,8 @@ def main():
     check_urls = "--check-urls" in args
     propose = "--propose" in args
     release_check = "--release-check" in args
-    args = [a for a in args if a not in ("--check-urls", "--propose", "--release-check")]
+    require_review_notes = "--require-review-notes" in args
+    args = [a for a in args if a not in ("--check-urls", "--propose", "--release-check", "--require-review-notes")]
 
     platform = None
     if "--platform" in args:
@@ -703,11 +740,14 @@ def main():
         print("Scope. Full directory audit, including required listing fields for every locale.")
     else:
         print("Scope. Partial field audit. Full listing completeness and submission readiness were not assessed.")
-    for label, plat, fields, clash in units:
+    for position, (label, plat, fields, clash) in enumerate(units):
         print(
             f"Locale {label} ({plat}). Fields audited. {', '.join(sorted(fields.keys()))}"
         )
-        unit = audit_fields(fields, check_urls=check_urls, platform=plat, require_listing=bool(d))
+        # Review notes belong to the app, so a required-but-absent finding is reported once, not per locale.
+        needs_notes = require_review_notes and position == 0
+        unit = audit_fields(fields, check_urls=check_urls, platform=plat, require_listing=bool(d),
+                            require_review_notes=needs_notes)
         seen = {(f["severity"], f["rule"], f["field"], f["message"]) for f in unit}
         # Every combination of the conflicting values is audited, so no pairing across fields hides a rejection risk.
         options = {}
@@ -720,7 +760,8 @@ def main():
         for n in names:
             total *= len(options[n])
         for combo in itertools.islice(itertools.product(*(options[n] for n in names)), 1, 4096):
-            for f in audit_fields({**fields, **dict(zip(names, combo))}, check_urls=check_urls, platform=plat, require_listing=bool(d)):
+            for f in audit_fields({**fields, **dict(zip(names, combo))}, check_urls=check_urls, platform=plat,
+                                  require_listing=bool(d), require_review_notes=needs_notes):
                 key = (f["severity"], f["rule"], f["field"], f["message"])
                 if key not in seen:
                     seen.add(key)

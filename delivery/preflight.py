@@ -9,6 +9,7 @@ import subprocess
 import sys
 from xml.parsers.expat import ExpatError
 
+import appleauth
 from builds import BUILD_FREE_BYTES, disk_for, run, temporary_path
 from intake import DEVICE_KEYS
 from jdk import resolve_jdk
@@ -77,12 +78,12 @@ def local_checks(target, release, repo):
     android = target["platform"] == "android"
     store_id = target.get("store_id") or ""
     has_app = store_id == target["bundle"] if android else bool(re.fullmatch(r"[0-9]+", store_id))
-    if has_app and target.get("provider"):
+    if has_app and (target.get("provider") or not android):
         registration = row("registration", "ストアのアプリ登録", "pending",
                            "管理画面で対象アプリを確認するか、APIで読み取り照会してください。")
     else:
         action = ("Play Consoleで対象アプリIDとアカウントを確認してください。" if android else
-                  "App Store Connectで対象Bundle IDのアプリレコードと配信プロバイダを確認してください。")
+                  "App Store Connectで対象Bundle IDのアプリレコードを確認し、アプリIDを登録してください。")
         registration = row("registration", "ストアのアプリ登録", "blocked", action)
     checks = [registration, build_inputs(target, release, repo), signing_inputs(target)]
     if android:
@@ -110,6 +111,19 @@ def auth_checks(target, release):
         if supplied and not supplied.startswith("op://"):
             authentication.update(outcome="credential_present", message=
                                   "実行環境に認証情報があります。対象アプリを照会して読み取り権限を確認してください。")
+    if release["platform"] != "android" and authentication["outcome"] != "credential_present":
+        if appleauth.env_credentials():
+            authentication.update(outcome="credential_present", message=
+                                  "環境変数にApp Store ConnectのAPIキーがあります。StoreGateがメモリ上でトークンを発行します"
+                                  "(鍵はディスクに書かず、外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
+        elif target.get("issuer_id") and appleauth.find_key(target.get("transporter_key_id")):
+            authentication.update(outcome="credential_present", message=
+                                  "App Store ConnectのAPIキーが見つかりました。StoreGateが実行のたびにトークンを発行します"
+                                  "(鍵は外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
+        else:
+            authentication["message"] += (
+                f" {appleauth.KEY_ID_ENV}・{appleauth.ISSUER_ENV}・{appleauth.KEY_CONTENT_ENV} を環境変数で渡す"
+                f"(例 op run)か、APIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定すると、認証ランナーなしで実行できます。")
     result = [authentication]
     if release["platform"] != "android":
         transporter = all(target.get(key) for key in ("provider", "issuer_id", "transporter_key_id"))

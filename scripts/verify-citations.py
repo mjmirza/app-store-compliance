@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 URL_RE = re.compile(r"https?://[^\s\"'<>)\]},`]+")
@@ -91,7 +92,14 @@ def trust_of(host):
     return 4
 
 
-def fingerprint(body):
+def fingerprint(body, url=None):
+    """Hash of a page body. A soft-404 page can echo the path it was asked for (an analytics tag, a canonical link),
+    so that path and query are removed first. Without that, two identical error pages never match each other."""
+    if url:
+        parsed = urllib.parse.urlparse(url)
+        echo = parsed.path + ("?" + parsed.query if parsed.query else "")
+        if len(echo) > 1:
+            body = body.replace(echo.encode(), b"")
     return hashlib.sha256(body[:200000]).hexdigest()[:16]
 
 
@@ -193,7 +201,7 @@ def main():
     for host, probe in SOFT404_PROBES.items():
         code, body = fetch(probe)
         if code == 200 and body:
-            controls[host] = fingerprint(body)
+            controls[host] = fingerprint(body, probe)
 
     fabricated, dead, blocked, transient, ok = [], [], [], [], 0
     own_controls = set(SOFT404_PROBES.values())
@@ -205,7 +213,7 @@ def main():
         host = host_of(url)
         code, body = fetch(url)
         if code == 200 and body:
-            fp = fingerprint(body)
+            fp = fingerprint(body, url)
             ctrl = controls.get(host)
             if ctrl and fp == ctrl:
                 fabricated.append((url, sorted(urls[url])))

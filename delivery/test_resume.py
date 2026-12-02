@@ -7,7 +7,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from readback import android_app, device_readback
-from storegate import ROOT, audit_metadata, database, execute, record, save_config, save_operation, snapshot
+from storegate import (ROOT, audit_metadata, database, execute, record, save_config, save_operation, snapshot,
+                       submit_with_saved_approval)
 from stores import Apple
 
 
@@ -273,6 +274,57 @@ class ResumeTests(unittest.TestCase):
         self.assertIn("upload_build", {step["code"] for step in result["runnable"]})
         self.assertNotIn("apple_draft", {step["code"] for step in result["runnable"]})
         self.assertFalse(any(row["check"] == "upload_build" for row in result["progress"]))
+
+    def test_submit_flag_only_acts_on_production_apple_runs(self):
+        observed = {"source": "app_store_connect_api", "outcome": "unconfirmed", "message": "fixture"}
+        submitted = {"check": "submit", "outcome": "received"}
+        ios = self.release(metadata=str(self.folder))
+        android = self.release("android", "production", metadata=str(self.folder))
+        with patch("storegate.store_readback", return_value=observed), patch("storegate.audit_source"), \
+             patch("storegate.audit_metadata"), patch("storegate.audit_build_preflight"), \
+             patch("storegate.submit_with_saved_approval", return_value=submitted) as submit:
+            self.resume(ios, phase="production", run=True, store=True)
+            submit.assert_not_called()
+            result = self.resume(ios, phase="production", run=True, store=True, submit=True)
+            submit.assert_called_once()
+            self.assertEqual(submit.call_args.args[2]["id"], ios["id"])
+            self.assertIn(submitted, result["progress"])
+            self.resume(android, phase="production", run=True, store=True, submit=True)
+            self.resume(ios, phase="test", run=True, store=True, submit=True)
+            submit.assert_called_once()
+
+    def test_submit_flag_needs_a_single_release_with_run_and_store(self):
+        ios = self.release(metadata=str(self.folder))
+        with patch("storegate.submit_with_saved_approval") as submit:
+            for options in ({"run": False, "store": False}, {"run": True, "store": False}, {"run": False, "store": True}):
+                with self.assertRaisesRegex(ValueError, "審査送信"):
+                    self.resume(ios, phase="production", submit=True, **options)
+            submit.assert_not_called()
+
+    def test_saved_approval_submission_never_saves_or_publishes(self):
+        with patch("storegate.execute") as run:
+            run.return_value = {"state": "received", "remote": {}}
+            self.assertEqual(submit_with_saved_approval(self.folder, self.db, {"id": "fixture"}),
+                             {"check": "submit", "outcome": "received"})
+            arguments = run.call_args.args[2]
+            self.assertEqual((arguments.command, arguments.use_approval, arguments.save_approval, arguments.approve),
+                             ("submit", True, None, None))
+            self.assertTrue(run.call_args.kwargs["already_locked"])
+            run.return_value = {"state": "approval_changed", "confirmation": "abc", "summary": {},
+                                "changed_inputs": ["review_pack"]}
+            row = submit_with_saved_approval(self.folder, self.db, {"id": "fixture"})
+            self.assertEqual((row["outcome"], row["confirmation"], row["changed_inputs"]),
+                             ("approval_changed", "abc", ["review_pack"]))
+            self.assertIn("--save-approval", row["message"])
+            run.return_value = {"state": "confirmation_required", "confirmation": "def", "summary": {}}
+            self.assertEqual(submit_with_saved_approval(self.folder, self.db, {"id": "fixture"})["changed_inputs"], [])
+            run.side_effect = ValueError("not ready")
+            self.assertEqual(submit_with_saved_approval(self.folder, self.db, {"id": "fixture"}),
+                             {"check": "submit", "outcome": "unconfirmed", "message": "not ready"})
+            run.side_effect = OSError("secret path")
+            unknown = submit_with_saved_approval(self.folder, self.db, {"id": "fixture"})
+            self.assertEqual(unknown["outcome"], "unconfirmed")
+            self.assertNotIn("secret path", unknown["message"])
 
     def test_confirmed_test_regression_blocks_same_play_production_build(self):
         alpha = self.release("android", "alpha", build="110", test_plan={"Phone": ["Open PDF"]})

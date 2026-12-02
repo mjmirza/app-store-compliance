@@ -29,7 +29,8 @@ from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
-from workflow import NON_GATING, decorate_steps, environment_steps, test_steps, workflows
+from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
+                      decorate_steps, environment_steps, test_steps, workflows)
 
 ROOT = Path(__file__).resolve().parents[1]
 STORES = {"ios": ("App Store Connect", "https://appstoreconnect.apple.com/apps"),
@@ -845,6 +846,8 @@ def audit_source(db, profile, release, target, artifact, key):
 def audit_metadata(db, release, target, key):
     cmd = [sys.executable, str(ROOT / "scripts/metadata-audit.py"), release["metadata"],
            "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls", "--release-check"]
+    if target["platform"] != "android" and release["track"] == "production" and release.get("first") is True:
+        cmd.append("--require-review-notes")
     meta = run(cmd, timeout=240)
     state = {0: "pass", 2: "blocked"}.get(meta.returncode, "not_checked")
     record(db, release, "metadata", key, state,
@@ -985,6 +988,125 @@ def reconcile_requests(db, release, remote, reconciled):
     return received
 
 
+PACK_FILES = ("review_information/notes.txt", "apple_declarations.json")
+
+
+def pack_digest(release):
+    """Hashes of the owner-written answers that are saved to the store, so an approval covers their exact text."""
+    folder = release.get("metadata")
+    if not folder:
+        return None
+    found = {name: digest(Path(folder) / name) for name in PACK_FILES if (Path(folder) / name).is_file()}
+    return found or None
+
+
+def sync_apple_pack(adapter, release):
+    """Save the review notes and declarations that the owner wrote into the listing folder, if any."""
+    from stores import apple_declarations_from_pack, review_notes_from_pack
+    if not release.get("metadata"):
+        return {}
+    folder, done = Path(release["metadata"]), {}
+    if (folder / PACK_FILES[0]).is_file():
+        done["review_notes"] = adapter.sync_review_notes(release, review_notes_from_pack(release))["state"]
+    if (folder / PACK_FILES[1]).is_file():
+        answers = apple_declarations_from_pack(release)
+        done["age_rating"] = adapter.sync_age_rating(release, answers["ageRating"])["state"]
+        done["export_compliance"] = adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])["state"]
+    return done
+
+
+def sync_apple_terms(adapter, release):
+    """Set the release method, copyright and a free price on the store draft. Priced apps are never touched."""
+    from stores import RELEASE_TYPES, apple_declarations_from_pack
+    if not release.get("metadata"):
+        return {}
+    answers = apple_declarations_from_pack(release) if (Path(release["metadata"]) / PACK_FILES[1]).is_file() else {}
+    done = {}
+    if release.get("publication") in RELEASE_TYPES:
+        done["version_terms"] = adapter.sync_version_terms(release, answers.get("copyright"))["state"]
+    if str(release.get("price") or "").strip().lower() == "free":
+        done["price"] = adapter.sync_free_price(release, answers.get("baseTerritory"))["state"]
+    return done
+
+
+REVIEW_STAGES = (("rejected", REVIEW_REJECTED), ("in_review", {"IN_REVIEW"}), ("waiting", REVIEW_WAIT),
+                 ("approved", REVIEW_APPROVED), ("published", PUBLISHED), ("draft", SUBMISSION_READY))
+REVIEW_NEXT = {
+    "draft": "審査にはまだ送信されていません。",
+    "waiting": "Appleの審査待ちです。対応は不要です。時間をおいて再確認してください。",
+    "in_review": "審査中です。対応は不要です。",
+    "approved": "承認されました。公開方法が手動なら、公開の承認(publish)が必要です。",
+    "published": "公開されています。ストアページで版と配信地域を確認してください。",
+    "rejected": "差し戻されました。理由はApp Store ConnectのResolution Centerとメールで確認し、"
+                "record-rejection で指摘番号を記録すると、該当する修正案を表示します。",
+    "unknown": "状態を判定できません。App Store Connectの公式画面で確認してください。",
+}
+GUIDELINE = re.compile(r"[0-9]+(?:\.[0-9]+)*(?:\([a-z0-9]+\))*")
+
+
+def review_stage(state):
+    return next((name for name, states in REVIEW_STAGES if state in states), "unknown")
+
+
+def review_watch(db, release, adapter):
+    """Read where App Review stands and report what changed since the last look. Safe to poll."""
+    remote = adapter.status(release)
+    if not remote.get("version_id"):
+        return {"state": "registration_required", "changed": False, "next": REVIEW_NEXT["unknown"]}
+    observed = {"version_state": remote["state"], "submission_state": adapter.review_submission_state(remote),
+                "build": remote.get("build")}
+    stage = review_stage(remote["state"])
+    seen = history(db, release, "review-watch")
+    key = fingerprint(observed)
+    changed = not seen or seen[0]["digest"] != key
+    previous = json.loads(seen[0]["data"]) if seen else None
+    if changed:
+        save_operation(db, release, "review-watch", key, "observed", {**observed, "stage": stage, "observed_at": now()})
+    result = {"state": stage, "observed": observed, "changed": changed, "next": REVIEW_NEXT[stage],
+              "previous": {name: previous.get(name) for name in ("version_state", "submission_state", "observed_at")}
+              if previous else None}
+    if stage == "rejected":
+        result["rejection_notes"] = [{name: json.loads(row["data"]).get(name) for name in ("guideline", "note", "patterns")}
+                                     for row in history(db, release, "rejection-note")]
+    return result
+
+
+def record_rejection(db, release, guideline, note=""):
+    """Record the guideline App Review cited and list the repository's known fixes for it."""
+    guideline = (guideline or "").strip()
+    if not GUIDELINE.fullmatch(guideline):
+        raise ValueError("指摘番号は 2.1 や 5.1.1 のような形式で入力してください。")
+    note = (note or "").strip()
+    if len(note) > 2000:
+        raise ValueError("メモは2000文字以内にしてください。")
+    patterns = json.loads((ROOT / "data/rejection-patterns.json").read_text())["patterns"]
+    found = [{"id": item["id"], "title": item["title"], "severity": item["severity"], "fix": item["fix"]}
+             for item in patterns if item.get("platform") in ("apple", "both") and (
+                 item.get("guideline") == guideline or str(item.get("guideline", "")).startswith((guideline + ".", guideline + "(")))]
+    save_operation(db, release, "rejection-note", fingerprint([guideline, note]), "recorded",
+                   {"guideline": guideline, "note": note, "patterns": [item["id"] for item in found], "recorded_at": now()})
+    return {"state": "recorded", "guideline": guideline, "patterns": found,
+            "message": "" if found else "このリポジトリに該当するパターンはありません。Resolution Centerの文面に沿って対応してください。"}
+
+
+def submit_with_saved_approval(folder, db, release):
+    """Submit for review only when an approval saved earlier matches the current summary exactly.
+    It never saves an approval itself and never publishes."""
+    try:
+        result = execute(folder, db, argparse.Namespace(command="submit", id=release["id"], use_approval=True,
+                                                        save_approval=None, approve=None), already_locked=True)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return {"check": "submit", "outcome": "unconfirmed",
+                "message": str(exc) if isinstance(exc, ValueError) else "送信結果を確認できません。再送せず対象版のストア状態を照会してください。"}
+    outcome = result.get("state", "unconfirmed")
+    row = {"check": "submit", "outcome": outcome}
+    if outcome in {"confirmation_required", "approval_changed"}:
+        row.update(confirmation=result["confirmation"], changed_inputs=result.get("changed_inputs", []),
+                   message="保存済みの承認がないか、承認後に内容が変わりました。確認票(approval-packet)で内容を見て、"
+                           "同じ内容を --save-approval で承認すると送信できます。")
+    return row
+
+
 def dispatch_store(db, release, action, adapter, state=None, keys=None, approval=None, target=None, *,
                    save_approval=False, use_approval=False):
     from stores import StoreError
@@ -1016,6 +1138,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     if release.get("region_scope") == WORLDWIDE:
         summary["region_scope"] = WORLDWIDE
     summary.update(operation, action=action, before=remote, evidence=keys, images=state["images"])
+    if pack := pack_digest(release):
+        summary["review_pack"] = pack
     artifact = next((item for item in state["checks"] if item["name"] == "artifact"), None)
     if artifact:
         summary["artifact_sha256"] = artifact.get("sha256")
@@ -1313,6 +1437,14 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
             except (ValueError, OSError, subprocess.TimeoutExpired):
                 local_issue = "準備後の状態を読み戻せません。配信設定とソースを確認してください。"
                 break
+    if (advance and getattr(args, "submit", False) and phase == "production" and local_issue is None
+            and platform in ("ios", "macos")):
+        progress.append(submit_with_saved_approval(folder, db, release))
+        try:
+            state, keys = snapshot(db, profile, release)
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            local_issue = "送信後の状態を読み戻せません。対象版のストア状態を公式画面で確認してください。"
+            attach_workflow(db, target, release, state)
     workflow = state["workflow"]
     steps = workflow["phases"][phase]
     if steps[0]["state"] != "complete":
@@ -1368,6 +1500,7 @@ def parse():
     resume.add_argument("--apply-drafts", action="store_true", help="指定した1案件のストア下書きを照合・更新する（--run --store と併用）")
     resume.add_argument("--build-missing", action="store_true", help="指定した1案件に成果物がなければローカルビルドする（--run と併用）")
     resume.add_argument("--upload-build", action="store_true", help="指定した1案件のAppleビルドを投入・紐づけ照合する（--run --store と併用）")
+    resume.add_argument("--submit", action="store_true", help="保存済みの承認が現在の内容と一致するときだけ審査へ送信する（--run --store と併用）。公開はしない")
     resume.add_argument("--store", action="store_true", help="対象ストアを読み取り照会する")
     resume.add_argument("--device", help="保存する端末の表示名。テスト計画の端末名と同じ名前を使う")
     resume.add_argument("--device-id", help="adbまたはdevicectlで指定する端末ID")
@@ -1396,6 +1529,13 @@ def parse():
     packet.add_argument("--baseline", action="store_true", help="現在の確認票を差分比較用に保存する")
     commands.add_parser("test-status", help="対象版のテストの記録を表示する").add_argument("id")
     commands.add_parser("review-contact", help="審査連絡先を環境変数からAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("review-notes", help="掲載原稿フォルダの審査メモをAppleの下書きへ保存する").add_argument("id")
+    commands.add_parser("apple-declarations", help="年齢制限と輸出コンプライアンスの回答をAppleへ保存する").add_argument("id")
+    commands.add_parser("review-watch", help="Appleの審査状態を読み取り、前回からの変化を表示する（定期実行できる）").add_argument("id")
+    rejection = commands.add_parser("record-rejection", help="差し戻しで指摘された番号を記録し、該当する修正案を表示する")
+    rejection.add_argument("id")
+    rejection.add_argument("--guideline", required=True, help="例　2.1 や 5.1.1")
+    rejection.add_argument("--note", default="", help="Resolution Centerの要点（任意）")
     invite = commands.add_parser("test-link", help="対象版のテスト参加リンクを記録する")
     invite.add_argument("id")
     link_action = invite.add_mutually_exclusive_group(required=True)
@@ -1476,8 +1616,9 @@ def execute(folder, db, args, *, already_locked=False):
                           "open_questions": open_questions(current["intake"]), **extra})
         return {"platforms": sorted({release["platform"] for release in selected}), "releases": batch}
     if command == "resume":
-        if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)) and (not args.id or not args.run or not args.store):
-            raise ValueError("下書き更新またはビルド投入には対象版と --run --store を指定してください。")
+        if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)
+                or getattr(args, "submit", False)) and (not args.id or not args.run or not args.store):
+            raise ValueError("下書き更新・ビルド投入・審査送信には対象版と --run --store を指定してください。")
         if getattr(args, "build_missing", False) and (not args.id or not args.run):
             raise ValueError("ビルドには対象版と --run を指定してください。")
         if bool(args.device) != bool(args.device_id) or (args.device and not args.id):
@@ -1612,6 +1753,25 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("Appleの本番トラックの対象版を選んでください。")
             contact = review_contact_from_env()
             return Apple(target).sync_review_contact(release, contact)
+        if command == "review-notes":
+            from stores import Apple, review_notes_from_pack
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            return Apple(target).sync_review_notes(release, review_notes_from_pack(release))
+        if command == "review-watch":
+            from stores import Apple
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            return review_watch(db, release, Apple(target))
+        if command == "record-rejection":
+            return record_rejection(db, release, args.guideline, args.note)
+        if command == "apple-declarations":
+            from stores import Apple, apple_declarations_from_pack
+            if release["platform"] not in ("ios", "macos") or release["track"] != "production":
+                raise ValueError("Appleの本番トラックの対象版を選んでください。")
+            answers, adapter = apple_declarations_from_pack(release), Apple(target)
+            return {"age_rating": adapter.sync_age_rating(release, answers["ageRating"]),
+                    "export_compliance": adapter.sync_build_encryption(release, answers["usesNonExemptEncryption"])}
         if command == "defer-test-qa":
             return {"testing": record_qa_gap(db, target, release, args)}
         if command in ("test-link", "record-test"):
@@ -1689,6 +1849,9 @@ def execute(folder, db, args, *, already_locked=False):
             if path.suffix != expected:
                 raise ValueError("ストア提出用に書き出した成果物を選択してください。")
             remote = adapter.status(release)
+            if remote["state"] == "registration_required":
+                adapter.create_version(release)
+                remote = adapter.status(release)
             if remote["state"] != "PREPARE_FOR_SUBMISSION":
                 raise ValueError("App Store Connectで対象版の編集可能な下書きを確認してください。")
             sha = next(item["sha256"] for item in state["checks"] if item["name"] == "artifact")
@@ -1747,6 +1910,8 @@ def execute(folder, db, args, *, already_locked=False):
             result = adapter.sync_draft(release, state["images"])
             save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
                            "verified", {})
+            if release["track"] == "production":
+                result = {**result, **sync_apple_terms(adapter, release), **sync_apple_pack(adapter, release)}
             return result
         if command == "review-draft":
             if release["platform"] == "android":
