@@ -2,8 +2,10 @@
 
 The draft holds only choices and local names. URLs, contact addresses and credentials are never asked for or kept here."""
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 
 from intake import PENDING, question
 from leadtimes import lead_times
@@ -151,8 +153,54 @@ def your_tasks(values):
     return tasks
 
 
+def git_output(repo, *argv):
+    result = subprocess.run(["git", "-C", str(repo), *argv], capture_output=True, text=True, timeout=20, check=False,
+                            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+    return result.returncode, result.stdout.strip()
+
+
+def source_state(repo):
+    """Whether the app's source has a copy outside this machine. Read-only: no fetch, no network, no remote address is kept."""
+    try:
+        code, inside = git_output(repo, "rev-parse", "--is-inside-work-tree")
+        if code or inside != "true":
+            return {"state": "no_git", "count": 0}
+        _, remotes = git_output(repo, "remote")
+        if not remotes:
+            return {"state": "no_remote", "count": 0}
+        _, changed = git_output(repo, "status", "--porcelain")
+        if changed:
+            return {"state": "uncommitted", "count": len(changed.splitlines())}
+        code, upstream = git_output(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        if code or not upstream:
+            return {"state": "no_upstream", "count": 0}
+        code, ahead = git_output(repo, "rev-list", "--count", "@{u}..HEAD")
+        if code or not ahead.isdigit():
+            return {"state": "unknown", "count": 0}
+        return {"state": "unpushed", "count": int(ahead)} if int(ahead) else {"state": "ok", "count": 0}
+    except (OSError, subprocess.SubprocessError):
+        return {"state": "unknown", "count": 0}
+
+
+SOURCE_MESSAGES = {
+    "no_git": "このフォルダはGit管理されていません。バックアップがなく、クラウド環境や端末が消えるとソースを失います。"
+              "`git init` で履歴を作り、非公開（Private）のリモートへ push する構成を勧めます。",
+    "no_remote": "Gitのリモートが設定されていません。ソースがこの端末・環境の中にしかなく、失われる可能性があります。"
+                 "非公開（Private）のリモートを作って push してください（作成と push は本人が承認して実行します）。",
+    "uncommitted": "コミットされていない変更が{count}件あります。コミットして push するまで、リモートには残りません。",
+    "no_upstream": "現在のブランチにpush先（追跡先）がありません。`git push -u origin <ブランチ名>` で非公開リモートへ送ってください。",
+    "unpushed": "pushされていないコミットが{count}件あります。pushするまで、リモートには残りません。",
+    "unknown": "Gitの状態を確認できませんでした。手元で `git status` を確認し、リモートへ push 済みか確かめてください。",
+}
+
+
 def notes(values, number):
     result = []
+    repo = values.get("repo")
+    if repo not in (None, PENDING):
+        source = source_state(repo)
+        if source["state"] in SOURCE_MESSAGES:
+            result.append(SOURCE_MESSAGES[source["state"]].format(count=source["count"]))
     if number == 1 or values.get("bundle") not in (None, PENDING):
         result.append(IRREVERSIBLE)
     if {"ios", "macos"} & set(platforms_of(values)) and values.get("mac") == "no":
@@ -168,7 +216,9 @@ def notes(values, number):
 def report(draft):
     values = draft.get("answers", {})
     number = current_round(values)
-    result = {"answers": values, "waits": waits(values), "your_tasks": your_tasks(values),
+    repo = values.get("repo")
+    result = {"answers": values, "waits": waits(values),
+              "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if number is None:
         missing = blockers(values)

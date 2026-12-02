@@ -1,5 +1,6 @@
 import argparse
 import json
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -149,6 +150,74 @@ class StartTests(unittest.TestCase):
         check(self.start())
         check(self.start(finish=True))
         check(self.start(register=True))
+
+
+class SourceStateTests(unittest.TestCase):
+    def git(self, *argv, cwd=None):
+        subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@example.invalid", *argv],
+                       cwd=cwd or self.repo, check=True, capture_output=True)
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo = self.root / "app"
+        self.repo.mkdir()
+        (self.repo / "a.txt").write_text("one")
+
+    def committed(self):
+        self.git("init", "-q", "-b", "main")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "first")
+
+    def with_remote(self, url=None):
+        bare = self.root / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+        self.git("remote", "add", "origin", url or str(bare))
+        return bare
+
+    def state(self):
+        return guide.source_state(self.repo)
+
+    def test_each_stage_of_backup_is_told_apart(self):
+        self.assertEqual("no_git", self.state()["state"])
+        self.committed()
+        self.assertEqual("no_remote", self.state()["state"])
+        self.with_remote()
+        (self.repo / "b.txt").write_text("two")
+        self.assertEqual(("uncommitted", 1), (self.state()["state"], self.state()["count"]))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "second")
+        self.assertEqual("no_upstream", self.state()["state"])
+        self.git("push", "-q", "-u", "origin", "main")
+        self.assertEqual("ok", self.state()["state"])
+        (self.repo / "c.txt").write_text("three")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "third")
+        self.assertEqual(("unpushed", 1), (self.state()["state"], self.state()["count"]))
+
+    def test_a_remote_address_is_never_kept_or_shown(self):
+        self.committed()
+        self.with_remote("https://user:SECRETTOKEN@example.invalid/x.git")
+        shown = repr([guide.source_state(self.repo), guide.SOURCE_MESSAGES])
+        self.assertNotIn("SECRETTOKEN", shown)
+        self.assertNotIn("example.invalid", shown)
+
+    def test_a_missing_folder_or_git_error_never_raises(self):
+        self.assertIn(guide.source_state(self.root / "none")["state"], ("no_git", "unknown"))
+
+    def test_the_guide_warns_in_its_notes_until_the_source_is_pushed(self):
+        values = {"repo": str(self.repo)}
+        self.assertTrue(any("Git管理されていません" in note for note in guide.notes(values, 1)))
+        self.committed()
+        self.assertTrue(any("リモートが設定されていません" in note for note in guide.notes(values, 1)))
+        self.with_remote()
+        self.git("push", "-q", "-u", "origin", "main")
+        self.assertFalse(set(guide.SOURCE_MESSAGES.values()) & set(guide.notes(values, 1)))
+        self.assertEqual([], [note for note in guide.notes(values, 1) if "リモート" in note or "Git管理" in note])
+        report = guide.report({"answers": {**values}})
+        self.assertEqual("ok", report["source"]["state"])
+        self.assertIsNone(guide.report({"answers": {}})["source"])
 
 
 class StoreIdTests(unittest.TestCase):
