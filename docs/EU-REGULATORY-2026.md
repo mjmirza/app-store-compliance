@@ -18,7 +18,7 @@ Scope. Any app whose AI feature reaches EU users is in scope, wherever the devel
 | 2 Feb 2025 | Article 5 prohibited practices, Article 4 AI literacy (Article 4 replaced 27 July 2026) | live now |
 | 2 Aug 2025 | GPAI-model obligations, governance, penalties (Articles 99 and 100) | live now |
 | 2 Aug 2026 | Article 50 transparency, and most remaining provisions | in force from this date |
-| 2 Dec 2026 | Article 111(4) marking retrofit for generative systems placed on the market before 2 August 2026. Article 5(1a) prohibits placing on the market or putting into service only where non-consensual intimate material or child sexual abuse material is the intended purpose, or where that output is a reasonably foreseeable and reproducible outcome and the system lacks safeguards and misuse correction. Use is prohibited only where the deployer uses the system for that purpose | future |
+| 2 Dec 2026 | Article 111(4) marking retrofit for generative systems placed on the market before 2 August 2026. Article 5(1a) prohibits placing on the market or putting into service only where non-consensual intimate material or child sexual abuse material is the intended purpose, or where that output is a reasonably foreseeable and reproducible outcome and the system lacks safeguards and misuse correction. Use is prohibited only where the deployer uses the system for that purpose | live from 2 December 2026 |
 | 2 Dec 2027 | Article 6(1) / Annex III High-risk AI systems (as deferred by the AI Omnibus, in force 27 July 2026) | future |
 | 2 Aug 2028 | Annex I High-risk AI embedded in physical products (as deferred by the AI Omnibus, in force 27 July 2026) | future |
 

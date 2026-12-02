@@ -1031,6 +1031,7 @@
       "affected_repository_sections": "docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md",
       "priority": "high",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:02024R1689-20260727",
+      "absorbed_into": "docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md",
       "verified_on": "2026-12-01",
       "source_note": "EUR-Lex HTML and PDF for CELEX 02024R1689-20260727 return a bot challenge. The consolidated text (Consolidated TEXT: 32024R1689, EN, 27.07.2026) was read on 19 November 2026 through the Publications Office CELLAR xhtml record http://publications.europa.eu/resource/celex/02024R1689-20260727.ENG (cellar:b1730fb2-8f1c-11f1-9262-01aa75ed71a1). Article 111(4), Article 5(1)(ba), (bb), (1a) and (1b), and the Article 113 application date of 2 December 2026 match Regulation (EU) 2026/1744 Article 1(7), (39)(b) and (40)(a), read the same day at http://data.europa.eu/eli/reg/2026/1744/oj. Re-read on 30 November 2026 through the same CELLAR record. Article 111(4), Article 5(1)(ba) and (bb), Article 5(1a) and (1b), and the Article 113 date of 2 December 2026 are unchanged. A CELLAR SPARQL query the same day listed Regulation (EU) 2026/1744 as the only act amending 32024R1689. Re-read on 1 December 2026 through the same CELLAR record, and Regulation (EU) 2026/1744 as published in OJ L 2026/1744 of 24.7.2026 through its CELLAR record http://publications.europa.eu/resource/cellar/b459c07f-86fb-11f1-bf5e-01aa75ed71a1. Article 1(7), (39)(b) and (40)(a) of that Regulation insert Article 5(1)(ba), (bb), (1a) and (1b), add Article 111(4) with the date 2 December 2026, and set the Article 113 date of 2 December 2026. The consolidated text is unchanged, a CELLAR SPARQL query the same day still listed Regulation (EU) 2026/1744 as the only act amending 32024R1689, and 02024R1689-20260727 is still the latest consolidated version.",
       "history": "2026-11-19. Requirement corrected in place. The 2 December 2026 date is unchanged. The previous text told operators to stop operating any AI system whose intended or reasonably foreseeable output is non-consensual intimate imagery or child sexual abuse material. Article 5(1a) limits placing on the market and putting into service to an intended purpose, or to a reasonably foreseeable and reproducible outcome where safeguards and misuse correction are missing, and limits the use ban to a deployer who uses the system for that purpose."
@@ -1489,6 +1490,7 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/18100766",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "verified_on": "2026-11-14"
     },
     {
