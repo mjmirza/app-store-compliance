@@ -3276,7 +3276,7 @@ def stmt_end(toks, k):
     return k if t[2] else None
 
 
-def allowlisted(toks, mts):
+def allowlisted(toks):
     # A barrel main never follows clears only when every statement re-exports the UI package.
     binds, exported, k = set(), set(), 0
     while k < len(toks):
@@ -3306,15 +3306,6 @@ def allowlisted(toks, mts):
                         end = stmt_end(toks, e + 2) if is_ui(at(toks, e + 1)) else None
                     elif all(o in binds for o, _, _ in items):
                         end = stmt_end(toks, e)
-        elif mts and is_(t, "id", "export") and t1 is not None and t1[0] == "id" and t1[1] in ("type", "interface") and not t1[2]:
-            e, depth = k + 1, 0
-            while at(toks, e) is not None and not at(toks, e)[2]:
-                if at(toks, e)[:2] in (("p", "{"), ("p", "("), ("p", "[")):
-                    depth += 1
-                elif at(toks, e)[:2] in (("p", "}"), ("p", ")"), ("p", "]")):
-                    depth -= 1
-                e += 1
-            end = e if depth == 0 else None
         if end is None:
             return False
         k = end
@@ -3322,20 +3313,24 @@ def allowlisted(toks, mts):
 
 
 def shadow_escaped(toks):
-    # An exported name written with an escape that decodes to the UI object name shadows it.
+    # An exported name (after as, or the bare name) written with an escape that decodes to the UI object shadows it.
     rnp = any(t[0] == "str" and t[1] == "react-native-purchases-ui" for t in toks)
     for k, t in enumerate(toks):
         if not (is_(t, "id", "export") and stmt_start(toks, k)):
             continue
+        names = []
         if is_(at(toks, k + 1), "p", "{"):
-            e, names = k + 2, []
+            e, group = k + 2, []
             while at(toks, e) is not None and not is_(at(toks, e), "p", "}"):
-                names.append(at(toks, e))
+                if is_(at(toks, e), "p", ","):
+                    names.append(group[-1] if group else None)
+                    group = []
+                else:
+                    group.append(at(toks, e))
                 e += 1
+            names.append(group[-1] if group else None)
         elif is_(at(toks, k + 1), "p", "*") and is_(at(toks, k + 2), "id", "as"):
             names = [at(toks, k + 3)]
-        else:
-            continue
         for x in names:
             if x is not None and x[0] == "str" and len(x) > 3:
                 d = x[3][1]
@@ -3344,10 +3339,10 @@ def shadow_escaped(toks):
     return False
 
 
-def barrel_provides(toks, strict=False, mts=False):
+def barrel_provides(toks, strict=False):
     # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
     imports, own, seen = {}, {}, {}
-    if (strict and not allowlisted(toks, mts)) or shadow_escaped(toks):
+    if (strict and not allowlisted(toks)) or shadow_escaped(toks):
         return None
     entries = parse_imports(toks)
     for _, _, _, loc, _ in entries:
@@ -3552,7 +3547,7 @@ def provides_of(path):
         # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
         bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
         t = None if bad else toks_of(path)
-        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict, path.endswith(".mts"))
+        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
     return PROV_CACHE[real]
 
 
@@ -4016,24 +4011,48 @@ def dart_covered(f, dart_files):
     return False
 
 
-MUTATORS = {"assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__"}
+REWRITERS = {"Reflect", "assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__"}
+OP_CHARS = set("+-*/%&|^?<>")
 
 
-def mutates(path):
-    # Any JS file that may rewrite the UI object. Unread code counts as rewriting it.
+def assigns(toks, k):
+    # An assignment operator (=, +=, ||=, ??= ...) starts at k, never == or =>.
+    while is_(at(toks, k), "p") and at(toks, k)[1] in OP_CHARS:
+        k += 1
+    return is_(at(toks, k), "p", "=") and not (is_(at(toks, k + 1), "p", "=") or is_(at(toks, k + 1), "p", ">"))
+
+
+def rewrites(path):
+    # A file that may rewrite the UI object. Unread code counts as rewriting it.
     toks = toks_of(path)
     if toks is None:
         return True
+    mention, risky = False, False
     for k, t in enumerate(toks):
+        if t[0] == "str" and (t[1] in JS_UI or t[1] in JS_MEMBERS or "RevenueCatUI" in t[1]):
+            mention = True
         if t[0] != "id":
             continue
-        if t[1] in MUTATORS:
-            return True
-        if (t[1] in JS_MEMBERS or t[1] == "RevenueCatUI") and is_(at(toks, k + 1), "p", "=") and not (
-            is_(at(toks, k + 2), "p", "=") or is_(at(toks, k + 2), "p", ">")
-        ):
-            return True
-    return False
+        nxt = at(toks, k + 1)
+        if t[1] == "RevenueCatUI" or t[1] in JS_MEMBERS:
+            mention = True
+            if is_(nxt, "p", "[") or assigns(toks, k + 1):
+                return True
+            # RevenueCatUI.name( is a call. Any other dotted use, and a dotted member name, counts.
+            if is_(nxt, "p", ".") and not (t[1] == "RevenueCatUI" and is_(at(toks, k + 2), "id") and is_(at(toks, k + 3), "p", "(")):
+                return True
+        if t[1] in REWRITERS or (t[1] == "new" and is_(nxt, "id", "Proxy")):
+            risky = True
+    return mention and risky
+
+
+def all_js():
+    # Every JS and TS file, NUL separated on fd 3. A missing list counts as a rewrite.
+    try:
+        with os.fdopen(3, "rb") as fh:
+            return [x.decode("utf-8", "surrogateescape") for x in fh.read().split(b"\0") if x]
+    except OSError:
+        return None
 
 
 def gate(paths):
@@ -4056,9 +4075,11 @@ def main():
         return 0
     dart_files = [x for x in files if x.endswith(".dart")]
     strict = os.environ.get("RC_STRICT") == "1"
-    # A newly followed barrel clears only when no source file may rewrite the UI object.
-    if strict and any(mutates(x) for x in files if x.endswith(JS_EXT)):
-        return 0
+    # A newly followed barrel clears only when no JS or TS file may rewrite the UI object.
+    if strict:
+        paths = all_js()
+        if paths is None or any(rewrites(x) for x in paths):
+            return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
             continue
@@ -4082,17 +4103,20 @@ sys.exit(main())
 RCPY
 # .mjs and .mts are outside the source list. One counts only when its code really imports or re-exports
 # the UI package, read by the same lexer as the barrel, so a comment or a string never counts.
-rc_ui_import_seen() {
-  impl_has "$RC_UI_IMPORT_RE" && return 0
-  command -v python3 >/dev/null 2>&1 || return 1
-  [ "$(find "$DIR" -mindepth 1 \
+rc_find_js() {
+  find "$DIR" -mindepth 1 \
     \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
       -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
       -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
       -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" \
       ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( -name '*.mjs' -o -name '*.mts' \) -print0 2>/dev/null | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
+    -o -type f \( "$@" \) -print0 2>/dev/null
+}
+rc_ui_import_seen() {
+  impl_has "$RC_UI_IMPORT_RE" && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  [ "$(rc_find_js -name '*.mjs' -o -name '*.mts' | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
 }
 revenuecat_paywall_present() {
   { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1
@@ -4115,7 +4139,9 @@ revenuecat_paywall_present() {
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
   local strict=0
   impl_has "$RC_UI_IMPORT_RE" || strict=1
-  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  # A newly followed barrel is checked against every JS and TS file, listed on fd 3.
+  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
+    3< <(rc_find_js -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.mts' -o -name '*.cjs' -o -name '*.cts'))" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.

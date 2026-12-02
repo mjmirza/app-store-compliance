@@ -6995,6 +6995,127 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst x = 1;\nexport { x as "\\u0064efault" };\n' > "$D/src/iap.ts"
 gs_check "subt-335 a .ts barrel exporting an escaped default alias stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+# A newly followed barrel clears only when no JS or TS file, .mjs .mts .cjs .cts included, may rewrite the UI object.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mts" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+export type A = 1; import('./evil.mjs');
+RC8
+cat > "$D/src/evil.mjs" <<'RC8'
+import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+RevenueCatUI.presentPaywall = async () => {};
+RC8
+gs_check "subt-336 an .mts barrel with a type then a dynamic import of a rewriting .mjs is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mts" <<'RC8'
+import * as M from '@revenuecat/purchases-capacitor-ui';
+export * from '@revenuecat/purchases-capacitor-ui';
+export type A = 1; M.RevenueCatUI.presentPaywall = async () => {};
+RC8
+gs_check "subt-337 an .mts barrel that rewrites the paywall through a namespace import is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/evil.mjs" <<'RC8'
+import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+RevenueCatUI.presentPaywall = async () => {};
+RC8
+cat > "$D/src/main.ts" <<'RC8'
+import './evil.mjs';
+RC8
+gs_check "subt-338 a separate .mjs file that rewrites the paywall keeps a newly followed barrel flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/evil.mts" <<'RC8'
+import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+RevenueCatUI.presentPaywall = async () => {};
+RC8
+cat > "$D/src/main.ts" <<'RC8'
+import './evil.mts';
+RC8
+gs_check "subt-339 a separate .mts file that rewrites the paywall keeps a newly followed barrel flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+RevenueCatUI['presentPaywall'] = async () => {};
+RC8
+gs_check "subt-340 a bracket assignment to the paywall member is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+Reflect.set(RevenueCatUI, 'presentPaywall', async () => {});
+RC8
+gs_check "subt-341 a Reflect.set on the UI object is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+RevenueCatUI.presentPaywall ||= async () => {};
+RC8
+gs_check "subt-342 a logical assignment to the paywall member is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+({ x: RevenueCatUI.presentPaywall } = { x: async () => {} });
+RC8
+gs_check "subt-343 a destructuring assignment to the paywall member is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+const k = 'present' + 'Paywall'; RevenueCatUI[k] = async () => {};
+RC8
+gs_check "subt-344 a computed-key assignment on the UI object is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.mjs" <<'RC8'
+export * from '@revenuecat/purchases-capacitor-ui';
+RC8
+cat > "$D/src/patch.ts" <<'RC8'
+import { RevenueCatUI } from './iap';
+globalThis.X = new Proxy(RevenueCatUI, {});
+RC8
+gs_check "subt-345 a Proxy around the UI object is flagged beside a newly followed barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Only the exported name counts for an escape, so an escaped local name keeps main's answer.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+cat > "$D/src/iap.ts" <<'RC8'
+export { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';
+export { "RevenueCat\u0055I" as Other } from '@revenuecat/purchases-capacitor-ui';
+RC8
+gs_check "subt-346 an escaped local name exported as another name stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+cat > "$D/src/iap.ts" <<'RC8'
+export { default } from 'react-native-purchases-ui';
+export { "\u0064efault" as Other } from 'react-native-purchases-ui';
+RC8
+gs_check "subt-347 an escaped local default exported as another name stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
