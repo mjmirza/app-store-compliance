@@ -4011,43 +4011,286 @@ def dart_covered(f, dart_files):
     return False
 
 
-REWRITERS = {"Reflect", "assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__"}
-OP_CHARS = set("+-*/%&|^?<>")
+OCC_NAMES = {"RevenueCatUI"} | JS_MEMBERS
+OCC_RISKY = re.compile(
+    r"\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bPlugins\s*\[|\bReflect\s*\.|\bObject\s*\.\s*assign\b"
+    r"|defineProperty|setPrototypeOf|__proto__|\bnew\s+Proxy\b"
+)
+REGEX_AFTER = {
+    "return",
+    "typeof",
+    "case",
+    "do",
+    "else",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "instanceof",
+    "yield",
+    "await",
+}
+MARKUP_EXT = (".vue", ".svelte", ".html", ".htm")
+SCRIPT_RE = re.compile(r"<script\b[^>]*>(.*?)</script\s*>", re.S | re.I)
 
 
-def assigns(toks, k):
-    # An assignment operator (=, +=, ||=, ??= ...) starts at k, never == or =>.
-    while is_(at(toks, k), "p") and at(toks, k)[1] in OP_CHARS:
-        k += 1
-    return is_(at(toks, k), "p", "=") and not (is_(at(toks, k + 1), "p", "=") or is_(at(toks, k + 1), "p", ">"))
+class Unread(Exception):
+    pass
 
 
-def rewrites(path):
-    # A file that may rewrite the UI object. Unread code counts as rewriting it.
-    toks = toks_of(path)
-    if toks is None:
-        return True
-    mention, risky = False, False
+def occ_lex(s, i, toks, close=False):
+    # Tokens (kind, value, start, end) without comments. Template ${} code is lexed too.
+    n, depth, bs = len(s), 0, chr(92)
+    while i < n:
+        c = s[i]
+        if c.isspace():
+            i += 1
+        elif s.startswith("//", i):
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+        elif s.startswith("/*", i):
+            j = s.find("*/", i + 2)
+            if j < 0:
+                raise Unread()
+            i = j + 2
+        elif c in "'\"":
+            j = i + 1
+            while j < n and s[j] != c:
+                if s[j] == "\n":
+                    raise Unread()
+                j += 2 if s[j] == bs else 1
+            if j >= n:
+                raise Unread()
+            toks.append(("str", s[i + 1 : j], i, j + 1))
+            i = j + 1
+        elif c == "`":
+            j, k = i + 1, i + 1
+            while True:
+                if j >= n:
+                    raise Unread()
+                if s[j] == bs:
+                    j += 2
+                elif s[j] == "`":
+                    toks.append(("str", s[k:j], k, j))
+                    i = j + 1
+                    break
+                elif s.startswith("${", j):
+                    toks.append(("str", s[k:j], k, j))
+                    j = k = occ_lex(s, j + 2, toks, True)
+                else:
+                    j += 1
+        elif c.isalpha() or c in "_$" or ord(c) > 127:
+            j = i
+            while j < n and (s[j].isalnum() or s[j] in "_$" or ord(s[j]) > 127):
+                j += 1
+            toks.append(("id", s[i:j], i, j))
+            i = j
+        elif c.isdigit():
+            j = i
+            while j < n and (s[j].isalnum() or s[j] in "._"):
+                j += 1
+            toks.append(("num", s[i:j], i, j))
+            i = j
+        elif c == "/":
+            p = toks[-1] if toks else None
+            if (
+                p is None
+                or (p[0] == "p" and p[1] not in ")]}")
+                or (p[0] == "id" and p[1] in REGEX_AFTER)
+            ):
+                j, cls = i + 1, False
+                while j < n and (cls or s[j] != "/"):
+                    if s[j] == "\n":
+                        raise Unread()
+                    cls = (cls or s[j] == "[") and s[j] != "]"
+                    j += 2 if s[j] == bs else 1
+                if j >= n:
+                    raise Unread()
+                toks.append(("str", s[i + 1 : j], i, j + 1))
+                i = j + 1
+            else:
+                toks.append(("p", c, i, i + 1))
+                i += 1
+        elif c == bs:
+            raise Unread()
+        else:
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                if close and depth == 0:
+                    return i + 1
+                depth -= 1
+            toks.append(("p", c, i, i + 1))
+            i += 1
+    if close:
+        raise Unread()
+    return i
+
+
+def occ_named(t):
+    if t[0] == "id":
+        return t[1] in OCC_NAMES
+    if t[0] != "str":
+        return False
+    vals = [t[1]]
+    if chr(92) in t[1]:
+        d = js_unescape(t[1])
+        if d is None:
+            return True
+        vals.append(d)
+    return any(x in v for v in vals for x in OCC_NAMES)
+
+
+def occ_module_spans(s, toks):
+    # Token ranges of import and export ... from statements.
+    spans = []
     for k, t in enumerate(toks):
-        if t[0] == "str" and (t[1] in JS_UI or t[1] in JS_MEMBERS or "RevenueCatUI" in t[1]):
-            mention = True
-        if t[0] != "id":
+        if t[0] != "id" or t[1] not in ("import", "export"):
             continue
-        nxt = at(toks, k + 1)
-        if t[1] == "RevenueCatUI" or t[1] in JS_MEMBERS:
-            mention = True
-            if is_(nxt, "p", "[") or assigns(toks, k + 1):
-                return True
-            # RevenueCatUI.name( is a call. Any other dotted use, and a dotted member name, counts.
-            if is_(nxt, "p", ".") and not (t[1] == "RevenueCatUI" and is_(at(toks, k + 2), "id") and is_(at(toks, k + 3), "p", "(")):
-                return True
-        if t[1] in REWRITERS or (t[1] == "new" and is_(nxt, "id", "Proxy")):
-            risky = True
-    return mention and risky
+        p = toks[k - 1] if k else None
+        if (
+            p is not None
+            and not (p[0] == "p" and p[1] in ";{}")
+            and "\n" not in s[p[3] : t[2]]
+        ):
+            continue
+        j = k + 1
+        if t[1] == "import" and j < len(toks) and toks[j][0] == "str":
+            spans.append((k, j))
+            continue
+        while (
+            j < len(toks)
+            and (toks[j][0] in ("id", "str") or toks[j][1] in "{},*")
+            and not (toks[j][:2] == ("id", "from"))
+        ):
+            j += 1
+        if (
+            j + 1 < len(toks)
+            and toks[j][:2] == ("id", "from")
+            and toks[j + 1][0] == "str"
+        ):
+            spans.append((k, j + 1))
+    return spans
 
 
+def occ_direct_call(s, toks, k):
+    # <identifier>.<member>( with only whitespace between the member and the call.
+    def call_at(m):
+        return (
+            0 < m < len(toks) - 1
+            and toks[m][0] == "id"
+            and toks[m][1] in JS_MEMBERS
+            and toks[m - 1][1] == "."
+            and m >= 2
+            and toks[m - 2][0] == "id"
+            and toks[m + 1][1] == "("
+            and not s[toks[m][3] : toks[m + 1][2]].strip()
+        )
+
+    t = toks[k]
+    if t[0] != "id":
+        return False
+    return call_at(k) or (
+        k + 2 < len(toks) and toks[k + 1][1] == "." and call_at(k + 2)
+    )
+
+
+def occ_local_spec(t):
+    # A module specifier that may lead to the UI object: relative, absolute or the UI package.
+    return t is None or t[0] != "str" or t[1].startswith((".", "/")) or t[1] in JS_UI
+
+
+def occ_bindings(toks, spans):
+    # Local names an import statement binds from a specifier that may lead to the UI object.
+    out = set()
+    for a, b in spans:
+        if toks[a][1] != "import" or not occ_local_spec(toks[b]):
+            continue
+        group = []
+        for t in toks[a + 1 : b] + [("p", ",", 0, 0)]:
+            if t[0] == "p" and t[1] in ",{}":
+                ids = [x for x in group if x[0] == "id" and x[1] not in ("type", "as", "from")]
+                if ids:
+                    out.add(ids[-1][1])
+                group = []
+            else:
+                group.append(t)
+    return out
+
+
+def occ_assigns(toks, k):
+    # An assignment operator (=, +=, ||=, ??= ...) starts at k, never == or =>.
+    while k < len(toks) and toks[k][0] == "p" and toks[k][1] in "+-*/%&|^?<>":
+        k += 1
+    return k < len(toks) and toks[k][1] == "=" and not (k + 1 < len(toks) and toks[k + 1][1] in "=>")
+
+
+def occ_binding_bad(toks, k):
+    # A binding may only be called, read as B.x, or called as B.x( or B.x.y(.
+    nxt = toks[k + 1] if k + 1 < len(toks) else None
+    prev = toks[k - 1] if k else None
+    if prev is not None and prev[1] == ".":
+        return False
+    if nxt is not None and nxt[1] == "(":
+        return False
+    if prev is not None and (prev[1] == "<" or (prev[1] == "/" and k > 1 and toks[k - 2][1] == "<")):
+        return False
+    if nxt is None or nxt[1] != "." or k + 2 >= len(toks) or toks[k + 2][0] != "id":
+        return True
+    after = toks[k + 3] if k + 3 < len(toks) else None
+    return after is not None and (after[1] == "[" or occ_assigns(toks, k + 3))
+
+
+def occ_code_bad(s):
+    # Any named occurrence outside an import, an export ... from or a direct call, or any risky construct.
+    toks = []
+    occ_lex(s, 0, toks)
+    if OCC_RISKY.search(" ".join(t[1] for t in toks)):
+        return True
+    spans = occ_module_spans(s, toks)
+    inside = set()
+    for a, b in spans:
+        inside.update(range(a, b + 1))
+    binds = occ_bindings(toks, spans)
+    for k, t in enumerate(toks):
+        if k in inside:
+            continue
+        if occ_named(t) and not occ_direct_call(s, toks, k):
+            return True
+        if t[0] == "id" and t[1] in ("import", "require") and k + 1 < len(toks) and toks[k + 1][1] == "(":
+            if occ_local_spec(toks[k + 2] if k + 2 < len(toks) else None):
+                return True
+        if t[0] == "id" and t[1] in binds and occ_binding_bad(toks, k):
+            return True
+    return False
+
+
+def occ_file_bad(path):
+    # A file that may rewrite the UI object. A file that cannot be read or lexed counts.
+    try:
+        with open(path, "rb") as fh:
+            s = fh.read().decode("utf-8")
+        if path.lower().endswith(MARKUP_EXT):
+            scripts = SCRIPT_RE.findall(s)
+            rest = SCRIPT_RE.sub(" ", s)
+            if (
+                OCC_RISKY.search(rest)
+                or any(x in rest for x in OCC_NAMES)
+                or re.search(r"<script\b", rest, re.I)
+            ):
+                return True
+            return any(occ_code_bad(x) for x in scripts)
+        if path.endswith(JS_EXT):
+            toks = toks_of(path)
+            if toks is not None and allowlisted(toks):
+                return False
+        return occ_code_bad(s)
+    except (OSError, UnicodeDecodeError, Unread, RecursionError):
+        return True
 def all_js():
-    # Every JS and TS file, NUL separated on fd 3. A missing list counts as a rewrite.
+    # Every scanned file, NUL separated on fd 3. A missing list counts as a rewrite.
     try:
         with os.fdopen(3, "rb") as fh:
             return [x.decode("utf-8", "surrogateescape") for x in fh.read().split(b"\0") if x]
@@ -4075,10 +4318,10 @@ def main():
         return 0
     dart_files = [x for x in files if x.endswith(".dart")]
     strict = os.environ.get("RC_STRICT") == "1"
-    # A newly followed barrel clears only when no JS or TS file may rewrite the UI object.
+    # A newly followed barrel clears only when no scanned file names the UI object outside an import or a direct call.
     if strict:
         paths = all_js()
-        if paths is None or any(rewrites(x) for x in paths):
+        if paths is None or any(occ_file_bad(x) for x in paths):
             return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
@@ -4139,9 +4382,11 @@ revenuecat_paywall_present() {
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
   local strict=0
   impl_has "$RC_UI_IMPORT_RE" || strict=1
-  # A newly followed barrel is checked against every JS and TS file, listed on fd 3.
+  # A newly followed barrel is checked against every script and markup file outside node_modules, Pods and .git, on fd 3.
   [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
-    3< <(rc_find_js -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.mts' -o -name '*.cjs' -o -name '*.cts'))" = 1 ]
+    3< <(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name .git \) -prune \) -o -type f \( -name '*.js' \
+      -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' -o -name '*.mjs' -o -name '*.mts' -o -name '*.cjs' -o -name '*.cts' -o -name '*.vue' \
+      -o -name '*.svelte' -o -name '*.html' -o -name '*.htm' \) -print0 -o -type l -print0 2>/dev/null))" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
