@@ -2386,11 +2386,15 @@ ASCG_TMP="${TMPDIR:-}"; ASCG_TMP="${ASCG_TMP%/}"; ASCG_SYSTMP="$(/usr/bin/getcon
 ASCG_TRIED=""; for _d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
   case " or $ASCG_TRIED or " in *" or $_d or "*) ;; *) ASCG_TRIED="${ASCG_TRIED:+$ASCG_TRIED or }$_d" ;; esac
 done
-ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" 2>/dev/null; [ -w "$1" ]; }; }
+# A probe as long as the longest buffer name (ascg-report.out) proves every buffer fits, even under a very long TMPDIR.
+ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" 2>/dev/null; [ -w "$1" ]; } && { : > "$1/ascg-probe.test"; } 2>/dev/null && { rm -f "$1/ascg-probe.test" 2>/dev/null; true; }; }
 ascg_mkdir() {
   local d p
   for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
     p="$(mktemp -d "$d/ascg.XXXXXX" 2>/dev/null)" || continue
+    # Only a direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
+    case "$p" in "$d"/ascg.?*) ;; *) continue ;; esac
+    case "${p#"$d"/ascg.}" in */*) continue ;; esac
     if ascg_dir_ok "$p"; then printf '%s\n' "$p"; return 0; fi
     [ -n "$p" ] && [ ! -L "$p" ] && rmdir "$p" 2>/dev/null
   done
