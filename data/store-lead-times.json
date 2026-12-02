@@ -1,0 +1,43 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-02",
+  "description": "Waiting periods a store imposes before a first release can go public. Each entry names the official page its claim was read from and the day that page was last read. An entry with status unverified states no number: StoreGate shows it as unconfirmed with the page to check.",
+  "lead_times": [
+    {
+      "id": "GOOGLE-PLAY-PERSONAL-CLOSED-TEST",
+      "platform": "android",
+      "applies_to": "personal",
+      "gate": "production_access",
+      "status": "verified",
+      "title": "Closed test before production (personal accounts created after 2023-11-13)",
+      "requirement": "A closed test with at least 12 testers opted in continuously for at least 14 days before the app can apply for production access. Review of the application usually takes seven days or less.",
+      "min_testers": 12,
+      "min_days": 14,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14151465",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from Play Console Help, the store operator's own page. AGENTS.md does not list store operators in its trust hierarchy; this entry is treated as primary for Google Play's own rules only. docs/GOOGLE-PLAY.md and docs/index.md repeat the rule as secondary text."
+    },
+    {
+      "id": "GOOGLE-PLAY-ORGANIZATION-ACCOUNT",
+      "platform": "android",
+      "applies_to": "organization",
+      "gate": "production_access",
+      "status": "unverified",
+      "title": "Organization account verification and testing conditions",
+      "requirement": "Not confirmed. The page below describes personal accounts only; whether and how long an organization account waits has not been read from an official page.",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/14151465",
+      "source_note": "Entry point only. Find the organization-account page from Play Console Help before stating any period."
+    },
+    {
+      "id": "APPLE-DEVELOPER-ENROLLMENT",
+      "platform": "ios",
+      "applies_to": "any",
+      "gate": "enrollment",
+      "status": "unverified",
+      "title": "Apple Developer Program enrollment time",
+      "requirement": "Not confirmed. No processing time has been read from an official Apple page.",
+      "source_url": "https://developer.apple.com/programs/enroll/",
+      "source_note": "Entry point only. Enrollment for an organization may need extra identity documents; confirm on the page before planning around a date."
+    }
+  ]
+}

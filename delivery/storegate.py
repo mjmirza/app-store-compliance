@@ -23,6 +23,7 @@ from builds import (build_commands, build_host, digest, file_identity, git_sourc
 from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity,
                     open_questions, registration_matches, save_answers, unresolved as unanswered)
 from jdk import resolve_jdk
+from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs, tool_checks)
 from readback import device_readback, store_readback
@@ -1266,7 +1267,8 @@ def preflight(db, profile, release, with_store, folder=None):
             checks.append({**previous, "title": "前回の読み取り成功"})
     return {"preflight": {"app": profile["name"], "bundle": target["bundle"], "version": release["version"],
                           "build": release["build"], "track": release["track"], "console": console, "checks": checks,
-                          "store_conditions": conditions_report(release, saved_conditions(db, target, release))}}
+                          "store_conditions": conditions_report(release, saved_conditions(db, target, release)),
+                          "lead_times": lead_times(release["platform"], saved_conditions(db, target, release))}}
 
 
 def verify_publication(db, profile, release):
@@ -1624,8 +1626,10 @@ def execute(folder, db, args, *, already_locked=False):
                 except (ValueError, OSError, subprocess.TimeoutExpired):
                     extra["preflight"] = {"error": "事前確認を完了できません。対象アプリの登録と接続を確認してください。"}
             current = execute(folder, db, argparse.Namespace(command="intake", id=identifier, answers_json=None, revision=None))
+            target = profile["targets"][release["platform"]]
             batch.append({"id": identifier, "platform": release["platform"], **current,
-                          "open_questions": open_questions(current["intake"]), **extra})
+                          "open_questions": open_questions(current["intake"]), **extra,
+                          "lead_times": lead_times(release["platform"], saved_conditions(db, target, release))})
         return {"platforms": sorted({release["platform"] for release in selected}), "releases": batch}
     if command == "resume":
         if (getattr(args, "apply_drafts", False) or getattr(args, "upload_build", False)

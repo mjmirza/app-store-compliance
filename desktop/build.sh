@@ -53,7 +53,7 @@ case "${1:-}" in
     mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
     build_icon
     cp "$here/Resources/audit_bridge.py" "$resources/"
-    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements}.py "$resources/delivery/"
+    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes}.py "$resources/delivery/"
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
     python3 "$repo/scripts/validate-privacy-manifest.py" "$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
     cp "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/"
@@ -63,7 +63,7 @@ case "${1:-}" in
       "$repo/scripts/deadline-checker.py" "$resources/scripts/"
     xcrun xcstringstool compile "$here/Resources/Audit.xcstrings" --output-directory "$bundle/Contents/Resources"
     cp "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
-      "$repo/data/regulatory-deadlines.json" "$resources/data/"
+      "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$resources/data/"
     cp "$repo/LICENSE" "$repo/NOTICE" "$resources/"
     /usr/bin/plutil -lint "$here/Info.plist"
     cp "$here/Info.plist" "$bundle/Contents/Info.plist"
