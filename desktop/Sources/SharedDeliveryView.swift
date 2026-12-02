@@ -281,6 +281,7 @@ struct SharedDeliveryView: View {
     @State private var packetReport: ReleaseApprovalPacket?
     @State private var packetError: String?
     @State private var showPacket = false
+    @State private var showStartGuide = false
 
     private struct IntakePresentation: Identifiable {
         var id: String { intake.id }
@@ -340,6 +341,7 @@ struct SharedDeliveryView: View {
                 HStack {
                     Button("更新", systemImage: "arrow.clockwise") { perform(["list"]) }
                     Button("一括準備") { perform(["prepare"]) }
+                    Button("初回ガイド…") { showStartGuide = true }
                 }
                 .disabled(busy)
             }
@@ -364,6 +366,9 @@ struct SharedDeliveryView: View {
             .frame(minWidth: 485, maxWidth: .infinity, maxHeight: .infinity)
         }
         .task { perform(["list"]) }
+        .sheet(isPresented: $showStartGuide) {
+            StartGuidePane(workspace: workspace) { perform(["list"]) }
+        }
         .onChange(of: selectedID) { _, _ in selectedPhase = nil }
         .sheet(item: $pending) { item in
             VStack(alignment: .leading, spacing: 12) {

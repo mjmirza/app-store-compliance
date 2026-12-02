@@ -123,6 +123,33 @@ class StartTests(unittest.TestCase):
                                                                device=None, device_id=None))
         self.assertIn("初回ガイド", result["start"])
 
+    def test_every_state_keeps_the_keys_the_mac_app_decodes(self):
+        top = {"state": str, "notes": list, "waits": list, "your_tasks": list, "blockers": list, "undecided": list, "next": str}
+
+        def check(report):
+            for key, kind in top.items():
+                self.assertIsInstance(report[key], kind, key)
+            for item in report["waits"]:
+                for key in ("id", "title", "state", "message", "source_url"):
+                    self.assertIsInstance(item[key], str, key)
+            if report["round"]:
+                for key in ("number", "of"):
+                    self.assertIsInstance(report["round"][key], int)
+                self.assertIsInstance(report["round"]["title"], str)
+                for question in report["round"]["questions"]:
+                    for key in ("key", "title", "hint"):
+                        self.assertIsInstance(question[key], str, key)
+                    for option in question["options"]:
+                        self.assertIsInstance(option["value"], str)
+                        self.assertIsInstance(option["label"], str)
+
+        check(self.start())
+        check(self.answer_all(version="pending"))
+        self.answer_all()
+        check(self.start())
+        check(self.start(finish=True))
+        check(self.start(register=True))
+
 
 if __name__ == "__main__":
     unittest.main()
