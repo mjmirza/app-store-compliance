@@ -220,3 +220,83 @@ def files(values):
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed"}
     return app, profile, releases
+
+
+# Store-side IDs that only exist after the person has created the app record in the store.
+# None of them is a secret. Keys, tokens and passwords are never accepted here.
+HEX64 = re.compile(r"(?:[A-Fa-f0-9]{2}:?){31}[A-Fa-f0-9]{2}\Z")
+UUID = re.compile(r"[A-Fa-f0-9]{8}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{4}-[A-Fa-f0-9]{12}\Z")
+TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
+STORE_IDS = {
+    "apple": {
+        "store_id": (re.compile(r"[0-9]{5,15}\Z"), "アプリのApple ID（数字）",
+                     "App Store Connectで本人がアプリを作成した後、そのアプリの情報画面で確認します。画面の表示名は変わることがあります。"),
+        "team_id": (re.compile(r"[A-Z0-9]{10}\Z"), "配布チームID（10桁の英数字）",
+                    "Apple Developerのアカウント情報（Membership）で確認します。"),
+        "provider": (TOKEN, "配信プロバイダ名", "Transporterで入稿する場合の配信プロバイダ。管理画面だけで進める場合は不要です。"),
+        "issuer_id": (UUID, "APIキーのIssuer ID", "App Store ConnectでAPIキーを発行する画面に表示されます。キー本体ではありません。"),
+        "transporter_key_id": (re.compile(r"[A-Z0-9]{10}\Z"), "APIキーのキーID（10桁）",
+                               "APIキーの一覧に表示されるキーIDです。キー本体（.p8）は入力しません。"),
+    },
+    "android": {
+        "play_console_developer_id": (re.compile(r"[0-9]{1,24}\Z"), "Play Consoleの開発者ID（数字）",
+                                      "Play Consoleでアプリを開いたときのURL /console/.../developers/<開発者ID>/app/<アプリID> の数字です。"),
+        "play_console_app_id": (re.compile(r"[0-9]{1,24}\Z"), "Play ConsoleのアプリID（数字）",
+                                "同じURLの app/ の後ろの数字です。"),
+        "signer_sha256": (HEX64, "アップロード証明書のSHA-256（64桁の16進数）",
+                          "Play Consoleのアプリの署名の画面に表示される公開情報です。キーストアやパスワードではありません。"),
+        "bundletool": (None, "bundletool の JAR の場所（絶対パス）", "本人が取得したJARのパス。ファイルの中身は読み込みません。"),
+        "provider": (TOKEN, "Play Consoleのアカウント名の識別子", "プロファイル内で使う半角の識別子（例 my-play-account）。"),
+        "auth_env": (re.compile(r"[A-Z_][A-Z0-9_]{0,63}\Z"), "認証情報を渡す環境変数の名前",
+                     "サービスアカウントJSONの場所を入れる環境変数の「名前」だけを登録します。値やJSONは入力しません。"),
+    },
+}
+
+
+def family(platform):
+    return "android" if platform == "android" else "apple"
+
+
+def id_guide(profile):
+    """What is still missing per platform, with where the person finds it. Only names and places, no values."""
+    result = {}
+    for platform, target in profile["targets"].items():
+        fields = STORE_IDS[family(platform)]
+        result[platform] = {
+            "set": sorted(key for key in fields if target.get(key)),
+            "missing": [{"key": key, "title": title, "where": where}
+                        for key, (_, title, where) in fields.items() if not target.get(key)
+                        and not (platform == "android" and key == "store_id")],
+        }
+    return result
+
+
+def apply_ids(profile, values):
+    """The profile with the given store IDs filled in. An ID that is already set is never changed here."""
+    if not isinstance(values, dict) or not values or values.keys() - profile["targets"].keys():
+        raise ValueError("プロファイルにある対象ストア（ios・android・macos）ごとに値を指定してください。")
+    updated = json.loads(json.dumps(profile))
+    for platform, given in values.items():
+        fields = STORE_IDS[family(platform)]
+        if not isinstance(given, dict) or not given or given.keys() - fields.keys():
+            raise ValueError(f"{platform}に登録できる項目は {', '.join(fields)} です。")
+        target = updated["targets"][platform]
+        for key, value in given.items():
+            if not isinstance(value, str) or len(value) > 400 or any(not c.isprintable() for c in value):
+                raise ValueError("値の形式を確認してください。")
+            value = value.strip()
+            pattern = fields[key][0]
+            if key == "bundletool":
+                path = Path(value).expanduser()
+                if not path.is_absolute() or path.suffix != ".jar" or not path.is_file():
+                    raise ValueError("bundletool は存在するJARの絶対パスで指定してください。")
+                value = str(path)
+            elif not pattern.match(value):
+                raise ValueError(f"{fields[key][1]}の形式を確認してください。")
+            if target.get(key) and target[key] != value:
+                raise ValueError(f"{key} はすでに登録されています。変更する場合は設定ファイルを直して register と release をやり直してください。")
+            target[key] = value
+    for target in updated["targets"].values():
+        if target["platform"] == "android" and not target.get("store_id"):
+            target["store_id"] = target["bundle"]
+    return updated

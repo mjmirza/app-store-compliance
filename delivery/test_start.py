@@ -151,5 +151,85 @@ class StartTests(unittest.TestCase):
         check(self.start(register=True))
 
 
+class StoreIdTests(unittest.TestCase):
+    setUp = StartTests.setUp
+    start = StartTests.start
+    answer_all = StartTests.answer_all
+
+    def registered(self):
+        self.answer_all()
+        self.start(finish=True)
+        self.start(register=True)
+        self.jar = Path(self.folder).parent / "bundletool.jar"
+        self.jar.write_bytes(b"not a real jar")
+
+    def ids(self, values=None):
+        args = argparse.Namespace(command="store-ids", app="simple-timer",
+                                  values_json=None if values is None else json.dumps(values))
+        with database(self.folder) as db:
+            return execute(self.folder, db, args)["store_ids"]
+
+    def missing(self, platform):
+        return {item["key"] for item in self.ids()["platforms"][platform]["missing"]}
+
+    def test_guide_lists_missing_ids_with_where_to_find_them_and_no_values(self):
+        self.registered()
+        report = self.ids()
+        self.assertIn("store_id", self.missing("ios"))
+        self.assertIn("signer_sha256", self.missing("android"))
+        self.assertNotIn("store_id", self.missing("android"))
+        self.assertTrue(all(item["where"] for item in report["platforms"]["ios"]["missing"]))
+
+    def test_filling_ids_updates_the_profile_and_keeps_saved_answers(self):
+        self.registered()
+        release = "simple-timer/ios/1.0.0/1/production"
+        with database(self.folder) as db:
+            execute(self.folder, db, argparse.Namespace(command="intake", id=release, revision=None,
+                                                        answers_json=json.dumps({"first": "yes"})))
+        result = self.ids({"ios": {"store_id": "1234567890", "team_id": "ABCDE12345"},
+                           "android": {"play_console_developer_id": "111", "play_console_app_id": "222",
+                                       "signer_sha256": ":".join(["AB"] * 32), "bundletool": str(self.jar),
+                                       "provider": "my-play"}})
+        self.assertIn(release, result["releases_updated"])
+        self.assertNotIn("store_id", self.missing("ios"))
+        with database(self.folder) as db:
+            intake = execute(self.folder, db, argparse.Namespace(command="intake", id=release, revision=None,
+                                                                 answers_json=None))["intake"]
+            profile = fetch(db, "profiles", "simple-timer")
+        first = next(item for item in intake["fields"] if item["key"] == "first")
+        self.assertEqual(("yes", "saved"), (first["value"], first["state"]))
+        self.assertEqual("1234567890", profile["targets"]["ios"]["store_id"])
+        self.assertEqual("ABCDE12345", profile["targets"]["ios"]["team_id"])
+        self.assertEqual("111", profile["targets"]["android"]["play_console_developer_id"])
+
+    def test_values_that_look_like_secrets_urls_or_contacts_are_refused(self):
+        self.registered()
+        for values in ({"ios": {"store_id": "me@example.org"}}, {"ios": {"team_id": "https://example.org"}},
+                       {"ios": {"issuer_id": "-----BEGIN PRIVATE KEY-----"}}, {"ios": {"p8": "x"}},
+                       {"android": {"signer_sha256": "abc"}}, {"android": {"bundletool": "relative.jar"}},
+                       {"android": {"bundletool": "/no/such/file.jar"}}, {"android": {"auth_env": "lower case"}},
+                       {"windows": {"store_id": "1"}}, {}):
+            with self.assertRaises(ValueError, msg=str(values)):
+                self.ids(values)
+        self.assertIn("store_id", self.missing("ios"))
+
+    def test_an_id_that_is_already_set_is_never_changed_here(self):
+        self.registered()
+        self.ids({"ios": {"store_id": "1234567890"}})
+        self.ids({"ios": {"store_id": "1234567890"}})
+        with self.assertRaises(ValueError):
+            self.ids({"ios": {"store_id": "9999999999"}})
+
+    def test_preflight_stops_asking_for_the_filled_ids(self):
+        self.registered()
+        self.ids({"ios": {"store_id": "1234567890", "team_id": "ABCDE12345"}})
+        with database(self.folder) as db:
+            checks = execute(self.folder, db, argparse.Namespace(
+                command="preflight", id="simple-timer/ios/1.0.0/1/production", store=False))["preflight"]["checks"]
+        names = {item["name"]: item["state"] for item in checks}
+        self.assertNotEqual("blocked", names["signing_inputs"])
+        self.assertNotEqual("blocked", names["registration"])
+
+
 if __name__ == "__main__":
     unittest.main()

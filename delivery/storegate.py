@@ -1501,6 +1501,9 @@ def parse():
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
     plan.add_argument("id", nargs="?", help="登録済みの対象版")
     plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
+    ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
+    ids.add_argument("app", help="アプリID（プロファイルのid）")
+    ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
@@ -1644,8 +1647,44 @@ def execute(folder, db, args, *, already_locked=False):
                    for name in releases]
             save_config(db, "settings", {**draft, "registered": ids})
             return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
-                              "next": "続きは `resume <ID>` と `kickoff <ID>` で進めます。足りない設定は `preflight <ID>` が示します。"}}
+                              "next": f"ストア画面でアプリを作ったら `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
         return {"start": guide.report(draft)}
+    if command == "store-ids":
+        with lock(folder / (args.app + ".lock")):
+            profile = fetch(db, "profiles", args.app)
+            if args.values_json is None:
+                return {"store_ids": {"app": args.app, "platforms": guide.id_guide(profile)}}
+            try:
+                values = json.loads(args.values_json)
+            except ValueError:
+                raise ValueError("値をJSONオブジェクトで指定してください。") from None
+            updated = guide.apply_ids(profile, values)
+            check = folder / f".store-ids-{args.app}.json"
+            check.write_text(json.dumps({**updated, "targets": {
+                platform: {key: value for key, value in target.items() if key != "platform"}
+                for platform, target in updated["targets"].items()}}))
+            try:
+                updated = profile_from(check)
+            finally:
+                check.unlink(missing_ok=True)
+            before = {platform: intake_identity(target) for platform, target in profile["targets"].items()}
+            after = {platform: intake_identity(target) for platform, target in updated["targets"].items()}
+            save_config(db, "profiles", updated)
+            carried = []
+            for row in list(db.execute("SELECT data FROM releases")):
+                release = json.loads(row["data"])
+                platform = release["platform"]
+                if release["app"] != args.app or before.get(platform) == after.get(platform):
+                    continue
+                # Filling an ID that was unknown is not a different store target, so saved answers stay valid.
+                if release.get("registration_identity", before[platform]) == before[platform]:
+                    release["registration_identity"] = after[platform]
+                    if release.get("intake", {}).get("identity") == before[platform]:
+                        release["intake"]["identity"] = after[platform]
+                    save_config(db, "releases", release)
+                    carried.append(release["id"])
+            return {"store_ids": {"app": args.app, "platforms": guide.id_guide(updated), "releases_updated": carried,
+                                  "next": "`preflight <ID>` で、残りの不足項目を確認してください。"}}
     if command == "fix-plan":
         if bool(args.id) == bool(args.repo):
             raise ValueError("対象版のIDか --repo のどちらか一つを指定してください。")
