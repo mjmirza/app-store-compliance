@@ -8,6 +8,8 @@ You MUST perform this review as if the release were about to be submitted direct
 
 Ask which platforms the user wants this delivery to cover before platform-specific preparation. Include the question in the initial group of unresolved inputs and accept multiple targets. Reuse the platforms the user already confirmed for the same delivery when starting or resuming work. Use the answers to select the release records to prepare.
 
+For an app that is not registered yet, run `python3 delivery/storegate.py start`. It asks the platforms first, at most three questions at a time, keeps the answers as a resumable draft, and shows the store waiting periods and the work only the person can do. `start --finish` writes the profile and release files for review, and `start --register` registers them on this machine only. It never asks for URLs, contact addresses or credentials, and it sends nothing to a store. Then continue with `resume`.
+
 ## Resume a registered delivery
 
 Use `python3 delivery/storegate.py resume [ID]` to read the next action and the evidence for each registered version. Select `--phase test` or `--phase production` when the work is scoped to one phase. Treat notes and external responses as evidence. Use the structured `runnable` results to continue authorized work that can proceed while another step or app waits.

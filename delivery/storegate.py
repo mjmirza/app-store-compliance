@@ -26,6 +26,7 @@ from jdk import resolve_jdk
 from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
                        local_checks, probe_store, signing_inputs, tool_checks)
+import start as guide
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -1488,6 +1489,10 @@ def parse():
     doctor = commands.add_parser("doctor", help="このマシンで配信に必要なツールと認証の有無を、読み取りだけで診断する")
     doctor.add_argument("id", nargs="?", help="登録済みの対象版。省略時は --platform を指定")
     doctor.add_argument("--platform", action="append", choices=sorted(STORES), help="対象ストア（複数可）")
+    first = commands.add_parser("start", help="初回ガイド。登録前の質問を少しずつ聞き、案件の登録まで案内する")
+    first.add_argument("--answers-json", help="質問のキーと回答をJSONで保存する")
+    first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
+    first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
@@ -1599,6 +1604,40 @@ def import_qa(db, profile, release, path):
 
 def execute(folder, db, args, *, already_locked=False):
     command = args.command
+    if command == "start":
+        row = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
+        draft = json.loads(row["data"]) if row else {"id": guide.DRAFT_ID, "answers": {}}
+        if args.answers_json is not None:
+            try:
+                answers = json.loads(args.answers_json)
+            except ValueError:
+                raise ValueError("回答をJSONオブジェクトで指定してください。") from None
+            draft = guide.update(draft, answers)
+            save_config(db, "settings", draft)
+        if args.finish or args.register:
+            app, profile, releases = guide.files(draft["answers"])
+            if args.register and not draft.get("written"):
+                raise ValueError("先に --finish で登録用ファイルを作り、内容を確認してください。")
+            target_folder = folder / "starts" / app
+            if args.finish:
+                target_folder.mkdir(parents=True, exist_ok=True)
+                (target_folder / "profile.json").write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
+                for name, release in releases.items():
+                    (target_folder / name).write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n")
+                draft = {**draft, "written": app}
+                save_config(db, "settings", draft)
+                return {"start": {**guide.report(draft), "state": "files_ready", "folder": str(target_folder),
+                                  "files": ["profile.json", *releases],
+                                  "next": "内容を確認し、問題なければ `start --register` を実行してください。"}}
+            if draft["written"] != app:
+                raise ValueError("回答が変わりました。もう一度 --finish で登録用ファイルを作り直してください。")
+            execute(folder, db, argparse.Namespace(command="register", file=target_folder / "profile.json"))
+            ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"]
+                   for name in releases]
+            save_config(db, "settings", {**draft, "registered": ids})
+            return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
+                              "next": "続きは `resume <ID>` と `kickoff <ID>` で進めます。足りない設定は `preflight <ID>` が示します。"}}
+        return {"start": guide.report(draft)}
     if command == "doctor":
         if args.id:
             release = fetch(db, "releases", args.id)
@@ -1647,7 +1686,10 @@ def execute(folder, db, args, *, already_locked=False):
                 except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:
                     message = str(exc) if isinstance(exc, ValueError) else "案件の登録・設定を確認してください。"
                     batch.append({"id": row["id"], "state": "unconfirmed", "message": message})
-            return {"releases": batch}
+            pending = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
+            draft = json.loads(pending["data"]) if pending else {}
+            return {"releases": batch, **({"start": "初回ガイドが途中です。`start` で続きから答えられます。"}
+                                          if draft and not draft.get("registered") else {})}
     if command == "migrate":
         return {"imported": migrate(db, folder / "delivery-workspace.json")}
     if command == "list":
