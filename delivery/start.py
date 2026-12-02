@@ -157,6 +157,9 @@ def notes(values, number):
         result.append(IRREVERSIBLE)
     if {"ios", "macos"} & set(platforms_of(values)) and values.get("mac") == "no":
         result.append("iOS/macOSのビルドにはMacが必要です。Claude CodeならMacを接続、またはMacで直接実行してください。")
+    if values.get("framework") == "flutter" and values.get("repo") not in (None, PENDING):
+        result.append("ガードで指摘されやすい点（暗号化の申告、R8、アプリ内のポリシーリンク、署名鍵の除外）は "
+                      "`fix-plan --repo <フォルダ>` で、ファイルを変えずに修正案を確認できます。")
     if "github_pages" in (values.get("support_place"), values.get("policy_place")):
         result.append("GitHub Pagesの公開には公開リポジトリが必要です。アプリ本体は非公開のまま、ページ専用の公開リポジトリを別に作る構成を勧めます。")
     return result

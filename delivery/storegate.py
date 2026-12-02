@@ -22,6 +22,7 @@ from builds import (build_commands, build_host, digest, file_identity, git_sourc
                     manifest_digest, run, tree_digest)
 from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity,
                     open_questions, registration_matches, save_answers, unresolved as unanswered)
+import fixplan
 from jdk import resolve_jdk
 from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
@@ -270,6 +271,10 @@ def save_config(db, table, value):
     with db:
         db.execute(f"INSERT INTO {table} VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                    (value["id"], encoded(value)))
+
+
+def profile_repo(db, release_id):
+    return fetch(db, "profiles", fetch(db, "releases", release_id)["app"])["repo"]
 
 
 def release_defaults(db):
@@ -1493,6 +1498,9 @@ def parse():
     first.add_argument("--answers-json", help="質問のキーと回答をJSONで保存する")
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
+    plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
+    plan.add_argument("id", nargs="?", help="登録済みの対象版")
+    plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
@@ -1638,6 +1646,13 @@ def execute(folder, db, args, *, already_locked=False):
             return {"start": {**guide.report(draft), "state": "registered", "releases": ids,
                               "next": "続きは `resume <ID>` と `kickoff <ID>` で進めます。足りない設定は `preflight <ID>` が示します。"}}
         return {"start": guide.report(draft)}
+    if command == "fix-plan":
+        if bool(args.id) == bool(args.repo):
+            raise ValueError("対象版のIDか --repo のどちらか一つを指定してください。")
+        repo = Path(profile_repo(db, args.id)) if args.id else args.repo.expanduser().resolve()
+        if not repo.is_dir():
+            raise ValueError("リポジトリの場所を確認してください。")
+        return {"fix_plan": {"repo": str(repo), "applied": False, "proposals": fixplan.proposals(repo)}}
     if command == "doctor":
         if args.id:
             release = fetch(db, "releases", args.id)
