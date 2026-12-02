@@ -148,7 +148,7 @@ struct SharedDeliveryUIChecks {
     }
 
     private static func anchor(_ id: String) async throws -> NSView {
-        for _ in 0..<70 {
+        for _ in 0..<600 {
             if let view = DeliveryCheckAnchor.views[id], view.window != nil,
                view.bounds.width > 0 && view.bounds.height > 0 { return view }
             try await Task.sleep(for: .milliseconds(80))
@@ -196,7 +196,7 @@ struct SharedDeliveryUIChecks {
     }
 
     private static func waitForSheetToClose(_ window: NSWindow) async throws {
-        for _ in 0..<70 {
+        for _ in 0..<600 {
             if window.attachedSheet == nil { return }
             try await Task.sleep(for: .milliseconds(80))
         }

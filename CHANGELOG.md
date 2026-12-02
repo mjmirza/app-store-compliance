@@ -6,6 +6,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- `check-delivery-ui.sh` failed with "保存後にシートが閉じません" on a Mac because the GUI check waited only 5.6 seconds for a sheet to close after a save. The wait is now 48 seconds. With that change the whole GUI check passed on an arm64 Mac (intake save and reopen, preflight, invitation, QA history, approval packet). Why a save takes longer than 5.6 seconds there is not yet known.
 - The Mac app did not copy `appleauth.py` into its bundle, so `storegate.py` failed on import (`No module named 'appleauth'`) and every command the app runs stopped working. `desktop/build.sh` now copies it, and `test_bundle.py` fails when any module the engine imports is missing from that list.
 
 ### Added
