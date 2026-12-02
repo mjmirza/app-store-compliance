@@ -2851,41 +2851,48 @@ def read(p):
 
 JS_ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
 LINE_END = ("\r\n", "\n", "\r", "\u2028", "\u2029")
-# Prefixes a string that held an escape: its decoded value can shadow a name, but never matches, resolves or clears.
-ESC_MARK = "\uffff"
-BAD_ESC = "\ufffe"
 HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
 
 
-def skip_quote(s, i, q):
-    # Decodes escapes as JS does. A malformed or octal escape keeps a backslash, which never resolves or matches.
-    n = len(s)
-    j, buf, raw_nl, esc = i + 1, [], False, False
-    while j < n and s[j] != q:
-        if s[j] != "\\":
-            raw_nl = raw_nl or s[j] == "\n"
-            buf.append(s[j])
+def js_unescape(raw):
+    # The value JS gives a string body, or None for an escape it rejects.
+    out, j, n = [], 0, len(raw)
+    while j < n:
+        if raw[j] != "\\":
+            out.append(raw[j])
             j += 1
             continue
-        nxt = s[j + 1 : j + 2]
-        cont = next((t for t in LINE_END if s.startswith(t, j + 1)), None)
-        m = HEX_ESC.match(s, j + 1)
+        cont = next((t for t in LINE_END if raw.startswith(t, j + 1)), None)
+        m = HEX_ESC.match(raw, j + 1)
+        nxt = raw[j + 1 : j + 2]
         if cont:
-            raw_nl = raw_nl or cont == "\r\n"
             j += 1 + len(cont)
-            continue
-        esc = True
-        if m:
+        elif m:
             cp = int(next(g for g in m.groups() if g), 16)
-            buf.append(chr(cp) if cp <= 0x10FFFF else BAD_ESC)
+            if cp > 0x10FFFF:
+                return None
+            out.append(chr(cp))
             j = m.end()
-        elif nxt in "xu" or (nxt.isdigit() and not (nxt == "0" and not s[j + 2 : j + 3].isdigit())):
-            buf.append(BAD_ESC + nxt)
-            j += 2
+        elif not nxt or nxt in "xu" or (nxt.isdigit() and not (nxt == "0" and not raw[j + 2 : j + 3].isdigit())):
+            return None
         else:
-            buf.append("\0" if nxt == "0" else JS_ESC.get(nxt, nxt))
+            out.append("\0" if nxt == "0" else JS_ESC.get(nxt, nxt))
             j += 2
-    return j + 1, (ESC_MARK if esc else "") + "".join(buf), raw_nl
+    return "".join(out)
+
+
+def skip_quote(s, i, q):
+    # Main's value, which drops each escape, and the decoded value when there was an escape.
+    n = len(s)
+    j, buf = i + 1, []
+    while j < n and s[j] != q:
+        if s[j] == "\\":
+            j += 2
+            continue
+        buf.append(s[j])
+        j += 1
+    raw = s[i + 1 : min(j, n)]
+    return j + 1, "".join(buf), (js_unescape(raw) if "\\" in raw else None)
 
 
 def skip_template(s, i, jsx=False):
@@ -2973,14 +2980,14 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
         if c in "'\"":
             if jx and jx[-1][0] == "tag" and jx[-1][1] == 0:
                 j = s.find(c, i + 1)
-                i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
+                i, v, dec = (n + 1, "", None) if j < 0 else (j + 1, s[i + 1 : j], None)
             else:
-                i, v, raw_nl = skip_quote(s, i, c)
-                if raw_nl:
+                i, v, dec = skip_quote(s, i, c)
+                if "\n" in v:
                     return toks + [BAD]
             if i > n:
                 return toks + [BAD]
-            toks.append(("str", v, start))
+            toks.append(("str", v, start) if dec is None else ("str", v, start, ("dec", dec)))
             continue
         if c == "`":
             toks.append(("tpl", None, start))
@@ -3255,42 +3262,93 @@ def parse_imports(toks):
     return out
 
 
-STRICT_REFUSED = {
-    "exports", "module", "require", "defineProperty", "eval", "Function", "globalThis",
-    "Reflect", "setTimeout", "setInterval", "self", "window",
-}
+def is_ui(t):
+    return t is not None and t[0] == "str" and len(t) == 3 and t[1] in JS_UI
 
 
-def rc_escaped(name):
-    # An escaped name that decodes to a RevenueCat UI name, or that cannot be decoded, may shadow it.
-    if not name.startswith(ESC_MARK):
-        return False
-    return BAD_ESC in name or name.lstrip(ESC_MARK) in set(JS_UI.values()) | {"RevenueCatUI"}
+def stmt_end(toks, k):
+    # Index after a statement ending at k, or None when another token runs on.
+    t = at(toks, k)
+    if t is None:
+        return k
+    if is_(t, "p", ";"):
+        return k + 1
+    return k if t[2] else None
 
 
-def strict_ok(toks, own, exlist):
-    # An .mjs or .mts barrel clears only as pure ESM: no decorator, no CommonJS, no stray export,
-    # and each imported binding used only in its import or an export list.
-    for k, t in enumerate(toks):
-        if is_(t, "p", "@") or (t[0] == "id" and t[1] in STRICT_REFUSED):
+def allowlisted(toks, mts):
+    # A barrel main never follows clears only when every statement re-exports the UI package.
+    binds, exported, k = set(), set(), 0
+    while k < len(toks):
+        t, t1 = toks[k], at(toks, k + 1)
+        end = None
+        if is_(t, "p", ";"):
+            end = k + 1
+        elif is_(t, "id", "import") and is_(t1, "p", "*"):
+            if is_(at(toks, k + 2), "id", "as") and is_(at(toks, k + 3), "id") and is_(at(toks, k + 4), "id", "from") and is_ui(at(toks, k + 5)):
+                binds.add(at(toks, k + 3)[1])
+                end = stmt_end(toks, k + 6)
+        elif is_(t, "id", "import") and is_(t1, "p", "{"):
+            items, e = name_list(toks, k + 2)
+            if items is not None and is_(at(toks, e), "id", "from") and is_ui(at(toks, e + 1)):
+                binds |= {loc for _, loc, typ in items if not typ}
+                end = stmt_end(toks, e + 2)
+        elif is_(t, "id", "export") and is_(t1, "p", "*"):
+            if is_(at(toks, k + 2), "id", "from") and is_ui(at(toks, k + 3)):
+                end = stmt_end(toks, k + 4)
+        elif is_(t, "id", "export") and is_(t1, "p", "{"):
+            items, e = name_list(toks, k + 2)
+            if items is not None and not any(typ for _, _, typ in items):
+                names = [alias for _, alias, _ in items]
+                if len(set(names)) == len(names) and not exported & set(names):
+                    exported |= set(names)
+                    if is_(at(toks, e), "id", "from"):
+                        end = stmt_end(toks, e + 2) if is_ui(at(toks, e + 1)) else None
+                    elif all(o in binds for o, _, _ in items):
+                        end = stmt_end(toks, e)
+        elif mts and is_(t, "id", "export") and t1 is not None and t1[0] == "id" and t1[1] in ("type", "interface") and not t1[2]:
+            e, depth = k + 1, 0
+            while at(toks, e) is not None and not at(toks, e)[2]:
+                if at(toks, e)[:2] in (("p", "{"), ("p", "("), ("p", "[")):
+                    depth += 1
+                elif at(toks, e)[:2] in (("p", "}"), ("p", ")"), ("p", "]")):
+                    depth -= 1
+                e += 1
+            end = e if depth == 0 else None
+        if end is None:
             return False
-        if is_(t, "id", "export") and not member_dot(toks, k) and not stmt_start(toks, k):
-            return False
-        if t[0] == "id" and t[1] in ("with", "assert") and k and toks[k - 1][0] == "str":
-            return False
-        # A dynamic or side-effect import may load code that rewrites the UI object.
-        if is_(t, "id", "import") and not member_dot(toks, k) and (is_(at(toks, k + 1), "p", "(") or (is_(at(toks, k + 1), "str") and at(toks, k + 1)[1] not in JS_UI)):
-            return False
-        if t[0] == "id" and t[1] in own and not member_dot(toks, k) and k not in exlist:
-            a, e = own[t[1]]
-            if not a <= k < e:
-                return False
+        k = end
     return True
 
 
-def barrel_provides(toks, strict=False):
+def shadow_escaped(toks):
+    # An exported name written with an escape that decodes to the UI object name shadows it.
+    rnp = any(t[0] == "str" and t[1] == "react-native-purchases-ui" for t in toks)
+    for k, t in enumerate(toks):
+        if not (is_(t, "id", "export") and stmt_start(toks, k)):
+            continue
+        if is_(at(toks, k + 1), "p", "{"):
+            e, names = k + 2, []
+            while at(toks, e) is not None and not is_(at(toks, e), "p", "}"):
+                names.append(at(toks, e))
+                e += 1
+        elif is_(at(toks, k + 1), "p", "*") and is_(at(toks, k + 2), "id", "as"):
+            names = [at(toks, k + 3)]
+        else:
+            continue
+        for x in names:
+            if x is not None and x[0] == "str" and len(x) > 3:
+                d = x[3][1]
+                if d == "RevenueCatUI" or (d == "default" and rnp):
+                    return True
+    return False
+
+
+def barrel_provides(toks, strict=False, mts=False):
     # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
     imports, own, seen = {}, {}, {}
+    if (strict and not allowlisted(toks, mts)) or shadow_escaped(toks):
+        return None
     entries = parse_imports(toks)
     for _, _, _, loc, _ in entries:
         seen[loc] = seen.get(loc, 0) + 1
@@ -3315,8 +3373,6 @@ def barrel_provides(toks, strict=False):
                     e += 1
             elif is_(at(toks, k + 1), "id", "default"):
                 exlist.add(k + 2)
-    if strict and (any(e[0] not in JS_UI for e in entries) or not strict_ok(toks, own, exlist)):
-        return None
 
     def clean(o):
         # Bound once, and used only in its import, an export list, or as o.member.
@@ -3336,8 +3392,6 @@ def barrel_provides(toks, strict=False):
             is_(at(toks, j + 1), "p", "{") or is_(at(toks, j + 1), "p", "*")
         ):
             continue
-        if strict and is_(at(toks, j), "id") and at(toks, j)[1] in ("type", "interface") and is_(at(toks, j + 1), "id") and not at(toks, j + 1)[2]:
-            continue
         if is_(at(toks, j), "p", "*"):
             if (
                 is_(at(toks, j + 1), "id", "as")
@@ -3345,9 +3399,7 @@ def barrel_provides(toks, strict=False):
                 and at(toks, j + 2)[0] in ("id", "str")
             ):
                 nm = at(toks, j + 2)[1]
-                if rc_escaped(nm) or (strict and not (is_(at(toks, j + 3), "id", "from") and is_(at(toks, j + 4), "str"))):
-                    return None
-                explicit.add(nm.lstrip(ESC_MARK))
+                explicit.add(nm)
                 if (
                     is_(at(toks, j + 3), "id", "from")
                     and is_(at(toks, j + 4), "str")
@@ -3355,37 +3407,21 @@ def barrel_provides(toks, strict=False):
                 ):
                     provides[nm] = ("ns", {JS_UI[at(toks, j + 4)[1]]: "obj"})
             elif is_(at(toks, j + 1), "id", "from") and is_(at(toks, j + 2), "str"):
-                if strict and at(toks, j + 2)[1] not in JS_UI:
-                    # Another star export may also provide the name, and which one wins is not read here.
-                    return None
                 star.add(at(toks, j + 2)[1])
-            elif strict:
-                return None
             continue
         if is_(at(toks, j), "p", "{"):
             items, e = name_list(toks, j + 1)
-            if strict and (items is None or (is_(at(toks, e), "id", "from") and not is_(at(toks, e + 1), "str"))):
-                return None
             if items is None:
                 continue
-            if any(rc_escaped(o) or rc_escaped(alias) for o, alias, _ in items):
-                # An escaped name may decode to a name it shadows: no barrel is read with one.
-                return None
             spec = (
                 at(toks, e + 1)[1]
                 if is_(at(toks, e), "id", "from") and is_(at(toks, e + 1), "str")
                 else None
             )
-            if strict and spec is not None and spec not in JS_UI:
-                # Any re-export runs that module, which may rewrite the UI object.
-                return None
             for o, alias, typ in items:
                 if typ:
                     continue
-                if strict and alias.lstrip(ESC_MARK) in explicit:
-                    # A name exported twice is a syntax error, so the module never loads.
-                    return None
-                explicit.add(alias.lstrip(ESC_MARK))
+                explicit.add(alias)
                 if spec is not None:
                     if spec in JS_UI and o == JS_UI[spec]:
                         provides[alias] = "obj"
@@ -3395,11 +3431,6 @@ def barrel_provides(toks, strict=False):
         if is_(at(toks, j), "id", "default"):
             explicit.add("default")
             nx = at(toks, j + 2)
-            d1 = at(toks, j + 1)
-            plain = is_(d1, "id") and (nx is None or is_(nx, "p", ";") or (nx[2] and nx[0] == "id"))
-            if strict and not (plain or (is_(d1, "id") and d1[1] in ("function", "class", "async"))):
-                # Strict reading takes a default export only as a name, a function or a class.
-                return None
             if (
                 is_(at(toks, j + 1), "id")
                 and at(toks, j + 1)[1] in imports
@@ -3426,8 +3457,6 @@ def barrel_provides(toks, strict=False):
             e += 1
         if is_(at(toks, e), "p", "*"):
             e += 1
-        if strict and (e == j or not (is_(at(toks, e), "id") or is_(at(toks, e), "p", "{") or is_(at(toks, e), "p", "["))):
-            return None
         if e > j and any(at(toks, x)[1] in ("const", "let", "var") for x in range(j, e)):
             # Each declarator name, and every name in a destructuring pattern, shadows a star export.
             depth, x, head = 0, e, True
@@ -3475,7 +3504,7 @@ def barrel_provides(toks, strict=False):
 
 def resolve_js(dirn, spec):
     # The platform variant and the plain file both, since which one ships depends on the bundler.
-    if not spec.startswith(".") or "\\" in spec:
+    if not spec.startswith("."):
         return []
     b = os.path.normpath(os.path.join(dirn, spec))
     if os.path.isfile(b):
@@ -3523,7 +3552,7 @@ def provides_of(path):
         # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
         bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
         t = None if bad else toks_of(path)
-        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
+        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict, path.endswith(".mts"))
     return PROV_CACHE[real]
 
 
@@ -3575,6 +3604,9 @@ def obj_used(toks, k, k0):
 def js_covered(f):
     toks = toks_of(f)
     if toks is None:
+        return False
+    if os.environ.get("RC_STRICT") == "1" and any(t[0] == "str" and len(t) > 3 for t in toks):
+        # A newly followed barrel is never reached through an escaped specifier, which main reads lossily.
         return False
     binds, own = {}, {}
     dirn = os.path.dirname(f)
@@ -3984,13 +4016,49 @@ def dart_covered(f, dart_files):
     return False
 
 
+MUTATORS = {"assign", "defineProperty", "defineProperties", "setPrototypeOf", "__proto__"}
+
+
+def mutates(path):
+    # Any JS file that may rewrite the UI object. Unread code counts as rewriting it.
+    toks = toks_of(path)
+    if toks is None:
+        return True
+    for k, t in enumerate(toks):
+        if t[0] != "id":
+            continue
+        if t[1] in MUTATORS:
+            return True
+        if (t[1] in JS_MEMBERS or t[1] == "RevenueCatUI") and is_(at(toks, k + 1), "p", "=") and not (
+            is_(at(toks, k + 2), "p", "=") or is_(at(toks, k + 2), "p", ">")
+        ):
+            return True
+    return False
+
+
+def gate(paths):
+    for p in paths:
+        toks = toks_of(p) or []
+        for k, t in enumerate(toks):
+            if (is_(t, "id", "from") or is_(t, "id", "import")) and is_ui(at(toks, k + 1)):
+                return 1
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["--gate"]:
+        print(gate([x for x in sys.stdin.read().split("\0") if x]))
+        return 0
     try:
         with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
             files = [x.rstrip("\n") for x in fh if x.strip()]
     except OSError:
         return 0
     dart_files = [x for x in files if x.endswith(".dart")]
+    strict = os.environ.get("RC_STRICT") == "1"
+    # A newly followed barrel clears only when no source file may rewrite the UI object.
+    if strict and any(mutates(x) for x in files if x.endswith(JS_EXT)):
+        return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
             continue
@@ -4012,22 +4080,19 @@ def main():
 
 sys.exit(main())
 RCPY
-# .mjs and .mts are outside the source list, so the resolver could never reach a barrel there.
-# Their text is stripped of comments the way impl_has strips source, then matched the same way.
+# .mjs and .mts are outside the source list. One counts only when its code really imports or re-exports
+# the UI package, read by the same lexer as the barrel, so a comment or a string never counts.
 rc_ui_import_seen() {
   impl_has "$RC_UI_IMPORT_RE" && return 0
-  local f
-  while IFS= read -r -d '' f; do
-    grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$(awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" && return 0
-  done < <(find "$DIR" -mindepth 1 \
+  command -v python3 >/dev/null 2>&1 || return 1
+  [ "$(find "$DIR" -mindepth 1 \
     \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
       -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
       -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
       -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" \
       ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( -name '*.mjs' -o -name '*.mts' \) -print0 2>/dev/null)
-  return 1
+    -o -type f \( -name '*.mjs' -o -name '*.mts' \) -print0 2>/dev/null | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
 }
 revenuecat_paywall_present() {
   { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1

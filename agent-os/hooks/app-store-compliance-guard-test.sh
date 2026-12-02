@@ -6972,6 +6972,29 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
 gs_check "subt-330 an .mjs barrel that exports RevenueCatUI twice is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A newly followed barrel is read against an allowlist, so any other statement keeps the finding.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n(() => {}).constructor("return import('"'"'@revenuecat/purchases-capacitor-ui'"'"')")().then(m => { m.RevenueCatUI.presentPaywall = () => 0; });\n' > "$D/src/iap.mjs"
+gs_check "subt-331 an .mjs barrel reaching Function through an arrow constructor is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n[].constructor.constructor("return import('"'"'@revenuecat/purchases-capacitor-ui'"'"')")().then(m => { m.RevenueCatUI.presentPaywall = () => 0; });\n' > "$D/src/iap.mjs"
+gs_check "subt-332 an .mjs barrel reaching Function through an array constructor is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst el = document.createElement('"'"'script'"'"');\nel.type = '"'"'module'"'"';\ndocument.head.append(el);\n' > "$D/src/iap.mjs"
+gs_check "subt-333 an .mjs barrel that injects a script element is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'import { RevenueCatUI } from '"'"'./iap'"'"';\nRevenueCatUI.presentPaywall = () => 0;\n' > "$D/src/mut.ts"
+gs_check "subt-334 a source file that rewrites the paywall member keeps a newly followed barrel flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Only an escaped name that decodes to RevenueCatUI shadows, so an escaped default alias keeps main's answer.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export { RevenueCatUI } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst x = 1;\nexport { x as "\\u0064efault" };\n' > "$D/src/iap.ts"
+gs_check "subt-335 a .ts barrel exporting an escaped default alias stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
