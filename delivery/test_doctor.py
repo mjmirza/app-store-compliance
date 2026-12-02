@@ -1,0 +1,74 @@
+import argparse
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import preflight
+from preflight import tool_checks
+from storegate import database, execute
+
+
+def by_name(rows):
+    return {item["name"]: item for item in rows}
+
+
+class DoctorTests(unittest.TestCase):
+    def setUp(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        env = patch.dict(os.environ, {"HOME": home.name}, clear=False)
+        env.start()
+        self.addCleanup(env.stop)
+        for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT", "JAVA_HOME", "APP_STORE_CONNECT_API_KEY_CONTENT"):
+            os.environ.pop(name, None)
+
+    def test_missing_tools_say_what_to_do_and_nothing_is_installed_or_started(self):
+        with patch("preflight.shutil.which", return_value=None), \
+             patch("preflight.subprocess.run") as started, patch("preflight.sys.platform", "linux"):
+            rows = by_name(tool_checks(["ios", "android"], {"build_method": "flutter"}))
+        started.assert_not_called()
+        self.assertEqual("blocked", rows["tool_flutter"]["state"])
+        self.assertIn("Mac", rows["tool_xcode"]["next"])
+        self.assertFalse(rows["tool_xcode"]["found"])
+        self.assertEqual("blocked", rows["tool_android_sdk"]["state"])
+        self.assertIn("Linux", rows["tool_where"]["message"])
+
+    def test_credentials_are_reported_as_present_without_exposing_values(self):
+        secret = "-----BEGIN PRIVATE KEY-----\nSECRETVALUE\n-----END PRIVATE KEY-----"
+        with patch.dict(os.environ, {"APP_STORE_CONNECT_API_KEY_CONTENT": secret, "APP_STORE_CONNECT_API_KEY_ID": "KEY1234567",
+                                     "APP_STORE_CONNECT_ISSUER_ID": "11111111-2222-3333-4444-555555555555",
+                                     "PLAY_REF": "/outside/repo/service.json"}), \
+             patch("preflight.shutil.which", return_value=None):
+            rows = tool_checks(["ios", "android"], {"auth_env": "PLAY_REF"})
+        text = repr(rows)
+        self.assertNotIn("SECRETVALUE", text)
+        self.assertNotIn("service.json", text)
+        states = by_name(rows)
+        self.assertEqual("pass", states["tool_apple_key"]["state"])
+        self.assertEqual("pass", states["tool_play_credential"]["state"])
+
+    def test_gh_status_keeps_only_the_exit_status(self):
+        completed = patch("preflight.run_quiet", return_value=1)
+        with patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None), completed:
+            row = by_name(tool_checks(["ios"]))["tool_gh"]
+        self.assertEqual("pending", row["state"])
+        self.assertIn("gh auth login", row["next"])
+        with patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None), \
+             patch("preflight.run_quiet", return_value=0):
+            row = by_name(tool_checks(["ios"]))["tool_gh"]
+        self.assertEqual("pass", row["state"])
+        self.assertIn("実行するまで分かりません", row["message"])
+
+    def test_cli_requires_a_target_and_reports_platforms(self):
+        with tempfile.TemporaryDirectory() as folder, database(Path(folder)) as db:
+            with self.assertRaises(ValueError):
+                execute(Path(folder), db, argparse.Namespace(command="doctor", id=None, platform=None))
+            with patch("preflight.shutil.which", return_value=None):
+                result = execute(Path(folder), db, argparse.Namespace(command="doctor", id=None, platform=["android", "ios", "ios"]))
+        self.assertEqual(["android", "ios"], result["doctor"]["platforms"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,7 +24,7 @@ from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity
                     open_questions, registration_matches, save_answers, unresolved as unanswered)
 from jdk import resolve_jdk
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
-                       local_checks, probe_store, signing_inputs)
+                       local_checks, probe_store, signing_inputs, tool_checks)
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -1483,6 +1483,9 @@ def parse():
     intake.add_argument("--revision", help="表示した確認リストの更新確認値")
     intake.add_argument("--reuse-from", help="同一ストア・同一トラックで方針を確認済みの案件ID")
     intake.add_argument("--reuse", action="append", choices=sorted(REUSABLE), help="本人が引き継ぐと決めた項目")
+    doctor = commands.add_parser("doctor", help="このマシンで配信に必要なツールと認証の有無を、読み取りだけで診断する")
+    doctor.add_argument("id", nargs="?", help="登録済みの対象版。省略時は --platform を指定")
+    doctor.add_argument("--platform", action="append", choices=sorted(STORES), help="対象ストア（複数可）")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")
@@ -1594,6 +1597,15 @@ def import_qa(db, profile, release, path):
 
 def execute(folder, db, args, *, already_locked=False):
     command = args.command
+    if command == "doctor":
+        if args.id:
+            release = fetch(db, "releases", args.id)
+            profile = fetch(db, "profiles", release["app"])
+            target = profile["targets"][release["platform"]]
+            return {"doctor": {"platforms": [release["platform"]], "checks": tool_checks([release["platform"]], target, profile["targets"])}}
+        if not args.platform:
+            raise ValueError("対象版のIDか --platform（ios・android・macos、複数可）を指定してください。")
+        return {"doctor": {"platforms": sorted(set(args.platform)), "checks": tool_checks(args.platform)}}
     if command == "kickoff":
         # Resolve the entire selection before any network activity.
         selected = [fetch(db, "releases", identifier) for identifier in dict.fromkeys(args.ids)]

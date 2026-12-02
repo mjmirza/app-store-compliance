@@ -273,3 +273,100 @@ def probe_store(target, release):
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
         return {**row("store_probe", "APIの読み取り結果", "blocked", "ストア応答を確認できません。公式画面で対象を照合してください。"),
                 "source": source, "outcome": "unconfirmed"}
+
+
+def tool_row(name, title, state, message, *, found=None, next_step=""):
+    """A doctor row: found says whether the tool is there, next_step what the person does when it is not."""
+    result = row("tool_" + name, title, state, message)
+    result.update(found=found, next=next_step)
+    return result
+
+
+def run_quiet(argv, timeout=10):
+    """Exit status of a read-only query; its output is never kept, so a token cannot leak into a report."""
+    try:
+        return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=timeout, check=False).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def android_sdk_home():
+    for name in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        value = os.environ.get(name, "").strip()
+        if value and Path(value).expanduser().is_dir():
+            return Path(value).expanduser()
+    for path in (Path.home() / "Library/Android/sdk", Path.home() / "Android/Sdk"):
+        if path.is_dir():
+            return path
+
+
+def tool_checks(platforms, target=None, targets=None):
+    """Read-only diagnosis of the tools and credentials a delivery needs on THIS machine.
+    Nothing is installed, started or written. Secret values are only tested for presence, never read into a row."""
+    platforms = set(platforms)
+    mac = sys.platform == "darwin"
+    targets = targets or {}
+    target = target or {}
+    where = "Mac" if mac else "Linux（クラウド環境などMacではない場所）" if sys.platform.startswith("linux") else sys.platform
+    checks = [tool_row("where", "この診断を実行した場所", "pass", where, found=True)]
+    methods = {item.get("build_method") for item in (*targets.values(), target) if item}
+    if "flutter" in methods or not methods:
+        path = shutil.which("flutter")
+        checks.append(tool_row(
+            "flutter", "Flutter", "pass" if path else "blocked" if "flutter" in methods else "pending",
+            path or "flutterコマンドが見つかりません。", found=bool(path),
+            next_step="" if path else "公式手順でFlutter SDKを入れ、PATHに追加してください（例 git clone -b stable https://github.com/flutter/flutter.git。初回は数分かかります）。StoreGateは自動で入れません。"))
+    if platforms & {"ios", "macos"}:
+        path = shutil.which("xcodebuild") if mac else None
+        if path:
+            checks.append(tool_row("xcode", "Xcode", "pass", path, found=True))
+        elif mac:
+            checks.append(tool_row("xcode", "Xcode", "blocked", "xcodebuildが見つかりません。", found=False,
+                                   next_step="App StoreからXcodeを入れ、一度起動して使用許諾に同意してください。"))
+        else:
+            checks.append(tool_row("xcode", "Xcode", "blocked", "このマシンはMacではないため、iOS/macOSのビルドと署名はできません。",
+                                   found=False, next_step="Macを接続してください（Claude Codeの「Macを接続」、またはMacで直接実行）。"))
+        credentials = bool(appleauth.env_credentials() or appleauth.find_key(target.get("transporter_key_id")))
+        checks.append(tool_row(
+            "apple_key", "App Store Connect APIキー", "pass" if credentials else "pending",
+            "キーまたは環境変数を検出しました（中身は読みません）。" if credentials else "APIキーは見つかりません。管理画面だけで進める場合は不要です。",
+            found=credentials, next_step="" if credentials else
+            f"App Store Connectで本人がAPIキーを発行し、AuthKey_<キーID>.p8 を {appleauth.KEY_PATH_ENV} で指定してください。鍵はチャットやリポジトリに貼らないでください。"))
+    if "android" in platforms:
+        try:
+            jdk = resolve_jdk(target)
+            checks.append(tool_row("jdk", "JDK", "pass", f"Java {jdk.version}（{jdk.home}）", found=True))
+        except ValueError as exc:
+            checks.append(tool_row("jdk", "JDK", "blocked", str(exc), found=False,
+                                   next_step="JDK 17以上を入れ、JAVA_HOME か java_home で指定してください。"))
+        sdk = android_sdk_home()
+        checks.append(tool_row(
+            "android_sdk", "Android SDK", "pass" if sdk else "blocked", str(sdk) if sdk else "Android SDKが見つかりません。",
+            found=bool(sdk), next_step="" if sdk else "Android Studioまたはcommand-line toolsで入れ、ANDROID_HOME を設定してください。"))
+        bundletool = target.get("bundletool")
+        found = bool(bundletool and Path(bundletool).is_file()) or bool(shutil.which("bundletool"))
+        checks.append(tool_row("bundletool", "bundletool", "pass" if found else "blocked",
+                               "見つかりました。" if found else "bundletoolが見つかりません。", found=found,
+                               next_step="" if found else "bundletoolのJARを取得し、プロファイルの bundletool に指定してください。"))
+        reference = target.get("auth_env")
+        supplied = bool(reference and os.environ.get(reference, "").strip()
+                        and not os.environ[reference].strip().startswith("op://"))
+        checks.append(tool_row(
+            "play_credential", "Google Playの認証参照", "pass" if supplied else "pending",
+            "認証参照の環境変数があります（中身は読みません）。" if supplied else "認証参照がありません。管理画面だけで進める場合は不要です。",
+            found=supplied, next_step="" if supplied else
+            "Play Consoleの権限で本人がサービスアカウントを用意し、JSONはリポジトリ外に置いて、場所だけを auth_env の環境変数で渡してください。JSONの中身は貼らないでください。"))
+    github = shutil.which("gh")
+    if not github:
+        checks.append(tool_row("gh", "GitHub CLI（gh）", "pending", "ghが見つかりません。ソースの受け渡しやサポートページ公開に使います。",
+                               found=False, next_step="GitHub CLIを入れて gh auth login を本人が実行してください。"))
+    else:
+        code = run_quiet([github, "auth", "status"])
+        state = "pass" if code == 0 else "not_checked" if code is None else "pending"
+        checks.append(tool_row(
+            "gh", "GitHub CLI（gh）", state,
+            "ログイン済みです。リポジトリ作成の権限は、実行するまで分かりません。" if code == 0 else
+            "ghにログインしていません。" if code is not None else "ログイン状態を確認できませんでした。",
+            found=True, next_step="" if code == 0 else "本人が gh auth login を実行してください。クラウド環境でリポジトリ作成が拒否される場合は、Macを接続して実行します。"))
+    return checks
