@@ -220,6 +220,19 @@ class StoreIdTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ids({"ios": {"store_id": "9999999999"}})
 
+    def test_output_keeps_the_keys_the_mac_app_decodes(self):
+        self.registered()
+        for report in (self.ids(), self.ids({"ios": {"store_id": "1234567890"}})):
+            self.assertIsInstance(report["app"], str)
+            for platform in report["platforms"].values():
+                self.assertIsInstance(platform["set"], list)
+                for item in platform["missing"]:
+                    for key in ("key", "title", "where"):
+                        self.assertIsInstance(item[key], str, key)
+        updated = self.ids({"ios": {"team_id": "ABCDE12345"}})
+        self.assertIsInstance(updated["releases_updated"], list)
+        self.assertIsInstance(updated["next"], str)
+
     def test_preflight_stops_asking_for_the_filled_ids(self):
         self.registered()
         self.ids({"ios": {"store_id": "1234567890", "team_id": "ABCDE12345"}})

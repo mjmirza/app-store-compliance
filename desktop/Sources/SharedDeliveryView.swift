@@ -282,6 +282,11 @@ struct SharedDeliveryView: View {
     @State private var packetError: String?
     @State private var showPacket = false
     @State private var showStartGuide = false
+    @State private var storeIdsApp: StoreIdsTarget?
+
+    private struct StoreIdsTarget: Identifiable {
+        let id: String
+    }
 
     private struct IntakePresentation: Identifiable {
         var id: String { intake.id }
@@ -368,6 +373,9 @@ struct SharedDeliveryView: View {
         .task { perform(["list"]) }
         .sheet(isPresented: $showStartGuide) {
             StartGuidePane(workspace: workspace) { perform(["list"]) }
+        }
+        .sheet(item: $storeIdsApp) { target in
+            StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
         }
         .onChange(of: selectedID) { _, _ in selectedPhase = nil }
         .sheet(item: $pending) { item in
@@ -624,6 +632,9 @@ struct SharedDeliveryView: View {
                 perform(["preflight", release.id])
             }
             .storeGateCheckID("preflight-open")
+            Button("ストア側のIDを登録…") {
+                if let app = release.id.split(separator: "/").first { storeIdsApp = StoreIdsTarget(id: String(app)) }
+            }
             if release.track == "production" {
                 Button("本番の確認票…") {
                     packetID = release.id
