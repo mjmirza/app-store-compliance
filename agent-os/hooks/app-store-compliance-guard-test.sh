@@ -4633,6 +4633,30 @@ ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DI
 OFM="$(ls -ld "$OF" 2>/dev/null | cut -c1-10)"
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$OFM" = drwxr-xr-x ] && [ "$(ls -A "$OF")" = marker ] && [ "$(cat "$OF/marker")" = keep ] && [ -z "$(ls -A "$TD")" ] && ok "2471-14 a mktemp result outside the folder asked for is never used, changed or removed" || bad "2471-14 a mktemp result outside the folder asked for is never used, changed or removed (rc=$RC mode=$OFM contents=$(ls -A "$OF" 2>/dev/null | tr '\n' ' '))"
 rm -rf "$D" "$SHIMS" "$TD" "$OF"
+# A chmod on PATH that prints to stdout must not change the folder the guard picks. The hook still blocks and leaves nothing behind.
+D="$(mk_ios_bad)"; SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"
+printf '#!/bin/sh\necho chmod-noise\nexec "%s" "$@"\n' "$(command -v chmod)" > "$SHIMS/chmod"; chmod +x "$SHIMS/chmod"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$TD")" ] && ok "2471-15 a chmod that prints to stdout does not change the folder, and the hook still blocks" || bad "2471-15 a chmod that prints to stdout does not change the folder, and the hook still blocks (rc=$RC left=$(ls -A "$TD" | tr '\n' ' ') err=${ERR:0:100})"
+rm -rf "$SHIMS" "$TD"
+# A FIFO or a link already at the probe name is refused without being opened, so nothing hangs and nothing is written.
+FNF2471="$(mktemp -d)/fns.sh"; sed -n '/^ascg_dir_ok() {/p' "${GUARD#bash }" > "$FNF2471"; BASH2471="$(command -v bash)"
+PD="$(mktemp -d)"; mkfifo "$PD/ascg-probe.test"
+FNF="$FNF2471" PD="$PD" "$BASH2471" -c '. "$FNF"; if ascg_dir_ok "$PD"; then echo accepted; else echo refused; fi > "$PD.rc"' >/dev/null 2>&1 & P2471F=$!
+n=0; while kill -0 "$P2471F" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+if kill -0 "$P2471F" 2>/dev/null; then kill "$P2471F" 2>/dev/null; pkill -P "$P2471F" 2>/dev/null; bad "2471-16 a FIFO at the probe name is refused without hanging"
+else wait "$P2471F" 2>/dev/null; [ "$(cat "$PD.rc" 2>/dev/null)" = refused ] && [ -p "$PD/ascg-probe.test" ] && ok "2471-16 a FIFO at the probe name is refused without hanging" || bad "2471-16 a FIFO at the probe name is refused without hanging (got $(cat "$PD.rc" 2>/dev/null))"; fi
+QD="$(mktemp -d)"; QT="$(mktemp -d)/target"; printf 'keep\n' > "$QT"; ln -s "$QT" "$QD/ascg-probe.test"
+R2471="$(FNF="$FNF2471" QD="$QD" "$BASH2471" -c '. "$FNF"; if ascg_dir_ok "$QD"; then echo accepted; else echo refused; fi' 2>/dev/null)"
+[ "$R2471" = refused ] && [ "$(cat "$QT")" = keep ] && [ -L "$QD/ascg-probe.test" ] && ok "2471-16 a link at the probe name is refused and its target is not written" || bad "2471-16 a link at the probe name is refused and its target is not written (got $R2471 target=$(cat "$QT" | tr '\n' ' '))"
+rm -rf "$PD" "$PD.rc" "$QD" "$(dirname "$QT")" "$(dirname "$FNF2471")"
+# A mktemp that hands back a folder that was already there is not used, changed or removed.
+SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; mkdir "$TD/ascg.keep"; chmod 755 "$TD/ascg.keep"; printf 'keep\n' > "$TD/ascg.keep/marker"
+printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TD" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+KM="$(ls -ld "$TD/ascg.keep" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ "$(ls -A "$TD/ascg.keep")" = marker ] && [ "$(cat "$TD/ascg.keep/marker")" = keep ] && [ "$(ls -A "$TD")" = ascg.keep ] && ok "2471-17 a folder that was already there is not used, changed or removed" || bad "2471-17 a folder that was already there is not used, changed or removed (rc=$RC mode=$KM in=$(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json

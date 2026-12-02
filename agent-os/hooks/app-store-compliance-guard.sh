@@ -16,7 +16,7 @@ CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; 
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # Every buffer lives in one private folder made for this run, and the whole folder goes at exit.
-ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" 2>/dev/null ;; esac; return 0; }
+ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
 cleanup() { [ -n "$ASCG_DIR" ] && ascg_rmtree "$ASCG_DIR"; true; }
 trap cleanup EXIT
 
@@ -2386,30 +2386,34 @@ ASCG_TMP="${TMPDIR:-}"; ASCG_TMP="${ASCG_TMP%/}"; ASCG_SYSTMP="$(/usr/bin/getcon
 ASCG_TRIED=""; for _d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
   case " or $ASCG_TRIED or " in *" or $_d or "*) ;; *) ASCG_TRIED="${ASCG_TRIED:+$ASCG_TRIED or }$_d" ;; esac
 done
-# A probe as long as the longest buffer name (ascg-report.out) proves every buffer fits, even under a very long TMPDIR.
-ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" 2>/dev/null; [ -w "$1" ]; } && { : > "$1/ascg-probe.test"; } 2>/dev/null && { rm -f "$1/ascg-probe.test" 2>/dev/null; true; }; }
+# A probe as long as the longest buffer name (ascg-report.out) proves every buffer fits. Anything already at that name, a FIFO or link included, is refused unopened.
+ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" >/dev/null 2>&1; [ -w "$1" ]; } && [ ! -e "$1/ascg-probe.test" ] && [ ! -L "$1/ascg-probe.test" ] && ( set -C; : > "$1/ascg-probe.test" ) >/dev/null 2>&1 && { rm -f "$1/ascg-probe.test" >/dev/null 2>&1; true; }; }
 ascg_mkdir() {
-  local d p
+  local d p f pre
   for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
+    pre=$'\n'; for f in "$d"/ascg.*; do pre="$pre$f"$'\n'; done
     p="$(mktemp -d "$d/ascg.XXXXXX" 2>/dev/null)" || continue
-    # Only a direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
+    # Only a new, empty, direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
     case "$p" in "$d"/ascg.?*) ;; *) continue ;; esac
     case "${p#"$d"/ascg.}" in */*) continue ;; esac
+    case "$pre" in *$'\n'"$p"$'\n'*) continue ;; esac
+    for f in "$p"/* "$p"/.[!.]* "$p"/..?*; do { [ -e "$f" ] || [ -L "$f" ]; } && continue 2; done
     if ascg_dir_ok "$p"; then printf '%s\n' "$p"; return 0; fi
-    [ -n "$p" ] && [ ! -L "$p" ] && rmdir "$p" 2>/dev/null
+    [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
   done
   # No working mktemp. mkdir makes a new folder or fails, so a planted name is never opened.
   for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
     for _ in 1 2 3 4 5; do
       p="$d/ascg.$RANDOM$RANDOM.$$.d"
-      ( umask 077; mkdir "$p" ) 2>/dev/null || continue
+      ( umask 077; mkdir "$p" ) >/dev/null 2>&1 || continue
       if ascg_dir_ok "$p"; then printf '%s\n' "$p"; return 0; fi
-      [ ! -L "$p" ] && rmdir "$p" 2>/dev/null
+      [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
     done
   done
   return 1
 }
-ASCG_DIR="$(ascg_mkdir)" || ASCG_DIR=""
+# Read only the one line the helper prints, the chosen folder.
+ASCG_DIR=""; IFS= read -r ASCG_DIR < <(ascg_mkdir) || ASCG_DIR=""
 FILELIST=""; [ -n "$ASCG_DIR" ] && FILELIST="$ASCG_DIR/list"
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
