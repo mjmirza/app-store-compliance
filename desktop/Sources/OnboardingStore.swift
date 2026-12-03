@@ -40,8 +40,6 @@ final class OnboardingStore: ObservableObject {
     }
 
     @discardableResult
-    func choose(_ focus: OnboardingFocus) -> Bool { change { $0.choose(focus) } }
-    @discardableResult
     func practice() -> Bool { change { $0.practice() } }
     @discardableResult
     func advance(from page: OnboardingPage) -> Bool { change { $0.advance(from: page) } }

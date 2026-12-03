@@ -12,6 +12,7 @@ DISTRIBUTION = ("tester_group", "tester_roster", "delivery_method")
 REUSABLE = {"price", "regions", "publication", "supported_devices", "support", "public_support", "delivery_method"}
 DEVICE_KEYS = ("iphone", "ipad", "android_phone", "android_tablet", "mac")
 OPTION_LABELS = {PENDING: "未定", "na": "該当なし"}
+TEST_PRIMARY = ("first", "tester_group", "test_plan")
 
 
 def question(key, title, hint, choices=(), group="conditions"):
@@ -121,6 +122,7 @@ def prefill(release, target):
 def checklist(release, target):
     values, saved = prefill(release, target)
     fields = []
+    primary = BASE if release["track"] == "production" else TEST_PRIMARY
     for item in questions(release):
         key = item["key"]
         value = values.get(key, "")
@@ -132,7 +134,8 @@ def checklist(release, target):
             state = "undecided"
         else:
             state = "saved" if saved else "prefilled"
-        field = {**item, "value": value, "state": state}
+        # 先に表示するのは次の作業に必要な質問と、見直しが必要な回答。
+        field = {**item, "value": value, "state": state, "primary": key in primary or state == "changed"}
         if state == "changed":
             field["previous"] = saved["submitted"].get(key, "")
         if reused := saved.get("reused_from", {}).get(key):
