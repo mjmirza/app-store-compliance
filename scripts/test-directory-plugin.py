@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -84,8 +85,73 @@ class Committed(unittest.TestCase):
             r"`((?:docs|data|references|templates)/[\w./-]+\.(?:md|json))`", text
         )
         self.assertTrue(paths)
+        remote = set(bdp.remote_files())
         for p in paths:
-            self.assertTrue(os.path.isfile(os.path.join(COMMITTED, p)), p)
+            bundled = os.path.isfile(os.path.join(COMMITTED, p))
+            self.assertTrue(bundled or p in remote, p)
+            if not bundled:
+                self.assertIn(bdp.RAW + p, text, p)
+
+    def test_text_under_directory_limit(self):
+        total = 0
+        for base, _, names in os.walk(COMMITTED):
+            for name in names:
+                if os.path.splitext(name)[1].lower() not in bdp.IMAGE_EXT:
+                    total += os.path.getsize(os.path.join(base, name))
+        self.assertLessEqual(total, bdp.TEXT_LIMIT)
+
+    def test_every_fetched_file_exists_in_repo(self):
+        # Fetch URLs read main, so a listed file must exist in the repo to resolve once merged.
+        remote = bdp.remote_files()
+        self.assertTrue(remote)
+        for p in remote:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
+        self.assertFalse(set(remote) & set(bdp.bundle_map()))
+
+    def test_published_fetch_paths_still_exist(self):
+        path = os.path.join(bdp.ROOT, bdp.PUBLISHED_FETCH_LIST)
+        with open(path, encoding="utf-8") as f:
+            published = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        for p in published:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p + " was published for fetch and must stay")
+        # Append only. Every line already on main must still be in the list.
+        rel = bdp.PUBLISHED_FETCH_LIST.replace(os.sep, "/")
+        base = os.environ.get("GITHUB_BASE_REF") or "main"
+        ref = None
+        for cand in ("origin/" + base, base):
+            ok = subprocess.run(["git", "-C", bdp.ROOT, "rev-parse", "--verify", "-q", cand + "^{commit}"],
+                                capture_output=True)
+            if ok.returncode == 0:
+                ref = cand
+                break
+        if ref is None:
+            # CI must compare against the base branch, never skip silently.
+            self.assertFalse(os.environ.get("CI"), "base branch " + base + " not fetched, cannot check " + rel)
+        else:
+            got = subprocess.run(["git", "-C", bdp.ROOT, "show", ref + ":" + rel], capture_output=True, text=True)
+            # A base without the list yet has nothing to compare against.
+            if got.returncode == 0:
+                on_main = [line.strip() for line in got.stdout.splitlines() if line.strip() and not line.startswith("#")]
+                removed = sorted(set(on_main) - set(published))
+                self.assertEqual(removed, [], "lines removed from " + rel)
+        missing = sorted(set(bdp.remote_files()) - set(published))
+        self.assertEqual(missing, [], "add these to " + bdp.PUBLISHED_FETCH_LIST)
+
+    def test_core_files_exist(self):
+        for p in bdp.CORE:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
+
+    def test_deadline_index_holds_every_open_deadline(self):
+        with open(os.path.join(bdp.ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8") as f:
+            full = json.load(f)["deadlines"]
+        with open(os.path.join(COMMITTED, bdp.DEADLINE_INDEX), encoding="utf-8") as f:
+            index = json.load(f)
+        with open(os.path.join(bdp.ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8") as f:
+            updated = json.load(f)["updated"]
+        want = [r["id"] for r in full if not r.get("absorbed_into") or r.get("mandatory_date", "") > updated]
+        self.assertEqual([r["id"] for r in index], want)
+        for r in index:
+            self.assertIn("source_url", r)
 
     def test_every_relative_link_resolves_inside_bundle(self):
         broken = []
@@ -126,6 +192,14 @@ class Audit(unittest.TestCase):
 
     def test_clean_copy_passes(self):
         self.assertEqual(bdp.audit(self.folder), [])
+
+    def test_over_text_limit_refused(self):
+        self.write("docs/BIG.md", "x" * bdp.TEXT_LIMIT)
+        self.assertTrue(any("KiB limit" in p for p in bdp.audit(self.folder)))
+
+    def test_large_image_not_counted(self):
+        self.write(".claude-plugin/big.png", b"\x89PNG" + b"0" * bdp.TEXT_LIMIT, "wb")
+        self.assertFalse(any("KiB limit" in p for p in bdp.audit(self.folder)))
 
     def test_shell_script_refused(self):
         self.write("docs/run.sh", "echo hi\n")

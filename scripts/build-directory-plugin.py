@@ -24,6 +24,19 @@ PLUGIN_NAME = "mjmirza-app-store-compliance"
 DISPLAY_NAME = "Unofficial App Store Compliance by Mirza Iqbal"
 TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
+# The directory refuses over 500 KiB of text from orgs that are not Verified. Stay under it with margin.
+TEXT_LIMIT = 480 * 1024
+# Files bundled in full. Everything else from docs/ and data/ is fetched from main on demand.
+CORE = {
+    "data/rejection-patterns.json",
+    "data/detection-recipes.json",
+    "data/ruling-register.json",
+    "docs/APPLE.md",
+    "docs/GOOGLE-PLAY.md",
+    "docs/PRE-SUBMISSION-CHECKLIST.md",
+    "docs/MISTAKE-PATTERNS.md",
+    "docs/PLUGIN-PRIVACY.md",
+}
 
 ALLOWED_EXT = {
     ".md",
@@ -75,6 +88,58 @@ DESCRIPTION = (
 )
 
 
+def version():
+    with open(
+        os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8"
+    ) as f:
+        return json.load(f)["version"]
+
+
+# Active deadlines only, a few fields each, so the 90 day check never needs the full file.
+DEADLINE_INDEX = "data/upcoming-deadlines.json"
+INDEX_KEYS = (
+    "id",
+    "jurisdiction",
+    "law",
+    "effective_date",
+    "mandatory_date",
+    "enforcement_date",
+    "priority",
+    "source_url",
+    "affected_repository_sections",
+)
+# Every path ever published for fetch. Append only, so installed copies never meet a 404.
+PUBLISHED_FETCH_LIST = os.path.join("directory", "published-fetch-paths.txt")
+
+
+def deadline_index():
+    with open(
+        os.path.join(ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8"
+    ) as f:
+        doc = json.load(f)
+    # Open deadlines, plus any marked absorbed whose date is still after the file's update date.
+    out = [
+        {k: r[k] for k in INDEX_KEYS if k in r}
+        for r in doc["deadlines"]
+        if not r.get("absorbed_into") or r.get("mandatory_date", "") > doc["updated"]
+    ]
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n"
+
+
+def remote_files():
+    """Repo paths left out of the bundle and fetched from main on demand."""
+    missing = sorted(p for p in CORE if not os.path.isfile(os.path.join(ROOT, p)))
+    if missing:
+        raise SystemExit("CORE files missing from the repo: " + ", ".join(missing))
+    out = []
+    for folder, ext in (("docs", ".md"), ("data", ".json")):
+        for name in sorted(os.listdir(os.path.join(ROOT, folder))):
+            rel = folder + "/" + name
+            if name.endswith(ext) and rel not in SKIP_DOCS and rel not in CORE:
+                out.append(rel)
+    return out
+
+
 def bundle_map():
     """Repo path to bundle path, for every file the directory build carries."""
     files = {
@@ -90,7 +155,7 @@ def bundle_map():
     }
     for folder, ext in (("docs", ".md"), ("data", ".json")):
         for name in sorted(os.listdir(os.path.join(ROOT, folder))):
-            if name.endswith(ext) and folder + "/" + name not in SKIP_DOCS:
+            if folder + "/" + name in CORE:
                 files[folder + "/" + name] = folder + "/" + name
     for base, dirs, names in os.walk(os.path.join(ROOT, "references")):
         dirs.sort()
@@ -118,6 +183,8 @@ def rewrite_links(text, src, mapping):
             return m.group(0)
         if repo_path in mapping:
             new = posixpath.relpath(mapping[repo_path], dest_dir)
+        elif repo_path in remote_files():
+            new = BLOB + repo_path
         elif os.path.isdir(os.path.join(ROOT, repo_path)):
             new = TREE + repo_path
         elif os.path.splitext(repo_path)[1].lower() in IMAGE_EXT:
@@ -148,6 +215,18 @@ def manifest():
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
 
 
+def remote_section():
+    lines = [
+        "",
+        "## Files fetched on demand",
+        "",
+        "These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. They are public documents in the project repository, read from its main branch, so they hold the latest rules. Nothing about the user or the app is sent. If a fetch fails or comes back cut short, say which file was missing and carry on with the bundled ones.",
+        "",
+    ]
+    lines += [f"- `{p}` {RAW}{p}" for p in remote_files()]
+    return "\n".join(lines) + "\n"
+
+
 def build(out_dir):
     if os.path.exists(out_dir):
         shutil.rmtree(out_dir)
@@ -159,9 +238,21 @@ def build(out_dir):
             data = f.read()
         if dest.endswith(".md"):
             data = rewrite_links(data.decode("utf-8"), src, mapping).encode("utf-8")
+        if dest.endswith("SKILL.md"):
+            data += remote_section().encode("utf-8")
+        if dest.endswith(".json"):
+            # Whitespace only. Same data, fewer bytes toward the text limit.
+            data = (
+                json.dumps(json.loads(data), separators=(",", ":"), ensure_ascii=False)
+                + "\n"
+            ).encode("utf-8")
         with open(dest_path, "wb") as f:
             f.write(data)
         os.chmod(dest_path, 0o644)
+    index = os.path.join(out_dir, DEADLINE_INDEX)
+    with open(index, "w", encoding="utf-8", newline="\n") as f:
+        f.write(deadline_index())
+    os.chmod(index, 0o644)
     os.makedirs(os.path.join(out_dir, ".claude-plugin"), exist_ok=True)
     plugin = os.path.join(out_dir, ".claude-plugin", "plugin.json")
     with open(plugin, "w", encoding="utf-8", newline="\n") as f:
@@ -199,6 +290,15 @@ def audit(folder):
                     problems.append(f"{rel}:{n}: line starts with #!")
                 if CREDENTIAL_RE.search(line):
                     problems.append(f"{rel}:{n}: reads like a credential lookup")
+    text_bytes = 0
+    for base, _, names in os.walk(folder):
+        for name in names:
+            if os.path.splitext(name)[1].lower() not in IMAGE_EXT:
+                text_bytes += os.path.getsize(os.path.join(base, name))
+    if text_bytes > TEXT_LIMIT:
+        problems.append(
+            f"text files total {text_bytes // 1024} KiB, over the {TEXT_LIMIT // 1024} KiB limit"
+        )
     try:
         with open(
             os.path.join(folder, ".claude-plugin", "plugin.json"), encoding="utf-8"

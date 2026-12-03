@@ -1,0 +1,27 @@
+# Every path the directory build has published for fetch from main. Append only.
+docs/ACCESSIBILITY.md
+docs/ADVANCED-2026.md
+docs/AI-POLICY-MIGRATION.md
+docs/ANDROID-POLICY-MIGRATION.md
+docs/BY-APP-TYPE.md
+docs/COMPETITIVE-GAP-ANALYSIS.md
+docs/CREDITS.md
+docs/CROSS-PLATFORM-FRAMEWORKS.md
+docs/EU-REGULATORY-2026.md
+docs/FLEET-SWEEP.md
+docs/GAMBLING-MATRIX.md
+docs/GAP-ANALYSIS-2026-09.md
+docs/GAP-ANALYSIS-2026-11.md
+docs/GLOBAL-REGULATORY-2026.md
+docs/MOBILE-PRIVACY-MONITOR-2026.md
+docs/MOBILE-SECURITY-2026.md
+docs/OPEN-SOURCE-PATTERNS.md
+docs/OTHER-STORES.md
+docs/PLATFORM-MECHANICS-2026.md
+docs/PRIVACY-POLICY-MIGRATION.md
+docs/REGULATORY-GAP-REPORT-2026.md
+docs/REGULATORY-TIMELINE.md
+docs/RULING-REGISTER.md
+docs/SECURITY-POLICY-MIGRATION.md
+docs/questions.md
+data/regulatory-deadlines.json
