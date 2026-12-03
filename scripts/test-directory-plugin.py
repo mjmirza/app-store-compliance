@@ -116,16 +116,24 @@ class Committed(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p + " was published for fetch and must stay")
         # Append only. Every line already on main must still be in the list.
         rel = bdp.PUBLISHED_FETCH_LIST.replace(os.sep, "/")
-        for ref in ("origin/main", "main"):
-            got = subprocess.run(
-                ["git", "-C", bdp.ROOT, "show", ref + ":" + rel],
-                capture_output=True, text=True,
-            )
+        base = os.environ.get("GITHUB_BASE_REF") or "main"
+        ref = None
+        for cand in ("origin/" + base, base):
+            ok = subprocess.run(["git", "-C", bdp.ROOT, "rev-parse", "--verify", "-q", cand + "^{commit}"],
+                                capture_output=True)
+            if ok.returncode == 0:
+                ref = cand
+                break
+        if ref is None:
+            # CI must compare against the base branch, never skip silently.
+            self.assertFalse(os.environ.get("CI"), "base branch " + base + " not fetched, cannot check " + rel)
+        else:
+            got = subprocess.run(["git", "-C", bdp.ROOT, "show", ref + ":" + rel], capture_output=True, text=True)
+            # A base without the list yet has nothing to compare against.
             if got.returncode == 0:
                 on_main = [line.strip() for line in got.stdout.splitlines() if line.strip() and not line.startswith("#")]
                 removed = sorted(set(on_main) - set(published))
                 self.assertEqual(removed, [], "lines removed from " + rel)
-                break
         missing = sorted(set(bdp.remote_files()) - set(published))
         self.assertEqual(missing, [], "add these to " + bdp.PUBLISHED_FETCH_LIST)
 
