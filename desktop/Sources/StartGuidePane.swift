@@ -74,7 +74,7 @@ struct StartGuidePane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("初回ガイド").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("アプリを追加").font(.title2.bold()).accessibilityAddTraits(.isHeader)
             Text("質問は少しずつ。「未定」でも進めます。途中で閉じても、続きから再開できます。URL・メール・鍵はここに入力しません。")
                 .font(.callout).foregroundStyle(.secondary)
             ScrollView {

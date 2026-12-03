@@ -242,9 +242,14 @@ private struct SharedPreflight: Decodable, Sendable {
 @MainActor
 struct SharedDeliveryView: View {
     let workspace: URL
-    let openMac: () -> Void
+    @ObservedObject var delivery: DeliveryStore
+    @Binding var startAdding: Bool
+    let openMac: (DeliveryProject.ID?) -> Void
+    let newMacProject: () -> Void
+    let openOnboarding: () -> Void
+    let openSample: () -> Void
+    @State private var showDetails = false
     @State private var releases: [SharedRelease] = []
-    @State private var legacy: [SharedRelease] = []
     @State private var selectedID: String?
     @State private var busy = false
     @State private var message: String?
@@ -311,11 +316,11 @@ struct SharedDeliveryView: View {
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("配信案件").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Menu("登録", systemImage: "plus") {
-                    Button("アプリのプロファイル…") { importFile(command: "register") }
-                    Button("版の配信設定…") { importFile(command: "release") }
+                Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
+                    .disabled(busy)
+                if delivery.loadProblem != nil || delivery.saveProblem != nil {
+                    Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
-                .disabled(busy)
                 List(selection: $selectedID) {
                     ForEach(releases) { release in
                         Button {
@@ -338,21 +343,35 @@ struct SharedDeliveryView: View {
                         .tag(release.id)
                         .storeGateCheckID("release-\(release.id)")
                     }
-                    if !legacy.isEmpty {
-                        Section("既存のMac App Store案件") {
-                            ForEach(legacy) { record in
-                                Button(record.app, action: openMac)
-                                    .buttonStyle(.plain)
+                    ForEach(delivery.workspace.projects) { project in
+                        Button { openMac(project.id) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(project.name).font(.headline)
+                                Text(["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
                     }
                 }
                 .accessibilityLabel("配信するアプリと版")
-                HStack {
-                    Button("更新", systemImage: "arrow.clockwise") { perform(["list"]) }
-                    Button("一括準備") { perform(["prepare"]) }
-                    Button("初回ガイド…") { showStartGuide = true }
+                Menu("その他", systemImage: "ellipsis.circle") {
+                    Button("一覧を更新") { perform(["list"]) }
+                    Button("すべての案件の準備を進める") { perform(["prepare"]) }
+                    Divider()
+                    Button("アプリのプロファイルを読み込む…") { importFile(command: "register") }
+                    Button("版の配信設定を読み込む…") { importFile(command: "release") }
+                    Button("Mac専用の手順で追加…", action: newMacProject)
+                    Divider()
+                    Button("はじめての使い方を見返す", action: openOnboarding)
+                    Button("サンプルで試す", action: openSample)
+                    if let skill = Bundle.main.resourceURL?.appendingPathComponent("skills/storegate-review/SKILL.md") {
+                        Button("審査判定スキルをFinderで表示") { NSWorkspace.shared.activateFileViewerSelecting([skill]) }
+                    }
                 }
+                .fixedSize()
                 .disabled(busy)
             }
             .padding(16)
@@ -364,10 +383,14 @@ struct SharedDeliveryView: View {
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
-                    } else {
-                        Text("審査に出す版を選ぶ").font(.title2.bold())
-                        Text("アプリと配信設定を登録すると、署名・掲載素材・確認結果をストアごとに表示します。")
+                    } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
+                        Text("配信するアプリを追加しましょう").font(.title2.bold())
+                        Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
                             .foregroundStyle(.secondary)
+                        Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
+                            .buttonStyle(.borderedProminent).controlSize(.large).disabled(busy)
+                    } else {
+                        Text("左の一覧からアプリを選んでください").foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -376,13 +399,16 @@ struct SharedDeliveryView: View {
             .frame(minWidth: 485, maxWidth: .infinity, maxHeight: .infinity)
         }
         .task { perform(["list"]) }
+        .onChange(of: startAdding, initial: true) { _, start in
+            if start { showStartGuide = true; startAdding = false }
+        }
         .sheet(isPresented: $showStartGuide) {
             StartGuidePane(workspace: workspace) { perform(["list"]) }
         }
         .sheet(item: $storeIdsApp) { target in
             StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
         }
-        .onChange(of: selectedID) { _, _ in selectedPhase = nil }
+        .onChange(of: selectedID) { _, _ in selectedPhase = nil; showDetails = false }
         .sheet(item: $pending) { item in
             VStack(alignment: .leading, spacing: 12) {
                 Text(item.arguments[0] == "submit" ? "審査送信の内容を確認" : "本番公開の内容を確認").font(.title2.bold())
@@ -585,19 +611,9 @@ struct SharedDeliveryView: View {
             .storeGateCheckID("release-detail-\(release.id)")
         Text("\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
             .foregroundStyle(.secondary)
-        if let intake = release.intake {
-            HStack {
-                Button(intake.saved_at == nil ? "開始時の確認リストを記入…" : "開始時の回答を表示・編集…") {
-                    openIntake(intake, release: release)
-                }
-                .disabled(busy)
-                .storeGateCheckID("intake-edit")
-                if intake.needsReview {
-                    Text("登録設定の変更あり").font(.callout).foregroundStyle(.secondary)
-                }
-            }
-        }
-        if let workflow = release.workflow, let phase = selectedPhase ?? workflow.default_phase {
+        let phase = release.workflow.flatMap { selectedPhase ?? $0.default_phase }
+        let steps = phase.flatMap { release.workflow?.phases[$0] } ?? []
+        if let workflow = release.workflow, let phase {
             if workflow.phases.count > 1 {
                 Picker("工程", selection: Binding(get: { phase }, set: { selectedPhase = $0 })) {
                     Text("テスト配信").tag("test")
@@ -609,14 +625,97 @@ struct SharedDeliveryView: View {
                 LaunchTowerView(flight: flight, key: "\(release.id)#\(phase)", workspace: workspace)
                     .id("\(release.id)#\(phase)")
             }
-            ResumePane(steps: workflow.phases[phase] ?? [], history: release.readbacks?.history ?? []) { arguments in
-                perform(arguments)
+        }
+        nextAction(release, phase: phase, step: steps.first)
+        DisclosureGroup("詳細と操作", isExpanded: $showDetails) {
+            VStack(alignment: .leading, spacing: 18) {
+                moreDetails(release, phase: phase, steps: steps)
             }
-            .disabled(busy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 12)
+        }
+        .storeGateCheckID("release-details")
+    }
+
+    /// The one thing to do now. Everything else lives under 詳細と操作.
+    @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("次にすること").font(.callout).foregroundStyle(.secondary)
+            if let intake = release.intake, intake.saved_at == nil {
+                Text("最初の質問に答える").font(.title3.bold())
+                Text("分からない項目は「未定」のまま保存できます。").foregroundStyle(.secondary)
+                Button("質問に答える…") { openIntake(intake, release: release) }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .storeGateCheckID("intake-edit")
+            } else if let step {
+                Text([step.title, step.device].compactMap { $0 }.joined(separator: " · ")).font(.title3.bold())
+                Text(step.reason).foregroundStyle(.secondary).textSelection(.enabled)
+                if step.state != "complete" { primaryButton(release, phase: phase, step: step) }
+            } else {
+                Text(release.next ?? "").font(.title3.bold())
+            }
+        }
+        .disabled(busy)
+    }
+
+    @ViewBuilder private func primaryButton(_ release: SharedRelease, phase: String?, step: HandoffStep) -> some View {
+        let command = step.command ?? []
+        let verb = command.first ?? ""
+        Group {
+            if step.category == "runnable", ["qa", "draft", "review-draft"].contains(verb) {
+                Button("実行する") { perform(command) }
+            } else if verb == "resume", command.contains("--store") {
+                Button("ストアの状態を確認") { perform(command) }
+            } else if verb == "approval-packet" {
+                Button("内容を確認…") { openPacket(release, action: command.last ?? "submit") }
+            } else if ["source", "metadata", "screenshots", "artifact", "build_preflight", "conditions"].contains(step.code) {
+                Button("自動チェックを実行") { perform(["prepare", release.id]) }
+                    .storeGateCheckID("resume-run")
+            } else if ["account", "device", "declarations", "checklist", "storefront"].contains(step.code) {
+                Button("確認結果を記録…") { openEvidence(step.code) }
+            } else if step.code == "distribution", let console = release.console {
+                Link("ストアの公式画面を開く", destination: console)
+            } else {
+                Button("やり方を見る") { showDetails = true }
+            }
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+    }
+
+    private func openEvidence(_ check: String) {
+        evidenceCheck = check
+        evidenceNote = ""
+        showEvidence = true
+    }
+
+    private func openPacket(_ release: SharedRelease, action: String) {
+        packetID = release.id
+        packetAction = action
+        packetReport = nil
+        showPacket = true
+        loadPacket()
+    }
+
+    @ViewBuilder private func moreDetails(_ release: SharedRelease, phase: String?, steps: [HandoffStep]) -> some View {
+        if let intake = release.intake, intake.saved_at != nil {
+            HStack {
+                Button("開始時の回答を表示・編集…") { openIntake(intake, release: release) }
+                    .disabled(busy)
+                    .storeGateCheckID("intake-edit")
+                if intake.needsReview {
+                    Text("登録設定の変更あり").font(.callout).foregroundStyle(.secondary)
+                }
+            }
+        }
+        ResumePane(steps: steps, history: release.readbacks?.history ?? []) { arguments in
+            perform(arguments)
+        }
+        .disabled(busy)
+        if let phase {
             HStack {
                 Button("進められる準備を実行") { perform(["resume", release.id, "--phase", phase, "--run"]) }
-                    .storeGateCheckID("resume-run")
-                Button("ストアを読み取り照会") { perform(["resume", release.id, "--phase", phase, "--store"]) }
+                Button("ストアの状態を確認") { perform(["resume", release.id, "--phase", phase, "--store"]) }
                 if release.platform != "macos" {
                     Button("端末の版を照合…") {
                         deviceAlias = ""
@@ -630,8 +729,6 @@ struct SharedDeliveryView: View {
                 }
             }
             .disabled(busy)
-        } else {
-            Text(release.next ?? "").font(.headline)
         }
         HStack {
             Button("配信前の事前確認…") {
@@ -645,13 +742,7 @@ struct SharedDeliveryView: View {
                 if let app = release.id.split(separator: "/").first { storeIdsApp = StoreIdsTarget(id: String(app)) }
             }
             if release.track == "production" {
-                Button("本番の確認票…") {
-                    packetID = release.id
-                    packetAction = "submit"
-                    packetReport = nil
-                    showPacket = true
-                    loadPacket()
-                }
+                Button("本番の確認票…") { openPacket(release, action: "submit") }
                 .storeGateCheckID("approval-packet")
             }
         }
@@ -667,7 +758,7 @@ struct SharedDeliveryView: View {
                 }
             }
         }
-        if let testing = release.testing {
+        if let testing = release.testing, phase != "production" {
             TestingPane(testing: testing, releaseID: release.id, app: release.app, version: release.version,
                         build: release.build, busy: busy, save: perform)
                 .id(release.id)
@@ -675,13 +766,9 @@ struct SharedDeliveryView: View {
         }
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Button("監査・準備") { perform(["prepare", release.id]) }.buttonStyle(.borderedProminent)
+                Button("自動チェックを実行") { perform(["prepare", release.id]) }
                 Button("ビルド") { perform(["build", release.id]) }
-                Button("確認を記録…") {
-                    evidenceCheck = "account"
-                    evidenceNote = ""
-                    showEvidence = true
-                }
+                Button("確認を記録…") { openEvidence("account") }
             }
             HStack {
                 Menu("対象版の操作") {
@@ -933,7 +1020,6 @@ struct SharedDeliveryView: View {
                     list = try JSONDecoder().decode(SharedResponse.self, from: result)
                 }
                 releases = list.releases ?? []
-                legacy = list.legacy ?? []
                 if arguments[0] == "release", let intake = decoded.intake {
                     selectedID = intake.id
                     if let index = releases.firstIndex(where: { $0.id == intake.id }) {
