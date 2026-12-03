@@ -16,9 +16,8 @@ CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; 
 FILELIST=""
 REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
-ascg_dbg() { [ -n "${ASCG_DBG:-}" ] && printf 'DBG %s\n' "$*" >> "$ASCG_DBG"; return 0; }
-ascg_rmtree() { ascg_dbg "rmtree len=${#1} isdir=$([ -d "$1" ] && echo y || echo n) islink=$([ -L "$1" ] && echo y || echo n)"; case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && { rm -rf "$1" 2>>"${ASCG_DBG:-/dev/null}"; ascg_dbg "rm rc=$? exists_after=$([ -e "$1" ] && echo y || echo n)"; } ;; esac; return 0; }
-cleanup() { ascg_dbg "cleanup ASCG_DIR_len=${#ASCG_DIR} legacy=${ASCG_LEGACY:-unset}"; if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
+ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -2392,23 +2391,23 @@ done
 ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" >/dev/null 2>&1; [ -w "$1" ]; } && [ ! -e "$1/ascg-probe.test" ] && [ ! -L "$1/ascg-probe.test" ] && ( set -C; : > "$1/ascg-probe.test" ) >/dev/null 2>&1 && { rm -f "$1/ascg-probe.test" >/dev/null 2>&1; true; }; }
 # Sets ASCG_DIR and prints nothing. Globbing is switched on for the duration, and no safety check relies on a glob.
 ascg_mkdir() {
-  local d p pre out g=0
+  local d p pre out a b g=0
   ASCG_DIR=""
   case $- in *f*) g=1; set +f ;; esac
   for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
-    ascg_dbg "try dlen=${#d}"
-    pre="$(find -H "$d" -mindepth 1 -maxdepth 1 -name 'ascg.*' -print 2>>"${ASCG_DBG:-/dev/null}")" || { ascg_dbg "pre-find failed rc=$?"; continue; }
-    p="$(mktemp -d "$d/ascg.XXXXXX" 2>>"${ASCG_DBG:-/dev/null}")" || { ascg_dbg "mktemp failed"; continue; }
-    ascg_dbg "mktemp plen=${#p} tail=${p: -16}"
+    pre="$(find -H "$d" -mindepth 1 -maxdepth 1 -name 'ascg.*' -print 2>/dev/null)" || continue
+    p="$(mktemp -d "$d/ascg.XXXXXX" 2>/dev/null)" || continue
     # Only a new, empty, direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
-    case "$p" in *$'\n'*|*$'\r'*) ascg_dbg "skip newline"; continue ;; "$d"/ascg.?*) ;; *) ascg_dbg "skip not-child"; continue ;; esac
-    case "${p#"$d"/ascg.}" in */*) ascg_dbg "skip slash"; continue ;; esac
-    case $'\n'"$pre"$'\n' in *$'\n'"$p"$'\n'*) ascg_dbg "skip pre-existing"; continue ;; esac
-    out="$(find -H "$p" -mindepth 1 -maxdepth 1 -print 2>>"${ASCG_DBG:-/dev/null}")" || { ascg_dbg "post-find failed"; continue; }
-    [ -z "$out" ] || { ascg_dbg "skip non-empty"; continue; }
-    if ascg_dir_ok "$p"; then ASCG_DIR="$p"; ascg_dbg "using it"; break; fi
-    ascg_dbg "dir_ok refused"
-    [ ! -L "$p" ] && rmdir "$p" 2>>"${ASCG_DBG:-/dev/null}"; ascg_dbg "rmdir done exists_after=$([ -e "$p" ] && echo y || echo n)"
+    case "$p" in *$'\n'*|*$'\r'*) continue ;; "$d"/ascg.?*) ;; */ascg.?*)
+      # GNU mktemp can spell a long path differently. The same physical parent is the same folder, so use the spelling asked for.
+      a="$(cd -P -- "${p%/*}" 2>/dev/null && pwd -P)"; b="$(cd -P -- "$d" 2>/dev/null && pwd -P)"
+      [ -n "$a" ] && [ "$a" = "$b" ] || continue; p="$d/${p##*/}" ;; *) continue ;; esac
+    case "${p#"$d"/ascg.}" in */*) continue ;; esac
+    case $'\n'"$pre"$'\n' in *$'\n'"$p"$'\n'*) continue ;; esac
+    out="$(find -H "$p" -mindepth 1 -maxdepth 1 -print 2>/dev/null)" || continue
+    [ -z "$out" ] || continue
+    if ascg_dir_ok "$p"; then ASCG_DIR="$p"; break; fi
+    [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
   done
   # No usable mktemp. mkdir makes a new folder or fails, so a planted name is never opened.
   if [ -z "$ASCG_DIR" ]; then
@@ -2426,7 +2425,7 @@ ascg_mkdir() {
 }
 ASCG_LEGACY=0
 if ascg_mkdir >/dev/null 2>&1; then
-  FILELIST="$ASCG_DIR/list"; ascg_dbg "chosen dirlen=${#ASCG_DIR} tail=${ASCG_DIR: -16}"
+  FILELIST="$ASCG_DIR/list"
 else
   # No private folder could be made. Make the buffer exactly as main did, so the scan runs wherever it ran before.
   ASCG_DIR=""; ASCG_LEGACY=1

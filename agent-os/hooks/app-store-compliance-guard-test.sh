@@ -4620,13 +4620,18 @@ NTOP="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '{print $3}' | sort -u | grep 
 NBAD="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '$2 != "drwx------"' | grep -c '')"
 [ "$RC" -eq 2 ] && [ "$NTOP" -eq 1 ] && [ "$NBAD" -eq 0 ] && grep -qx 'IN list' "$SN/snap" && grep -qx 'IN list.ship' "$SN/snap" && [ -z "$(ls -A "$TD")" ] && ok "2471-12 every buffer sits in one mode 700 folder that is gone after exit" || bad "2471-12 every buffer sits in one mode 700 folder that is gone after exit (rc=$RC top=$NTOP notprivate=$NBAD left=$(ls -A "$TD" | tr '\n' ' '))"
 rm -rf "$D" "$TD" "$SN"
-# A TMPDIR whose path is about 1008 bytes leaves no room for the buffer names on macOS. The next folder must take over, so the hook still blocks.
+# A TMPDIR path of about 1008 bytes. macOS has no room for the buffers there and moves on, Linux uses it. Either way the hook blocks and nothing is left.
 D="$(mk_ios_bad)"; LT0="$(mktemp -d)"; LT0="$(cd "$LT0" && pwd -P)"; LT="$LT0"
 while [ "${#LT}" -lt 1008 ]; do LT="$LT/."; done
-ERR="$(printf '%s' "$J2471" | ASCG_DBG="$LT0.dbg" TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-13 a TMPDIR path of ${#LT} bytes falls through to the next folder and still blocks" || bad "2471-13 a TMPDIR path of ${#LT} bytes falls through to the next folder and still blocks (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' ') err=${ERR:0:100})"
-[ -s "$LT0.dbg" ] && sed 's/^/    /' "$LT0.dbg"; uname -srm; rm -f "$LT0.dbg"
+ERR="$(printf '%s' "$J2471" | TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-13 a TMPDIR path of ${#LT} bytes still blocks and leaves nothing behind" || bad "2471-13 a TMPDIR path of ${#LT} bytes still blocks and leaves nothing behind (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' ') err=${ERR:0:100})"
 rm -rf "$LT0"
+# A mktemp that prints a shorter spelling of the folder it made, as GNU mktemp does for a long TMPDIR. The guard owns that folder, so nothing is left.
+D23="$(mk_ios_bad)"; SH2471S="$(mktemp -d)"; LT0="$(mktemp -d)"; LT0="$(cd "$LT0" && pwd -P)"; LT="$LT0/./././."
+printf '#!/bin/sh\nn=$#; i=0; for a; do i=$((i+1)); if [ "$i" -eq "$n" ]; then t="$(printf %%s "$a" | sed -e :x -e "s#/\\\\./#/#" -e tx)"; else set -- "$@" "$a"; fi; shift; done\nexec /usr/bin/mktemp "$@" "$t"\n' > "$SH2471S/mktemp"; chmod +x "$SH2471S/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SH2471S:$PATH" TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D23" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-23 a folder mktemp names with a shorter spelling is still removed at exit" || bad "2471-23 a folder mktemp names with a shorter spelling is still removed at exit (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' '))"
+rm -rf "$D23" "$SH2471S" "$LT0"
 # A mktemp that hands back an existing folder outside the one asked for. The guard must not use, chmod or remove it.
 SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; OF="$(mktemp -d)"; OF="$(cd "$OF" && pwd -P)"; chmod 755 "$OF"; printf 'keep\n' > "$OF/marker"
 printf '#!/bin/sh\necho "%s"\n' "$OF" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
