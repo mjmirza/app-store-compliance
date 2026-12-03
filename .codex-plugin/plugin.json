@@ -1,6 +1,6 @@
 {
   "name": "app-store-compliance",
-  "version": "2.5.6",
+  "version": "2.5.7",
   "description": "Pre-submission App Store and Google Play compliance audit: runs the guard, walks the checklist, and produces a severity-ranked fix plan before you upload.",
   "author": {
     "name": "Mirza Iqbal",

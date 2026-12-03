@@ -4,6 +4,14 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+## 2.5.7 (2026-12-03)
+
+A patch release. The plugin directory build fits the directory's new 500 KiB text cap and reads its longer docs from GitHub when a step needs them. The guard keeps its scan buffers in a private folder made from a `$TMPDIR` template, so a sandbox that allows writes only there is scanned again. The account deletion check stops firing on names such as `logInterval`. The docs check reports a missing bash instead of crashing. The AI Act Article 111(4) and Play Japan dates that passed this week now point at the doc sections that carry them.
+
+### Changed
+
+- `EU-AI-ACT-MARKING-RETROFIT-2026` and the Play Console Japan payments authorization deadline are absorbed. The AI Act consolidated text and Regulation (EU) 2026/1744 were read again on 1 December 2026 from their Publications Office records. Article 111(4), Article 5(1)(ba), (bb), (1a), (1b) and the Article 113 date are unchanged, and 2026/1744 is still the only amending act. The tracker entry now names the doc sections that carry the rule, and the EU timeline marks it as in force from 2 December 2026. The Japan date of 1 December 2026 is carried by the Google Play 2026 policy rounds (#2481, #626).
+
 ### Fixed
 
 - The plugin directory build fits the directory's new 500 KiB text cap for organizations that are not Verified. It was 1,448 KiB and was refused, and it is now 459 KiB. Nothing was removed. The skill, all rejection rules and recipes, the `references/` tree, the Apple and Google maps, the checklist, and the templates are still bundled. A new `directory/app-store-compliance/data/upcoming-deadlines.json` holds every open deadline with its dates and source, so the 90 day check needs no download. The 25 longer docs and the full `data/regulatory-deadlines.json` are no longer bundled. The skill reads them from this repository's main branch only when a step needs them. The README and `docs/PLUGIN-PRIVACY.md` now say so, and those requests carry no project data. Bundled JSON is written without whitespace. `scripts/build-directory-plugin.py --check` now refuses a build over 480 KiB of text, so CI fails before the directory does. Every path ever published for fetch is kept in `directory/published-fetch-paths.txt`, and the tests fail if one of those files leaves the repository, so installed copies never meet a missing file.
