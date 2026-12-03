@@ -7,20 +7,20 @@ from pathlib import Path
 import re
 import subprocess
 
+from idrules import bundle_problem, id_rules
 from intake import PENDING, question
 from leadtimes import lead_times
 from preflight import tool_checks
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
-BUNDLE = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\Z")
 SECRET_LIKE = re.compile(r"[@]|https?:|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
 YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
            ("ci", "CIが署名済み成果物を作る"))
 PLACES = (("github_pages", "GitHub Pages（公開リポジトリが必要）"), ("own_domain", "自分のドメイン"), ("other", "その他"))
-IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できません。"
-                "先に決めた名前が公開後もずっと残ります。")
+IRREVERSIBLE = ("Bundle ID / パッケージ名は、ストアにアプリを作った後は変更できない前提で決めてください。"
+                "Google Playのパッケージ名は公式に永続・再利用不可です。Appleは未確認です。")
 
 ROUNDS = (
     ("platforms", "対象とアプリ", (
@@ -28,12 +28,13 @@ ROUNDS = (
         question("app_source", "使うアプリ", "既存のアプリか、テスト用の新規か",
                  (("existing", "既存のアプリ"), ("new", "テスト用に新規"))),
         question("name", "アプリ名", "例　Simple Timer（連絡先やURLは入力しない）", group="start"))),
-    ("identity", "題材と識別子", (
-        question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS),
-        question("repo", "アプリのフォルダ", "この端末にあるアプリのソースの場所（絶対パス）", group="start"),
-        question("bundle", "Bundle ID / パッケージ名", "例　com.example.timer。後から変更できません", group="start"))),
-    ("release", "識別子の確認と最初の版", (
+    ("ids", "手続きのIDルールとID", (
+        question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のIDルールを読んでから決めます。例　com.example.timer", group="start"),)),
+    ("identity", "IDの確認と題材", (
         question("bundle_confirm", "上のBundle ID / パッケージ名で確定しますか", IRREVERSIBLE, YES_NO),
+        question("framework", "題材・フレームワーク", "ビルド方式を選びます", METHODS),
+        question("repo", "アプリのフォルダ", "この端末にあるアプリのソースの場所（絶対パス）", group="start"))),
+    ("release", "最初の版", (
         question("version", "最初の版", "例　1.0.0", group="start"),
         question("build", "ビルド番号", "例　1", group="start"))),
     ("accounts", "アカウントと端末", (
@@ -58,7 +59,8 @@ def slug(name):
     return value if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", value) else ""
 
 
-def clean(key, value):
+def clean(key, value, values=None):
+    values = values or {}
     if isinstance(value, list) and key == "platforms":
         value = ",".join(str(item) for item in value)
     if not isinstance(value, str) or len(value) > 300 or any(not c.isprintable() for c in value):
@@ -79,8 +81,9 @@ def clean(key, value):
         if SECRET_LIKE.search(value) or "/" in value or len(value) > 60 or not slug(value):
             raise ValueError("アプリ名は60字以内で、英数字を含め、連絡先やURLを入れないでください。")
     elif key == "bundle":
-        if not BUNDLE.fullmatch(value) or len(value) > 155:
-            raise ValueError("Bundle ID / パッケージ名は com.example.app のようにドットで区切ってください。")
+        problem = bundle_problem(value, platforms_of(values))
+        if problem or len(value) > 155:
+            raise ValueError(problem or "Bundle ID / パッケージ名は155字以内にしてください。")
     elif key == "version":
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", value):
             raise ValueError("版は 1.0.0 のような数字とドットで入力してください。")
@@ -99,8 +102,8 @@ def update(draft, answers):
     if not isinstance(answers, dict) or not answers or answers.keys() - FIELDS.keys():
         raise ValueError("表示された質問の項目だけを回答してください。")
     values = dict(draft.get("answers", {}))
-    for key, value in answers.items():
-        values[key] = clean(key, value)
+    for key in sorted(answers, key=lambda name: name != "platforms"):
+        values[key] = clean(key, answers[key], values)
     return {**{k: v for k, v in draft.items() if k not in ("written", "registered")}, "id": DRAFT_ID, "answers": values}
 
 
@@ -117,8 +120,12 @@ def current_round(values):
 
 
 def blockers(values):
-    return [FIELDS[key]["title"] for key in REQUIRED if values.get(key, PENDING) == PENDING
-            or key == "bundle_confirm" and values.get(key) != "yes"]
+    missing = [FIELDS[key]["title"] for key in REQUIRED if values.get(key, PENDING) == PENDING
+               or key == "bundle_confirm" and values.get(key) != "yes"]
+    bundle = values.get("bundle", PENDING)
+    if bundle != PENDING and bundle_problem(bundle, platforms_of(values)):
+        missing.append(FIELDS["bundle"]["title"] + "（選んだストアのIDルールに合いません）")
+    return missing
 
 
 def waits(values):
@@ -134,23 +141,44 @@ def waits(values):
     return rows
 
 
-def your_tasks(values):
-    """Work only the person can do on a store screen or account page, and what StoreGate does instead."""
-    tasks = []
+BROWSER = "browser"
+PERSON = "person"
+APPLE_CREATE = "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+APPLE_APP_ID = "https://developer.apple.com/help/account/identifiers/register-an-app-id"
+PLAY_CREATE = "https://support.google.com/googleplay/android-developer/answer/9859152"
+PLAY_TESTING = "https://support.google.com/googleplay/android-developer/answer/14151465"
+
+
+def procedures(values):
+    """Store-screen steps and who does each. The agent does the console steps through browser use; only what needs the
+    person (sign-in, agreements, payments, secrets, final approval) is theirs. See docs/BROWSER-PROCEDURES.md."""
+    steps = []
     platforms = platforms_of(values)
     if {"ios", "macos"} & set(platforms):
         if values.get("apple_account") == "none":
-            tasks.append("Apple Developer Program に本人が加入する（公式画面。審査や本人確認の日数は未確認）")
-        tasks.append("App Store Connect でアプリのレコードを本人が作成する（Bundle ID は後から変更不可）。APIキーを使う場合も本人が発行する")
+            steps.append((PERSON, "Apple Developer Program に加入する（本人確認・支払い・規約は本人。審査や日数は未確認）", ""))
+        steps.append((PERSON, "App Store Connect の最新の契約に、アカウントホルダーが同意する（同意するまでアプリを追加できません）", APPLE_CREATE))
+        steps.append((BROWSER, "Certificates, Identifiers & Profiles で Explicit App ID を登録する（必要な場合。アカウントホルダーか管理者の権限）", APPLE_APP_ID))
+        steps.append((BROWSER, "App Store Connect で New App を作成する（プラットフォーム、名前、言語、Bundle ID、SKU）。入力する前に、決めたIDを本人に最終確認する", APPLE_CREATE))
+        steps.append((PERSON, "APIキーを使う場合は、本人が発行してダウンロードする（.p8 は一度しか表示されません。チャットやリポジトリに貼らない）", ""))
     if "android" in platforms:
         if values.get("play_account") == "none":
-            tasks.append("Play Console の開発者アカウントを本人が作成する（個人か組織かは作成時に決まる）")
-        tasks.append("Play Console でアプリを本人が作成し、アプリIDと開発者IDを控える")
+            steps.append((PERSON, "Play Console の開発者アカウントを作成する（個人か組織かは作成時に決まる）", ""))
+        steps.append((BROWSER, "Play Console で Create app を実行する（名前、パッケージ名、既定の言語、アプリかゲームか、無料か有料か）。入力する前に、決めたIDを本人に最終確認する", PLAY_CREATE))
+        steps.append((PERSON, "Create app の宣言（デベロッパープログラムポリシー・米国輸出法・Play App Signing の利用規約）に同意し、サポート用メールを決める", PLAY_CREATE))
         if values.get("play_account") in ("personal", None, PENDING):
-            tasks.append("個人アカウントの場合は、12人のテスターを集めてクローズドテストを開始する（待機表示を参照）")
+            steps.append((PERSON, "個人アカウントの場合は、12人のテスターを集めてクローズドテストを始める（待機表示を参照）", PLAY_TESTING))
+    steps.append((BROWSER, "審査に必要な残りの入力（App Privacy、Data safety、年齢、価格・地域、掲載内容など）は、`resume` が示す項目ごとにブラウザ操作で入力する", ""))
+    steps.append((PERSON, "審査への提出と公開は、版ごとの承認（`approval-packet`）のあと、本人の承認で実行する", ""))
     if values.get("public_ready") != "yes":
-        tasks.append("サポートページとプライバシーポリシーを公開する（URLは掲載原稿に書く。ここには入力しない）")
-    return tasks
+        steps.append((PERSON, "サポートページとプライバシーポリシーを公開する（URLは掲載原稿に書く。ここには入力しない）", ""))
+    return [{"who": who, "text": text, "official_page": page} for who, text, page in steps]
+
+
+def your_tasks(values):
+    """Every store-screen step, worded with who does it. The Mac app shows this list as it is."""
+    label = {BROWSER: "ブラウザ操作で進める：", PERSON: "本人：" }
+    return [label[step["who"]] + step["text"] for step in procedures(values)]
 
 
 def git_output(repo, *argv):
@@ -217,7 +245,8 @@ def report(draft):
     values = draft.get("answers", {})
     number = current_round(values)
     repo = values.get("repo")
-    result = {"answers": values, "waits": waits(values),
+    result = {"answers": values, "waits": waits(values), "id_rules": id_rules(platforms_of(values)),
+              "procedures": procedures(values),
               "source": source_state(repo) if repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
     if number is None:

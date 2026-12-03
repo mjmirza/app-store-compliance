@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 import start as guide
-from storegate import BUNDLE, database, execute, fetch
+from storegate import database, execute, fetch, save_config
 
 
 class StartTests(unittest.TestCase):
@@ -23,6 +23,11 @@ class StartTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def folder_reset(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.folder = Path(temporary.name) / "workspace"
+
     def start(self, answers=None, **flags):
         args = argparse.Namespace(command="start", answers_json=None if answers is None else json.dumps(answers),
                                   **{"finish": False, "register": False, **flags})
@@ -31,7 +36,7 @@ class StartTests(unittest.TestCase):
 
     def answer_all(self, **extra):
         values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
-                  "repo": str(self.repo), "bundle": "dev.storegatetest.simple_timer", "bundle_confirm": "yes",
+                  "repo": str(self.repo), "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes",
                   "version": "1.0.0", "build": "1", "apple_account": "have", "play_account": "personal", "mac": "no",
                   "support_place": "github_pages", "policy_place": "github_pages", "public_ready": "no"}
         return self.start({**values, **extra})
@@ -45,7 +50,7 @@ class StartTests(unittest.TestCase):
     def test_rounds_advance_and_stay_resumable_across_calls(self):
         self.start({"platforms": "ios, android", "app_source": "new", "name": "Simple Timer"})
         report = self.start()
-        self.assertEqual("identity", report["round"]["key"])
+        self.assertEqual("ids", report["round"]["key"])
         self.assertEqual("android,ios", report["answers"]["platforms"])
         self.assertTrue(all(len(self.start()["round"]["questions"]) <= 3 for _ in range(1)))
 
@@ -64,13 +69,67 @@ class StartTests(unittest.TestCase):
                 self.start(answers)
         self.assertEqual({}, self.start()["answers"])
 
-    def test_bundle_pattern_matches_the_registration_rule(self):
-        self.assertEqual(BUNDLE.pattern, guide.BUNDLE.pattern)
+    def test_the_id_comes_second_with_its_rules_shown_from_the_first_round(self):
+        first = self.start()
+        self.assertEqual(["android", "apple"], sorted({row["family"] for row in first["id_rules"]}))
+        second = self.start({"platforms": "ios", "app_source": "new", "name": "Simple Timer"})
+        self.assertEqual("ids", second["round"]["key"])
+        self.assertEqual(["bundle"], [q["key"] for q in second["round"]["questions"]])
+        self.assertEqual({"apple"}, {row["family"] for row in second["id_rules"]})
+        self.assertIn("APPLE-BUNDLE-ID-CHARACTERS", [row["id"] for row in second["id_rules"]])
+
+    def test_an_id_a_chosen_store_refuses_is_refused_with_the_reason_and_a_fix(self):
+        self.start({"platforms": "ios,android", "app_source": "new", "name": "Simple Timer"})
+        with self.assertRaises(ValueError) as caught:
+            self.start({"bundle": "dev.storegatetest.simple_timer"})
+        self.assertIn("Apple", str(caught.exception))
+        self.assertIn("dev.storegatetest.simpletimer", str(caught.exception))
+        self.assertNotIn("bundle", self.start()["answers"])
+        self.start({"bundle": "dev.storegatetest.simpletimer"})
+
+    def test_the_same_id_is_judged_per_chosen_store(self):
+        for platforms, bundle, ok in (("android", "dev.store_gate.app", True), ("ios", "dev.store_gate.app", False),
+                                      ("ios", "dev.store-gate.app", True), ("android", "dev.store-gate.app", False),
+                                      ("android", "dev.1store.app", False), ("ios", "dev.1store.app", True)):
+            with self.subTest(platforms=platforms, bundle=bundle):
+                self.folder_reset()
+                self.start({"platforms": platforms, "app_source": "new", "name": "Simple Timer"})
+                if ok:
+                    self.assertEqual(bundle, self.start({"bundle": bundle})["answers"]["bundle"])
+                else:
+                    with self.assertRaises(ValueError):
+                        self.start({"bundle": bundle})
+
+    def test_an_id_saved_before_the_rules_existed_blocks_registration_files(self):
+        self.answer_all()
+        with database(self.folder) as db:
+            row = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
+            draft = json.loads(row["data"])
+            draft["answers"]["bundle"] = "dev.storegatetest.simple_timer"
+            save_config(db, "settings", draft)
+        report = self.start()
+        self.assertEqual("incomplete", report["state"])
+        self.assertTrue(any("IDルール" in item for item in report["blockers"]))
+        with self.assertRaises(ValueError):
+            self.start(finish=True)
+
+    def test_every_console_step_names_who_does_it_and_the_agent_uses_the_browser(self):
+        report = self.answer_all(public_ready="no")
+        who = {step["who"] for step in report["procedures"]}
+        self.assertEqual({"browser", "person"}, who)
+        browser = [step for step in report["procedures"] if step["who"] == "browser"]
+        self.assertTrue(any("New App" in step["text"] for step in browser))
+        self.assertTrue(any("Create app" in step["text"] for step in browser))
+        for step in report["procedures"]:
+            if any(word in step["text"] for word in ("契約", "規約", "発行", "承認", "加入")):
+                self.assertEqual("person", step["who"], step["text"])
+        self.assertEqual(len(report["procedures"]), len(report["your_tasks"]))
+        self.assertTrue(all(task.startswith(("ブラウザ操作で進める：", "本人：")) for task in report["your_tasks"]))
 
     def test_bundle_must_be_confirmed_before_files_are_made(self):
         self.answer_all(bundle_confirm="no")
         self.assertEqual("incomplete", self.start()["state"])
-        self.assertIn("変更できません", " ".join(self.start()["notes"]))
+        self.assertIn("変更できない前提", " ".join(self.start()["notes"]))
 
     def test_android_personal_account_shows_the_verified_wait_and_a_task(self):
         report = self.answer_all()
@@ -111,7 +170,7 @@ class StartTests(unittest.TestCase):
         self.assertIn("simple-timer/android/1.0.0/1/closed", result["releases"])
         with database(self.folder) as db:
             profile = fetch(db, "profiles", "simple-timer")
-            self.assertEqual("dev.storegatetest.simple_timer", profile["targets"]["ios"]["bundle"])
+            self.assertEqual("dev.storegatetest.simpletimer", profile["targets"]["ios"]["bundle"])
             release = fetch(db, "releases", "simple-timer/ios/1.0.0/1/production")
             self.assertEqual("production", release["track"])
 

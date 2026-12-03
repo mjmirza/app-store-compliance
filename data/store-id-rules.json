@@ -1,0 +1,94 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-02",
+  "description": "Rules for the IDs and names a person types while creating an app in a store, each tied to the official page it was read from. StoreGate shows them before the first ID is chosen, because an ID can be fixed for good once the app exists. An entry with status unverified states no format: StoreGate shows it as unconfirmed with the page to check.",
+  "id_rules": [
+    {
+      "id": "APPLE-BUNDLE-ID-CHARACTERS",
+      "family": "apple",
+      "field": "bundle_id",
+      "status": "verified",
+      "title": "Bundle ID characters",
+      "requirement": "The bundle ID may contain only alphanumeric characters (A-Z, a-z, 0-9), hyphens (-) and periods (.). Reverse-DNS format is typical. Bundle IDs are case-insensitive. An underscore is not allowed.",
+      "pattern": "[A-Za-z0-9.-]+",
+      "source_url": "https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleidentifier",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from Apple Developer Documentation (CFBundleIdentifier), the store operator's own page. AGENTS.md does not list store operators in its trust hierarchy; treated as primary for Apple's own rules only. The two-segment requirement StoreGate also applies is a house rule, not Apple's."
+    },
+    {
+      "id": "ANDROID-APPLICATION-ID-FORMAT",
+      "family": "android",
+      "field": "package_name",
+      "status": "verified",
+      "title": "Android application ID (package name) format",
+      "requirement": "It must have at least two segments (one or more dots). Each segment must start with a letter. All characters must be alphanumeric or an underscore [a-zA-Z0-9_]. A hyphen is not allowed. Do not change the application ID after publishing: Google Play treats the next upload as a new app.",
+      "pattern": "[A-Za-z][A-Za-z0-9_]*",
+      "source_url": "https://developer.android.com/build/configure-app-module",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from Android Developers (Configure the app module, page dated 2026-11-12), the platform operator's own page. Treated as primary for Android's own rules only."
+    },
+    {
+      "id": "GOOGLE-PLAY-PACKAGE-NAME-PERMANENT",
+      "family": "android",
+      "field": "package_name",
+      "status": "verified",
+      "title": "Play package names are permanent",
+      "requirement": "Package names for app files are unique and permanent. They cannot be deleted or re-used. Enter the package name when creating the app in Play Console.",
+      "irreversible": true,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from Play Console Help (Create and set up your app), the store operator's own page. Treated as primary for Google Play's own rules only."
+    },
+    {
+      "id": "GOOGLE-PLAY-APP-NAME",
+      "family": "android",
+      "field": "store_name",
+      "status": "verified",
+      "title": "Play app name",
+      "requirement": "The app name on Google Play has a limit of 30 characters (full-width and half-width count the same). It can be changed later. One localized name per language is allowed.",
+      "max_length": 30,
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from Play Console Help (Create and set up your app), the store operator's own page."
+    },
+    {
+      "id": "APPLE-APP-NAME-UNIQUE",
+      "family": "apple",
+      "field": "store_name",
+      "status": "verified",
+      "title": "App Store app name is used once per localization",
+      "requirement": "An app name can be used for one app per localization. If an app in your account already uses the name, update that app's name or remove that app record before using it again. If another developer uses the name and you hold trademark rights, a claim can be submitted.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app",
+      "verified_on": "2026-12-02",
+      "source_note": "Read directly from App Store Connect Help (Add a new app, FAQs), the store operator's own page. The name length limit is not stated on that page and is not claimed here."
+    },
+    {
+      "id": "APPLE-APP-NAME-LENGTH",
+      "family": "apple",
+      "field": "store_name",
+      "status": "unverified",
+      "title": "App Store app name length",
+      "requirement": "Not confirmed. The Add a new app page does not state a length limit; read the platform version information page before typing a long name.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information"
+    },
+    {
+      "id": "APPLE-SKU-FORMAT",
+      "family": "apple",
+      "field": "sku",
+      "status": "unverified",
+      "title": "App Store Connect SKU format and whether it can change",
+      "requirement": "Not confirmed. The New App dialog asks for an SKU, but the Add a new app page does not state its format or whether it can be changed later. Read the official page before choosing one.",
+      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+    },
+    {
+      "id": "APPLE-BUNDLE-ID-CHANGE",
+      "family": "apple",
+      "field": "bundle_id",
+      "status": "unverified",
+      "title": "Whether an App Store bundle ID can change after the app record exists",
+      "requirement": "Not confirmed. Decide it as if it cannot change, and read the official page to check.",
+      "irreversible": true,
+      "source_url": "https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app"
+    }
+  ]
+}

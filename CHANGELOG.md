@@ -4,6 +4,16 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Changed
+
+- `start` now asks for the Bundle ID / package name in its second round, right after the platforms, and shows the ID rules of the chosen stores beside the question (`id_rules`). It refuses an ID that a chosen store refuses, with the reason and a corrected example. Before, the check let hyphens and underscores through for both stores, so `dev.storegatetest.simple_timer` was accepted although Apple allows only letters, digits, hyphens and periods in a bundle ID, and a Flutter app's iOS target had already been generated as `dev.storegatetest.simpleTimer`. The same per-store rule now applies when a profile is registered (`register`) and when `--finish` writes the files, so a draft saved earlier with an ID the store refuses is reported as incomplete. The rounds are now: targets and name, ID, ID confirmation with framework and folder, first version, accounts, public pages.
+- `start` words every store-screen step with who does it, and returns the same list as `procedures` (`who` is `browser` or `person`). Console steps are done by the agent through browser use; only sign-in, agreements, payments and identity, keys and secrets, the testers, and the final approval stay with the person. `your_tasks` keeps its keys and now carries every step, each starting with the owner.
+
+### Added
+
+- `data/store-id-rules.json` holds the ID and name rules read from the operators' own pages, each with its `source_url` and `verified_on` (Apple bundle ID characters, Android application ID format, Google Play package names being permanent, the Play app name limit of 30, App Store app names being used once per localization). Rules not read from an official page (the App Store name length, the SKU format, whether a bundle ID can change) are listed as unverified with no format. `scripts/validate.py` checks the file like the lead-time file, and `desktop/build.sh` copies the new `idrules.py` into the Mac app.
+- `docs/BROWSER-PROCEDURES.md` and a section in `AGENTS.md` state that store procedures are done through browser use, what stays with the person, and that an ID fixed for good is shown to the person before it is typed.
+
 ### Fixed
 
 - `check-delivery-ui.sh` failed with "保存後にシートが閉じません" on a Mac because the GUI check waited only 5.6 seconds for a sheet to close after a save. The wait is now 48 seconds. With that change the whole GUI check passed on an arm64 Mac (intake save and reopen, preflight, invitation, QA history, approval packet). Why a save takes longer than 5.6 seconds there is not yet known.

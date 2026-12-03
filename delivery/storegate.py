@@ -23,6 +23,7 @@ from builds import (build_commands, build_host, digest, file_identity, git_sourc
 from intake import (BASE, DECLARATIONS, REUSABLE, WORLDWIDE, checklist, identity as intake_identity,
                     open_questions, registration_matches, save_answers, unresolved as unanswered)
 import fixplan
+from idrules import bundle_problem
 from jdk import resolve_jdk
 from leadtimes import lead_times
 from preflight import (auth_checks, build_inputs, build_outputs, capacity_checks, device_choices, device_inventory,
@@ -47,7 +48,6 @@ MANUAL = {
     "storefront": "保存済みのビルド、掲載内容、価格、地域、公開方法の照合",
 }
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
-BUNDLE = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)+\Z")
 REGISTRATION_CHANGED = "ストア登録先が変わりました。対象版の配信設定を再登録してください。"
 
 
@@ -103,8 +103,9 @@ def profile_from(source):
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
         fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id")
-        if not BUNDLE.fullmatch(target["bundle"]):
-            raise ValueError("Bundle ID / applicationId を確認してください。")
+        problem = bundle_problem(target["bundle"], [platform])
+        if problem:
+            raise ValueError(problem)
         if target["build_method"] not in {"flutter", "xcode", "gradle", "ci"}:
             raise ValueError("ビルド方式を確認してください。")
         for name in ("store_id", "provider", "auth_env", "team_id", "issuer_id", "transporter_key_id"):
