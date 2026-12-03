@@ -29,7 +29,7 @@ enum OnboardingPage: String, Codable, CaseIterable, Identifiable {
         case .welcome: "配信までの道順を、ひとつずつ"
         case .goal: "いま、気になるのは？"
         case .match: "あなたに合う、準備の入口から"
-        case .identity: "Macの配信準備を、この場所に"
+        case .identity: "配信の準備を、この場所に"
         case .nextTask: "次にすることが、見つかる"
         case .remainingChecks: "残る確認を、見渡せる"
         case .register: "登録する"
@@ -44,7 +44,7 @@ enum OnboardingPage: String, Codable, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .welcome: "Mac App Storeへの準備を、次にやることから。"
+        case .welcome: "ストアへの配信準備を、次にやることから。"
         case .identity: "作業と確認結果を、アプリごとに残せます。"
         case .nextTask: "案件を開くと、次の作業から再開できます。"
         case .remainingChecks: "確認していない項目を、一覧で見返せます。"

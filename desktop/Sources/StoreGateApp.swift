@@ -152,6 +152,7 @@ private struct StoreGateEntry: View {
     @State private var showingOnboarding: Bool
     @State private var startNewProject = false
     @State private var showingShared = true
+    @State private var startAdding = false
     let workspace: URL
 
     init(delivery: DeliveryStore, sample: ReleaseStore, onboarding: OnboardingStore, workspace: URL) {
@@ -169,8 +170,8 @@ private struct StoreGateEntry: View {
             if showingOnboarding {
                 OnboardingView(store: onboarding) { destination in
                     showingOnboarding = false
-                    startNewProject = destination == .createProject
-                    showingShared = !startNewProject
+                    startAdding = destination == .createProject
+                    showingShared = true
                 }
             } else if showingSample {
                 VStack(spacing: 0) {
@@ -185,8 +186,11 @@ private struct StoreGateEntry: View {
                     ReleaseWindow(store: sample)
                 }
             } else if showingShared {
-                SharedDeliveryView(workspace: workspace, openMac: { showingShared = false })
-                    .toolbar { Button("Mac App Storeの従来の案件") { showingShared = false } }
+                SharedDeliveryView(workspace: workspace, delivery: delivery, startAdding: $startAdding,
+                                   openMac: { id in delivery.select(id); showingShared = false },
+                                   newMacProject: { delivery.select(nil); startNewProject = true; showingShared = false },
+                                   openOnboarding: { openGuide(at: .welcome) },
+                                   openSample: { showingSample = true })
             } else {
                 WorkspaceShell(store: delivery, openSample: { showingSample = true },
                                openOnboarding: { openGuide(at: .welcome) },
@@ -194,7 +198,12 @@ private struct StoreGateEntry: View {
                                onboardingFocus: onboarding.state.focus,
                                hasPracticed: onboarding.state.hasPracticed,
                                startNewProject: $startNewProject)
-                    .toolbar { Button("配信案件一覧") { showingShared = true } }
+                    .toolbar {
+                        if delivery.workspace.lastProject == nil { Button("配信案件に戻る") { showingShared = true } }
+                    }
+                    .onChange(of: delivery.workspace.lastProject) { old, new in
+                        if old != nil && new == nil && !startNewProject { showingShared = true }
+                    }
             }
         }
     }

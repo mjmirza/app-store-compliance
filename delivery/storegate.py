@@ -1620,6 +1620,9 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "start":
         row = db.execute("SELECT data FROM settings WHERE id = ?", (guide.DRAFT_ID,)).fetchone()
         draft = json.loads(row["data"]) if row else {"id": guide.DRAFT_ID, "answers": {}}
+        if draft.get("registered") and not (args.finish or args.register):
+            # A registered draft is used up: the next call starts the questions for another app.
+            draft = {"id": guide.DRAFT_ID, "answers": {}}
         if args.answers_json is not None:
             try:
                 answers = json.loads(args.answers_json)

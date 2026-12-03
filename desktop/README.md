@@ -49,7 +49,7 @@ Macソース監査は `python3 scripts/macos-source-audit.py "/path/to/mac-app"`
 
 ## 複数アプリの配信案件
 
-起動後の「配信案件」から、既存アプリと対象版の設定を登録できます。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `STOREGATE_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
+起動後の「配信案件」に、すべての案件が1つの一覧で並びます。「アプリを追加」で質問に答えて登録します。設定ファイル（JSON）の読み込み、Mac専用の手順、サンプルは「その他」にあります。案件の画面は、状態、次にすること（ボタン1つ）、折りたたまれた「詳細と操作」の順に表示します。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `STOREGATE_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
 
 初回は対象版の「配信前の事前確認」から、アプリ登録、認証、署名の設定、申告準備を確認します。CLIでは `preflight <ID>` です。読み取り権限を照合する場合だけ「APIで読み取り照会」または `preflight <ID> --store` を選びます。管理画面で確認した登録・権限は「アカウント・権限」、申告案と担当者は「申告の準備」に記録できます。申告をストアで確定したあとに「担当者による申告」を記録します。 [Appleのアプリプライバシー](https://developer.apple.com/app-store/app-privacy-details/) · [Appleの輸出コンプライアンス](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance) · [Google Playのアプリのコンテンツ](https://support.google.com/googleplay/android-developer/answer/9859455)
 
@@ -138,7 +138,7 @@ python3 delivery/storegate.py approval-packet example/ios/1.0.0/1/production --a
 ~~~
 
 - `intake` の回答は項目の `key` と選択肢の `value` を使います。未定は `pending`、表示された項目の該当なしは `na` です。テスト計画は「端末名: 操作, 操作」を改行で区切ります。編集競合を検出するには、取得した `revision` を `--revision` で渡します。
-- 案件の左の一覧にある「初回ガイド…」は、未登録のアプリの質問（対象ストア、識別子、アカウント、公開ページ）を少しずつ聞き、途中で閉じても続きから再開できます。内部では `storegate.py start` を呼び、登録はこの Mac だけに行い、ストアには何も送りません。URL・メール・鍵は入力しません。
+- 配信案件の左の一覧にある「アプリを追加」は、未登録のアプリの質問（対象ストア、識別子、アカウント、公開ページ）を少しずつ聞き、途中で閉じても続きから再開できます。内部では `storegate.py start` を呼び、登録はこの Mac だけに行い、ストアには何も送りません。URL・メール・鍵は入力しません。
 - 案件の詳細にある「ストア側のIDを登録…」は、ストアでアプリを作った後に分かるID（Apple ID、チームID、Play ConsoleのIDなど）の不足項目と確認場所を表示し、入力したIDだけを `storegate.py store-ids` で登録します。鍵・パスワード・認証用ファイルの中身は入力せず、登録済みのIDは変更できません。
 - 複数ストアを対象にする場合は、本人が確認した版のIDだけを `kickoff` にまとめて渡します。`platforms` に対象、各版の `open_questions` に未解決・変更された質問が表示されます。登録済みの回答や読み取れた事実は `intake` と `store_conditions` で参照します。`--store` は読み取りを許可された場合にだけ追加します。
 - `resume` の手順には、対象のアプリ・版・ビルド・トラック、実行担当、影響、再開条件が含まれます。Play APIの編集検証、Play Consoleのレビューでの下書き保存、テスト配信開始はそれぞれ公式画面での効果を照合します。Appleの審査用下書きへの追加は下書きの照合として扱います。

@@ -95,7 +95,8 @@ struct ResumePane: View {
 
     var body: some View {
         if let first = steps.first {
-            task(first)
+            // The title and reason are already shown above as 次にすること.
+            task(first, summarized: true)
             if steps.count > 1 {
                 DisclosureGroup("残りの作業 \(steps.count - 1)件") {
                     ForEach(steps.dropFirst()) { remaining in
@@ -123,12 +124,14 @@ struct ResumePane: View {
         }
     }
 
-    private func task(_ step: HandoffStep) -> some View {
+    private func task(_ step: HandoffStep, summarized: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text([step.title, step.device].compactMap { $0 }.joined(separator: " · ")).font(.headline)
+            if !summarized {
+                Text([step.title, step.device].compactMap { $0 }.joined(separator: " · ")).font(.headline)
+            }
             Text([step.stateLabel, step.ownerLabel].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.callout).foregroundStyle(.secondary)
-            Text(step.reason)
+            if !summarized { Text(step.reason) }
             if step.state != "complete" {
                 if let impact = step.impact { Text(impact).font(.callout) }
                 Text(step.resume_when).foregroundStyle(.secondary)

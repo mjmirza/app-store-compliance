@@ -41,6 +41,14 @@ class StartTests(unittest.TestCase):
                   "support_place": "github_pages", "policy_place": "github_pages", "public_ready": "no"}
         return self.start({**values, **extra})
 
+    def test_a_registered_draft_gives_way_to_the_next_app(self):
+        self.answer_all()
+        self.start(finish=True)
+        self.assertEqual("registered", self.start(register=True)["state"])
+        report = self.start()
+        self.assertEqual({}, report["answers"])
+        self.assertEqual(1, report["round"]["number"])
+
     def test_first_round_asks_for_platforms_first_with_at_most_three_questions(self):
         report = self.start()
         self.assertEqual("in_progress", report["state"])
