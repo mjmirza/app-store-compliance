@@ -9,33 +9,35 @@ struct OnboardingChecks {
         defer { try? FileManager.default.removeItem(at: root) }
 
         var flow = OnboardingState()
-        precondition(flow.pages.count == 13 && Set(flow.pages).count == 13)
-        precondition(flow.pages.filter { [.register, .verify, .record].contains($0) } == [.register, .verify, .record])
-        precondition(!flow.choose(.starting) && !flow.practice())
-        precondition(flow.advance(from: .welcome) && flow.page == .goal)
-        precondition(!flow.advance(from: .goal))
-        precondition(flow.choose(.checks) && flow.page == .goal)
-        precondition(flow.mediumPraiseIndex == 0)
-        precondition(flow.advance(from: .goal) && flow.page == .match)
-        precondition(flow.headline.contains(OnboardingFocus.checks.title))
-        precondition(flow.pages[4] == .remainingChecks)
-        precondition(!flow.advance(from: .goal), "A delayed task must not advance a second page")
-        for page in flow.pages {
-            flow.page = page
-            precondition(flow.dotWindow.count <= 5 && flow.dotWindow.contains(flow.index))
-        }
-        precondition(flow.dotWindow.upperBound == flow.pages.count)
-        flow.page = .practice
-        precondition(!flow.advance(from: .practice))
+        precondition(flow.pages == [.welcome, .stores, .start])
+        precondition(!flow.practice() && !flow.finish(.completed))
+        precondition(flow.advance(from: .welcome) && flow.page == .stores)
+        precondition(!flow.advance(from: .welcome), "A repeated action must not advance a second page")
+        precondition(flow.advance(from: .stores) && flow.page == .start && !flow.advance(from: .start))
+        precondition(flow.back() && flow.page == .stores)
+        precondition(flow.restart(at: .practice) && flow.pages == [.practice, .practiceResult])
+        precondition(!flow.advance(from: .practice) && !flow.finish(.completed))
         precondition(flow.practice() && flow.hasPracticed && flow.practicedThisRun)
-        precondition(flow.mediumPraiseIndex == 1)
         precondition(flow.advance(from: .practice) && flow.page == .practiceResult)
         precondition(flow.back() && flow.page == .practice)
-        precondition(!flow.finish(.completed))
         precondition(flow.finish(.deferred) && flow.isComplete)
         precondition(flow.restart(at: .practice) && flow.isComplete && !flow.practicedThisRun && flow.hasPracticed)
         precondition(!flow.advance(from: .practice), "A replay must wait for this run's practice")
+        precondition(flow.practice() && flow.advance(from: .practice) && flow.finish(.completed))
         precondition(!flow.restart(at: .start))
+
+        // 13ページ版が保存した状態（廃止したページと項目を含む）も読める。
+        let legacyURL = root.appendingPathComponent("legacy.json")
+        for (saved, expected) in [("goal", OnboardingPage.welcome), ("record", .welcome), ("expectation", .start),
+                                  ("practice", .practice), ("start", .start)] {
+            try Data("""
+            {"version":1,"completedVersion":0,"page":"\(saved)","focus":"checks","practicedThisRun":false,
+             "hasPracticed":true,"mediumPraiseIndex":2,"largePraiseIndex":2,"counters":{"view.goal":1}}
+            """.utf8).write(to: legacyURL)
+            let legacy = OnboardingStore(url: legacyURL)
+            precondition(!legacy.loadFailed && legacy.state.page == expected && legacy.state.focus == .checks)
+            precondition(legacy.state.hasPracticed && legacy.state.counters["view.goal"] == 1)
+        }
 
         let skippedURL = root.appendingPathComponent("skipped/onboarding-state.json")
         let skipped = OnboardingStore(url: skippedURL)
@@ -59,38 +61,22 @@ struct OnboardingChecks {
         let completeURL = root.appendingPathComponent("complete.json")
         let complete = OnboardingStore(url: completeURL)
         complete.visit()
-        precondition(complete.advance(from: .welcome) && complete.choose(.starting))
-        precondition(complete.advance(from: .goal))
-        while complete.state.page != .practice {
-            precondition(complete.advance(from: complete.state.page))
-        }
-        precondition(complete.practice())
-        while complete.state.page != .start {
-            precondition(complete.advance(from: complete.state.page))
-        }
+        precondition(complete.advance(from: .welcome) && complete.advance(from: .stores))
         precondition(complete.finish(.completed))
         let completedAgain = OnboardingStore(url: completeURL)
-        precondition(completedAgain.state.focus == .starting && completedAgain.state.hasPracticed && completedAgain.state.isComplete)
-        precondition(completedAgain.state.counters["view.welcome"] == 1)
+        precondition(completedAgain.state.isComplete && completedAgain.state.counters["view.welcome"] == 1)
         precondition(completedAgain.state.counters["finish.completed"] == 1)
-        precondition(!completedAgain.state.counters.keys.contains { $0.contains("starting") || $0.contains("exploring") })
         precondition(!FileManager.default.fileExists(atPath: root.appendingPathComponent("delivery-workspace.json").path))
-        let firstPraise = completedAgain.state.largePraiseIndex
         precondition(completedAgain.restart(at: .welcome) && completedAgain.state.completion == nil)
         completedAgain.leave()
         precondition(completedAgain.state.counters["leave.welcome"] == 1 && completedAgain.state.isComplete)
-        var replay = completedAgain.state
-        precondition(replay.restart(at: .welcome))
-        replay.page = .start
-        precondition(replay.finish(.completed) && replay.largePraiseIndex != firstPraise)
 
         let resumeURL = root.appendingPathComponent("resume.json")
         let resume = OnboardingStore(url: resumeURL)
-        precondition(resume.advance(from: .welcome) && resume.choose(.checks))
-        precondition(resume.advance(from: .goal) && resume.advance(from: .match))
+        precondition(resume.advance(from: .welcome))
         let resumed = OnboardingStore(url: resumeURL)
-        precondition(resumed.state.page == .identity && resumed.state.focus == .checks && !resumed.state.isComplete)
-        precondition(resumed.back() && resumed.state.page == .match)
+        precondition(resumed.state.page == .stores && !resumed.state.isComplete)
+        precondition(resumed.back() && resumed.state.page == .welcome)
 
         // A stale window cannot overwrite completion saved by another window.
         let sharedURL = root.appendingPathComponent("shared.json")
@@ -100,7 +86,7 @@ struct OnboardingChecks {
         precondition(!b.finish(.skipped) && b.problem != nil && !b.state.isComplete)
         b.reload()
         precondition(b.finish(.skipped))
-        precondition(!a.choose(.starting) && a.problem != nil)
+        precondition(!a.advance(from: .stores) && a.problem != nil)
         precondition(OnboardingStore(url: sharedURL).state.isComplete)
 
         let brokenURL = root.appendingPathComponent("broken.json")
@@ -139,6 +125,6 @@ struct OnboardingChecks {
         var counters = OnboardingState(); counters.counters["test"] = Int.max
         counters.count("test")
         precondition(counters.counters["test"] == 1_000_000)
-        print("Onboarding: choices, three steps, practice/defer/skip, resume, version gates, conflicts and failed storage passed.")
+        print("Onboarding: three pages, practice/defer/skip, legacy states, resume, version gates, conflicts and failed storage passed.")
     }
 }

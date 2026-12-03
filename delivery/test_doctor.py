@@ -26,12 +26,14 @@ class DoctorTests(unittest.TestCase):
 
     def test_missing_tools_say_what_to_do_and_nothing_is_installed_or_started(self):
         with patch("preflight.shutil.which", return_value=None), \
-             patch("preflight.subprocess.run") as started, patch("preflight.sys.platform", "linux"):
+             patch("preflight.subprocess.run") as started, patch("preflight.sys.platform", "linux"), \
+             patch("jdk.platform.system", return_value="Linux"):
             rows = by_name(tool_checks(["ios", "android"], {"build_method": "flutter"}))
         started.assert_not_called()
         self.assertEqual("blocked", rows["tool_flutter"]["state"])
         self.assertIn("Mac", rows["tool_xcode"]["next"])
         self.assertFalse(rows["tool_xcode"]["found"])
+        self.assertEqual("blocked", rows["tool_jdk"]["state"])
         self.assertEqual("blocked", rows["tool_android_sdk"]["state"])
         self.assertIn("Linux", rows["tool_where"]["message"])
 

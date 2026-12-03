@@ -102,7 +102,7 @@ struct SharedDeliveryUIChecks {
         try await click("intake-edit", in: window)
         let platform = try await anchor("intake-platform")
         guard platform.window === window.attachedSheet else { throw Failure(description: "開始時の対応プラットフォームを確認できません") }
-        try await type("JPY 400", at: "intake-price", in: window, replacing: true)
+        try await type("400", at: "intake-price", in: window, replacing: true)
         try await click("intake-save", in: window)
         try await waitForSheetToClose(window)
         let saved = try cli(workspace, ["intake", ios])["intake"] as? [String: Any]
