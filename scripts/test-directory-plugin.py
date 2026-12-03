@@ -111,7 +111,7 @@ class Committed(unittest.TestCase):
     def test_published_fetch_paths_still_exist(self):
         path = os.path.join(bdp.ROOT, bdp.PUBLISHED_FETCH_LIST)
         with open(path, encoding="utf-8") as f:
-            published = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+            published = [line.strip() for line in f if line.strip() and not line.startswith("#")]
         for p in published:
             self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p + " was published for fetch and must stay")
         # Append only. Every line already on main must still be in the list.
@@ -122,7 +122,7 @@ class Committed(unittest.TestCase):
                 capture_output=True, text=True,
             )
             if got.returncode == 0:
-                on_main = [l.strip() for l in got.stdout.splitlines() if l.strip() and not l.startswith("#")]
+                on_main = [line.strip() for line in got.stdout.splitlines() if line.strip() and not line.startswith("#")]
                 removed = sorted(set(on_main) - set(published))
                 self.assertEqual(removed, [], "lines removed from " + rel)
                 break
