@@ -4132,21 +4132,48 @@ def raw_text_bad(s):
     return False
 
 
-def occ_file_bad(path):
-    # A file that may rewrite the UI object. A file that cannot be read, or is not UTF-8 text, counts.
+BIN_TRIGGERS = [b"RevenueCatUI", b"presentPaywall", b"./", b"import(", b"require(", b"\\u"] + [x.encode() for x in JS_UI]
+
+
+def barrel_names(paths):
+    # Names a binary file could use to reach a barrel: each .mjs or .mts file naming a UI package, and its folder for an index.
+    out = set()
+    for x in paths:
+        if not x.endswith((".mjs", ".mts")):
+            continue
+        try:
+            with open(x, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if any(u.encode() in data for u in JS_UI):
+            base = os.path.basename(x)
+            out |= {base.encode(), base.rsplit(".", 1)[0].encode()}
+            if base.startswith("index."):
+                out.add(os.path.basename(os.path.dirname(x)).encode())
+    return out
+
+
+def occ_file_bad(path, names=frozenset()):
+    # A file that may rewrite the UI object. An unreadable file counts, and so does a binary one naming a trigger.
     try:
         with open(path, "rb") as fh:
             data = fh.read()
-        if b"\0" in data:
-            return True
-        s = data.decode("utf-8")
+        try:
+            s = None if b"\0" in data else data.decode("utf-8")
+        except UnicodeDecodeError:
+            s = None
+        if s is None:
+            return any(t in data for t in BIN_TRIGGERS) or any(n and n in data for n in names)
         if s.isascii() and "\r" not in s.replace("\r\n", "") and path.endswith(JS_EXT):
             toks = toks_of(path)
             if toks is not None and allowlisted(toks):
                 return False
         return raw_text_bad(s)
-    except (OSError, UnicodeDecodeError, RecursionError, MemoryError):
+    except (OSError, RecursionError, MemoryError):
         return True
+
+
 def all_js():
     # Every scanned file, NUL separated on fd 3. A missing list counts as a rewrite.
     try:
@@ -4179,7 +4206,8 @@ def main():
     # A newly followed barrel clears only when no scanned file names the UI object outside an import or a direct call.
     if strict:
         paths = all_js()
-        if paths is None or any(occ_file_bad(x) for x in paths):
+        names = barrel_names(paths or [])
+        if paths is None or any(occ_file_bad(x, names) for x in paths):
             return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:

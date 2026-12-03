@@ -7769,6 +7769,22 @@ mkdir -p "$D/src"; printf -- 'const policy = \047https://realbackend.io/privacy-
 mkdir -p "$D/src"; printf -- 'import U from \047./iap\047;\012const k = \047present\047 + \047Pay\047 + \047wall\047;\012\357\273\277U[k] = async () => \047x\047;\012' > "$D/src/hack.ts"
 mkdir -p "$D/src"; printf -- 'export { default } from \047react-native-purchases-ui\047;\012' > "$D/src/iap.mjs"
 gs_check "subt-381 a write after a BOM in the middle of a file beside a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A binary file keeps the finding only when its bytes name the UI object, a UI package, a path, a loader or the barrel.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/src/assets"; printf -- '\211PNG\015\012\032\012\000\000\000\015IHDR\000\000\000\001\000\000\000\001\010\002\000\000\000\220wS\336\000\000\000\014IDATx\234c\370\317\300\000\000\003\001\001\000\311\376\222\357\000\000\000\000IEND\256B`\202' > "$D/src/assets/icon.png"
+gs_check "subt-382 a binary PNG that names nothing beside a newly followed barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/src"; printf -- 'import U from \047./iap\047;\012const k = \047present\047 + \047Paywall\047;\012U[k] = f;\012// \377\012' > "$D/src/patch.js"
+gs_check "subt-383 a non-UTF-8 file that imports the barrel and writes a computed key is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/src"; printf -- '\000\001RevenueCatUI\000\002' > "$D/src/blob.bin"
+gs_check "subt-384 a binary file holding RevenueCatUI beside a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_flutter "part of 'main.dart';
 Widget footer() => PaywallFooterView(offering: null, onDismiss: () {});")"
 printf "import 'package:flutter/material.dart';\nimport 'package:purchases_ui_flutter/purchases_ui_flutter.dart';\npart 'paywall.dart';\n" > "$D/lib/main.dart"
