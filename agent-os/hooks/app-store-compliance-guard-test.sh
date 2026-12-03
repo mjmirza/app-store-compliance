@@ -4632,6 +4632,17 @@ printf '#!/bin/sh\nn=$#; i=0; for a; do i=$((i+1)); if [ "$i" -eq "$n" ]; then t
 ERR="$(printf '%s' "$J2471" | PATH="$SH2471S:$PATH" TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D23" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-23 a folder mktemp names with a shorter spelling is still removed at exit" || bad "2471-23 a folder mktemp names with a shorter spelling is still removed at exit (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' '))"
 rm -rf "$D23" "$SH2471S" "$LT0"
+# TEMPORARY sweep of TMPDIR lengths 982 to 1024 on a short base. Removed after the Linux run.
+SWBAD=""; SWN=0
+for n in $(seq 982 1024); do
+  DS="$(mk_ios_bad)"; LS0="$(mktemp -d)"; LS0="$(cd "$LS0" && pwd -P)"; LS="$LS0"
+  while [ "${#LS}" -lt "$n" ]; do LS="$LS/."; done
+  ERR="$(printf '%s' "$J2471" | TMPDIR="$LS" CLAUDE_PROJECT_DIR="$DS" bash "$GUARD" 2>&1)"; RC=$?
+  SWN=$((SWN+1))
+  { [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LS0")" ]; } || SWBAD="$SWBAD ${#LS}:rc=$RC:left=$(ls -A "$LS0" | tr '\n' ',')"
+  rm -rf "$DS" "$LS0"
+done
+[ -z "$SWBAD" ] && ok "SWEEP $SWN TMPDIR lengths 982 to 1024 block and leave nothing ($(uname -s))" || bad "SWEEP lengths that failed.$SWBAD"
 # A mktemp that hands back an existing folder outside the one asked for. The guard must not use, chmod or remove it.
 SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; OF="$(mktemp -d)"; OF="$(cd "$OF" && pwd -P)"; chmod 755 "$OF"; printf 'keep\n' > "$OF/marker"
 printf '#!/bin/sh\necho "%s"\n' "$OF" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
