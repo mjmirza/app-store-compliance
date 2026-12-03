@@ -65,6 +65,8 @@ class IntakeTests(unittest.TestCase):
         self.assertIsNone(start["saved_at"])
         self.assertEqual(self.fields(start)["price"]["state"], "prefilled")
         self.assertEqual(self.fields(start)["age"]["state"], "missing")
+        self.assertEqual([item["key"] for item in start["fields"] if item["primary"]],
+                         ["first", "price", "regions", "purchases", "publication"])
         result = self.save({"regions": "JP, US", "price": "pending", "ipad": "none",
                             "tester_group": "self", "delivery_method": "email", "test_plan": "iPhone QA: Open PDF"})
         fields = self.fields(self.intake())

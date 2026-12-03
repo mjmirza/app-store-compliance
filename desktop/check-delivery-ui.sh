@@ -46,7 +46,7 @@ profile = {"id": "fixture", "name": "StoreGate UI Fixture", "repo": str(repo), "
 release = {"app": "fixture", "version": "1.0.12", "build": "108"}
 (fixture / "android.json").write_text(json.dumps({**release, "platform": "android", "track": "internal",
     "test_plan": {"Android QA": ["PDFを開く"]}}))
-(fixture / "ios.json").write_text(json.dumps({**release, "platform": "ios", "track": "production", "price": "free"}))
+(fixture / "ios.json").write_text(json.dumps({**release, "platform": "ios", "track": "production", "price": "JPY 300"}))
 PY
 engine="$bundle/Contents/Resources/StoreGateTools/delivery/storegate.py"
 gate() { python3 "$engine" --workspace "$workspace" "$@" >/dev/null; }
