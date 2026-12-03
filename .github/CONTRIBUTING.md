@@ -107,7 +107,7 @@ Use a major version when a change breaks something people rely on, such as a lic
 
 ## The plugin directory build
 
-The plugin directory refuses more than 500 KiB of text from an organization that is not Verified. `python3 scripts/build-directory-plugin.py --check` fails above 480 KiB. If a change pushes it over, move the next largest file out of `CORE` in `scripts/build-directory-plugin.py`. The next one in line is `docs/GOOGLE-PLAY.md`, then `docs/APPLE.md`. A moved file is then read from GitHub when a step needs it, and it is added to `directory/published-fetch-paths.txt`. That list only grows. Never rename or delete a file named in it, because installed copies of the plugin still fetch it.
+The plugin directory refuses more than 500 KiB of text from an organization that is not Verified. `python3 scripts/build-directory-plugin.py --check` fails above 480 KiB. If a change pushes it over, move the next largest file out of `CORE` in `scripts/build-directory-plugin.py`. The next one in line is `docs/APPLE.md`, then `docs/GOOGLE-PLAY.md`. A moved file is then read from GitHub when a step needs it, and it is added to `directory/published-fetch-paths.txt`. That list only grows. Never rename or delete a file named in it, because installed copies of the plugin still fetch it.
 
 ## License
 

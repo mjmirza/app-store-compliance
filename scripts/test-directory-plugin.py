@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -113,6 +114,18 @@ class Committed(unittest.TestCase):
             published = [l.strip() for l in f if l.strip() and not l.startswith("#")]
         for p in published:
             self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p + " was published for fetch and must stay")
+        # Append only. Every line already on main must still be in the list.
+        rel = bdp.PUBLISHED_FETCH_LIST.replace(os.sep, "/")
+        for ref in ("origin/main", "main"):
+            got = subprocess.run(
+                ["git", "-C", bdp.ROOT, "show", ref + ":" + rel],
+                capture_output=True, text=True,
+            )
+            if got.returncode == 0:
+                on_main = [l.strip() for l in got.stdout.splitlines() if l.strip() and not l.startswith("#")]
+                removed = sorted(set(on_main) - set(published))
+                self.assertEqual(removed, [], "lines removed from " + rel)
+                break
         missing = sorted(set(bdp.remote_files()) - set(published))
         self.assertEqual(missing, [], "add these to " + bdp.PUBLISHED_FETCH_LIST)
 
