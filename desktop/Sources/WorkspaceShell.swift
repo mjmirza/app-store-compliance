@@ -155,6 +155,8 @@ struct WorkspaceShell: View {
                 .disabled(store.saveProblem != nil)
             }
 
+            reviewReadinessCard
+
             HStack(spacing: 18) {
                 sampleEntry
                 Menu("使い方") {
@@ -166,6 +168,35 @@ struct WorkspaceShell: View {
             }
 
         }
+    }
+
+    /// Asks the Go/No-Go question and points to the bundled review skill. It only reveals the skill file in Finder.
+    /// It runs nothing and sends nothing to a store.
+    private var reviewReadinessCard: some View {
+        let skill = Bundle.main.resourceURL?
+            .appendingPathComponent("skills/storegate-review/SKILL.md")
+        let available = skill.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("このアプリは、審査に出せる状態ですか？")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text("審査に出してよいかは、基準（Go/No-Go）で確認できます。同梱の「StoreGate Review」スキルをお使いのAIアシスタントに読み込ませ、「このアプリは審査に出せますか？」と聞くと、基準に沿って確認し、GO・NO-GO・HOLDで答えます。")
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("提出や公開はスキルでは行いません。最終の承認は、あなたが行います。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let skill {
+                Button("スキルのファイルをFinderで表示") {
+                    NSWorkspace.shared.activateFileViewerSelecting([skill])
+                }
+                .disabled(!available)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func projectRow(_ project: DeliveryProject) -> some View {

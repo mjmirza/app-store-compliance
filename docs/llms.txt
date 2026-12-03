@@ -4,6 +4,7 @@
 
 ## Core
 - [Pre-submission checklist](https://taigashinohara.github.io/StoreGate/PRE-SUBMISSION-CHECKLIST.html): every check before you submit
+- [Go/No-Go criteria](https://taigashinohara.github.io/StoreGate/GO-NO-GO.html): when to start and when an app may go to review
 - [Apple rejection map](https://taigashinohara.github.io/StoreGate/APPLE.html): guideline, trigger and fix
 - [Google Play rejection map](https://taigashinohara.github.io/StoreGate/GOOGLE-PLAY.html): policy, trigger and fix
 - [Root causes and appeal playbook](https://taigashinohara.github.io/StoreGate/MISTAKE-PATTERNS.html)

@@ -17,6 +17,7 @@ description: How to avoid common App Store and Google Play rejections. Rejection
 | You are | Read this |
 |---|---|
 | About to submit | [Pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md) |
+| Deciding whether to submit | [Go/No-Go criteria](GO-NO-GO.md) |
 | Rejected on the App Store | [Apple rejection map](APPLE.md) |
 | Rejected on Google Play | [Google Play rejection map](GOOGLE-PLAY.md) |
 | Want to appeal | [Root causes and the appeal playbook](MISTAKE-PATTERNS.md) |
