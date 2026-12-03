@@ -82,7 +82,8 @@ jobs:
 
       - name: Directory plugin build is in sync and follows the directory rules
         run: |
-          git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF:-main}"
+          base="${GITHUB_BASE_REF:-main}"
+          git fetch --no-tags --depth=1 origin "+refs/heads/${base}:refs/remotes/origin/${base}"
           python3 scripts/test-directory-plugin.py
           python3 scripts/build-directory-plugin.py --check
 
