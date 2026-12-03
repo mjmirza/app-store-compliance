@@ -14,8 +14,10 @@ log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compl
 
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0
 FILELIST=""
-REPORT=""; REPORT_DEGRADED=0
-cleanup() { [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true; }
+REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
+# The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
+ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -2378,11 +2380,62 @@ block_unchecked() {
   else cursor_reply 2; fi
   echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; exit 2
 }
-FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
-{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+# A private folder holds the file list, its siblings and the report, so no buffer sits at a guessable name in a shared folder.
+# Tried in order. TMPDIR, the macOS per-user folder a bare mktemp uses, then /tmp. A path with a newline or carriage return is never used.
+ASCG_TMP="${TMPDIR:-}"; case "$ASCG_TMP" in *$'\n'*|*$'\r'*) ASCG_TMP="" ;; esac; ASCG_TMP="${ASCG_TMP%/}"
+ASCG_SYSTMP="$(/usr/bin/getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; case "$ASCG_SYSTMP" in *$'\n'*|*$'\r'*) ASCG_SYSTMP="" ;; esac; ASCG_SYSTMP="${ASCG_SYSTMP%/}"
+ASCG_TRIED=""; for _d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
+  case " or $ASCG_TRIED or " in *" or $_d or "*) ;; *) ASCG_TRIED="${ASCG_TRIED:+$ASCG_TRIED or }$_d" ;; esac
+done
+# A probe as long as the longest buffer name (ascg-report.out) proves every buffer fits. Anything already at that name, a FIFO or link included, is refused unopened.
+ascg_dir_ok() { [ -n "$1" ] && [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && { chmod 700 "$1" >/dev/null 2>&1; [ -w "$1" ]; } && [ ! -e "$1/ascg-probe.test" ] && [ ! -L "$1/ascg-probe.test" ] && ( set -C; : > "$1/ascg-probe.test" ) >/dev/null 2>&1 && { rm -f "$1/ascg-probe.test" >/dev/null 2>&1; true; }; }
+# Sets ASCG_DIR and prints nothing. Globbing is switched on for the duration, and no safety check relies on a glob.
+ascg_mkdir() {
+  local d p pre out a b g=0
+  ASCG_DIR=""
+  case $- in *f*) g=1; set +f ;; esac
+  for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
+    pre="$(find -H "$d" -mindepth 1 -maxdepth 1 -name 'ascg.*' -print 2>/dev/null)" || continue
+    p="$(mktemp -d "$d/ascg.XXXXXX" 2>/dev/null)" || continue
+    # Only a new, empty, direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
+    case "$p" in *$'\n'*|*$'\r'*) continue ;; "$d"/ascg.?*) ;; */ascg.?*)
+      # GNU mktemp can spell a long path differently. The same physical parent is the same folder, so use the spelling asked for.
+      a="$(cd -P -- "${p%/*}" 2>/dev/null && pwd -P)"; b="$(cd -P -- "$d" 2>/dev/null && pwd -P)"
+      [ -n "$a" ] && [ "$a" = "$b" ] || continue; p="$d/${p##*/}" ;; *) continue ;; esac
+    case "${p#"$d"/ascg.}" in */*) continue ;; esac
+    case $'\n'"$pre"$'\n' in *$'\n'"$p"$'\n'*) continue ;; esac
+    out="$(find -H "$p" -mindepth 1 -maxdepth 1 -print 2>/dev/null)" || continue
+    [ -z "$out" ] || continue
+    if ascg_dir_ok "$p"; then ASCG_DIR="$p"; break; fi
+    [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
+  done
+  # No usable mktemp. mkdir makes a new folder or fails, so a planted name is never opened.
+  if [ -z "$ASCG_DIR" ]; then
+    for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
+      for _ in 1 2 3 4 5; do
+        p="$d/ascg.$RANDOM$RANDOM.$$.d"
+        ( umask 077; mkdir "$p" ) >/dev/null 2>&1 || continue
+        if ascg_dir_ok "$p"; then ASCG_DIR="$p"; break 2; fi
+        [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
+      done
+    done
+  fi
+  [ "$g" = 1 ] && set -f
+  [ -n "$ASCG_DIR" ]
+}
+ASCG_LEGACY=0
+if ascg_mkdir >/dev/null 2>&1; then
+  FILELIST="$ASCG_DIR/list"
+else
+  # No private folder could be made. Make the buffer exactly as main did, so the scan runs wherever it ran before.
+  ASCG_DIR=""; ASCG_LEGACY=1
+  FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
+  { [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+fi
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
-  NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
+  ASCG_WHY="Point TMPDIR at a writable folder and run it again."; command -v mktemp >/dev/null 2>&1 || ASCG_WHY="mktemp is not on PATH, so restore it or point TMPDIR at a writable folder, and run it again."
+  NOTE="NOT CHECKED. The guard could not create its scan buffer in $ASCG_TRIED, so nothing was scanned. $ASCG_WHY"
   if [ -n "$STDIN_JSON" ]; then block_unchecked "$NOTE"; echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 0; exit 0; fi
   echo "$NOTE"; exit 1
 fi
@@ -8568,9 +8621,12 @@ emit_report() {  # $1 is the exit code about to be returned
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
 trap 'emit_report 2; exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
-  REPORT="$(mktemp 2>/dev/null)" || REPORT=""
-  # An unusable mktemp falls back to /tmp, as the scan buffer does, so the report still reaches stderr.
-  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
+  # The report sits in the private folder too. With no buffer it goes straight to stdout.
+  REPORT=""; [ -n "$ASCG_DIR" ] && REPORT="$ASCG_DIR/ascg-report.out"
+  if [ "$ASCG_LEGACY" = 1 ]; then
+    REPORT="$(mktemp 2>/dev/null)" || REPORT=""
+    { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
+  fi
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
   # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
   if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi

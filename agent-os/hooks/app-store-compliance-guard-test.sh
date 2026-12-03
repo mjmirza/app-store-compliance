@@ -3225,16 +3225,30 @@ OUT="$(printf "$P_UNI" | PYTHONIOENCODING=ascii PATH="$NOJQ" CLAUDE_PROJECT_DIR=
 grep -q 'App Store Compliance Guard' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "610-48 non-ASCII path survives PYTHONIOENCODING=ascii" || bad "610-48 non-ASCII path survives PYTHONIOENCODING=ascii (rc=$RC bytes=${#OUT})"
 rm -rf "$NOJQ"
 
-# 111 with no temp file available the pass report stays on stdout and a block still puts its reason on stderr
-SHIM="$(mk_shim_path mktemp '#!/bin/sh
-exit 1' jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
-ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1 >/dev/null)"; RC=$?
+# 111 with no report buffer available the pass report stays on stdout and a block still puts its reason on stderr
+# Where sandbox-exec works every ascg-report write is refused, so the report really degrades. Elsewhere it is buffered as usual.
+L610="$(mktemp -d)"; L610="$(cd "$L610" && pwd -P)/calls.log"; : > "$L610"
+SHIM="$(mk_shim_path mktemp "#!/bin/sh
+printf '%s\\n' \"\$*\" >> \"$L610\"
+case \"\$1\" in */ascg-report.*) exit 1 ;; esac
+exec $(command -v mktemp) \"\$@\"" jq)"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$SHIM/python3"
+P610='(version 1)(allow default)(deny file-write* (regex #"/ascg-report\."))'
+SB610=""; command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$P610" /usr/bin/true 2>/dev/null && SB610=1
+run610() { if [ -n "$SB610" ]; then sandbox-exec -p "$P610" /usr/bin/env PATH="$SHIM" CLAUDE_PROJECT_DIR="$1" bash "$GUARD"; else PATH="$SHIM" CLAUDE_PROJECT_DIR="$1" bash "$GUARD"; fi; }
+ERR="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | run610 "$D" 2>&1 >/dev/null)"; RC=$?
 grep -q '^BLOCKED\.' <<<"$ERR" && [ "$RC" -eq 2 ] && ok "610-49 degraded routing still puts the block reason on stderr" || bad "610-49 degraded routing still puts the block reason on stderr (rc=$RC err=${ERR:0:80})"
-rm -rf "$D"
+if [ -n "$SB610" ]; then
+  grep -q 'no temp file available for buffering' <<<"$ERR" && ok "610-49b the block really took the unbuffered path" || bad "610-49b the block really took the unbuffered path (err=${ERR:0:120})"
+fi
+rm -rf "$D"; : > "$L610"
 D="$(mk_ios_clean)"
-STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | PATH="$SHIM" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>/dev/null)"; RC=$?
+STDOUT="$(printf '{"tool_input":{"command":"fastlane deliver --submit"}}' | run610 "$D" 2>/dev/null)"; RC=$?
 grep -q 'Summary\.' <<<"$STDOUT" && [ "$RC" -eq 0 ] && ok "610-50 degraded routing keeps the pass report on stdout" || bad "610-50 degraded routing keeps the pass report on stdout (rc=$RC bytes=${#STDOUT})"
-rm -rf "$D" "$SHIM"
+if [ -n "$SB610" ]; then
+  P610T="$(dirname "$L610")/ascg-report.probe"
+  ! sandbox-exec -p "$P610" /bin/sh -c ": > '$P610T'" 2>/dev/null && grep -q -- '^-d ' "$L610" && ok "610-50b the pass report had no buffer it could write" || bad "610-50b the pass report had no buffer it could write (calls. $(tr '\n' '|' < "$L610"))"
+fi
+rm -rf "$D" "$SHIM" "$(dirname "$L610")"
 
 # ===== Issue #610. a backslash before a letter is the letter =====
 P_LETTER_ESC='{"tool_input":{"command":"eas s'"$BS$BS"'ubmit --platform ios"}}'
@@ -4478,7 +4492,7 @@ rr_run "$D"
 rr_has 'APPLE-5.1.1-MISSING-USAGE-DESCRIPTION' && ok "rr-A09-4 a standalone scan still covers both stores" || bad "rr-A09-4 a standalone scan still covers both stores"
 rm -rf "$D"
 
-# A24 an unusable mktemp falls back to /tmp, as before 2.0.0, so the scan still runs
+# A24 an unusable mktemp falls back to a random name made without it, so the scan still runs
 # macOS mktemp ignores an unusable TMPDIR, so a PATH shim stands in. one fails, one hands back a path that cannot be written.
 D="$(mk_ios_clean)"; SHIMS="$(mktemp -d)"; mkdir -p "$SHIMS/fail" "$SHIMS/bad"
 printf '#!/bin/sh\nexit 1\n' > "$SHIMS/fail/mktemp"
@@ -4486,11 +4500,204 @@ printf '#!/bin/sh\necho /nonexistent/ascg-tmp/buffer\n' > "$SHIMS/bad/mktemp"
 chmod +x "$SHIMS/fail/mktemp" "$SHIMS/bad/mktemp"
 for s in fail bad; do
   OUT="$(PATH="$SHIMS/$s:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 0 ] && ! rr_has 'NOT CHECKED' && rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s)" || bad "rr-A24-1 an unusable mktemp falls back to /tmp and still scans (mktemp $s rc=$RC)"
+  [ "$RC" -eq 0 ] && ! rr_has 'NOT CHECKED' && rr_has '^CLEAR' && ok "rr-A24-1 an unusable mktemp falls back to a random name and still scans (mktemp $s)" || bad "rr-A24-1 an unusable mktemp falls back to a random name and still scans (mktemp $s rc=$RC)"
   ERR="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))' | PATH="$SHIMS/$s:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  ! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through /tmp (mktemp $s rc=$RC)"
+  ! grep -q 'NOT CHECKED' <<<"$ERR" && grep -q 'App Store Compliance Guard' <<<"$ERR" && ok "rr-A24-2 as a hook an unusable mktemp still scans through a random name (mktemp $s)" || bad "rr-A24-2 as a hook an unusable mktemp still scans through a random name (mktemp $s rc=$RC)"
 done
 rm -rf "$D" "$SHIMS"
+
+# 2471 macOS bare mktemp ignores TMPDIR, so every buffer must come from a random template.
+# The shim logs each call, fails a bare one, and fails a template outside the allowed folder.
+mk_2471_shim() {  # $1 shim dir, $2 log, $3 allowed prefix
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\n[ "$#" -eq 0 ] && exit 1\nfor a; do t="$a"; done\ncase "$t" in "%s"/*) exec "%s" "$@" ;; esac\nexit 1\n' "$2" "$3" "$(command -v mktemp)" > "$1/mktemp"
+  chmod +x "$1/mktemp"
+}
+J2471="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}))')"
+D="$(mk_ios_bad)"; SHIMS="$(mktemp -d)"; SHIMS="$(cd "$SHIMS" && pwd -P)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; LOG="$SHIMS/calls.log"; : > "$LOG"
+mk_2471_shim "$SHIMS" "$LOG" "$TD"
+# Where sandbox-exec works, writes outside TMPDIR are refused for real, as in the sandbox from the issue. The shim log folder stays writable.
+SBX=""; SBP="(version 1)(allow default)(deny file-write* (subpath \"/private/tmp\") (subpath \"/private/var/folders\"))(allow file-write* (subpath \"$TD\") (subpath \"$SHIMS\"))"
+command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$SBP" /usr/bin/true 2>/dev/null && SBX=1
+if [ -n "$SBX" ]; then
+  ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$SBP" env PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+else
+  ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+fi
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && ok "2471-1 with writes allowed only in TMPDIR a critical finding still blocks the hook${SBX:+ (sandboxed)}" || bad "2471-1 with writes allowed only in TMPDIR a critical finding still blocks the hook${SBX:+ (sandboxed)} (rc=$RC)"
+[ -s "$LOG" ] && ! grep -qvE "^-d $TD/ascg\.XXXXXX$" "$LOG" && ok "2471-2 the private folder is made from a random template in TMPDIR, nothing outside it" || bad "2471-2 the private folder is made from a random template in TMPDIR, nothing outside it (calls. $(tr '\n' '|' < "$LOG"))"
+grep -q "^-d $TD/ascg\." "$LOG" && [ -z "$(ls -A "$TD")" ] && ok "2471-3 the buffers made in TMPDIR are removed after the scan" || bad "2471-3 the buffers made in TMPDIR are removed after the scan ($(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$SHIMS" "$TD"
+# A TMPDIR that does not exist falls back to a random template in /tmp, never a fixed name.
+SHIMS="$(mktemp -d)"; LOG="$SHIMS/calls.log"; : > "$LOG"; mk_2471_shim "$SHIMS" "$LOG" "/tmp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="/nonexistent/ascg-2471" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && grep -qx -- '-d /tmp/ascg\.XXXXXX' "$LOG" && ! grep -qx '' "$LOG" && ok "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks" || bad "2471-4 a missing TMPDIR falls back to a random template in /tmp and still blocks (rc=$RC calls. $(tr '\n' '|' < "$LOG"))"
+rm -rf "$D" "$SHIMS"
+# With no mktemp on PATH at all, a critical finding still blocks. The buffers come from random names made with noclobber.
+D="$(mk_ios_bad)"; NOMK="$(mk_shim_path mktemp '#!/bin/sh' jq)"; rm -f "$NOMK/mktemp"; ln -s "$(command -v mkdir)" "$NOMK/mkdir"; ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$NOMK/python3"
+TD="$(mktemp -d)"
+ERR="$(printf '%s' "$J2471" | PATH="$NOMK" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$TD")" ] && ok "2471-5 with no mktemp on PATH a critical finding still blocks the hook" || bad "2471-5 with no mktemp on PATH a critical finding still blocks the hook (rc=$RC err=${ERR:0:100})"
+rm -rf "$NOMK" "$TD"
+# A mktemp that hands back a link to a folder is refused, and the folder the link points at is never written.
+SHIMS="$(mktemp -d)"; SHIMS="$(cd "$SHIMS" && pwd -P)"; TD="$(mktemp -d)"; TGT="$SHIMS/target"; mkdir "$TGT"; printf 'untouched\n' > "$TGT/marker"
+printf '#!/bin/sh\nf="%s/link.$$"\nln -s "%s" "$f" && echo "$f"\n' "$TD" "$TGT" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$(ls -A "$TGT")" = marker ] && [ "$(cat "$TGT/marker")" = untouched ] && ok "2471-6 a mktemp result that is a link is refused and its target is never written" || bad "2471-6 a mktemp result that is a link is refused and its target is never written (rc=$RC target=$(ls -A "$TGT" | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD"
+# A bare mktemp on macOS used the per-user temp folder. With TMPDIR unset, empty or stale and /tmp refused, that folder still works.
+P2471T='(version 1)(allow default)(deny file-write* (subpath "/private/tmp"))'
+if command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$P2471T" /usr/bin/true 2>/dev/null; then
+  D="$(mk_ios_bad)"
+  for v in unset empty stale; do
+    case "$v" in
+      unset) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env -u TMPDIR CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+      empty) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env TMPDIR= CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+      stale) ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471T" /usr/bin/env TMPDIR=/nonexistent/ascg-2471 CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$? ;;
+    esac
+    [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && ok "2471-7 with TMPDIR $v and /tmp refused the per-user temp folder still holds the scan" || bad "2471-7 with TMPDIR $v and /tmp refused the per-user temp folder still holds the scan (rc=$RC err=${ERR:0:100})"
+  done
+  # With every temp folder refused the message names each folder once.
+  P2471N='(version 1)(allow default)(deny file-write* (subpath "/private/tmp") (subpath "/private/var/folders"))'
+  ERR="$(printf '%s' "$J2471" | sandbox-exec -p "$P2471N" /usr/bin/env -u TMPDIR CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED. The guard could not create its scan buffer in /.* or /tmp, so nothing was scanned' <<<"$ERR" && ! grep -q '/tmp or /tmp' <<<"$ERR" && ok "2471-8 the NOT CHECKED message names each folder it tried once" || bad "2471-8 the NOT CHECKED message names each folder it tried once (rc=$RC err=${ERR:0:160})"
+  rm -rf "$D"
+fi
+# The no-mktemp fallback makes a new private folder with mkdir, so a name planted in advance is never opened.
+GSRC="${GUARD#bash }"; FNF2471="$(mktemp -d)/fns.sh"; sed -n '/^ascg_dir_ok() {/p; /^ascg_mkdir() {/,/^}/p' "$GSRC" > "$FNF2471"
+TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; VD="$(mktemp -d)"; printf 'precious\n' > "$VD/marker"
+BIN2471="$(mktemp -d)"; for b in mkdir rm; do ln -s "$(command -v "$b")" "$BIN2471/$b"; done; BASH2471="$(command -v bash)"
+OUT="$(PATH="$BIN2471" ASCG_TMP="$TD" ASCG_SYSTMP="" FNF="$FNF2471" VD="$VD" "$BASH2471" -c '. "$FNF"
+  RANDOM=11; for i in 1 2 3 4 5; do /bin/ln -s "$VD" "$ASCG_TMP/ascg.$RANDOM$RANDOM.$$.d"; done
+  RANDOM=11; ascg_mkdir >/dev/null; echo "$ASCG_DIR"' 2>/dev/null)"
+P2471P="$OUT"; M2471="$(ls -ld "$P2471P" 2>/dev/null | cut -c1-10)"
+[ "$(ls -A "$VD")" = marker ] && [ "$(cat "$VD/marker")" = precious ] && [ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && [ "$M2471" = drwx------ ] && ok "2471-9 planted links at the fallback names are never opened and the new folder is private" || bad "2471-9 planted links at the fallback names are never opened and the new folder is private (out=$OUT mode=$M2471 victim=$(ls -A "$VD" | tr '\n' ' '))"
+[ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && rm -rf "$P2471P"
+# A planted link to a FIFO would block a plain open. The fallback never opens it.
+FF2471="$(mktemp -d)"; mkfifo "$FF2471/ff"
+PATH="$BIN2471" ASCG_TMP="$TD" ASCG_SYSTMP="" FNF="$FNF2471" FF="$FF2471/ff" "$BASH2471" -c '. "$FNF"
+  RANDOM=13; /bin/ln -s "$FF" "$ASCG_TMP/ascg.$RANDOM$RANDOM.$$.d"
+  RANDOM=13; ascg_mkdir >/dev/null; f="$ASCG_DIR"; [ -n "$f" ] && /bin/rm -rf "$f" && echo returned > "$FF.done"' >/dev/null 2>&1 & P2471F=$!
+n=0; while kill -0 "$P2471F" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+if kill -0 "$P2471F" 2>/dev/null; then kill "$P2471F" 2>/dev/null; pkill -P "$P2471F" 2>/dev/null; bad "2471-10 a planted link to a FIFO does not hang the fallback"; else wait "$P2471F" 2>/dev/null; [ -s "$FF2471/ff.done" ] && ok "2471-10 a planted link to a FIFO does not hang the fallback" || bad "2471-10 a planted link to a FIFO does not hang the fallback (no buffer returned)"; fi
+rm -rf "$TD" "$VD" "$BIN2471" "$FF2471" "$(dirname "$FNF2471")"
+# A watcher plants a link at every sibling name of any new buffer file it sees in /tmp. The file the links point at must stay untouched.
+D="$(mk_ios_bad)"; RV="$(mktemp -d)"; printf 'precious\n' > "$RV/victim"
+for v in unset tmp; do
+  : > "$RV/planted"; : > "$RV/start"; rm -f "$RV/stop"
+  ( end=$((SECONDS+60)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "$RV/stop" ]; do
+      for f in /tmp/ascg.*; do
+        [ -f "$f" ] && [ ! -L "$f" ] && [ "$f" -nt "$RV/start" ] || continue
+        for x in blob code impl ship js jscfg login manifest; do
+          sib="$f.$x"
+          if [ ! -e "$sib" ] && [ ! -L "$sib" ] && ln -s "$RV/victim" "$sib" 2>/dev/null; then echo "$sib" >> "$RV/planted"; fi
+        done
+      done
+    done ) & W2471=$!
+  if [ "$v" = unset ]; then
+    ERR="$(printf '%s' "$J2471" | env -u TMPDIR CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  else
+    ERR="$(printf '%s' "$J2471" | TMPDIR=/tmp CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  fi
+  : > "$RV/stop"; wait "$W2471" 2>/dev/null
+  [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$(cat "$RV/victim")" = precious ] && ok "2471-11 a link planted at a buffer sibling name in /tmp is never written (TMPDIR $v)" || bad "2471-11 a link planted at a buffer sibling name in /tmp is never written (TMPDIR $v rc=$RC planted=$(grep -c '' "$RV/planted") victim=$(head -c 40 "$RV/victim" | tr '\n' ' '))"
+  while IFS= read -r l; do [ -L "$l" ] && rm -f "$l"; done < "$RV/planted"
+  printf 'precious\n' > "$RV/victim"
+done
+rm -rf "$D" "$RV"
+# Every buffer the guard writes sits in one folder of mode 700, and that folder is gone after exit.
+D="$(mk_ios_bad)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; SN="$(mktemp -d)"
+( while [ ! -e "$SN/stop" ]; do
+    for e in "$TD"/*; do
+      [ -e "$e" ] || [ -L "$e" ] || continue
+      m2471="$(ls -ld "$e" 2>/dev/null | cut -c1-10)"; [ -n "$m2471" ] || continue
+      printf 'TOP %s %s\n' "$m2471" "${e##*/}" >> "$SN/snap"
+      [ -d "$e" ] && [ ! -L "$e" ] && ls -A "$e" 2>/dev/null | sed 's/^/IN /' >> "$SN/snap"
+    done
+  done ) & W2471=$!
+ERR="$(printf '%s' "$J2471" | TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+: > "$SN/stop"; wait "$W2471" 2>/dev/null
+NTOP="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '{print $3}' | sort -u | grep -c '')"
+NBAD="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '$2 != "drwx------"' | grep -c '')"
+[ "$RC" -eq 2 ] && [ "$NTOP" -eq 1 ] && [ "$NBAD" -eq 0 ] && grep -qx 'IN list' "$SN/snap" && grep -qx 'IN list.ship' "$SN/snap" && [ -z "$(ls -A "$TD")" ] && ok "2471-12 every buffer sits in one mode 700 folder that is gone after exit" || bad "2471-12 every buffer sits in one mode 700 folder that is gone after exit (rc=$RC top=$NTOP notprivate=$NBAD left=$(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$D" "$TD" "$SN"
+# A TMPDIR path of about 1008 bytes. macOS has no room for the buffers there and moves on, Linux uses it. Either way the hook blocks and nothing is left.
+D="$(mk_ios_bad)"; LT0="$(mktemp -d)"; LT0="$(cd "$LT0" && pwd -P)"; LT="$LT0"
+while [ "${#LT}" -lt 1008 ]; do LT="$LT/."; done
+ERR="$(printf '%s' "$J2471" | TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-13 a TMPDIR path of ${#LT} bytes still blocks and leaves nothing behind" || bad "2471-13 a TMPDIR path of ${#LT} bytes still blocks and leaves nothing behind (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' ') err=${ERR:0:100})"
+rm -rf "$LT0"
+# A mktemp that prints a shorter spelling of the folder it made, as GNU mktemp does for a long TMPDIR. The guard owns that folder, so nothing is left.
+D23="$(mk_ios_bad)"; SH2471S="$(mktemp -d)"; LT0="$(mktemp -d)"; LT0="$(cd "$LT0" && pwd -P)"; LT="$LT0/./././."
+printf '#!/bin/sh\nn=$#; i=0; for a; do i=$((i+1)); if [ "$i" -eq "$n" ]; then t="$(printf %%s "$a" | sed -e :x -e "s#/\\\\./#/#" -e tx)"; else set -- "$@" "$a"; fi; shift; done\nexec /usr/bin/mktemp "$@" "$t"\n' > "$SH2471S/mktemp"; chmod +x "$SH2471S/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SH2471S:$PATH" TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D23" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-23 a folder mktemp names with a shorter spelling is still removed at exit" || bad "2471-23 a folder mktemp names with a shorter spelling is still removed at exit (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' '))"
+rm -rf "$D23" "$SH2471S" "$LT0"
+# A mktemp that hands back an existing folder outside the one asked for. The guard must not use, chmod or remove it.
+SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; OF="$(mktemp -d)"; OF="$(cd "$OF" && pwd -P)"; chmod 755 "$OF"; printf 'keep\n' > "$OF/marker"
+printf '#!/bin/sh\necho "%s"\n' "$OF" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+OFM="$(ls -ld "$OF" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$OFM" = drwxr-xr-x ] && [ "$(ls -A "$OF")" = marker ] && [ "$(cat "$OF/marker")" = keep ] && [ -z "$(ls -A "$TD")" ] && ok "2471-14 a mktemp result outside the folder asked for is never used, changed or removed" || bad "2471-14 a mktemp result outside the folder asked for is never used, changed or removed (rc=$RC mode=$OFM contents=$(ls -A "$OF" 2>/dev/null | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD" "$OF"
+# A chmod on PATH that prints to stdout must not change the folder the guard picks. The hook still blocks and leaves nothing behind.
+D="$(mk_ios_bad)"; SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"
+printf '#!/bin/sh\necho chmod-noise\nexec "%s" "$@"\n' "$(command -v chmod)" > "$SHIMS/chmod"; chmod +x "$SHIMS/chmod"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$TD")" ] && ok "2471-15 a chmod that prints to stdout does not change the folder, and the hook still blocks" || bad "2471-15 a chmod that prints to stdout does not change the folder, and the hook still blocks (rc=$RC left=$(ls -A "$TD" | tr '\n' ' ') err=${ERR:0:100})"
+rm -rf "$SHIMS" "$TD"
+# A FIFO or a link already at the probe name is refused without being opened, so nothing hangs and nothing is written.
+FNF2471="$(mktemp -d)/fns.sh"; sed -n '/^ascg_dir_ok() {/p' "${GUARD#bash }" > "$FNF2471"; BASH2471="$(command -v bash)"
+PD="$(mktemp -d)"; mkfifo "$PD/ascg-probe.test"
+FNF="$FNF2471" PD="$PD" "$BASH2471" -c '. "$FNF"; if ascg_dir_ok "$PD"; then echo accepted; else echo refused; fi > "$PD.rc"' >/dev/null 2>&1 & P2471F=$!
+n=0; while kill -0 "$P2471F" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n+1)); done
+if kill -0 "$P2471F" 2>/dev/null; then kill "$P2471F" 2>/dev/null; pkill -P "$P2471F" 2>/dev/null; bad "2471-16 a FIFO at the probe name is refused without hanging"
+else wait "$P2471F" 2>/dev/null; [ "$(cat "$PD.rc" 2>/dev/null)" = refused ] && [ -p "$PD/ascg-probe.test" ] && ok "2471-16 a FIFO at the probe name is refused without hanging" || bad "2471-16 a FIFO at the probe name is refused without hanging (got $(cat "$PD.rc" 2>/dev/null))"; fi
+QD="$(mktemp -d)"; QT="$(mktemp -d)/target"; printf 'keep\n' > "$QT"; ln -s "$QT" "$QD/ascg-probe.test"
+R2471="$(FNF="$FNF2471" QD="$QD" "$BASH2471" -c '. "$FNF"; if ascg_dir_ok "$QD"; then echo accepted; else echo refused; fi' 2>/dev/null)"
+[ "$R2471" = refused ] && [ "$(cat "$QT")" = keep ] && [ -L "$QD/ascg-probe.test" ] && ok "2471-16 a link at the probe name is refused and its target is not written" || bad "2471-16 a link at the probe name is refused and its target is not written (got $R2471 target=$(cat "$QT" | tr '\n' ' '))"
+rm -rf "$PD" "$PD.rc" "$QD" "$(dirname "$QT")" "$(dirname "$FNF2471")"
+# A mktemp that hands back a folder that was already there is not used, changed or removed.
+SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; mkdir "$TD/ascg.keep"; chmod 755 "$TD/ascg.keep"; printf 'keep\n' > "$TD/ascg.keep/marker"
+printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TD" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+KM="$(ls -ld "$TD/ascg.keep" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ "$(ls -A "$TD/ascg.keep")" = marker ] && [ "$(cat "$TD/ascg.keep/marker")" = keep ] && [ "$(ls -A "$TD")" = ascg.keep ] && ok "2471-17 a folder that was already there is not used, changed or removed" || bad "2471-17 a folder that was already there is not used, changed or removed (rc=$RC mode=$KM in=$(ls -A "$TD" | tr '\n' ' '))"
+rm -rf "$D" "$SHIMS" "$TD"
+# A TMPDIR with a newline is ignored. Its first line names an existing ascg.victim folder, which must survive untouched while the hook still blocks.
+D="$(mk_ios_bad)"; NB="$(mktemp -d)"; NB="$(cd "$NB" && pwd -P)"; mkdir "$NB/ascg.victim" "$NB/ascg.victim"$'\n'"scratch"; printf 'sentinel\n' > "$NB/ascg.victim/s"
+ERR="$(printf '%s' "$J2471" | TMPDIR="$NB/ascg.victim"$'\n'"scratch" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$(ls -A "$NB/ascg.victim")" = s ] && [ "$(cat "$NB/ascg.victim/s")" = sentinel ] && [ -z "$(ls -A "$NB/ascg.victim"$'\n'"scratch")" ] && ok "2471-18 a TMPDIR with a newline never touches the folder on its first line, and the hook still blocks" || bad "2471-18 a TMPDIR with a newline never touches the folder on its first line, and the hook still blocks (rc=$RC victim=$(ls -A "$NB/ascg.victim" 2>/dev/null | tr '\n' ' ') err=${ERR:0:100})"
+rm -rf "$NB"
+# The same with nothing at the first line, while the full path exists. The hook blocks and nothing is left behind.
+NB="$(mktemp -d)"; NB="$(cd "$NB" && pwd -P)"; mkdir "$NB/missing"$'\n'"scratch"
+ERR="$(printf '%s' "$J2471" | TMPDIR="$NB/missing"$'\n'"scratch" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ ! -e "$NB/missing" ] && [ -z "$(ls -A "$NB/missing"$'\n'"scratch")" ] && ok "2471-19 a TMPDIR with a newline and nothing at its first line still blocks and leaves nothing behind" || bad "2471-19 a TMPDIR with a newline and nothing at its first line still blocks and leaves nothing behind (rc=$RC left=$(ls -A "$NB" | tr '\n' ' ') err=${ERR:0:100})"
+rm -rf "$NB"
+# With globbing switched off from outside, a folder that was already there is still not used, changed or removed.
+SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; mkdir "$TD/ascg.keep"; chmod 755 "$TD/ascg.keep"; printf 'keep\n' > "$TD/ascg.keep/marker"
+printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TD" > "$SHIMS/mktemp"; chmod +x "$SHIMS/mktemp"
+ERR="$(printf '%s' "$J2471" | env SHELLOPTS=noglob PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+KM="$(ls -ld "$TD/ascg.keep" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && [ "$KM" = drwxr-xr-x ] && [ "$(ls -A "$TD/ascg.keep")" = marker ] && [ "$(cat "$TD/ascg.keep/marker")" = keep ] && [ "$(ls -A "$TD")" = ascg.keep ] && ok "2471-20 with globbing off a folder that was already there is not used, changed or removed" || bad "2471-20 with globbing off a folder that was already there is not used, changed or removed (rc=$RC mode=$KM in=$(ls -A "$TD" | tr '\n' ' '))"
+# A TMPDIR that is a link to a folder holding an empty ascg.keep. That folder is not used, changed or removed.
+SH2471L="$(mktemp -d)"; TR="$(mktemp -d)"; TR="$(cd "$TR" && pwd -P)"; mkdir "$TR/real" "$TR/real/ascg.keep"; chmod 755 "$TR/real/ascg.keep"; ln -s "$TR/real" "$TR/link"
+printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TR/link" > "$SH2471L/mktemp"; chmod +x "$SH2471L/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SH2471L:$PATH" TMPDIR="$TR/link" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+KM="$(ls -ld "$TR/real/ascg.keep" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ -z "$(ls -A "$TR/real/ascg.keep")" ] && [ "$(ls -A "$TR/real")" = ascg.keep ] && ok "2471-21 a linked TMPDIR does not hide a folder that was already there" || bad "2471-21 a linked TMPDIR does not hide a folder that was already there (rc=$RC mode=$KM in=$(ls -A "$TR/real" | tr '\n' ' '))"
+rm -rf "$SH2471L" "$TR"
+# The same with TMPDIR unset, for an empty folder already in /tmp, which is a link on macOS.
+K="/tmp/ascg.t2471u.$$"
+if mkdir "$K" 2>/dev/null; then
+  chmod 755 "$K"; SH2471L="$(mktemp -d)"; printf '#!/bin/sh\necho "%s"\n' "$K" > "$SH2471L/mktemp"; chmod +x "$SH2471L/mktemp"
+  ERR="$(printf '%s' "$J2471" | env -u TMPDIR PATH="$SH2471L:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  KM="$(ls -ld "$K" 2>/dev/null | cut -c1-10)"
+  [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ -z "$(ls -A "$K")" ] && ok "2471-22 with TMPDIR unset a folder already in /tmp is not used, changed or removed" || bad "2471-22 with TMPDIR unset a folder already in /tmp is not used, changed or removed (rc=$RC mode=$KM)"
+  rm -rf "$K" "$SH2471L"
+else
+  ok "2471-22 skipped, /tmp is not writable here"
+fi
+rm -rf "$D" "$SHIMS" "$TD"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks
 mk_rr_expo() {  # $1 package.json, $2 app.json
