@@ -2055,7 +2055,7 @@ def main():
     except sqlite3.Error as exc:
         code = getattr(exc, "sqlite_errorcode", 0)
         message = ("案件の保存先に空き容量を確保して再実行してください。" if code == sqlite3.SQLITE_FULL else
-                   "案件の保存先の権限、空き容量、実行中のStoreGateを確認してください。")
+                   "案件の保存先の権限、空き容量、実行中のLaunch Towerを確認してください。")
         print(encoded({"error": message}))
     except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
         print(encoded({"error": str(exc) if isinstance(exc, ValueError) else

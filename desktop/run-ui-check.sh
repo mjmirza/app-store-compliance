@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if (( $# < 2 )); then
-  printf 'Usage: bash %s /absolute/path/to/test/StoreGate.app /path/to/isolated-workspace [test-command ...]\n' "$0" >&2
+  printf 'Usage: bash %s "/absolute/path/to/test/Launch Tower.app" /path/to/isolated-workspace [test-command ...]\n' "$0" >&2
   exit 2
 fi
 bundle="$(cd "$1" && pwd -P)"

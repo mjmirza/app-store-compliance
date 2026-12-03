@@ -428,7 +428,7 @@ private struct OnboardingArtwork: View {
         case .remainingChecks, .verify: "確認済みと未確認を分けた一覧の見本。"
         case .register: "アプリ名とプロジェクトを登録する画面の見本。"
         case .practiceResult: "配信設定の入力欄が開いた見本。実案件はこのあと登録します。"
-        case .record: "公式画面で見た状態を、StoreGateに記録する流れ。"
+        case .record: "公式画面で見た状態を、Launch Towerに記録する流れ。"
         case .expectation: "保存した結果から次の作業を再開する見本。"
         }
     }

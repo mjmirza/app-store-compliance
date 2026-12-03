@@ -20,7 +20,7 @@ struct StoreProgressPane: View {
         WorkCard(title: project.phase.title) {
             LabeledContent("対象", value: "\(project.bundleID) · \(project.scope.version) · ビルド \(project.scope.build)")
             if project.observedBeforeReadiness && !project.uploadBlockers.isEmpty {
-                WorkNotice(text: "ストアで実際に見た状態を記録しています。StoreGate側には未確認の項目が残っています。", symbol: "info.circle", shade: .accentColor)
+                WorkNotice(text: "ストアで実際に見た状態を記録しています。Launch Tower側には未確認の項目が残っています。", symbol: "info.circle", shade: .accentColor)
             }
             if publication { publicationActions } else if requiresHandoffVerification { handoffActions } else { reviewActions }
         }
@@ -50,7 +50,7 @@ struct StoreProgressPane: View {
 
         if !publication && project.scopeConfirmed && project.phase.editable && DeliveryProject.validStoreID(project.storeAppID) {
             DisclosureGroup("すでに審査へ送った案件を再開") {
-                Text("現在App Store Connectで確認した状態から再開します。StoreGateで未確認の項目は残ります。")
+                Text("現在App Store Connectで確認した状態から再開します。Launch Towerで未確認の項目は残ります。")
                     .foregroundStyle(.secondary)
                 Picker("現在のストア状態", selection: $existingState) {
                     ForEach([StoreProgress.reviewQueue, .inReview, .approved, .propagation], id: \.self) {
@@ -181,7 +181,7 @@ struct StoreProgressPane: View {
         case .approved:
             let recordOnly = project.scope.method == .manual && project.observedBeforeReadiness && !project.uploadBlockers.isEmpty
             Text(recordOnly
-                 ? "StoreGate側の確認が残っているため、ここではストアで見た事実の記録だけを行います。"
+                 ? "Launch Tower側の確認が残っているため、ここではストアで見た事実の記録だけを行います。"
                  : project.scope.method == .manual
                  ? "App Store Connectの対象バージョンで「このバージョンをリリース」を実行します。処理が終わるまで、ここで公開確認をしないでください。"
                  : "自動公開が設定されています。公開の反映を待ち、指定した地域のストアで今回のバージョンを確認します。")

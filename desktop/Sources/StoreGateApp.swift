@@ -92,7 +92,7 @@ struct StoreGateApp: App {
     )
 
     var body: some Scene {
-        WindowGroup("StoreGate") {
+        WindowGroup("Launch Tower") {
             StoreGateEntry(delivery: delivery, sample: sample, onboarding: onboarding,
                            workspace: Self.workspaceFile().deletingLastPathComponent())
                 .frame(minWidth: 820, minHeight: 580)
@@ -262,7 +262,7 @@ private struct ReleaseWindow: View {
                     .frame(width: 36, height: 36)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("StoreGate").font(.title3.weight(.semibold))
+                    Text("Launch Tower").font(.title3.weight(.semibold))
                     Text("Mac App Store").font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -404,7 +404,7 @@ private struct ReleaseWindow: View {
         HStack(spacing: 16) {
             if let path = step.referencePath,
                let url = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/" + path) {
-                Link(destination: url) { Label("StoreGateの資料", systemImage: "book") }
+                Link(destination: url) { Label("Launch Towerの資料", systemImage: "book") }
             }
             if let url = step.officialLink {
                 Link(destination: url) {

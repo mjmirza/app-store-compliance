@@ -114,11 +114,11 @@ def auth_checks(target, release):
     if release["platform"] != "android" and authentication["outcome"] != "credential_present":
         if appleauth.env_credentials():
             authentication.update(outcome="credential_present", message=
-                                  "環境変数にApp Store ConnectのAPIキーがあります。StoreGateがメモリ上でトークンを発行します"
+                                  "環境変数にApp Store ConnectのAPIキーがあります。Launch Towerがメモリ上でトークンを発行します"
                                   "(鍵はディスクに書かず、外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
         elif target.get("issuer_id") and appleauth.find_key(target.get("transporter_key_id")):
             authentication.update(outcome="credential_present", message=
-                                  "App Store ConnectのAPIキーが見つかりました。StoreGateが実行のたびにトークンを発行します"
+                                  "App Store ConnectのAPIキーが見つかりました。Launch Towerが実行のたびにトークンを発行します"
                                   "(鍵は外部へ送らず、記録もしません)。対象アプリを照会して読み取り権限を確認してください。")
         else:
             authentication["message"] += (
@@ -316,7 +316,7 @@ def tool_checks(platforms, target=None, targets=None):
         checks.append(tool_row(
             "flutter", "Flutter", "pass" if path else "blocked" if "flutter" in methods else "pending",
             path or "flutterコマンドが見つかりません。", found=bool(path),
-            next_step="" if path else "公式手順でFlutter SDKを入れ、PATHに追加してください（例 git clone -b stable https://github.com/flutter/flutter.git。初回は数分かかります）。StoreGateは自動で入れません。"))
+            next_step="" if path else "公式手順でFlutter SDKを入れ、PATHに追加してください（例 git clone -b stable https://github.com/flutter/flutter.git。初回は数分かかります）。Launch Towerは自動で入れません。"))
     if platforms & {"ios", "macos"}:
         path = shutil.which("xcodebuild") if mac else None
         if path:

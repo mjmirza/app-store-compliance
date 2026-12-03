@@ -105,9 +105,9 @@ struct OnboardingState: Codable, Equatable {
     var detail: String {
         if page == .match {
             switch focus {
-            case .starting: return "次の作業を案内するStoreGateが、準備の入口にぴったりです。"
-            case .checks: return "未確認の項目を見渡せるStoreGateが、その準備にぴったりです。"
-            case .exploring, nil: return "まずは、StoreGateの進め方を試してみましょう。"
+            case .starting: return "次の作業を案内するLaunch Towerが、準備の入口にぴったりです。"
+            case .checks: return "未確認の項目を見渡せるLaunch Towerが、その準備にぴったりです。"
+            case .exploring, nil: return "まずは、Launch Towerの進め方を試してみましょう。"
             }
         }
         if page == .start, focus == .checks { return "確認したいアプリを登録して、準備する項目を見てみましょう。" }

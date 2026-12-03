@@ -2,7 +2,9 @@
 
 <img src="assets/apple.png" alt="Apple" height="64" />&nbsp;&nbsp;&nbsp;<img src="assets/android.png" alt="Android" height="64" />
 
-# StoreGate
+# Launch Tower
+
+Get your release ready like a rocket on the pad. The Mac app was formerly called StoreGate; the CLI, hooks, data folder and repository keep the `storegate` name.
 
 Stop getting your iOS and Android apps rejected. The enterprise reference and automated guard that turns App Store and Google Play rejection into a designed out failure mode.
 

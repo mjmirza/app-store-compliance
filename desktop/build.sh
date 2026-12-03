@@ -3,7 +3,7 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 build="${STOREGATE_DESKTOP_BUILD_DIR:-$here/.build}"
-bundle="$build/StoreGate.app"
+bundle="$build/Launch Tower.app"
 repo="$(dirname "$here")"
 mkdir -p "$build/ModuleCache"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"

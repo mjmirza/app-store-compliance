@@ -180,7 +180,7 @@ struct WorkspaceShell: View {
             Text("このアプリは、審査に出せる状態ですか？")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            Text("審査に出してよいかは、基準（Go/No-Go）で確認できます。同梱の「StoreGate Review」スキルをお使いのAIアシスタントに読み込ませ、「このアプリは審査に出せますか？」と聞くと、基準に沿って確認し、GO・NO-GO・HOLDで答えます。")
+            Text("審査に出してよいかは、基準（Go/No-Go）で確認できます。同梱の「Launch Tower Review」スキルをお使いのAIアシスタントに読み込ませ、「このアプリは審査に出せますか？」と聞くと、基準に沿って確認し、GO・NO-GO・HOLDで答えます。")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Text("提出や公開はスキルでは行いません。最終の承認は、あなたが行います。")

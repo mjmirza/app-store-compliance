@@ -1,16 +1,16 @@
 ---
 name: storegate-review
-description: Walk the person through StoreGate's Go/No-Go review of their own app before App Store or Google Play submission, and write a GO, NO-GO or HOLD verdict with evidence. Use when they ask whether the app can go to review, to run the pre-submission check, or to resume a delivery.
+description: Walk the person through Launch Tower's Go/No-Go review of their own app before App Store or Google Play submission, and write a GO, NO-GO or HOLD verdict with evidence. Use when they ask whether the app can go to review, to run the pre-submission check, or to resume a delivery.
 ---
 
-# StoreGate Review
+# Launch Tower Review
 
 You help the person who owns the app decide whether it may go to review. You prepare and verify. You never approve, submit or publish. Reply in the person's language (Japanese by default). Lead with the verdict, then the reasons, then the next concrete action.
 
 ## Ground rules
 
 - Work only on the app and version the person names. Ask once if it is unclear. Ask which platforms (iOS, Android, or both) first if they are not already recorded.
-- Read-only by default. Do not change the app, the store records, or StoreGate's saved data unless the person asks for that step. Do not run `submit`, `publish`, `upload-build`, `--submit`, `--apply-drafts` or `--upload-build`.
+- Read-only by default. Do not change the app, the store records, or Launch Tower's saved data unless the person asks for that step. Do not run `submit`, `publish`, `upload-build`, `--submit`, `--apply-drafts` or `--upload-build`.
 - Never ask for, accept, or save passwords, API keys, tokens, recovery codes or signing secrets. If a step needs one, tell the person to enter it in the store's own screen or the app's own field.
 - Label every statement as **checked** (you ran it or read it, and name the command or file), **reported** (the person told you), or **not checked**. A not-checked item is a failure, not a pass.
 - Do not take over work another assistant or person has marked as waiting or in progress. Report it as HOLD with its reason.
@@ -18,7 +18,7 @@ You help the person who owns the app decide whether it may go to review. You pre
 
 ## Steps
 
-Where StoreGate is installed from the repository, run commands from its root. In the Mac app the same scripts, data and the docs named below live under the bundled `StoreGateTools` folder, so run them from there.
+Where Launch Tower is installed from the repository, run commands from its root. In the Mac app the same scripts, data and the docs named below live under the bundled `StoreGateTools` folder, so run them from there.
 
 1. **Scope.** `python3 delivery/storegate.py resume [ID]` for a registered app. Note the platforms, version, build and any recorded waits. If the app is not registered yet, tell the person that registering it (`start`) saves a local draft and is their choice. Do not run it unasked. Ask the platforms and version instead and carry on.
 2. **Gate A, automated.**

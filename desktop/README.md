@@ -1,4 +1,6 @@
-# StoreGate Desktop
+# Launch Tower Desktop
+
+旧称は StoreGate です。CLI（`delivery/storegate.py`）と保存先の名前は storegate のままです。
 
 Mac App Storeへの配信を、作業・確認結果・次の一手ごとに案内するmacOSアプリです。案件一覧から実案件を登録するか、別枠のサンプルで流れを試せます。
 
@@ -6,22 +8,22 @@ macOS 14以降と、Swift 6・Python 3が使えるXcodeコマンドラインツ�
 
 ```bash
 bash desktop/build.sh
-open desktop/.build/StoreGate.app
+open "desktop/.build/Launch Tower.app"
 bash desktop/build.sh --test
 ```
 
-画面の動作確認では通常利用のStoreGateの起動状態、メモリ、空き容量を確認し、別のビルド先と保存先を用意します。テスト用の保存先に合成の案件を登録してから `desktop/run-ui-check.sh` を実行します。シェルが終了すると、起動したテスト用StoreGateを終了し、起動前後のプロセスを照合します。
+画面の動作確認では通常利用のLaunch Towerの起動状態、メモリ、空き容量を確認し、別のビルド先と保存先を用意します。テスト用の保存先に合成の案件を登録してから `desktop/run-ui-check.sh` を実行します。シェルが終了すると、起動したテスト用Launch Towerを終了し、起動前後のプロセスを照合します。
 
 ```bash
 qa_dir=$(mktemp -d "${TMPDIR:-/private/tmp}/storegate-ui.XXXXXX")
 mkdir -p "$qa_dir/workspace"
 STOREGATE_DESKTOP_BUILD_DIR="$qa_dir/build" bash desktop/build.sh
-bash desktop/run-ui-check.sh "$qa_dir/build/StoreGate.app" "$qa_dir/workspace"
+bash desktop/run-ui-check.sh "$qa_dir/build/Launch Tower.app" "$qa_dir/workspace"
 ```
 
 1. 「新しい配信案件」でアプリ名・プロジェクトフォルダ・Bundle IDを登録します。フォルダはパスの貼り付け、Finderからのドラッグ、選択ダイアログで指定できます。存在しない場所は保存できません。「案件の基本情報を編集…」から名前・場所・Bundle IDを訂正できます。場所や識別情報の変更時は関連する確認をやり直します。続けて版、ビルド番号、地域、機能、公開方法を保存します。
 2. 開発者アカウントの確認や待機理由を記録します。待機中に原稿、画像、審査メモなどを用意できます。
-3. 「適用ルールと実機」でMacソース監査を実行します。macOSのSDK設定、権限の用途説明、HTTP接続先、ポリシー参照、Privacy Manifestを静的に検査します。ビルドスクリプトは実行しません。監査範囲外の署名資格・実機・申告は手動確認です。掲載情報を入力し、既存のStoreGate監査で確認します。指摘の項目へ戻って修正し、言語ごとに再検査します。掲載言語はApple対応一覧から選択し、追加した言語は原稿を確認して削除できます。主要掲載言語は配信設定で変更します。指摘の理由と直し方は日本語で表示し、詳細から原文を読めます。監査は入力した文面とURLの形式を検証します。ストアに実際に保存した文面・素材・申告、URLの到達性は別途照合します。
+3. 「適用ルールと実機」でMacソース監査を実行します。macOSのSDK設定、権限の用途説明、HTTP接続先、ポリシー参照、Privacy Manifestを静的に検査します。ビルドスクリプトは実行しません。監査範囲外の署名資格・実機・申告は手動確認です。掲載情報を入力し、既存のLaunch Tower監査で確認します。指摘の項目へ戻って修正し、言語ごとに再検査します。掲載言語はApple対応一覧から選択し、追加した言語は原稿を確認して削除できます。主要掲載言語は配信設定で変更します。指摘の理由と直し方は日本語で表示し、詳細から原文を読めます。監査は入力した文面とURLの形式を検証します。ストアに実際に保存した文面・素材・申告、URLの到達性は別途照合します。
 4. Xcodeの `.xcarchive` を、パスの貼り付け・ドラッグ・選択ダイアログで指定し、識別情報・署名の静的整合性・署名されたSandbox設定を照合します。配布用署名の資格、権限、実機動作、対象地域に適用される規制は、画面の案内に沿って確認します。
 5. 公式画面で対象ビルドをアップロードし、処理完了、審査への提出、審査結果、配信地域ごとの公開を記録します。差し戻しの際は理由と影響範囲を選び、該当する工程を開き直します。
 
@@ -92,7 +94,7 @@ STOREGATE_REVIEW_CONTACT_PHONE=""
 STOREGATE_REVIEW_CONTACT_EMAIL=""
 ```
 
-電話番号は `+` と国番号から始め、数字を続けます。StoreGateのAppleターゲットに `auth_env` を登録し、承認済みの認証ランナーから対応するApp Store Connect APIトークンを渡します。対象の版とビルドを指定して次を実行します。
+電話番号は `+` と国番号から始め、数字を続けます。Launch TowerのAppleターゲットに `auth_env` を登録し、承認済みの認証ランナーから対応するApp Store Connect APIトークンを渡します。対象の版とビルドを指定して次を実行します。
 
 ```sh
 op run --env-file="$HOME/.config/storegate/<アプリID>/.env" -- \
@@ -105,7 +107,7 @@ op run --env-file="$HOME/.config/storegate/<アプリID>/.env" -- \
 
 対象版を選ぶと、iOSではTestFlight、Androidでは登録したテストトラックの記録欄が表示されます。ストア管理画面で対象ビルドのテスト配信を確認し、テスターの参加、端末での入手可否、インストールをそれぞれ記録します。配布ページが開かなかった場合は「要確認」で根拠を保存し、再試行の結果を同じ端末名で記録します。前回の結果は「過去のテスト記録」から確認できます。
 
-Google Playの参加リンクは対象トラックのPlay Consoleからコピーします。「端末向け案内をコピー」で、アプリ名・版・ビルド番号と参加手順をまとめてメールなどに貼り付けられます。TestFlightの内部テスターにはApp Store Connectから招待します。外部テストで公開招待リンクを発行済みの場合は、StoreGateにも登録できます。 [Google Playのテスト案内](https://support.google.com/googleplay/android-developer/answer/9845334) · [TestFlightの内部テスト案内](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
+Google Playの参加リンクは対象トラックのPlay Consoleからコピーします。「端末向け案内をコピー」で、アプリ名・版・ビルド番号と参加手順をまとめてメールなどに貼り付けられます。TestFlightの内部テスターにはApp Store Connectから招待します。外部テストで公開招待リンクを発行済みの場合は、Launch Towerにも登録できます。 [Google Playのテスト案内](https://support.google.com/googleplay/android-developer/answer/9845334) · [TestFlightの内部テスト案内](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 
 インストール時に端末名・OS・確認できた版とビルド番号を記録します。ビルド番号の根拠には端末での照合、テスター報告、ストア管理画面を指定できます。分からない項目は空欄にできます。実機QAは、インストールできた端末を選んで「PDFを取り込む」など操作ごとに記録します。新しいインストール結果を保存した場合、以前の実機QAは履歴から確認できます。提出前チェックの「対象版の実機確認」は、本番向けの確認が済んだ時点で保存します。
 

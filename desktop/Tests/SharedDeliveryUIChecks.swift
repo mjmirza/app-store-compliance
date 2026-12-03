@@ -24,7 +24,7 @@ struct SharedDeliveryUIChecks {
         app.setActivationPolicy(.regular)
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
-        window.title = "StoreGate Delivery UI Check"
+        window.title = "Launch Tower Delivery UI Check"
         window.contentView = NSHostingView(rootView: SharedDeliveryView(workspace: workspace, openMac: {}))
         window.makeKeyAndOrderFront(nil)
         app.activate()

@@ -93,5 +93,5 @@ def proposals(repo):
     elif secrets is not None:
         result.append(proposal("SIGNING-SECRET-NOT-IGNORED", "ok", "android/.gitignore", "署名鍵の除外は設定済みです。"))
     result.append(proposal("GOOGLE-TARGET-API", "not_checked", "android/app/build.gradle(.kts)",
-                           "FlutterのtargetSdkはソースから読めません。署名済みAABを作ると、StoreGateがAABの値を照合します（API 36未満は拒否）。"))
+                           "FlutterのtargetSdkはソースから読めません。署名済みAABを作ると、Launch TowerがAABの値を照合します（API 36未満は拒否）。"))
     return result

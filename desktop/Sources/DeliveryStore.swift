@@ -52,14 +52,14 @@ final class DeliveryStore: ObservableObject {
             guard previous != change else { continue }
             if let index = merged.projects.firstIndex(where: { $0.id == change.id }) {
                 guard merged.projects[index] == previous else {
-                    saveProblem = "同じ案件が別のStoreGateで更新されています。上書きしていません。この画面の入力を控えてから、保存先を確認してください。"
+                    saveProblem = "同じ案件が別のLaunch Towerで更新されています。上書きしていません。この画面の入力を控えてから、保存先を確認してください。"
                     return
                 }
                 merged.projects[index] = change
             } else if previous == nil {
                 merged.projects.insert(change, at: 0)
             } else {
-                saveProblem = "別のStoreGateで案件が変更されています。現在の入力はこの画面に保持しています。"
+                saveProblem = "別のLaunch Towerで案件が変更されています。現在の入力はこの画面に保持しています。"
                 return
             }
         }
@@ -146,7 +146,7 @@ final class DeliveryStore: ObservableObject {
         } catch {
             if pending == nil { pending = value }
             if case DeliveryWorkspace.WriteError.conflict = error {
-                saveProblem = "別のStoreGateで新しい保存が見つかりました。上書きせず入力を保持しています。「保存を再試行」で競合しない変更を保存できます。"
+                saveProblem = "別のLaunch Towerで新しい保存が見つかりました。上書きせず入力を保持しています。「保存を再試行」で競合しない変更を保存できます。"
             } else if case DeliveryWorkspace.WriteError.primaryMissing = error {
                 saveProblem = "元の案件ファイルが見つからないため上書きしていません。保存先に元のファイルを戻してから再試行してください。"
             } else {

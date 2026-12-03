@@ -39,7 +39,7 @@ struct ChecksPane: View {
                 Button("配布用ビルドへ移動", action: showArchive)
             }
             CheckCard(key: selectedCheck, project: project, store: store,
-                      action: selectedCheck == .source ? ("StoreGateのチェックリスト", ReleaseLinks.checklist) : nil,
+                      action: selectedCheck == .source ? ("Launch Towerのチェックリスト", ReleaseLinks.checklist) : nil,
                       draft: checkDraft(selectedCheck))
                 .id(selectedCheck)
         }
@@ -279,7 +279,7 @@ struct ListingPane: View {
                         NSPasteboard.general.setString(project.reviewNotes, forType: .string)
                     }
                 }
-                Link("StoreGateの審査メモ見本", destination: ReleaseLinks.reviewNotes)
+                Link("Launch Towerの審査メモ見本", destination: ReleaseLinks.reviewNotes)
             }
         }
     }

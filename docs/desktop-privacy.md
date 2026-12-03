@@ -1,17 +1,17 @@
 ---
-title: StoreGate Desktop プライバシーポリシー
+title: Launch Tower Desktop プライバシーポリシー
 permalink: /desktop-privacy/
 ---
 
-# StoreGate Desktop プライバシーポリシー
+# Launch Tower Desktop プライバシーポリシー
 
 適用日 2026年11月24日
 
-StoreGate Desktopは、アプリの配信準備をMacで管理するツールです。StoreGateの運営者は、Desktopから個人情報を収集するサーバーを設けていません。広告、利用状況の分析、トラッキングの機能は組み込んでいません。
+Launch Tower Desktopは、アプリの配信準備をMacで管理するツールです。Launch Towerの運営者は、Desktopから個人情報を収集するサーバーを設けていません。広告、利用状況の分析、トラッキングの機能は組み込んでいません。
 
 ## Macに保存する情報
 
-登録したアプリ、配信版、ソース・成果物・掲載素材の場所、作業や実機QAの記録を、MacのStoreGateのデータフォルダに保存します。指定されたファイルの形式・メタデータを検査し、空き容量が不足する場合はビルドを開始しません。検査したファイルのメタデータや空き容量をStoreGateの運営者へ送信することはありません。
+登録したアプリ、配信版、ソース・成果物・掲載素材の場所、作業や実機QAの記録を、MacのLaunch Towerのデータフォルダに保存します。指定されたファイルの形式・メタデータを検査し、空き容量が不足する場合はビルドを開始しません。検査したファイルのメタデータや空き容量をLaunch Towerの運営者へ送信することはありません。
 
 端末の照合を実行すると、指定した端末から対象アプリの版とビルド番号を読み取り、入力した端末名と確認時刻を保存します。照合に使う端末IDはツールの呼び出しに使います。
 
@@ -25,4 +25,4 @@ StoreGate Desktopは、アプリの配信準備をMacで管理するツールで
 
 ## お問い合わせ
 
-StoreGateの扱うデータについては、公開の場に実機記録や認証情報を書かずにお問い合わせください。[StoreGateの問い合わせ窓口](https://github.com/TaigaShinohara/StoreGate/issues)
+Launch Towerの扱うデータについては、公開の場に実機記録や認証情報を書かずにお問い合わせください。[Launch Towerの問い合わせ窓口](https://github.com/TaigaShinohara/StoreGate/issues)

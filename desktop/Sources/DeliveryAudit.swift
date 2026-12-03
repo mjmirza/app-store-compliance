@@ -152,11 +152,11 @@ enum DeliveryAudit {
 
         var errorDescription: String? {
             switch self {
-            case .missingResource: "監査ツールが見つかりません。StoreGateを入れ直してください。"
+            case .missingResource: "監査ツールが見つかりません。Launch Towerを入れ直してください。"
             case .missingRuntime: "Python 3を起動できません。Xcodeのコマンドラインツールを確認してください。"
             case .invalidInput: "監査する入力の形式や長さを確認してください。"
-            case .invalidRegister: "同梱の審査ルールを読み取れません。StoreGateを入れ直してください。"
-            case .invalidResponse: "監査ツールから結果を取得できませんでした。StoreGateを入れ直してください。"
+            case .invalidRegister: "同梱の審査ルールを読み取れません。Launch Towerを入れ直してください。"
+            case .invalidResponse: "監査ツールから結果を取得できませんでした。Launch Towerを入れ直してください。"
             case .timedOut: "監査が時間内に終わりませんでした。もう一度お試しください。"
             case .unavailable: "監査を実行できませんでした。もう一度お試しください。"
             case .sourceChanged: "ソースが監査時から変わったか、確認が終わっていません。「適用ルールと実機」でソース監査と確認をやり直してください。"
