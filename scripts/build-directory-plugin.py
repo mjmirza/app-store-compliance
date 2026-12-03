@@ -24,6 +24,22 @@ PLUGIN_NAME = "mjmirza-app-store-compliance"
 DISPLAY_NAME = "Unofficial App Store Compliance by Mirza Iqbal"
 TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
+RAW_BASE = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/"
+# The directory refuses over 500 KiB of text from orgs that are not Verified. Stay under it with margin.
+TEXT_LIMIT = 480 * 1024
+# Files bundled in full. Everything else from docs/ and data/ is fetched from the release tag.
+CORE = {
+    "data/rejection-patterns.json",
+    "data/detection-recipes.json",
+    "data/ruling-register.json",
+    "docs/APPLE.md",
+    "docs/GOOGLE-PLAY.md",
+    "docs/PRE-SUBMISSION-CHECKLIST.md",
+    "docs/RELEASE-REVIEW-GUIDE.md",
+    "docs/MISTAKE-PATTERNS.md",
+    "docs/BY-APP-TYPE.md",
+    "docs/PLUGIN-PRIVACY.md",
+}
 
 ALLOWED_EXT = {
     ".md",
@@ -75,6 +91,29 @@ DESCRIPTION = (
 )
 
 
+def version():
+    with open(
+        os.path.join(ROOT, ".claude-plugin", "plugin.json"), encoding="utf-8"
+    ) as f:
+        return json.load(f)["version"]
+
+
+def raw_tag():
+    """Raw URL prefix pinned to this release, so fetched files match the bundled ones."""
+    return RAW_BASE + "v" + version() + "/"
+
+
+def remote_files():
+    """Repo paths left out of the bundle and fetched from the release tag on demand."""
+    out = []
+    for folder, ext in (("docs", ".md"), ("data", ".json")):
+        for name in sorted(os.listdir(os.path.join(ROOT, folder))):
+            rel = folder + "/" + name
+            if name.endswith(ext) and rel not in SKIP_DOCS and rel not in CORE:
+                out.append(rel)
+    return out
+
+
 def bundle_map():
     """Repo path to bundle path, for every file the directory build carries."""
     files = {
@@ -90,7 +129,7 @@ def bundle_map():
     }
     for folder, ext in (("docs", ".md"), ("data", ".json")):
         for name in sorted(os.listdir(os.path.join(ROOT, folder))):
-            if name.endswith(ext) and folder + "/" + name not in SKIP_DOCS:
+            if folder + "/" + name in CORE:
                 files[folder + "/" + name] = folder + "/" + name
     for base, dirs, names in os.walk(os.path.join(ROOT, "references")):
         dirs.sort()
@@ -118,6 +157,8 @@ def rewrite_links(text, src, mapping):
             return m.group(0)
         if repo_path in mapping:
             new = posixpath.relpath(mapping[repo_path], dest_dir)
+        elif repo_path in remote_files():
+            new = raw_tag() + repo_path
         elif os.path.isdir(os.path.join(ROOT, repo_path)):
             new = TREE + repo_path
         elif os.path.splitext(repo_path)[1].lower() in IMAGE_EXT:
@@ -148,6 +189,18 @@ def manifest():
     return json.dumps(out, indent=2, ensure_ascii=False) + "\n"
 
 
+def remote_section():
+    lines = [
+        "",
+        "## Files fetched on demand",
+        "",
+        "These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. Each URL is pinned to this release, so it matches the bundled files. If the fetch fails, say which file was missing and carry on with the bundled ones.",
+        "",
+    ]
+    lines += [f"- `{p}` {raw_tag()}{p}" for p in remote_files()]
+    return "\n".join(lines) + "\n"
+
+
 def build(out_dir):
     if os.path.exists(out_dir):
         shutil.rmtree(out_dir)
@@ -159,6 +212,14 @@ def build(out_dir):
             data = f.read()
         if dest.endswith(".md"):
             data = rewrite_links(data.decode("utf-8"), src, mapping).encode("utf-8")
+        if dest.endswith("SKILL.md"):
+            data += remote_section().encode("utf-8")
+        if dest.endswith(".json"):
+            # Whitespace only. Same data, fewer bytes toward the text limit.
+            data = (
+                json.dumps(json.loads(data), separators=(",", ":"), ensure_ascii=False)
+                + "\n"
+            ).encode("utf-8")
         with open(dest_path, "wb") as f:
             f.write(data)
         os.chmod(dest_path, 0o644)
@@ -199,6 +260,15 @@ def audit(folder):
                     problems.append(f"{rel}:{n}: line starts with #!")
                 if CREDENTIAL_RE.search(line):
                     problems.append(f"{rel}:{n}: reads like a credential lookup")
+    text_bytes = 0
+    for base, _, names in os.walk(folder):
+        for name in names:
+            if os.path.splitext(name)[1].lower() not in IMAGE_EXT:
+                text_bytes += os.path.getsize(os.path.join(base, name))
+    if text_bytes > TEXT_LIMIT:
+        problems.append(
+            f"text files total {text_bytes // 1024} KiB, over the {TEXT_LIMIT // 1024} KiB limit"
+        )
     try:
         with open(
             os.path.join(folder, ".claude-plugin", "plugin.json"), encoding="utf-8"

@@ -8,7 +8,7 @@ description: Run a pre submission compliance audit on a mobile app project befor
 
 This skill runs a pre submission compliance audit against the Apple App Store Review Guidelines and the Google Play Developer Program Policies, then produces a fix plan ranked by severity. It works by reading the bundled reference files and the app project with your own file tools (Read, Grep, Glob). It runs no bundled program.
 
-Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. Read the user's app project from its own folder, never from the plugin copy.
+Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. A few large files are not bundled. When a path is missing under `ROOT`, fetch it from the list under Files fetched on demand at the end of this file. Read the user's app project from its own folder, never from the plugin copy.
 
 ## What is bundled
 

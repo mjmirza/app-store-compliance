@@ -84,8 +84,25 @@ class Committed(unittest.TestCase):
             r"`((?:docs|data|references|templates)/[\w./-]+\.(?:md|json))`", text
         )
         self.assertTrue(paths)
+        remote = set(bdp.remote_files())
         for p in paths:
-            self.assertTrue(os.path.isfile(os.path.join(COMMITTED, p)), p)
+            bundled = os.path.isfile(os.path.join(COMMITTED, p))
+            self.assertTrue(bundled or p in remote, p)
+            if not bundled:
+                self.assertIn(bdp.raw_tag() + p, text, p)
+
+    def test_text_under_directory_limit(self):
+        total = 0
+        for base, _, names in os.walk(COMMITTED):
+            for name in names:
+                if os.path.splitext(name)[1].lower() not in bdp.IMAGE_EXT:
+                    total += os.path.getsize(os.path.join(base, name))
+        self.assertLessEqual(total, bdp.TEXT_LIMIT)
+
+    def test_fetch_urls_pinned_to_release_tag(self):
+        self.assertTrue(bdp.raw_tag().endswith("/v" + bdp.version() + "/"))
+        self.assertTrue(bdp.remote_files())
+        self.assertFalse(set(bdp.remote_files()) & set(bdp.bundle_map()))
 
     def test_every_relative_link_resolves_inside_bundle(self):
         broken = []
@@ -126,6 +143,14 @@ class Audit(unittest.TestCase):
 
     def test_clean_copy_passes(self):
         self.assertEqual(bdp.audit(self.folder), [])
+
+    def test_over_text_limit_refused(self):
+        self.write("docs/BIG.md", "x" * bdp.TEXT_LIMIT)
+        self.assertTrue(any("KiB limit" in p for p in bdp.audit(self.folder)))
+
+    def test_large_image_not_counted(self):
+        self.write(".claude-plugin/big.png", b"\x89PNG" + b"0" * bdp.TEXT_LIMIT, "wb")
+        self.assertFalse(any("KiB limit" in p for p in bdp.audit(self.folder)))
 
     def test_shell_script_refused(self):
         self.write("docs/run.sh", "echo hi\n")
