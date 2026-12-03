@@ -49,9 +49,9 @@ Macソース監査は `python3 scripts/macos-source-audit.py "/path/to/mac-app"`
 
 ## 複数アプリの配信案件
 
-起動後の「配信案件」に、すべての案件が1つの一覧で並びます。「アプリを追加」で質問に答えて登録します。設定ファイル（JSON）の読み込み、Mac専用の手順、サンプルは「その他」にあります。案件の画面は、状態、次にすること（ボタン1つ）、折りたたまれた「詳細と操作」の順に表示します。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `STOREGATE_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
+起動後の「配信案件」に、すべての案件が1つの一覧で並びます。「アプリを追加」で質問に答えて登録します。設定ファイル（JSON）の読み込み、Mac専用の手順、サンプルは「その他」にあります。案件の画面は、状態、次にすること（ボタン1つ）、折りたたまれた「詳細と操作」の順に表示します。「詳細と操作」は、作業の一覧、テスト配信、ストアと端末の状態、ビルドと提出、登録内容、チェック結果、掲載画像の見出しに分かれます。テストの記録は次の1項目を表示し、ほかは折りたたみます。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `STOREGATE_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
 
-初回は対象版の「配信前の事前確認」から、アプリ登録、認証、署名の設定、申告準備を確認します。CLIでは `preflight <ID>` です。読み取り権限を照合する場合だけ「APIで読み取り照会」または `preflight <ID> --store` を選びます。管理画面で確認した登録・権限は「アカウント・権限」、申告案と担当者は「申告の準備」に記録できます。申告をストアで確定したあとに「担当者による申告」を記録します。 [Appleのアプリプライバシー](https://developer.apple.com/app-store/app-privacy-details/) · [Appleの輸出コンプライアンス](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance) · [Google Playのアプリのコンテンツ](https://support.google.com/googleplay/android-developer/answer/9859455)
+初回は案件の「詳細と操作」の「始める前の確認」から、アプリ登録、認証、署名の設定、申告準備を確認します。CLIでは `preflight <ID>` です。読み取り権限を照合する場合だけ「ストアに接続して確認（読み取りのみ）」または `preflight <ID> --store` を選びます。管理画面で確認した登録・権限は「アカウント・権限」、申告案と担当者は「申告の準備」に記録できます。申告をストアで確定したあとに「担当者による申告」を記録します。 [Appleのアプリプライバシー](https://developer.apple.com/app-store/app-privacy-details/) · [Appleの輸出コンプライアンス](https://developer.apple.com/help/app-store-connect/manage-app-information/overview-of-export-compliance) · [Google Playのアプリのコンテンツ](https://support.google.com/googleplay/android-developer/answer/9859455)
 
 新しい配信作業を始めるときは、対象にするプラットフォームを最初に確認します。複数を対象にする場合は、それぞれの版の配信設定を登録します。版の登録後に「開始時の確認リスト」を開くと、先頭に登録済みの対応プラットフォームが表示され、その後に配信条件・本人が決める申告・テスター・実機QAをまとめて確認できます。既存の版は「開始時の確認リストを記入」から開きます。登録済みの価格、地域、公開方法、初回扱い、課金、テスト計画を事前表示し、再登録で変わった項目には変更表示が出ます。保存した回答は同じ版の再開画面、配信条件、確認票で参照します。テスターの実アドレスや審査連絡先は既存の案件専用設定を使います。
 
@@ -82,7 +82,7 @@ python3 delivery/storegate.py status example/ios/1.0.0/1/production
 - `draft` はAppleの編集可能な版に画像と原稿を配置し、読み戻します。プロファイルの `placement_groups` に、画像の端末枠とAppleの現行Asset Libraryの配置グループの対応を指定します。Appleのアプリ登録と版・掲載言語の作成はApp Store Connectで行います。
 - Appleの `upload-build` は書き出したIPA・PKGをTransporterで投入し、処理後の再実行で対象ビルドの紐づけと読み戻しを行います。プロファイルにチームの `issuer_id`、`transporter_key_id`、プロバイダの短縮名を設定し、既存の認証ランナーから利用します。Google Playは対象トラックのversionCodeを照会します。テストトラックに限り、書き込み権限を確認してプロファイルで `play_staging` を有効にすると、編集中のAAB・画像・掲載情報を検証できます。編集を確定する場合は、Play Consoleで審査・公開への影響を確認してください。本番案件の `draft` は監査済みのローカル原稿と素材を表示するため、ストア認証前にも利用できます。
 - `submit` と `publish` は操作の確認内容をJSONで返します。Appleで実行する場合は最新の内容を確認し、`--approve` に返された確認値を渡します。確認値は対象版の成果物・掲載内容・配信条件・ストアの状態に紐づきます。Appleで承認後自動公開を選択した版は、案件とストア設定が一致した場合に限り、審査送信の確認値に自動公開の影響を含めます。Google PlayはPublishing overviewで審査と公開を操作し、`store-status` で照会します。案件の `internal` はGoogle Play APIの内部テストトラック `qa` として照会します。[Google Playのトラック名](https://developers.google.com/android-publisher/tracks)
-- Appleの公開後は、対象版の「公開先のApp Storeを照合」または `verify-publication <ID>` で、App Store Connectの配信状態とビルド番号、予定地域ごとの公開カタログの版とURLを確認します。すべての予定地域で版が一致すると、公開確認を案件に記録します。[Appleの公開カタログ取得](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html)
+- Appleの公開後は、対象版の「App Storeで公開されたか確認」または `verify-publication <ID>` で、App Store Connectの配信状態とビルド番号、予定地域ごとの公開カタログの版とURLを確認します。すべての予定地域で版が一致すると、公開確認を案件に記録します。[Appleの公開カタログ取得](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/iTuneSearchAPI/LookupExamples.html)
 - Google PlayやAppleの地域別照会で手動確認が必要な場合は、各地域から対象版を入手できることを確認し、GUIの「公開後の入手確認」または `attest <ID> publication --region JP --note <確認根拠>` で記録します。複数の地域には `--region` を繰り返して指定します。記録時にストアAPIから対象ビルドの配信状態も確認します。
 
 ### Appleの審査連絡先
