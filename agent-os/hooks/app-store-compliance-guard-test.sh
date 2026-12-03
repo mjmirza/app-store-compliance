@@ -4623,8 +4623,9 @@ rm -rf "$D" "$TD" "$SN"
 # A TMPDIR whose path is about 1008 bytes leaves no room for the buffer names on macOS. The next folder must take over, so the hook still blocks.
 D="$(mk_ios_bad)"; LT0="$(mktemp -d)"; LT0="$(cd "$LT0" && pwd -P)"; LT="$LT0"
 while [ "${#LT}" -lt 1008 ]; do LT="$LT/."; done
-ERR="$(printf '%s' "$J2471" | TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+ERR="$(printf '%s' "$J2471" | ASCG_DBG="$LT0.dbg" TMPDIR="$LT" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && ! grep -q 'NOT CHECKED' <<<"$ERR" && [ -z "$(ls -A "$LT0")" ] && ok "2471-13 a TMPDIR path of ${#LT} bytes falls through to the next folder and still blocks" || bad "2471-13 a TMPDIR path of ${#LT} bytes falls through to the next folder and still blocks (rc=$RC left=$(ls -A "$LT0" | tr '\n' ' ') err=${ERR:0:100})"
+[ -s "$LT0.dbg" ] && sed 's/^/    /' "$LT0.dbg"; uname -srm; rm -f "$LT0.dbg"
 rm -rf "$LT0"
 # A mktemp that hands back an existing folder outside the one asked for. The guard must not use, chmod or remove it.
 SHIMS="$(mktemp -d)"; TD="$(mktemp -d)"; OF="$(mktemp -d)"; OF="$(cd "$OF" && pwd -P)"; chmod 755 "$OF"; printf 'keep\n' > "$OF/marker"
