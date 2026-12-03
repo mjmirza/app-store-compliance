@@ -18,7 +18,7 @@ Ask for an app store audit, a pre submission check, or a rejection fix plan. The
 ## What is inside
 
 - `skills/app-store-compliance/SKILL.md` the skill.
-- `data/` the rejection taxonomy, search patterns per rule, regulatory deadlines, and the ruling register.
+- `data/` the rejection taxonomy, search patterns per rule, the upcoming deadlines, and the ruling register.
 - `references/` the rules by category and by app type.
 - `docs/` the Apple and Google Play rejection maps, the pre submission checklist, the release review guide, and the legal and platform rules with dated sources.
 - `templates/` the review notes template and the manual check record.
@@ -27,7 +27,7 @@ This folder is rebuilt from the main repository by `scripts/build-directory-plug
 
 ## Privacy
 
-The skill reads the files of the project you point it at, on your machine, through the tools of the agent you run it in. It sends nothing anywhere, collects no data, reads no credentials, and makes no network request of its own.
+The skill reads the files of the project you point it at, on your machine, through the tools of the agent you run it in. It sends nothing about you or your app anywhere, collects no data, and reads no credentials. To stay small, the plugin leaves out some long reference documents, such as the full legal layer and the full deadline record. When a step needs one, the skill reads it from this public repository on GitHub. Those requests carry no project data.
 
 ## Licence
 

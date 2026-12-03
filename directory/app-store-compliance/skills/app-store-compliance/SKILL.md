@@ -8,13 +8,13 @@ description: Run a pre submission compliance audit on a mobile app project befor
 
 This skill runs a pre submission compliance audit against the Apple App Store Review Guidelines and the Google Play Developer Program Policies, then produces a fix plan ranked by severity. It works by reading the bundled reference files and the app project with your own file tools (Read, Grep, Glob). It runs no bundled program.
 
-Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. A few large files are not bundled. When a path is missing under `ROOT`, fetch it from the list under Files fetched on demand at the end of this file. Read the user's app project from its own folder, never from the plugin copy.
+Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. Some large files below are not bundled. When a path is missing under `ROOT`, fetch it from the list under Files fetched on demand at the end of this file. Read the user's app project from its own folder, never from the plugin copy.
 
-## What is bundled
+## Reference files
 
 - `data/rejection-patterns.json` the machine readable taxonomy. Each pattern has an id, a platform, the cited guideline, a severity, what triggers it, and the fix.
 - `data/detection-recipes.json` search patterns per pattern id. Use each one as a Grep pattern over the app project.
-- `data/regulatory-deadlines.json` dated legal and store deadlines with sources.
+- `data/upcoming-deadlines.json` the deadlines still ahead or still open, with dates and sources. The full record with every requirement is `data/regulatory-deadlines.json`.
 - `data/ruling-register.json` how past ambiguous cases were ruled.
 - `references/README.md` the index of the structured reference tree. `references/rules/<category>.md` holds every rule by category, and `references/guidelines/by-app-type/<type>.md` routes the rules by app type.
 - `docs/APPLE.md` and `docs/GOOGLE-PLAY.md` the full rejection maps.
@@ -68,7 +68,7 @@ Walk `docs/PRE-SUBMISSION-CHECKLIST.md` and `docs/RELEASE-REVIEW-GUIDE.md` with 
 - For any app reaching EU, US, or other regional users, the legal layer in `docs/EU-REGULATORY-2026.md` and `docs/GLOBAL-REGULATORY-2026.md` is met. Store review does not check it.
 - The platform mechanics in `docs/PLATFORM-MECHANICS-2026.md` that match the app type are met.
 
-Check `data/regulatory-deadlines.json` for any deadline in the next 90 days that applies to the app.
+Check `data/upcoming-deadlines.json` for any deadline in the next 90 days that applies to the app. For one that applies, read its full requirement in `data/regulatory-deadlines.json`.
 
 Ask the team to record the manual checks in `.app-review-readiness.json` in the app folder, using `templates/app-review-readiness.json` as the shape.
 
@@ -99,30 +99,30 @@ The audit ends with a ranked findings table and a clear verdict. Clear to submit
 
 ## Files fetched on demand
 
-These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. Each URL is pinned to this release, so it matches the bundled files. If the fetch fails, say which file was missing and carry on with the bundled ones.
+These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. They are public documents in the project repository, read from its main branch, so they hold the latest rules. Nothing about the user or the app is sent. If a fetch fails or comes back cut short, say which file was missing and carry on with the bundled ones.
 
-- `docs/ACCESSIBILITY.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/ACCESSIBILITY.md
-- `docs/ADVANCED-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/ADVANCED-2026.md
-- `docs/AI-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/AI-POLICY-MIGRATION.md
-- `docs/ANDROID-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/ANDROID-POLICY-MIGRATION.md
-- `docs/COMPETITIVE-GAP-ANALYSIS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/COMPETITIVE-GAP-ANALYSIS.md
-- `docs/CREDITS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/CREDITS.md
-- `docs/CROSS-PLATFORM-FRAMEWORKS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/CROSS-PLATFORM-FRAMEWORKS.md
-- `docs/EU-REGULATORY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/EU-REGULATORY-2026.md
-- `docs/FLEET-SWEEP.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/FLEET-SWEEP.md
-- `docs/GAMBLING-MATRIX.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/GAMBLING-MATRIX.md
-- `docs/GAP-ANALYSIS-2026-09.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/GAP-ANALYSIS-2026-09.md
-- `docs/GAP-ANALYSIS-2026-11.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/GAP-ANALYSIS-2026-11.md
-- `docs/GLOBAL-REGULATORY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/GLOBAL-REGULATORY-2026.md
-- `docs/MOBILE-PRIVACY-MONITOR-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/MOBILE-PRIVACY-MONITOR-2026.md
-- `docs/MOBILE-SECURITY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/MOBILE-SECURITY-2026.md
-- `docs/OPEN-SOURCE-PATTERNS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/OPEN-SOURCE-PATTERNS.md
-- `docs/OTHER-STORES.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/OTHER-STORES.md
-- `docs/PLATFORM-MECHANICS-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/PLATFORM-MECHANICS-2026.md
-- `docs/PRIVACY-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/PRIVACY-POLICY-MIGRATION.md
-- `docs/REGULATORY-GAP-REPORT-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/REGULATORY-GAP-REPORT-2026.md
-- `docs/REGULATORY-TIMELINE.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/REGULATORY-TIMELINE.md
-- `docs/RULING-REGISTER.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/RULING-REGISTER.md
-- `docs/SECURITY-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/SECURITY-POLICY-MIGRATION.md
-- `docs/questions.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/questions.md
-- `data/regulatory-deadlines.json` https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/data/regulatory-deadlines.json
+- `docs/ACCESSIBILITY.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/ACCESSIBILITY.md
+- `docs/ADVANCED-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/ADVANCED-2026.md
+- `docs/AI-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/AI-POLICY-MIGRATION.md
+- `docs/ANDROID-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/ANDROID-POLICY-MIGRATION.md
+- `docs/COMPETITIVE-GAP-ANALYSIS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/COMPETITIVE-GAP-ANALYSIS.md
+- `docs/CREDITS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/CREDITS.md
+- `docs/CROSS-PLATFORM-FRAMEWORKS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/CROSS-PLATFORM-FRAMEWORKS.md
+- `docs/EU-REGULATORY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/EU-REGULATORY-2026.md
+- `docs/FLEET-SWEEP.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/FLEET-SWEEP.md
+- `docs/GAMBLING-MATRIX.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/GAMBLING-MATRIX.md
+- `docs/GAP-ANALYSIS-2026-09.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/GAP-ANALYSIS-2026-09.md
+- `docs/GAP-ANALYSIS-2026-11.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/GAP-ANALYSIS-2026-11.md
+- `docs/GLOBAL-REGULATORY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/GLOBAL-REGULATORY-2026.md
+- `docs/MOBILE-PRIVACY-MONITOR-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/MOBILE-PRIVACY-MONITOR-2026.md
+- `docs/MOBILE-SECURITY-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/MOBILE-SECURITY-2026.md
+- `docs/OPEN-SOURCE-PATTERNS.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/OPEN-SOURCE-PATTERNS.md
+- `docs/OTHER-STORES.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/OTHER-STORES.md
+- `docs/PLATFORM-MECHANICS-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/PLATFORM-MECHANICS-2026.md
+- `docs/PRIVACY-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/PRIVACY-POLICY-MIGRATION.md
+- `docs/REGULATORY-GAP-REPORT-2026.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/REGULATORY-GAP-REPORT-2026.md
+- `docs/REGULATORY-TIMELINE.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/REGULATORY-TIMELINE.md
+- `docs/RULING-REGISTER.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/RULING-REGISTER.md
+- `docs/SECURITY-POLICY-MIGRATION.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/SECURITY-POLICY-MIGRATION.md
+- `docs/questions.md` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/docs/questions.md
+- `data/regulatory-deadlines.json` https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/data/regulatory-deadlines.json

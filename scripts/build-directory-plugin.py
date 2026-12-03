@@ -24,10 +24,9 @@ PLUGIN_NAME = "mjmirza-app-store-compliance"
 DISPLAY_NAME = "Unofficial App Store Compliance by Mirza Iqbal"
 TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
-RAW_BASE = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/"
 # The directory refuses over 500 KiB of text from orgs that are not Verified. Stay under it with margin.
 TEXT_LIMIT = 480 * 1024
-# Files bundled in full. Everything else from docs/ and data/ is fetched from the release tag.
+# Files bundled in full. Everything else from docs/ and data/ is fetched from main on demand.
 CORE = {
     "data/rejection-patterns.json",
     "data/detection-recipes.json",
@@ -35,7 +34,6 @@ CORE = {
     "docs/APPLE.md",
     "docs/GOOGLE-PLAY.md",
     "docs/PRE-SUBMISSION-CHECKLIST.md",
-    "docs/RELEASE-REVIEW-GUIDE.md",
     "docs/MISTAKE-PATTERNS.md",
     "docs/BY-APP-TYPE.md",
     "docs/PLUGIN-PRIVACY.md",
@@ -98,13 +96,38 @@ def version():
         return json.load(f)["version"]
 
 
-def raw_tag():
-    """Raw URL prefix pinned to this release, so fetched files match the bundled ones."""
-    return RAW_BASE + "v" + version() + "/"
+# Active deadlines only, a few fields each, so the 90 day check never needs the full file.
+DEADLINE_INDEX = "data/upcoming-deadlines.json"
+INDEX_KEYS = (
+    "id",
+    "jurisdiction",
+    "law",
+    "effective_date",
+    "mandatory_date",
+    "enforcement_date",
+    "priority",
+    "source_url",
+)
+
+
+def deadline_index():
+    with open(
+        os.path.join(ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8"
+    ) as f:
+        rows = json.load(f)["deadlines"]
+    out = [
+        {k: r[k] for k in INDEX_KEYS if k in r}
+        for r in rows
+        if not r.get("absorbed_into")
+    ]
+    return json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n"
 
 
 def remote_files():
-    """Repo paths left out of the bundle and fetched from the release tag on demand."""
+    """Repo paths left out of the bundle and fetched from main on demand."""
+    missing = sorted(p for p in CORE if not os.path.isfile(os.path.join(ROOT, p)))
+    if missing:
+        raise SystemExit("CORE files missing from the repo: " + ", ".join(missing))
     out = []
     for folder, ext in (("docs", ".md"), ("data", ".json")):
         for name in sorted(os.listdir(os.path.join(ROOT, folder))):
@@ -158,7 +181,7 @@ def rewrite_links(text, src, mapping):
         if repo_path in mapping:
             new = posixpath.relpath(mapping[repo_path], dest_dir)
         elif repo_path in remote_files():
-            new = raw_tag() + repo_path
+            new = BLOB + repo_path
         elif os.path.isdir(os.path.join(ROOT, repo_path)):
             new = TREE + repo_path
         elif os.path.splitext(repo_path)[1].lower() in IMAGE_EXT:
@@ -194,10 +217,10 @@ def remote_section():
         "",
         "## Files fetched on demand",
         "",
-        "These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. Each URL is pinned to this release, so it matches the bundled files. If the fetch fails, say which file was missing and carry on with the bundled ones.",
+        "These files are not bundled, to keep the plugin small. When a step above names one, fetch it with WebFetch from the URL below. They are public documents in the project repository, read from its main branch, so they hold the latest rules. Nothing about the user or the app is sent. If a fetch fails or comes back cut short, say which file was missing and carry on with the bundled ones.",
         "",
     ]
-    lines += [f"- `{p}` {raw_tag()}{p}" for p in remote_files()]
+    lines += [f"- `{p}` {RAW}{p}" for p in remote_files()]
     return "\n".join(lines) + "\n"
 
 
@@ -223,6 +246,10 @@ def build(out_dir):
         with open(dest_path, "wb") as f:
             f.write(data)
         os.chmod(dest_path, 0o644)
+    index = os.path.join(out_dir, DEADLINE_INDEX)
+    with open(index, "w", encoding="utf-8", newline="\n") as f:
+        f.write(deadline_index())
+    os.chmod(index, 0o644)
     os.makedirs(os.path.join(out_dir, ".claude-plugin"), exist_ok=True)
     plugin = os.path.join(out_dir, ".claude-plugin", "plugin.json")
     with open(plugin, "w", encoding="utf-8", newline="\n") as f:

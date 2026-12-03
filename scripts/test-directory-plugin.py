@@ -89,7 +89,7 @@ class Committed(unittest.TestCase):
             bundled = os.path.isfile(os.path.join(COMMITTED, p))
             self.assertTrue(bundled or p in remote, p)
             if not bundled:
-                self.assertIn(bdp.raw_tag() + p, text, p)
+                self.assertIn(bdp.RAW + p, text, p)
 
     def test_text_under_directory_limit(self):
         total = 0
@@ -99,10 +99,27 @@ class Committed(unittest.TestCase):
                     total += os.path.getsize(os.path.join(base, name))
         self.assertLessEqual(total, bdp.TEXT_LIMIT)
 
-    def test_fetch_urls_pinned_to_release_tag(self):
-        self.assertTrue(bdp.raw_tag().endswith("/v" + bdp.version() + "/"))
-        self.assertTrue(bdp.remote_files())
-        self.assertFalse(set(bdp.remote_files()) & set(bdp.bundle_map()))
+    def test_every_fetched_file_exists_in_repo(self):
+        # Fetch URLs read main, so a listed file must exist in the repo to resolve once merged.
+        remote = bdp.remote_files()
+        self.assertTrue(remote)
+        for p in remote:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
+        self.assertFalse(set(remote) & set(bdp.bundle_map()))
+
+    def test_core_files_exist(self):
+        for p in bdp.CORE:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
+
+    def test_deadline_index_holds_every_open_deadline(self):
+        with open(os.path.join(bdp.ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8") as f:
+            full = json.load(f)["deadlines"]
+        with open(os.path.join(COMMITTED, bdp.DEADLINE_INDEX), encoding="utf-8") as f:
+            index = json.load(f)
+        want = [r["id"] for r in full if not r.get("absorbed_into")]
+        self.assertEqual([r["id"] for r in index], want)
+        for r in index:
+            self.assertIn("source_url", r)
 
     def test_every_relative_link_resolves_inside_bundle(self):
         broken = []

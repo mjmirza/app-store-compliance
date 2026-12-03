@@ -8,13 +8,13 @@ description: Run a pre submission compliance audit on a mobile app project befor
 
 This skill runs a pre submission compliance audit against the Apple App Store Review Guidelines and the Google Play Developer Program Policies, then produces a fix plan ranked by severity. It works by reading the bundled reference files and the app project with your own file tools (Read, Grep, Glob). It runs no bundled program.
 
-Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. A few large files are not bundled. When a path is missing under `ROOT`, fetch it from the list under Files fetched on demand at the end of this file. Read the user's app project from its own folder, never from the plugin copy.
+Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which contains `docs/`, `data/`, `references/` and `templates/`. Every path below that starts with one of those folders is relative to `ROOT`. Some large files below are not bundled. When a path is missing under `ROOT`, fetch it from the list under Files fetched on demand at the end of this file. Read the user's app project from its own folder, never from the plugin copy.
 
-## What is bundled
+## Reference files
 
 - `data/rejection-patterns.json` the machine readable taxonomy. Each pattern has an id, a platform, the cited guideline, a severity, what triggers it, and the fix.
 - `data/detection-recipes.json` search patterns per pattern id. Use each one as a Grep pattern over the app project.
-- `data/regulatory-deadlines.json` dated legal and store deadlines with sources.
+- `data/upcoming-deadlines.json` the deadlines still ahead or still open, with dates and sources. The full record with every requirement is `data/regulatory-deadlines.json`.
 - `data/ruling-register.json` how past ambiguous cases were ruled.
 - `references/README.md` the index of the structured reference tree. `references/rules/<category>.md` holds every rule by category, and `references/guidelines/by-app-type/<type>.md` routes the rules by app type.
 - `docs/APPLE.md` and `docs/GOOGLE-PLAY.md` the full rejection maps.
@@ -68,7 +68,7 @@ Walk `docs/PRE-SUBMISSION-CHECKLIST.md` and `docs/RELEASE-REVIEW-GUIDE.md` with 
 - For any app reaching EU, US, or other regional users, the legal layer in `docs/EU-REGULATORY-2026.md` and `docs/GLOBAL-REGULATORY-2026.md` is met. Store review does not check it.
 - The platform mechanics in `docs/PLATFORM-MECHANICS-2026.md` that match the app type are met.
 
-Check `data/regulatory-deadlines.json` for any deadline in the next 90 days that applies to the app.
+Check `data/upcoming-deadlines.json` for any deadline in the next 90 days that applies to the app. For one that applies, read its full requirement in `data/regulatory-deadlines.json`.
 
 Ask the team to record the manual checks in `.app-review-readiness.json` in the app folder, using `templates/app-review-readiness.json` as the shape.
 

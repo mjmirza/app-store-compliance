@@ -41,7 +41,7 @@ Then work down the page. Do Shared first, then the store you ship to. Skip any s
 - [ ] Every third party SDK and its data behavior is known and declared.
 
 ### Mobile Security and Best Practices
-For a deep-dive reference across platform best practices, see the [mobile security guide](https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/MOBILE-SECURITY-2026.md).
+For a deep-dive reference across platform best practices, see the [mobile security guide](https://github.com/mjmirza/app-store-compliance/blob/main/docs/MOBILE-SECURITY-2026.md).
 - [ ] **Secure Storage:** Sensitive items (session tokens, passwords, keys) are stored securely (iOS Keychain or Android EncryptedSharedPreferences/Keystore) and never in plaintext files, plain SharedPreferences, or unencrypted local databases.
 - [ ] **Biometrics:** Biometric login (FaceID, TouchID, BiometricPrompt) is crypto-backed, requiring biometric validation to unlock a secure cryptographic key rather than just returning a bypassable boolean.
 - [ ] **Jailbreak and Root Detection:** Device environment check is implemented locally (and backed by Google Play Integrity on Android) to block or gracefully degrade app features when run on compromised/rooted/jailbroken devices.
@@ -107,7 +107,7 @@ For a deep-dive reference across platform best practices, see the [mobile securi
 
 ## EU specific (legal layer, if the app reaches EU users)
 
-Passing App Review does not make an app EU-legal. The full hard rules and sources are in the [EU regulatory guide](https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/EU-REGULATORY-2026.md).
+Passing App Review does not make an app EU-legal. The full hard rules and sources are in the [EU regulatory guide](https://github.com/mjmirza/app-store-compliance/blob/main/docs/EU-REGULATORY-2026.md).
 
 - [ ] DSA trader status is declared and verified in App Store Connect. A missing declaration removes the app from the EU App Store (Apple enforced 17 February 2025).
 - [ ] Any AI feature reaching EU users shows an in-app notice that the user is interacting with AI, at or before first interaction (EU AI Act Article 50(1), in force 2 August 2026).
@@ -121,7 +121,7 @@ Passing App Review does not make an app EU-legal. The full hard rules and source
 
 ## Global specific (USA and other markets, if the app reaches those users)
 
-The full hard rules and sources are in the [global regulatory guide](https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/GLOBAL-REGULATORY-2026.md). This is legal, on top of App Review. Several dates are under active litigation, so re-verify each against the cited source.
+The full hard rules and sources are in the [global regulatory guide](https://github.com/mjmirza/app-store-compliance/blob/main/docs/GLOBAL-REGULATORY-2026.md). This is legal, on top of App Review. Several dates are under active litigation, so re-verify each against the cited source.
 
 - [ ] Child-directed or under-13 data. COPPA verifiable parental consent, a separate opt-in for ad or third-party disclosure, a written retention policy and a written security program (general compliance date 22 April 2026).
 - [ ] US state App Store Accountability Acts (Utah, Texas, Louisiana, Alabama). the app requests an age category from the store, confirms parental consent for a minor, and re-requests on a major change, wired through the Declared Age Range API (iOS) or the Play Age Signals API (Android, ensuring strict ToS compliance prohibiting ads, marketing, user profiling, or analytics use of age data).
@@ -139,7 +139,7 @@ The full hard rules and sources are in the [global regulatory guide](https://raw
 
 ## Platform mechanics gate (both stores, if the item applies)
 
-The full detail with dated sources is in the [platform mechanics guide](https://raw.githubusercontent.com/mjmirza/app-store-compliance/v2.5.6/docs/PLATFORM-MECHANICS-2026.md). These are current, common, blocking causes the base maps did not carry.
+The full detail with dated sources is in the [platform mechanics guide](https://github.com/mjmirza/app-store-compliance/blob/main/docs/PLATFORM-MECHANICS-2026.md). These are current, common, blocking causes the base maps did not carry.
 
 Apple.
 
