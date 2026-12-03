@@ -105,6 +105,10 @@ bash agent-os/hooks/app-store-compliance-guard-test.sh
 
 Use a major version when a change breaks something people rely on, such as a licence change or a new exit code.
 
+## The plugin directory build
+
+The plugin directory refuses more than 500 KiB of text from an organization that is not Verified. `python3 scripts/build-directory-plugin.py --check` fails above 480 KiB. If a change pushes it over, move the next largest file out of `CORE` in `scripts/build-directory-plugin.py`. The next one in line is `docs/GOOGLE-PLAY.md`, then `docs/APPLE.md`. A moved file is then read from GitHub when a step needs it, and it is added to `directory/published-fetch-paths.txt`. That list only grows. Never rename or delete a file named in it, because installed copies of the plugin still fetch it.
+
 ## License
 
 By contributing you agree that your contributions are licensed under the OpenRoots Agent License 2.3, the licence in `LICENSE`, and that the copyright notice and licence reference stay intact in every copy. If you used an AI tool to produce a contribution, say so in the pull request and name the tool, as Section 8.4 of the licence requires.

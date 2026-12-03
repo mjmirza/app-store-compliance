@@ -35,7 +35,6 @@ CORE = {
     "docs/GOOGLE-PLAY.md",
     "docs/PRE-SUBMISSION-CHECKLIST.md",
     "docs/MISTAKE-PATTERNS.md",
-    "docs/BY-APP-TYPE.md",
     "docs/PLUGIN-PRIVACY.md",
 }
 
@@ -107,18 +106,22 @@ INDEX_KEYS = (
     "enforcement_date",
     "priority",
     "source_url",
+    "affected_repository_sections",
 )
+# Every path ever published for fetch. Append only, so installed copies never meet a 404.
+PUBLISHED_FETCH_LIST = os.path.join("directory", "published-fetch-paths.txt")
 
 
 def deadline_index():
     with open(
         os.path.join(ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8"
     ) as f:
-        rows = json.load(f)["deadlines"]
+        doc = json.load(f)
+    # Open deadlines, plus any marked absorbed whose date is still after the file's update date.
     out = [
         {k: r[k] for k in INDEX_KEYS if k in r}
-        for r in rows
-        if not r.get("absorbed_into")
+        for r in doc["deadlines"]
+        if not r.get("absorbed_into") or r.get("mandatory_date", "") > doc["updated"]
     ]
     return json.dumps(out, separators=(",", ":"), ensure_ascii=False) + "\n"
 

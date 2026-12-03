@@ -11,7 +11,7 @@ The plugin is a skill and a set of Markdown and JSON reference files. When you a
 - The directory build leaves out some long reference documents to stay small. When a step needs one, your agent downloads it from this public repository on GitHub (raw.githubusercontent.com). That request asks for a public file and carries no project data. GitHub's own privacy policy applies to it.
 - It stores nothing. There is nothing for the author to retain, share or sell.
 
-Your conversation with Claude is handled by Anthropic under its own privacy policy. This plugin adds no other party to it.
+Your conversation with Claude is handled by Anthropic under its own privacy policy. This plugin adds no other party to it, apart from the GitHub file downloads described above, which carry no conversation or project data.
 
 ## Links in the reports
 

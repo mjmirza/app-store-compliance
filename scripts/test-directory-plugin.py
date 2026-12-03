@@ -107,6 +107,15 @@ class Committed(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
         self.assertFalse(set(remote) & set(bdp.bundle_map()))
 
+    def test_published_fetch_paths_still_exist(self):
+        path = os.path.join(bdp.ROOT, bdp.PUBLISHED_FETCH_LIST)
+        with open(path, encoding="utf-8") as f:
+            published = [l.strip() for l in f if l.strip() and not l.startswith("#")]
+        for p in published:
+            self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p + " was published for fetch and must stay")
+        missing = sorted(set(bdp.remote_files()) - set(published))
+        self.assertEqual(missing, [], "add these to " + bdp.PUBLISHED_FETCH_LIST)
+
     def test_core_files_exist(self):
         for p in bdp.CORE:
             self.assertTrue(os.path.isfile(os.path.join(bdp.ROOT, p)), p)
@@ -116,7 +125,9 @@ class Committed(unittest.TestCase):
             full = json.load(f)["deadlines"]
         with open(os.path.join(COMMITTED, bdp.DEADLINE_INDEX), encoding="utf-8") as f:
             index = json.load(f)
-        want = [r["id"] for r in full if not r.get("absorbed_into")]
+        with open(os.path.join(bdp.ROOT, "data", "regulatory-deadlines.json"), encoding="utf-8") as f:
+            updated = json.load(f)["updated"]
+        want = [r["id"] for r in full if not r.get("absorbed_into") or r.get("mandatory_date", "") > updated]
         self.assertEqual([r["id"] for r in index], want)
         for r in index:
             self.assertIn("source_url", r)

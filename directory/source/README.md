@@ -20,7 +20,7 @@ Ask for an app store audit, a pre submission check, or a rejection fix plan. The
 - `skills/app-store-compliance/SKILL.md` the skill.
 - `data/` the rejection taxonomy, search patterns per rule, the upcoming deadlines, and the ruling register.
 - `references/` the rules by category and by app type.
-- `docs/` the Apple and Google Play rejection maps, the pre submission checklist, the release review guide, and the legal and platform rules with dated sources.
+- `docs/` the Apple and Google Play rejection maps, the pre submission checklist, the release review guide, and the mistake patterns. The legal and platform rules, the full deadline record, and the longer guides are read from GitHub when a step needs them.
 - `templates/` the review notes template and the manual check record.
 
 This folder is rebuilt from the main repository by `scripts/build-directory-plugin.py`. Edit the sources there, not the copies here.
