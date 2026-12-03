@@ -4673,6 +4673,24 @@ printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TD" > "$SHIMS/mktemp"; chmod +x "$SH
 ERR="$(printf '%s' "$J2471" | env SHELLOPTS=noglob PATH="$SHIMS:$PATH" TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 KM="$(ls -ld "$TD/ascg.keep" 2>/dev/null | cut -c1-10)"
 [ "$RC" -eq 2 ] && [ "$KM" = drwxr-xr-x ] && [ "$(ls -A "$TD/ascg.keep")" = marker ] && [ "$(cat "$TD/ascg.keep/marker")" = keep ] && [ "$(ls -A "$TD")" = ascg.keep ] && ok "2471-20 with globbing off a folder that was already there is not used, changed or removed" || bad "2471-20 with globbing off a folder that was already there is not used, changed or removed (rc=$RC mode=$KM in=$(ls -A "$TD" | tr '\n' ' '))"
+# A TMPDIR that is a link to a folder holding an empty ascg.keep. That folder is not used, changed or removed.
+SH2471L="$(mktemp -d)"; TR="$(mktemp -d)"; TR="$(cd "$TR" && pwd -P)"; mkdir "$TR/real" "$TR/real/ascg.keep"; chmod 755 "$TR/real/ascg.keep"; ln -s "$TR/real" "$TR/link"
+printf '#!/bin/sh\necho "%s/ascg.keep"\n' "$TR/link" > "$SH2471L/mktemp"; chmod +x "$SH2471L/mktemp"
+ERR="$(printf '%s' "$J2471" | PATH="$SH2471L:$PATH" TMPDIR="$TR/link" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+KM="$(ls -ld "$TR/real/ascg.keep" 2>/dev/null | cut -c1-10)"
+[ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ -z "$(ls -A "$TR/real/ascg.keep")" ] && [ "$(ls -A "$TR/real")" = ascg.keep ] && ok "2471-21 a linked TMPDIR does not hide a folder that was already there" || bad "2471-21 a linked TMPDIR does not hide a folder that was already there (rc=$RC mode=$KM in=$(ls -A "$TR/real" | tr '\n' ' '))"
+rm -rf "$SH2471L" "$TR"
+# The same with TMPDIR unset, for an empty folder already in /tmp, which is a link on macOS.
+K="/tmp/ascg.t2471u.$$"
+if mkdir "$K" 2>/dev/null; then
+  chmod 755 "$K"; SH2471L="$(mktemp -d)"; printf '#!/bin/sh\necho "%s"\n' "$K" > "$SH2471L/mktemp"; chmod +x "$SH2471L/mktemp"
+  ERR="$(printf '%s' "$J2471" | env -u TMPDIR PATH="$SH2471L:$PATH" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  KM="$(ls -ld "$K" 2>/dev/null | cut -c1-10)"
+  [ "$RC" -eq 2 ] && grep -q 'MISSING-USAGE-DESCRIPTION' <<<"$ERR" && [ "$KM" = drwxr-xr-x ] && [ -z "$(ls -A "$K")" ] && ok "2471-22 with TMPDIR unset a folder already in /tmp is not used, changed or removed" || bad "2471-22 with TMPDIR unset a folder already in /tmp is not used, changed or removed (rc=$RC mode=$KM)"
+  rm -rf "$K" "$SH2471L"
+else
+  ok "2471-22 skipped, /tmp is not writable here"
+fi
 rm -rf "$D" "$SHIMS" "$TD"
 
 # A11 a managed Expo app has its app config checked, and a critical config finding blocks

@@ -2395,13 +2395,13 @@ ascg_mkdir() {
   ASCG_DIR=""
   case $- in *f*) g=1; set +f ;; esac
   for d in ${ASCG_TMP:+"$ASCG_TMP"} ${ASCG_SYSTMP:+"$ASCG_SYSTMP"} /tmp; do
-    pre="$(find "$d" -mindepth 1 -maxdepth 1 -name 'ascg.*' -print 2>/dev/null)" || continue
+    pre="$(find -H "$d" -mindepth 1 -maxdepth 1 -name 'ascg.*' -print 2>/dev/null)" || continue
     p="$(mktemp -d "$d/ascg.XXXXXX" 2>/dev/null)" || continue
     # Only a new, empty, direct child named ascg.* of the folder asked for is ours. Anything else is left untouched.
     case "$p" in *$'\n'*|*$'\r'*) continue ;; "$d"/ascg.?*) ;; *) continue ;; esac
     case "${p#"$d"/ascg.}" in */*) continue ;; esac
     case $'\n'"$pre"$'\n' in *$'\n'"$p"$'\n'*) continue ;; esac
-    out="$(find "$p" -mindepth 1 -maxdepth 1 -print 2>/dev/null)" || continue
+    out="$(find -H "$p" -mindepth 1 -maxdepth 1 -print 2>/dev/null)" || continue
     [ -z "$out" ] || continue
     if ascg_dir_ok "$p"; then ASCG_DIR="$p"; break; fi
     [ ! -L "$p" ] && rmdir "$p" >/dev/null 2>&1
