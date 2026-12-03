@@ -5,6 +5,7 @@ struct ReleaseHandoff: Decodable, Sendable {
     var default_phase: String?
     var phases: [String: [HandoffStep]]
     let pending_audits: [String]
+    var flight: [String: Flight]?
 }
 
 struct HandoffStep: Decodable, Identifiable, Sendable {

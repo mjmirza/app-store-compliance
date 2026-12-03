@@ -325,6 +325,11 @@ struct SharedDeliveryView: View {
                                 Text(release.app).font(.headline)
                                 Text("\(release.platformTitle) · \(release.version) (\(release.build))")
                                     .font(.caption).foregroundStyle(.secondary)
+                                if let workflow = release.workflow, let phase = workflow.default_phase,
+                                   let flight = workflow.flight?[phase] {
+                                    Label(flight.label, systemImage: flight.symbol)
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
@@ -599,6 +604,10 @@ struct SharedDeliveryView: View {
                     Text("本番配信").tag("production")
                 }
                 .pickerStyle(.segmented)
+            }
+            if let flight = workflow.flight?[phase] {
+                LaunchTowerView(flight: flight, key: "\(release.id)#\(phase)", workspace: workspace)
+                    .id("\(release.id)#\(phase)")
             }
             ResumePane(steps: workflow.phases[phase] ?? [], history: release.readbacks?.history ?? []) { arguments in
                 perform(arguments)
@@ -882,6 +891,12 @@ struct SharedDeliveryView: View {
                             } else {
                                 releases[index].workflow?.default_phase = "test"
                             }
+                        }
+                        // 打ち上げ状態も保存後の内容に合わせる。
+                        if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
+                           let fresh = try? JSONDecoder().decode(SharedResponse.self, from: data),
+                           let updated = fresh.releases?.first(where: { $0.id == arguments[1] }) {
+                            releases[index].workflow?.flight = updated.workflow?.flight
                         }
                         onFinish(nil)
                     } else {

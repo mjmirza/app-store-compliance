@@ -15,7 +15,7 @@ printf 'StoreGate UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 STOREGATE_SWIFT_JOBS=1 STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
 xcrun --sdk macosx swiftc -swift-version 6 -D STOREGATE_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
   -j 1 -module-cache-path "$build/ModuleCache" \
-  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" \
+  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" \
   "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/StoreGate"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.storegate.delivery-ui-check' "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"
@@ -70,7 +70,7 @@ import sys, time
 
 result = Path(sys.argv[1]) / "ui-result.txt"
 pid = int(sys.argv[2])
-for _ in range(145):
+for _ in range(300):
     if result.exists():
         message = result.read_text()
         if message != "pass":

@@ -1,6 +1,7 @@
 """Derive handoffs from saved facts without turning an observation into approval."""
 from pathlib import Path
 
+from flight import flight
 from intake import DISTRIBUTION, unresolved
 
 TEST_LABELS = {
@@ -425,6 +426,7 @@ def workflows(release, state, readbacks):
                 steps.append(tasks)
         decorate_steps(release, state, phase, steps)
     return {"default_phase": default, "phases": phases,
+            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING) for phase, steps in phases.items()},
             "pending_audits": pending_audits(release, state, ("pending", "stale", "not_checked")),
             "automatic_audits": pending_audits(release, state, ("pending", "stale"))}
 

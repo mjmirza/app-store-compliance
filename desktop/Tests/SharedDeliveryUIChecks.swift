@@ -96,6 +96,7 @@ struct SharedDeliveryUIChecks {
 
         try await click("release-\(ios)", in: window)
         _ = try await anchor("release-detail-\(ios)")
+        _ = try await anchor("launch-tower-\(ios)#test")
         let unsaved = try cli(workspace, ["intake", ios])["intake"] as? [String: Any]
         guard unsaved?["saved_at"] is NSNull else { throw Failure(description: "既存案件に開始時の案内がありません") }
         try await click("intake-edit", in: window)
@@ -161,6 +162,9 @@ struct SharedDeliveryUIChecks {
         guard view.window === (window.attachedSheet ?? window) else {
             throw Failure(description: "UI項目が操作対象のウィンドウにありません \(id)")
         }
+        // 発射台の下にある項目は、操作の前に表示範囲へ移す。
+        view.scrollToVisible(view.bounds)
+        try await Task.sleep(for: .milliseconds(200))
         let x = disclosure ? view.bounds.minX + 5 : view.bounds.midX
         let location = view.convert(NSPoint(x: x, y: view.bounds.midY), to: nil)
         let number = (window.attachedSheet ?? window).windowNumber

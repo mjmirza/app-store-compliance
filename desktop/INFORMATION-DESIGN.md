@@ -120,3 +120,7 @@
 | --- | --- | --- |
 | high | APPLE-5.1.1-MISSING-PRIVACY-POLICY | StoreGate自身のポリシー導線・内容の配布前確認 |
 | high | APPLE-PRIVACY-MANIFEST-MISSING | StoreGate自身の必要API理由とPrivacy Manifestの配布前確認 |
+
+## 発射台（2026-12-03）
+
+案件詳細の上部に、確認の状態を打ち上げ準備として示す発射台を置く。役割は「どこまで確かめられたか」を一目で示すことで、次の一手と確認項目はその下に残す。状態は `delivery/flight.py` が既存の確認結果から導き、画面は判定を持たない。見た目と動きは `ART-DIRECTION.md`。
