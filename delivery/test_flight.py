@@ -1,3 +1,8 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 from flight import flight
@@ -49,6 +54,30 @@ class FlightTest(unittest.TestCase):
         checks = [check("account"), check("something_new", "pending"), check("qa", "pending", category="additional_qa")]
         result = flight("production", [step("something_new")], checks, NON_GATING)
         self.assertEqual((statuses(result)["control"], statuses(result)["trial"]), ("partial", "none"))
+
+
+class FreshReleaseTest(unittest.TestCase):
+    def test_just_registered_release_is_preparing_not_hold(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            targets = {name: {"bundle": "org.example.f", "build_method": "ci"} for name in ("ios", "android")}
+            files = {"profile": {"id": "f", "name": "F", "repo": str(root), "targets": targets}}
+            files.update({name: {"app": "f", "version": "1.0", "build": "1", "platform": name, "track": "production",
+                                 "price": "free"} for name in targets})
+            for name, data in files.items():
+                (root / f"{name}.json").write_text(json.dumps(data))
+
+            def run(*args):
+                command = [sys.executable, str(Path(__file__).with_name("storegate.py")), "--workspace", str(root / "w"), *args]
+                return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+            run("register", str(root / "profile.json"))
+            for name in targets:
+                run("release", str(root / f"{name}.json"))
+            for release in run("list")["releases"]:
+                for phase, result in release["workflow"]["flight"].items():
+                    self.assertEqual(result["state"], "preparing", (release["platform"], phase, result["headline"]))
+                    self.assertNotIn("blocked", statuses(result).values(), (release["platform"], phase))
 
 
 if __name__ == "__main__":

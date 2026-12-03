@@ -653,7 +653,8 @@ def snapshot(db, profile, release):
     source = git_source(Path(profile["repo"]))
     keys = contexts(profile, target, release, source, images, artifact)
     keys["finding_review"] = fingerprint([keys["source"], keys["checklist"], artifact.get("sha256")])
-    stages = [finding("screenshots", "blocked" if problems else "pass",
+    # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
+    stages = [finding("screenshots", "pending" if not release.get("pack") else "blocked" if problems else "pass",
                       "\n".join(problems) if problems else f"{len(images)} 枚の掲載画像を照合しました。"), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
