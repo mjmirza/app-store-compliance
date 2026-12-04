@@ -3371,17 +3371,24 @@ def shadow_escaped(toks):
     for k, t in enumerate(toks):
         if not (is_(t, "id", "export") and stmt_start(toks, k)):
             continue
-        names = []
+        names, groups = [], []
         if is_(at(toks, k + 1), "p", "{"):
             e, group = k + 2, []
             while at(toks, e) is not None and not is_(at(toks, e), "p", "}"):
                 if is_(at(toks, e), "p", ","):
-                    names.append(group[-1] if group else None)
+                    groups.append(group)
                     group = []
                 else:
                     group.append(at(toks, e))
                 e += 1
-            names.append(group[-1] if group else None)
+            groups.append(group)
+            src = at(toks, e + 2) if is_(at(toks, e + 1), "id", "from") else None
+            real = JS_UI[src[1]] if is_ui(src) else None
+            for g in groups:
+                # export { RevenueCatUI as "RevenueCat\u0055I" } from the UI package re-exports the real object.
+                if real and len(g) == 3 and is_(g[0], "id", real) and is_(g[1], "id", "as"):
+                    continue
+                names.append(g[-1] if g else None)
         elif is_(at(toks, k + 1), "p", "*") and is_(at(toks, k + 2), "id", "as"):
             names = [at(toks, k + 3)]
         for x in names:
