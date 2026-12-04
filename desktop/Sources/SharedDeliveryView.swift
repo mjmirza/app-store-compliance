@@ -254,6 +254,7 @@ struct SharedDeliveryView: View {
     @State private var releases: [SharedRelease] = []
     @State private var selectedID: String?
     @State private var busy = false
+    @State private var listed = false
     @State private var message: String?
     @State private var pending: Approval?
     @State private var showEvidence = false
@@ -325,8 +326,11 @@ struct SharedDeliveryView: View {
         HSplitView {
             VStack(alignment: .leading, spacing: 12) {
                 Text("配信案件").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
-                    .disabled(busy)
+                // 空のときは、右側の主ボタン1つにする。
+                if !releases.isEmpty || !delivery.workspace.projects.isEmpty {
+                    Button("アプリを追加", systemImage: "plus") { showStartGuide = true }
+                        .disabled(busy)
+                }
                 if delivery.loadProblem != nil || delivery.saveProblem != nil {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
@@ -392,6 +396,8 @@ struct SharedDeliveryView: View {
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
+                    } else if !listed {
+                        EmptyView()
                     } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
                         Text("配信するアプリを追加しましょう").font(.title2.bold())
                         Text("いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
@@ -451,7 +457,7 @@ struct SharedDeliveryView: View {
         .sheet(isPresented: $showEvidence) {
             let regions = releases.first(where: { $0.id == selectedID })?.publicationRegions ?? []
             VStack(alignment: .leading, spacing: 14) {
-                Text("このバージョンの確認結果を記録").font(.headline)
+                Text("このバージョンの確認結果を記録").font(.title2.bold())
                 Picker("確認項目", selection: $evidenceCheck) {
                     Text("アカウント・権限").tag("account")
                     Text("申告の準備").tag("declaration_plan")
@@ -469,7 +475,8 @@ struct SharedDeliveryView: View {
                 TextField("確認した内容と根拠", text: $evidenceNote, axis: .vertical)
                     .lineLimit(3...5)
                 HStack {
-                    Button("キャンセル") { showEvidence = false }
+                    Spacer()
+                    Button("キャンセル", role: .cancel) { showEvidence = false }.keyboardShortcut(.cancelAction)
                     Button("確認済みとして保存") {
                         guard let selectedID else { return }
                         let scope = evidenceCheck == "publication" ? regions.flatMap { ["--region", $0] } : []
@@ -529,7 +536,7 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $deviceRead) { item in
             VStack(alignment: .leading, spacing: 12) {
-                Text("端末に入っているバージョンを確認").font(.headline)
+                Text("端末に入っているバージョンを確認").font(.title2.bold())
                 Picker("確認元", selection: $deviceMode) {
                     Text("接続端末から読み取る").tag("connected")
                     Text("アプリ内表示を記録").tag("running_app")
@@ -543,8 +550,8 @@ struct SharedDeliveryView: View {
                     TextField("確認したアプリ内の画面", text: $appEvidence)
                 }
                 HStack {
-                    Button("キャンセル", role: .cancel) { deviceRead = nil }
                     Spacer()
+                    Button("キャンセル", role: .cancel) { deviceRead = nil }.keyboardShortcut(.cancelAction)
                     Button(deviceMode == "connected" ? "読み取って保存" : "表示を記録") {
                         deviceRead = nil
                         if deviceMode == "connected" {
@@ -565,7 +572,7 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $findingReview) { item in
             VStack(alignment: .leading, spacing: 12) {
-                Text("指摘の確認結果を記録").font(.headline)
+                Text("指摘の確認結果を記録").font(.title2.bold())
                 Text(item.title).textSelection(.enabled)
                 Picker("判断", selection: $findingOutcome) {
                     Text("判断を選択").tag("")
@@ -576,8 +583,8 @@ struct SharedDeliveryView: View {
                 TextField("判断理由", text: $findingReason, axis: .vertical).lineLimit(2...4)
                 TextField("根拠を確認できる場所（ファイルやURL）", text: $findingEvidence)
                 HStack {
-                    Button("キャンセル", role: .cancel) { findingReview = nil }
                     Spacer()
+                    Button("キャンセル", role: .cancel) { findingReview = nil }.keyboardShortcut(.cancelAction)
                     Button("記録") {
                         findingReview = nil
                         perform(["review-finding", item.release, item.id, "--outcome", findingOutcome,
@@ -658,11 +665,9 @@ struct SharedDeliveryView: View {
 
     /// The one thing to do now. Everything else lives under 詳細と操作.
     @ViewBuilder private func nextAction(_ release: SharedRelease, phase: String?, step: HandoffStep?) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("次にすること").font(.callout).foregroundStyle(.secondary)
+        WorkCard(title: "次にすること") {
             if let intake = release.intake, intake.saved_at == nil {
                 Text("最初の質問に答える").font(.title3.bold())
-                Text("分からない項目は「未定」のまま保存できます。").foregroundStyle(.secondary)
                 Button("質問に答える…") { openIntake(intake, release: release) }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .storeGateCheckID("intake-edit")
@@ -766,7 +771,8 @@ struct SharedDeliveryView: View {
 
     @ViewBuilder private func moreDetails(_ release: SharedRelease, phase: String?, steps: [HandoffStep]) -> some View {
         detailSection("作業の一覧") {
-            ResumePane(steps: steps, history: release.readbacks?.history ?? []) { arguments in
+            ResumePane(steps: steps, history: release.readbacks?.history ?? [],
+                       firstShownAbove: release.intake.map { $0.saved_at != nil } ?? true) { arguments in
                 perform(arguments)
             }
             .disabled(busy)
@@ -912,7 +918,20 @@ struct SharedDeliveryView: View {
     }
 
     @ViewBuilder private func checkResults(_ release: SharedRelease) -> some View {
-        ForEach(release.checks ?? []) { check in
+        let checks = release.checks ?? []
+        // 結果や指摘があるものを先に出し、まだ確かめていないものは件数にまとめる。
+        let untouched = checks.filter { !["pass", "blocked", "stale"].contains($0.state) && ($0.findings ?? []).isEmpty }
+        ForEach(checks.filter { check in !untouched.contains { $0.name == check.name } }) { check in
+            checkRow(check, release: release)
+        }
+        if !untouched.isEmpty {
+            DisclosureGroup("未確認の項目 \(untouched.count)件") {
+                ForEach(untouched) { check in checkRow(check, release: release) }
+            }
+        }
+    }
+
+    private func checkRow(_ check: SharedCheck, release: SharedRelease) -> some View {
             DisclosureGroup {
                 Text(check.message).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(Array((check.findings ?? []).enumerated()), id: \.offset) { _, finding in
@@ -959,7 +978,6 @@ struct SharedDeliveryView: View {
                     }
                 }
             }
-        }
     }
 
     private func storeConditions(_ conditions: [StoreCondition]) -> some View {
@@ -1029,7 +1047,10 @@ struct SharedDeliveryView: View {
             .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
         let folder = workspace.path
         Task {
-            defer { busy = false }
+            defer {
+                busy = false
+                if arguments == ["list"] { listed = true }
+            }
             do {
                 let first = try await Task.detached { try Self.call(script, folder, arguments) }.value
                 let decoded = try JSONDecoder().decode(SharedResponse.self, from: first)

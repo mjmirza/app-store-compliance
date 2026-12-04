@@ -131,7 +131,7 @@ struct ReleaseIntakePane: View {
                 regionInput(answer)
             } else if field.options.isEmpty {
                 HStack(alignment: .top) {
-                    TextField(field.title, text: answer, prompt: Text(field.key == "test_plan" ? "端末名: 操作名" : field.hint),
+                    TextField(field.title, text: answer, prompt: Text(field.key == "test_plan" ? "端末名: 操作名" : field.previous == nil ? "" : field.hint),
                               axis: field.key == "test_plan" ? .vertical : .horizontal)
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)

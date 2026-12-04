@@ -25,7 +25,9 @@ struct SharedDeliveryUIChecks {
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Launch Tower Delivery UI Check"
-        window.contentView = NSHostingView(rootView: SharedDeliveryView(workspace: workspace, openMac: {}))
+        window.contentView = NSHostingView(rootView: SharedDeliveryView(
+            workspace: workspace, delivery: DeliveryStore(url: workspace.appendingPathComponent("delivery-workspace.json")),
+            startAdding: .constant(false), openMac: { _ in }, newMacProject: {}, openOnboarding: {}, openSample: {}))
         window.makeKeyAndOrderFront(nil)
         app.activate()
         Task {
@@ -59,6 +61,7 @@ struct SharedDeliveryUIChecks {
     }
 
     private static func check(_ window: NSWindow, workspace: URL, board: NSPasteboard) async throws {
+        try await click("release-details", in: window, disclosure: true)
         _ = try await anchor("test-copy")
         try await Task.sleep(for: .milliseconds(600))
         try await click("test-copy", in: window)
@@ -68,6 +71,7 @@ struct SharedDeliveryUIChecks {
               copied.contains("入手できない場合") else {
             throw Failure(description: "端末向け案内に対象版と参加リンクがありません")
         }
+        try await click("test-other-stages", in: window, disclosure: true)
         try await click("test-stage-availability", in: window)
         try await type("Android QA", at: "test-device", in: window)
         try await type("配布ページが開いた", at: "test-note", in: window)
@@ -112,6 +116,7 @@ struct SharedDeliveryUIChecks {
               }) == true else {
             throw Failure(description: "GUIで保存した価格をCLIで読み戻せません")
         }
+        try await click("release-details", in: window, disclosure: true)
         try await click("intake-edit", in: window)
         let price = try await anchor("intake-price")
         guard price.window === window.attachedSheet else { throw Failure(description: "保存した確認リストを開けません") }

@@ -162,7 +162,7 @@ struct StartGuidePane: View {
         return VStack(alignment: .leading, spacing: 4) {
             Text(question.title)
             if question.options.isEmpty {
-                TextField(question.title, text: answer, prompt: Text(question.hint))
+                TextField(question.title, text: answer, prompt: Text(""))
                     .labelsHidden().textFieldStyle(.roundedBorder)
             } else {
                 Picker(question.title, selection: answer) {
