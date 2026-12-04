@@ -42,7 +42,7 @@ grep -rni 'gambling\|fixed-odds\|betting' --include='*.swift' .   # then verify 
 - Guideline or policy. Payments
 - Severity. critical
 - What triggers it. A web checkout or third party payment SDK is used for in app digital goods rather than Play Billing.
-- How to fix it. Use Play Billing for in app digital goods, with regional alternatives only where Google permits.
+- How to fix it. Use Play Billing for in app digital goods, with regional alternatives only where Google permits. In South Korea, from 31 December 2026 the published Play fee schedule (Play Console Help answer 16954621) prices an external web link as well as in-app billing. The Korea alternative billing page (answer 11222040) still required, when read on 4 December 2026, program enrollment, the alternative billing APIs, reporting within 24 hours, and an embedded webview for an outlink, so confirm in Play Console which program applies before you ship the link. See docs/GLOBAL-REGULATORY-2026.md section 3.5.
 - Detection signals. Stripe, PayPal, checkout, razorpay
 - Present means handled. BillingClient, Play Billing, com.android.billingclient
 
