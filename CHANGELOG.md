@@ -8,6 +8,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 - `KR-PLAY-OUTSIDE-PAYMENT-2026`. From 31 December 2026 Google Play applies its revised service fees and expanded billing choice in South Korea, including an external web link. The fee table and the date were read on Play Console Help answer 16954621. The Korea alternative-billing page (answer 11222040) still required enrollment, the alternative billing APIs, a 24-hour transaction report, and an embedded webview when it was read on 4 December 2026, so the guidance tells a developer to confirm which program applies before shipping a link. The Korea Media and Communications Commission order of 28 October 2026 was read in the commission's Korean press release. It fines Google 42.9 billion won and Apple 20.81 billion won and orders both to allow external payment. Google's 3 December pledge, the 10 to 25 percent service-fee band, and Apple's one-month plan and three-month implementation window are from news coverage. No calendar day for Apple was stated, so none is recorded. The regulatory timeline was regenerated on 4 December 2026, so the overdue day counts move forward with that date.
 
+### Fixed
+
+- `APPLE-5.1.1-NO-ACCOUNT-DELETION` also accepts the names apps give a deletion screen or route: `DeleteAccountView`, `deleteMyAccount`, `AccountDeletionWebview`, `/account-deletion`. Before, an app whose deletion flow was only named that way, Open Food Facts (smooth-app) for one, was blocked by a critical finding. A bare `removeAccount`, which often only signs a user out, still raises it.
+
 ## 2.5.7 (2026-12-03)
 
 A patch release. The plugin directory build fits the directory's new 500 KiB text cap and reads its longer docs from GitHub when a step needs them. The guard keeps its scan buffers in a private folder made from a `$TMPDIR` template, so a sandbox that allows writes only there is scanned again. The account deletion check stops firing on names such as `logInterval`. The docs check reports a missing bash instead of crashing. The AI Act Article 111(4) and Play Japan dates that passed this week now point at the doc sections that carry them.
