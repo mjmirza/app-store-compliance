@@ -2835,10 +2835,8 @@ RC_UI_IMPORT_RE='import[[:space:]]+RevenueCatUI|@import[[:space:]]+RevenueCatUI|
 # A paywall member on any name, for a file that reaches RevenueCatUI through an aliased barrel import.
 RC_INDIRECT_RE='(^|[^A-Za-z0-9_])(presentPaywall|presentPaywallIfNeeded|Paywall|PaywallFooterContainerView|OriginalTemplatePaywallFooterContainerView|PaywallView|PaywallFooterView|OriginalTemplatePaywallFooterView)([^A-Za-z0-9_]|$)'
 RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooterView|PaywallFooterViewController|RCPaywallViewController|RCPaywallFooterViewController|presentPaywall|presentPaywallIfNeeded|paywallFooter|originalTemplatePaywallFooter)([^A-Za-z0-9_]|$)|RevenueCatUI[.]Paywall([^A-Za-z0-9_]|$)|<Paywall([[:space:]/>]|$)'
-# A RevenueCatUI paywall shows the terms links set in the RevenueCat dashboard. The paywall must sit in a file
-# that imports RevenueCatUI, so an own PaywallView elsewhere never counts. An @_exported import covers the module.
-# One level away also counts (issue #2434). A JS import must bind a RevenueCat UI name the barrel re-exports;
-# a Dart part file shares the imports of the library that names it.
+# A RevenueCatUI paywall shows the dashboard terms links if its file, an @_exported module, a JS barrel one level away
+# (.js .jsx .ts .tsx, or a strictly read .mjs .mts, issue #2434) or a Dart part's library imports RevenueCatUI.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
 import os
 import re
@@ -2904,7 +2902,40 @@ def read(p):
     return None if len(b) > MAX else b.decode("utf-8", "replace")
 
 
+JS_ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
+LINE_END = ("\r\n", "\n", "\r", "\u2028", "\u2029")
+HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
+
+
+def js_unescape(raw):
+    # The value JS gives a string body, or None for an escape it rejects.
+    out, j, n = [], 0, len(raw)
+    while j < n:
+        if raw[j] != "\\":
+            out.append(raw[j])
+            j += 1
+            continue
+        cont = next((t for t in LINE_END if raw.startswith(t, j + 1)), None)
+        m = HEX_ESC.match(raw, j + 1)
+        nxt = raw[j + 1 : j + 2]
+        if cont:
+            j += 1 + len(cont)
+        elif m:
+            cp = int(next(g for g in m.groups() if g), 16)
+            if cp > 0x10FFFF:
+                return None
+            out.append(chr(cp))
+            j = m.end()
+        elif not nxt or nxt in "xu" or (nxt.isdigit() and not (nxt == "0" and not raw[j + 2 : j + 3].isdigit())):
+            return None
+        else:
+            out.append("\0" if nxt == "0" else JS_ESC.get(nxt, nxt))
+            j += 2
+    return "".join(out)
+
+
 def skip_quote(s, i, q):
+    # Main's value, which drops each escape, and the decoded value when there was an escape.
     n = len(s)
     j, buf = i + 1, []
     while j < n and s[j] != q:
@@ -2913,7 +2944,8 @@ def skip_quote(s, i, q):
             continue
         buf.append(s[j])
         j += 1
-    return j + 1, "".join(buf)
+    raw = s[i + 1 : min(j, n)]
+    return j + 1, "".join(buf), (js_unescape(raw) if "\\" in raw else None)
 
 
 def skip_template(s, i, jsx=False):
@@ -3001,14 +3033,14 @@ def js_tokens(s, jsx=False, i0=0, interp=False):
         if c in "'\"":
             if jx and jx[-1][0] == "tag" and jx[-1][1] == 0:
                 j = s.find(c, i + 1)
-                i, v = (n + 1, "") if j < 0 else (j + 1, s[i + 1 : j])
+                i, v, dec = (n + 1, "", None) if j < 0 else (j + 1, s[i + 1 : j], None)
             else:
-                i, v = skip_quote(s, i, c)
+                i, v, dec = skip_quote(s, i, c)
                 if "\n" in v:
                     return toks + [BAD]
             if i > n:
                 return toks + [BAD]
-            toks.append(("str", v, start))
+            toks.append(("str", v, start) if dec is None else ("str", v, start, ("dec", dec)))
             continue
         if c == "`":
             toks.append(("tpl", None, start))
@@ -3283,9 +3315,88 @@ def parse_imports(toks):
     return out
 
 
-def barrel_provides(toks):
+def is_ui(t):
+    return t is not None and t[0] == "str" and len(t) == 3 and t[1] in JS_UI
+
+
+def stmt_end(toks, k):
+    # Index after a statement ending at k, or None when another token runs on.
+    t = at(toks, k)
+    if t is None:
+        return k
+    if is_(t, "p", ";"):
+        return k + 1
+    return k if t[2] else None
+
+
+def allowlisted(toks):
+    # A barrel main never follows clears only when every statement re-exports the UI package.
+    binds, exported, k = set(), set(), 0
+    while k < len(toks):
+        t, t1 = toks[k], at(toks, k + 1)
+        end = None
+        if is_(t, "p", ";"):
+            end = k + 1
+        elif is_(t, "id", "import") and is_(t1, "p", "*"):
+            if is_(at(toks, k + 2), "id", "as") and is_(at(toks, k + 3), "id") and is_(at(toks, k + 4), "id", "from") and is_ui(at(toks, k + 5)):
+                binds.add(at(toks, k + 3)[1])
+                end = stmt_end(toks, k + 6)
+        elif is_(t, "id", "import") and is_(t1, "p", "{"):
+            items, e = name_list(toks, k + 2)
+            if items is not None and is_(at(toks, e), "id", "from") and is_ui(at(toks, e + 1)):
+                binds |= {loc for _, loc, typ in items if not typ}
+                end = stmt_end(toks, e + 2)
+        elif is_(t, "id", "export") and is_(t1, "p", "*"):
+            if is_(at(toks, k + 2), "id", "from") and is_ui(at(toks, k + 3)):
+                end = stmt_end(toks, k + 4)
+        elif is_(t, "id", "export") and is_(t1, "p", "{"):
+            items, e = name_list(toks, k + 2)
+            if items is not None and not any(typ for _, _, typ in items):
+                names = [alias for _, alias, _ in items]
+                if len(set(names)) == len(names) and not exported & set(names):
+                    exported |= set(names)
+                    if is_(at(toks, e), "id", "from"):
+                        end = stmt_end(toks, e + 2) if is_ui(at(toks, e + 1)) else None
+                    elif all(o in binds for o, _, _ in items):
+                        end = stmt_end(toks, e)
+        if end is None:
+            return False
+        k = end
+    return True
+
+
+def shadow_escaped(toks):
+    # An exported name (after as, or the bare name) written with an escape that decodes to the UI object shadows it.
+    rnp = any(t[0] == "str" and t[1] == "react-native-purchases-ui" for t in toks)
+    for k, t in enumerate(toks):
+        if not (is_(t, "id", "export") and stmt_start(toks, k)):
+            continue
+        names = []
+        if is_(at(toks, k + 1), "p", "{"):
+            e, group = k + 2, []
+            while at(toks, e) is not None and not is_(at(toks, e), "p", "}"):
+                if is_(at(toks, e), "p", ","):
+                    names.append(group[-1] if group else None)
+                    group = []
+                else:
+                    group.append(at(toks, e))
+                e += 1
+            names.append(group[-1] if group else None)
+        elif is_(at(toks, k + 1), "p", "*") and is_(at(toks, k + 2), "id", "as"):
+            names = [at(toks, k + 3)]
+        for x in names:
+            if x is not None and x[0] == "str" and len(x) > 3:
+                d = x[3][1]
+                if d == "RevenueCatUI" or (d == "default" and rnp):
+                    return True
+    return False
+
+
+def barrel_provides(toks, strict=False):
     # Exported name -> "obj" (the RevenueCatUI object) or ("ns", {name: "obj"}).
     imports, own, seen = {}, {}, {}
+    if (strict and not allowlisted(toks)) or shadow_escaped(toks):
+        return None
     entries = parse_imports(toks)
     for _, _, _, loc, _ in entries:
         seen[loc] = seen.get(loc, 0) + 1
@@ -3483,8 +3594,13 @@ def toks_of(path):
 def provides_of(path):
     real = os.path.realpath(path)
     if real not in PROV_CACHE:
-        t = toks_of(path)
-        PROV_CACHE[real] = None if t is None else barrel_provides(t)
+        # Strict only when main would follow no barrel: the UI import is only in an .mjs or .mts file.
+        strict = os.environ.get("RC_STRICT") == "1"
+        src = read(path) if strict else ""
+        # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
+        bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
+        t = None if bad else toks_of(path)
+        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
     return PROV_CACHE[real]
 
 
@@ -3536,6 +3652,9 @@ def obj_used(toks, k, k0):
 def js_covered(f):
     toks = toks_of(f)
     if toks is None:
+        return False
+    if os.environ.get("RC_STRICT") == "1" and any(t[0] == "str" and len(t) > 3 for t in toks):
+        # A newly followed barrel is never reached through an escaped specifier, which main reads lossily.
         return False
     binds, own = {}, {}
     dirn = os.path.dirname(f)
@@ -3945,13 +4064,204 @@ def dart_covered(f, dart_files):
     return False
 
 
+OCC_NAMES = {"RevenueCatUI"} | JS_MEMBERS
+OCC_RISKY = re.compile(
+    r"\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bPlugins\s*\[|\bReflect\s*\.|\bObject\s*\.\s*assign\b"
+    r"|defineProperty|setPrototypeOf|__proto__|\bnew\s+Proxy\b"
+)
+# Files that may reach the UI object: they name it, its package, a relative path, or load a module at run time.
+RAW_TRIGGER = re.compile(
+    r"RevenueCatUI|presentPaywall|react-native-purchases-ui|@revenuecat/purchases-capacitor-ui"
+    r"|['\"`]\.{1,2}/|\b(?:import|require)\s*\("
+)
+# Characters that end a comment or join words differently for JS than for a plain text reader.
+RAW_ODD = re.compile("[﻿   ]|\r(?!\n)|" + chr(92) + chr(92) + "u")
+ID_CH = "A-Za-z0-9_$"
+RAW_IMPORT = re.compile(
+    r"^[ \t]*import[ \t]+((?:type[ \t]+)?["
+    + ID_CH
+    + r"\s{},*]*?)[ \t]*\bfrom[ \t]*(['\"])([^'\"\n]*)\2"
+    r"|^[ \t]*import[ \t]*(['\"])([^'\"\n]*)\4",
+    re.M,
+)
+RAW_EXPORT_FROM = re.compile(
+    r"^[ \t]*export[ \t]+(?:type[ \t]+)?(?:\*(?:[ \t]+as[ \t]+["
+    + ID_CH
+    + r"]+)?|\{["
+    + ID_CH
+    + r"\s,]*\})[ \t]*from[ \t]*(['\"])[^'\"\n]*\1",
+    re.M,
+)
+RAW_DYNAMIC = re.compile(r"\b(?:import|require)\s*\(\s*(?:(['\"])([^'\"\n]*)\1)?")
+MEMBER_CALL = re.compile(
+    r"\.(" + "|".join(sorted(JS_MEMBERS, key=len, reverse=True)) + r")[ \t]*\("
+)
+
+
+def raw_local_spec(spec):
+    return spec is None or spec.startswith((".", "/")) or spec in JS_UI
+
+
+def raw_word(s, i, j):
+    # The whole ASCII identifier run around s[i:j].
+    while i > 0 and re.match("[" + ID_CH + "]", s[i - 1]):
+        i -= 1
+    while j < len(s) and re.match("[" + ID_CH + "]", s[j]):
+        j += 1
+    return i, j
+
+
+def raw_direct_call(s, i, j):
+    # s[i:j] is a whole name: <identifier>.<member>( or the identifier RevenueCatUI before .<member>(.
+    w = s[i:j]
+    if (
+        w in JS_MEMBERS
+        and i >= 2
+        and s[i - 1] == "."
+        and re.match("[" + ID_CH + "]", s[i - 2])
+    ):
+        return re.match(r"[ \t]*\(", s[j:]) is not None
+    return w == "RevenueCatUI" and MEMBER_CALL.match(s, j) is not None
+
+
+def raw_next(s, j):
+    # The next non-space character after j, or "".
+    m = re.compile(r"\s*").match(s, j)
+    return s[m.end() : m.end() + 1]
+
+
+def raw_binding_ok(s, i, j):
+    # An imported name may only be called, used as a JSX tag, or called as B.x( or B.x.y(.
+    if i and s[i - 1] == ".":
+        return True
+    if s[max(0, i - 2) : i] == "</" or (i and s[i - 1] == "<"):
+        return True
+    if re.match(r"[ \t]*\(", s[j:]):
+        return True
+    m = re.compile(r"(?:\.[" + ID_CH + r"]+){1,2}[ \t]*\(").match(s, j)
+    return m is not None
+
+
+def raw_text_bad(s):
+    # Raw text, no lexing, so a gap in reading JS syntax can only keep the finding.
+    if OCC_RISKY.search(s):
+        return True
+    if not RAW_TRIGGER.search(s):
+        return False
+    if RAW_ODD.search(s):
+        return True
+    spans, binds = [], set()
+    for m in RAW_IMPORT.finditer(s):
+        spans.append(m.span())
+        spec = m.group(3) if m.group(3) is not None else m.group(5)
+        if m.group(1) is not None and raw_local_spec(spec):
+            for part in re.split(r"[{},]", m.group(1)):
+                ids = [
+                    x
+                    for x in re.findall("[" + ID_CH + "]+", part)
+                    if x not in ("type", "as", "from")
+                ]
+                if ids:
+                    binds.add(ids[-1])
+    spans += [m.span() for m in RAW_EXPORT_FROM.finditer(s)]
+
+    def inside(i):
+        return any(a <= i < b for a, b in spans)
+
+    for m in RAW_DYNAMIC.finditer(s):
+        if not inside(m.start()) and raw_local_spec(m.group(2)):
+            return True
+    for name in OCC_NAMES:
+        for m in re.finditer(re.escape(name), s):
+            i, j = raw_word(s, m.start(), m.end())
+            if not inside(i) and not raw_direct_call(s, i, j):
+                return True
+    for b in binds:
+        for m in re.finditer(
+            r"(?<![" + ID_CH + r"])" + re.escape(b) + r"(?![" + ID_CH + r"])", s
+        ):
+            if not inside(m.start()) and not raw_binding_ok(s, m.start(), m.end()):
+                return True
+    return False
+
+
+BIN_TRIGGERS = [b"RevenueCatUI", b"presentPaywall", b"./", b"import(", b"require(", b"\\u"] + [x.encode() for x in JS_UI]
+
+
+def barrel_names(paths):
+    # Names a binary file could use to reach a barrel: each .mjs or .mts file naming a UI package, and its folder for an index.
+    out = set()
+    for x in paths:
+        if not x.endswith((".mjs", ".mts")):
+            continue
+        try:
+            with open(x, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if any(u.encode() in data for u in JS_UI):
+            base = os.path.basename(x)
+            out |= {base.encode(), base.rsplit(".", 1)[0].encode()}
+            if base.startswith("index."):
+                out.add(os.path.basename(os.path.dirname(x)).encode())
+    return out
+
+
+def occ_file_bad(path, names=frozenset()):
+    # A file that may rewrite the UI object. An unreadable file counts, and so does a binary one naming a trigger.
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read()
+        try:
+            s = None if b"\0" in data else data.decode("utf-8")
+        except UnicodeDecodeError:
+            s = None
+        if s is None:
+            return any(t in data for t in BIN_TRIGGERS) or any(n and n in data for n in names)
+        if s.isascii() and "\r" not in s.replace("\r\n", "") and path.endswith(JS_EXT):
+            toks = toks_of(path)
+            if toks is not None and allowlisted(toks):
+                return False
+        return raw_text_bad(s)
+    except (OSError, RecursionError, MemoryError):
+        return True
+
+
+def all_js():
+    # Every scanned file, NUL separated on fd 3. A missing list counts as a rewrite.
+    try:
+        with os.fdopen(3, "rb") as fh:
+            return [x.decode("utf-8", "surrogateescape") for x in fh.read().split(b"\0") if x]
+    except OSError:
+        return None
+
+
+def gate(paths):
+    for p in paths:
+        toks = toks_of(p) or []
+        for k, t in enumerate(toks):
+            if (is_(t, "id", "from") or is_(t, "id", "import")) and is_ui(at(toks, k + 1)):
+                return 1
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["--gate"]:
+        print(gate([x for x in sys.stdin.read().split("\0") if x]))
+        return 0
     try:
         with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
             files = [x.rstrip("\n") for x in fh if x.strip()]
     except OSError:
         return 0
     dart_files = [x for x in files if x.endswith(".dart")]
+    strict = os.environ.get("RC_STRICT") == "1"
+    # A newly followed barrel clears only when no scanned file names the UI object outside an import or a direct call.
+    if strict:
+        paths = all_js()
+        names = barrel_names(paths or [])
+        if paths is None or any(occ_file_bad(x, names) for x in paths):
+            return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
             continue
@@ -3973,8 +4283,25 @@ def main():
 
 sys.exit(main())
 RCPY
+# .mjs and .mts are outside the source list. One counts only when its code really imports or re-exports
+# the UI package, read by the same lexer as the barrel, so a comment or a string never counts.
+rc_find_js() {
+  find "$DIR" -mindepth 1 \
+    \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
+      -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
+      -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
+      -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
+      "${OUTPUT_PRUNE[@]}" \
+      ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
+    -o -type f \( "$@" \) -print0 2>/dev/null
+}
+rc_ui_import_seen() {
+  impl_has "$RC_UI_IMPORT_RE" && return 0
+  command -v python3 >/dev/null 2>&1 || return 1
+  [ "$(rc_find_js -name '*.mjs' -o -name '*.mts' | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
+}
 revenuecat_paywall_present() {
-  impl_has "$RC_UI_IMPORT_RE" && { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } || return 1
+  { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1
   impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
   local f s cands=""
   while IFS= read -r f; do
@@ -3992,7 +4319,12 @@ revenuecat_paywall_present() {
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
   local plat=""
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
-  [ "$(printf '%s' "$cands" | RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null)" = 1 ]
+  local strict=0
+  impl_has "$RC_UI_IMPORT_RE" || strict=1
+  # A newly followed barrel is checked against every file and link outside the root node_modules, Pods and .git, on fd 3.
+  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
+    3< <(find "$DIR" -mindepth 1 \( -type d \( -path "$DIR/node_modules" -o -name Pods -o -name .git \) -prune \) \
+      -o \( -type f -o -type l \) -print0 2>/dev/null))" = 1 ]
 }
 terms_link_present() {
   # SubscriptionStoreView shows the policy links Apple configures, unless storeButton hides them.
