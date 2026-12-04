@@ -11,6 +11,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import traceback
 import zipfile
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
@@ -90,8 +91,20 @@ def manifest_path(value):
             and path.name == "PrivacyInfo.xcprivacy")
 
 
+def read_json(path):
+    """利用者が指定したJSONを読む。失敗はファイルと行が分かる文にする。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ValueError(f"ファイルが見つかりません。{path}") from None
+    except UnicodeDecodeError:
+        raise ValueError(f"UTF-8で保存してください。{path}") from None
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSONの書式を確認してください。{path} の{exc.lineno}行目") from None
+
+
 def profile_from(source):
-    profile = json.loads(source.read_text())
+    profile = read_json(source)
     fields_only(profile, "id name repo targets")
     token(profile["id"])
     if not isinstance(profile["name"], str) or not profile["name"].strip():
@@ -250,7 +263,10 @@ def migrate(db, path):
         if path.with_suffix(".json.previous").is_file():
             raise ValueError("既存のMac案件は、Mac App Storeの画面でバックアップから復元してください。")
         return 0
-    projects = json.loads(content)["projects"]
+    try:
+        projects = json.loads(content)["projects"]
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"既存Mac案件の形式を確認してください。{path}") from None
     if not isinstance(projects, list):
         raise ValueError("既存Mac案件の形式を確認してください。")
     before = db.total_changes
@@ -1600,7 +1616,7 @@ def parse():
 
 
 def import_qa(db, profile, release, path):
-    receipt = json.loads(path.read_text())
+    receipt = read_json(path)
     fields_only(receipt, "artifact_sha256 suite run outcome")
     state, keys = snapshot(db, profile, release)
     artifact = next(item for item in state["checks"] if item["name"] == "artifact")
@@ -1772,7 +1788,7 @@ def execute(folder, db, args, *, already_locked=False):
         return {"app": profile["id"]}
     if command == "release":
         source = args.file.resolve()
-        value = json.loads(source.read_text())
+        value = read_json(source)
         supplied = set(value)
         profile = fetch(db, "profiles", value["app"])
         with lock(folder / (profile["id"] + ".lock")):
@@ -2058,12 +2074,27 @@ def main():
         print(encoded({"error": "登録された処理が時間内に完了しませんでした。実行状況を確認してください。"}))
     except sqlite3.Error as exc:
         code = getattr(exc, "sqlite_errorcode", 0)
-        message = ("案件の保存先に空き容量を確保して再実行してください。" if code == sqlite3.SQLITE_FULL else
-                   "案件の保存先の権限、空き容量、実行中のLaunch Towerを確認してください。")
+        if not code:  # Python 3.11未満はコードを持たないので、SQLiteの定型文から読み替える。
+            code = next((number for text, number in (("is full", 13), ("is locked", 5), ("malformed", 11),
+                                                     ("not a database", 26)) if text in str(exc)), 0)
+        # SQLiteの基本コード（拡張コードの下位8ビット）。定数はPython 3.11未満にないので数値で書く。
+        message = {
+            13: "案件の保存先に空き容量を確保して再実行してください。",
+            5: "別の処理が案件を保存中です。終了を待って再実行してください。",
+            11: "案件の保存ファイルが壊れています。上書きせずに控えを取り、バックアップから復元してください。",
+            26: "案件の保存ファイルが壊れています。上書きせずに控えを取り、バックアップから復元してください。",
+        }.get(code & 0xFF, "案件の保存先の権限、空き容量、実行中のLaunch Towerを確認してください。")
         print(encoded({"error": message}))
     except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
-        print(encoded({"error": str(exc) if isinstance(exc, ValueError) else
-                       "設定・ファイル・ツールまたはストア応答を確認してください。"}))
+        message = str(exc) if isinstance(exc, ValueError) else "設定・ファイル・ツールまたはストア応答を確認してください。"
+        if isinstance(exc, OSError) and exc.filename:
+            message += f" 対象：{exc.filename}"
+        print(encoded({"error": message}))
+    except Exception as exc:
+        # 呼び出し元は常にJSONを読む。例外の本文は秘密値を含み得るので、種類と発生位置だけを出す。
+        traceback.print_tb(exc.__traceback__)
+        print(encoded({"error": f"想定外のエラーで中断しました（{type(exc).__name__}）。"
+                                "ストアへの操作中だった場合は、再実行の前に状態を再照会してください。"}))
     return 1
 
 
