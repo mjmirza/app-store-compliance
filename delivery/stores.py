@@ -5,6 +5,7 @@ import json
 import os
 import re
 from pathlib import Path
+from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -79,7 +80,7 @@ class Client:
         except HTTPError as exc:
             raise StoreError(f"ストアAPIのHTTP {exc.code}。管理画面で登録・権限・状態を確認してください。",
                              method != "GET" and exc.code >= 500, exc.code) from None
-        except (URLError, OSError, ValueError):
+        except (URLError, OSError, ValueError, HTTPException):
             raise StoreError("ストアとの通信結果を確認できません。再照会してください。",
                              method != "GET") from None
 
@@ -208,7 +209,7 @@ def apple_storefront(app, bundle, platform, region):
                          status=exc.code) from None
     except StoreError:
         raise
-    except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError, HTTPException):
         raise StoreError(f"{region} のApp Store公開情報を照合できません。再照会してください。") from None
     return {"region": region, "state": "observed", "version": version, "url": row["trackViewUrl"]}
 

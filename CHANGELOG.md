@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Fixed
+
+- The delivery engine now always answers with JSON, also for unexpected exceptions (type and location only, never the exception text). A broken, missing or non UTF-8 input file is named, with the line for a syntax error. A damaged, locked or full database has its own message. A store response cut off mid-transfer is treated as unconfirmed, so a write is read back before it is repeated.
+
 ### Changed
 
 - `start` now asks for the Bundle ID / package name in its second round, right after the platforms, and shows the ID rules of the chosen stores beside the question (`id_rules`). It refuses an ID that a chosen store refuses, with the reason and a corrected example. Before, the check let hyphens and underscores through for both stores, so `dev.storegatetest.simple_timer` was accepted although Apple allows only letters, digits, hyphens and periods in a bundle ID, and a Flutter app's iOS target had already been generated as `dev.storegatetest.simpleTimer`. The same per-store rule now applies when a profile is registered (`register`) and when `--finish` writes the files, so a draft saved earlier with an ID the store refuses is reported as incomplete. The rounds are now: targets and name, ID, ID confirmation with framework and folder, first version, accounts, public pages.
