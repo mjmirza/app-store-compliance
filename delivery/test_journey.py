@@ -1,0 +1,110 @@
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from journey import STAGES, journey
+
+NON_GATING = {"additional_qa"}
+KEYS = [key for key, _ in STAGES]
+
+
+def step(code, owner="operator", state="waiting", **extra):
+    return {"code": code, "title": code, "owner": owner, "state": state, **extra}
+
+
+def states(result):
+    return [item["state"] for item in result["stages"]]
+
+
+class JourneyTest(unittest.TestCase):
+    def check(self, result, current, turn, next_code, expected):
+        self.assertEqual([item["key"] for item in result["stages"]], KEYS)
+        self.assertEqual((result["current"], result["turn"], result["next"] and result["next"]["code"]),
+                         (current, turn, next_code))
+        self.assertEqual(states(result), expected.split())
+        self.assertEqual([item["owner"] for item in result["stages"]],
+                         [turn if key == current else "none" for key in KEYS])
+
+    def test_normal_progress_points_at_the_earliest_open_stage(self):
+        result = journey("production", [step("storefront"), step("artifact"),
+                                        step("local_draft", "ai", "ready"), step("screenshots")], NON_GATING)
+        self.check(result, "prepare", "ai", "local_draft", "done done current upcoming skipped upcoming upcoming")
+
+    def test_hold_is_attention_and_blocked_work_comes_first(self):
+        result = journey("production", [step("source", "ai", "ready"), step("metadata", state="blocked")], NON_GATING)
+        self.check(result, "prepare", "operator", "metadata", "done done attention upcoming skipped upcoming upcoming")
+
+    def test_rejection_returns_to_the_earlier_stage(self):
+        feedback = step("review_feedback", state="blocked")
+        self.check(journey("production", [feedback], NON_GATING), "review", "operator", "review_feedback",
+                   "done done done done skipped attention upcoming")
+        self.check(journey("production", [feedback, step("metadata", state="blocked")], NON_GATING),
+                   "prepare", "operator", "metadata", "done done attention upcoming skipped upcoming upcoming")
+
+    def test_store_and_tester_waits_are_not_our_turn(self):
+        review = [step("review", "store"), step("source", "ai", "ready")]
+        self.check(journey("production", review, NON_GATING), "review", "store", "review",
+                   "done done done done skipped waiting upcoming")
+        self.check(journey("test", [step("installation", "tester")], NON_GATING), "test", "tester", "installation",
+                   "done done done done waiting skipped skipped")
+
+    def test_approval_for_publication_belongs_to_publish(self):
+        for action, expected in (("submit", "review"), ("publish", "publish")):
+            approval = step("approval", "owner", command=["approval-packet", "x", "--action", action])
+            self.assertEqual(journey("production", [approval], NON_GATING)["current"], expected)
+
+    def test_everything_complete(self):
+        self.check(journey("production", [step("complete", "none", "complete")], NON_GATING),
+                   "publish", "none", None, "done done done done skipped done done")
+        self.check(journey("test", [step("test_complete", "none", "complete")], NON_GATING),
+                   "test", "none", None, "done done done done done skipped skipped")
+
+    def test_non_gating_work_does_not_pull_the_position_back(self):
+        result = journey("production", [step("store_readback", "ai", "ready"),
+                                        step("qa", check_category="additional_qa")], NON_GATING)
+        self.assertEqual(result["current"], "review")
+
+
+class ListedJourneyTest(unittest.TestCase):
+    def test_list_carries_a_journey_for_each_phase(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            targets = {name: {"bundle": "org.example.j", "build_method": "ci"} for name in ("ios", "android")}
+            files = {"profile": {"id": "j", "name": "J", "repo": str(root), "targets": targets},
+                     "ios": {"app": "j", "version": "1.0", "build": "1", "platform": "ios", "track": "production",
+                             "price": "free"},
+                     "android": {"app": "j", "version": "1.0", "build": "1", "platform": "android",
+                                 "track": "internal", "price": "free"}}
+            for name, data in files.items():
+                (root / f"{name}.json").write_text(json.dumps(data))
+            # Git でないフォルダは「監査を取得できない」状態になるので、実際の案件と同じ形にする。
+            for command in (["init", "-q"], ["add", "profile.json"],
+                            ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture"]):
+                subprocess.run(["git", "-C", folder, *command], check=True, capture_output=True)
+
+            def run(*args):
+                command = [sys.executable, str(Path(__file__).with_name("storegate.py")), "--workspace",
+                           str(root / "w"), *args]
+                return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+
+            run("register", str(root / "profile.json"))
+            for name in targets:
+                run("release", str(root / f"{name}.json"))
+            seen = set()
+            for release in run("list")["releases"]:
+                workflow = release["workflow"]
+                self.assertEqual(set(workflow["journey"]), set(workflow["phases"]))
+                for phase, result in workflow["journey"].items():
+                    seen.add(phase)
+                    self.assertEqual([item["key"] for item in result["stages"]], KEYS)
+                    self.assertEqual(sum(state in ("current", "waiting", "attention") for state in states(result)), 1)
+                    # 登録直後の未確認（アカウント）は、テスト phase でも完了扱いにしない。
+                    self.assertEqual(result["current"], "preflight", (release["platform"], phase, result))
+            self.assertEqual(seen, {"test", "production"})
+
+
+if __name__ == "__main__":
+    unittest.main()

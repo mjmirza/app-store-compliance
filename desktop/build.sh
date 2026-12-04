@@ -53,7 +53,7 @@ case "${1:-}" in
     mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
     build_icon
     cp "$here/Resources/audit_bridge.py" "$resources/"
-    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight}.py "$resources/delivery/"
+    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey}.py "$resources/delivery/"
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
     mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
     cp "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/"

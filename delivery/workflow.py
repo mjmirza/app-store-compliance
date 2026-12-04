@@ -3,6 +3,7 @@ from pathlib import Path
 
 from flight import flight
 from intake import DISTRIBUTION, unresolved
+from journey import journey
 
 TEST_LABELS = {
     "distribution": "テスト配信",
@@ -30,6 +31,7 @@ REVIEW_REJECTED = {"REJECTED", "METADATA_REJECTED", "DEVELOPER_REJECTED", "INVAL
                    "RELEASE_LIFECYCLE_STATE_NOT_APPROVED"}
 SUBMISSION_READY = {"PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW"}
 PUBLISHED = {"READY_FOR_DISTRIBUTION", "READY_FOR_SALE", PLAY_TRACK_PUBLISHED}
+TEST_PREREQUISITES = ("account", "account_setup", "source", "build_preflight", "artifact")
 NON_GATING = {"additional_qa", "unverified_risk", "decision"}
 
 
@@ -391,6 +393,24 @@ def draft_steps(release, state, receipt, phase):
     return tasks
 
 
+def test_prerequisites(release, state, steps, audits):
+    """テスト phase の工程に現れない未確認を、段階の判定にだけ足す。"""
+    rows = []
+    if audits:
+        rows.append(step("local_audits", "未確認の監査", "ai", "ready", "未実施の監査があります。",
+                         "ローカルの監査を実行し、対象版に結果を記録する。"))
+    # 配信を確認できるまでは、アカウントと成果物の未確認を完了扱いにしない。
+    if any(item["code"] in ("distribution", "test_approval") for item in steps):
+        rows.extend(step(check["name"], CHECK_LABELS[check["name"]],
+                         "owner" if check["name"] == "account_setup" else "operator",
+                         "blocked" if check["state"] == "blocked" else "waiting", check["message"],
+                         "対象版で根拠を確認する。")
+                    for check in state["checks"]
+                    if check["name"] in TEST_PREREQUISITES and check["state"] != "pass" and check["name"] not in audits
+                    and check.get("category") not in NON_GATING)
+    return rows
+
+
 def workflows(release, state, readbacks):
     phases = {}
     if "testing" in state:
@@ -425,9 +445,14 @@ def workflows(release, state, readbacks):
                              "公式画面で操作し、開始時の確認リストを更新する。")
                 steps.append(tasks)
         decorate_steps(release, state, phase, steps)
+    audits = pending_audits(release, state, ("pending", "stale", "not_checked"))
+    journeys = {phase: journey(phase, steps + test_prerequisites(release, state, steps, audits)
+                               if phase == "test" else steps, NON_GATING)
+                for phase, steps in phases.items()}
     return {"default_phase": default, "phases": phases,
             "flight": {phase: flight(phase, steps, state["checks"], NON_GATING) for phase, steps in phases.items()},
-            "pending_audits": pending_audits(release, state, ("pending", "stale", "not_checked")),
+            "journey": journeys,
+            "pending_audits": audits,
             "automatic_audits": pending_audits(release, state, ("pending", "stale"))}
 
 
