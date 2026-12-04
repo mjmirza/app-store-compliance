@@ -95,7 +95,7 @@ struct ResumePane: View {
 
     var body: some View {
         if let first = steps.first {
-            // The title and reason are already shown above as 次にすること.
+            // The title, reason, and what to do are already shown above as 次にすること.
             task(first, summarized: true)
             if steps.count > 1 {
                 DisclosureGroup("残りの作業 \(steps.count - 1)件") {
@@ -106,7 +106,7 @@ struct ResumePane: View {
             }
         }
         if !history.isEmpty {
-            DisclosureGroup("読み取り照会の履歴") {
+            DisclosureGroup("ストアや端末を確認した履歴") {
                 ForEach(history) { observation in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(observation.title).font(.headline)
@@ -134,7 +134,7 @@ struct ResumePane: View {
             if !summarized { Text(step.reason) }
             if step.state != "complete" {
                 if let impact = step.impact { Text(impact).font(.callout) }
-                Text(step.resume_when).foregroundStyle(.secondary)
+                if !summarized { Text(step.resume_when).foregroundStyle(.secondary) }
                 if let command = step.command, ["qa", "draft", "review-draft"].contains(command.first ?? ""), step.category == "runnable" {
                     Button(step.title) { run(command) }
                 }
@@ -149,9 +149,9 @@ struct ApprovalPacketBody: View {
 
     var body: some View {
         if let baseline = packet.baseline_at {
-            Text("差分の比較元 \(displayTime(baseline))").foregroundStyle(.secondary)
+            Text("比べる相手: \(displayTime(baseline)) に保存した内容").foregroundStyle(.secondary)
             if packet.changes.isEmpty {
-                Text("比較元から変更なし")
+                Text("保存した内容から変更はありません")
             } else {
                 ForEach(packet.changes) { change in
                     DisclosureGroup {

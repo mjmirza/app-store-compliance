@@ -7,6 +7,11 @@ struct SharedTesting: Decodable, Sendable {
     let stages: [String: [TestObservation]]
     let history: [TestObservation]
 
+    var channelTitle: String {
+        ["internal": "内部テスト", "alpha": "クローズドテスト", "beta": "オープンテスト", "production": "本番"]
+            .reduce(channel) { $0.replacingOccurrences(of: "· \($1.key)", with: "· \($1.value)") }
+    }
+
     var installedDevices: [String] {
         (stages["installation"] ?? []).filter { $0.outcome == "pass" }.map(\.device)
     }
@@ -37,7 +42,7 @@ struct TestObservation: Decodable, Identifiable, Sendable {
     }
 
     var result: String {
-        if identityUnconfirmed == true { return "版の不一致後に再確認が必要" }
+        if identityUnconfirmed == true { return "バージョン違いのため再確認が必要" }
         if let severity { return ["critical": "問題を確認 · 重大", "high": "問題を確認 · 高", "medium": "問題を確認 · 中"][severity] ?? "要確認" }
         return ["pass": "確認済み", "waiting": "反映待ち"][outcome] ?? "要確認"
     }
@@ -45,7 +50,7 @@ struct TestObservation: Decodable, Identifiable, Sendable {
 
     var buildDetails: String? {
         guard let version, let build else { return nil }
-        let versionText = version.isEmpty ? "版未確認" : "版 \(version)（\((installationSource ?? source).title)）"
+        let versionText = version.isEmpty ? "バージョン未確認" : "バージョン \(version)（\((installationSource ?? source).title)）"
         let buildText = build.isEmpty ? "ビルド未確認" : "ビルド \(build)（\(buildSource?.title ?? "確認元未記録")）"
         return [os, versionText, buildText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -101,6 +106,7 @@ struct TestingPane: View {
 
     @State private var edit: Edit?
     @State private var copied = false
+    @State private var showOtherStages = false
 
     private enum Edit: Identifiable {
         case link
@@ -121,18 +127,20 @@ struct TestingPane: View {
 
     private var isTestFlight: Bool { testing.channel == "TestFlight" }
 
+    private var channelTitle: String { testing.channelTitle }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("\(testing.channel) のテスト").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("\(channelTitle) のテスト").font(.headline).accessibilityAddTraits(.isHeader)
             HStack {
                 Button(testing.invite == nil ? "参加リンクを登録…" : "参加リンクを編集…") { edit = .link }
                 if let invite = testing.invite {
                     Button("端末向け案内をコピー") {
                         NSPasteboard.general.clearContents()
                         let directions = isTestFlight
-                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドを選びます。更新後はアプリを開き直し、設定画面の版・ビルドを確認してください。"
+                            ? "テスト端末でリンクを開き、TestFlightで対象ビルドを選びます。更新後はアプリを開き直し、設定画面でバージョンとビルド番号を確認してください。"
                             : "テスト端末でリンクを開き、登録済みのGoogleアカウントで参加してください。参加画面の案内からPlayストアを開きます。入手できない場合は表示内容を控え、反映後に同じアカウントで参加リンクを開き直してください。"
-                        let text = "\(app) \(version)（ビルド \(build)）\n\(testing.channel)\n\(directions)\n\(invite)"
+                        let text = "\(app) \(version)（ビルド \(build)）\n\(channelTitle)\n\(directions)\n\(invite)"
                         copied = NSPasteboard.general.setString(text, forType: .string)
                     }
                     .storeGateCheckID("test-copy")
@@ -140,21 +148,19 @@ struct TestingPane: View {
                 }
             }
             .onChange(of: testing.invite) { _, _ in copied = false }
-            ForEach(TestStage.allCases) { stage in
-                let items = testing.stages[stage.rawValue] ?? []
-                HStack {
-                    Text(stage.title)
-                    if items.isEmpty { Text("未記録").foregroundStyle(.secondary) }
-                    Spacer()
-                    Button("記録…") { edit = .observation(stage, nil) }
-                        .accessibilityLabel("\(stage.title)を記録")
-                        .disabled(stage == .qa && testing.installedDevices.isEmpty)
-                        .storeGateCheckID("test-stage-\(stage.rawValue)")
-                }
-                ForEach(items) { item in
-                    observation(item, inHistory: false)
-                }
+            if let next = nextStage {
+                Text("次に記録する項目").font(.callout).foregroundStyle(.secondary)
+                stageRow(next)
+            } else {
+                Text("5つの項目はすべて確認済みです。").foregroundStyle(.secondary)
             }
+            DisclosureGroup(otherStagesTitle, isExpanded: $showOtherStages) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(TestStage.allCases.filter { $0 != nextStage }) { stageRow($0) }
+                }
+                .padding(.top, 6)
+            }
+            .storeGateCheckID("test-other-stages")
             if !testing.history.isEmpty {
                 DisclosureGroup("過去のテスト記録") {
                     ForEach(testing.history) { item in
@@ -167,10 +173,41 @@ struct TestingPane: View {
         .sheet(item: $edit) { item in
             let (stage, entry) = item.observation
             TestEntrySheet(
-                releaseID: releaseID, scope: "\(app) \(version)（ビルド \(build)） · \(testing.channel)",
+                releaseID: releaseID, scope: "\(app) \(version)（ビルド \(build)） · \(channelTitle)",
                 stage: stage, entry: entry, installedDevices: testing.installedDevices, isTestFlight: isTestFlight,
                 invite: testing.invite, busy: busy, save: save
             )
+        }
+    }
+
+    private var nextStage: TestStage? {
+        TestStage.allCases.first { stage in
+            let items = testing.stages[stage.rawValue] ?? []
+            return items.isEmpty || items.contains { $0.outcome != "pass" || $0.identityUnconfirmed == true }
+        }
+    }
+
+    private var otherStagesTitle: String {
+        let others = TestStage.allCases.filter { $0 != nextStage }
+        let items = others.flatMap { testing.stages[$0.rawValue] ?? [] }
+        let problems = items.filter { $0.outcome != "pass" || $0.identityUnconfirmed == true }.count
+        let recorded = others.filter { !(testing.stages[$0.rawValue] ?? []).isEmpty }.count
+        return "ほかの項目 \(others.count)件（記録あり \(recorded)件" + (problems > 0 ? "・要確認 \(problems)件）" : "）")
+    }
+
+    @ViewBuilder private func stageRow(_ stage: TestStage) -> some View {
+        let items = testing.stages[stage.rawValue] ?? []
+        HStack {
+            Text(stage.title)
+            if items.isEmpty { Text("未記録").foregroundStyle(.secondary) }
+            Spacer()
+            Button("記録…") { edit = .observation(stage, nil) }
+                .accessibilityLabel("\(stage.title)を記録")
+                .disabled(stage == .qa && testing.installedDevices.isEmpty)
+                .storeGateCheckID("test-stage-\(stage.rawValue)")
+        }
+        ForEach(items) { item in
+            observation(item, inHistory: false)
         }
     }
 
@@ -201,7 +238,7 @@ struct TestingPane: View {
 }
 
 @MainActor
-private struct TestEntrySheet: View {
+struct TestEntrySheet: View {
     let releaseID: String
     let scope: String
     let stage: TestStage?
@@ -225,7 +262,7 @@ private struct TestEntrySheet: View {
     @State private var url: String
     @State private var error: String?
 
-    init(releaseID: String, scope: String, stage: TestStage?, entry: TestObservation?, installedDevices: [String], isTestFlight: Bool,
+    init(releaseID: String, scope: String, stage: TestStage?, entry: TestObservation?, device: String? = nil, installedDevices: [String], isTestFlight: Bool,
          invite: String?, busy: Bool, save: @escaping ([String], @escaping (String?) -> Void) -> Void) {
         self.releaseID = releaseID
         self.scope = scope
@@ -235,7 +272,7 @@ private struct TestEntrySheet: View {
         self.hadInvite = invite != nil
         self.busy = busy
         self.save = save
-        _device = State(initialValue: entry?.device ?? (stage == .qa ? installedDevices.first ?? "" : ""))
+        _device = State(initialValue: entry?.device ?? device ?? (stage == .qa ? installedDevices.first ?? "" : ""))
         _source = State(initialValue: entry?.source ?? stage?.sources.first ?? .tester)
         _outcome = State(initialValue: entry?.outcome ?? "pass")
         _severity = State(initialValue: entry?.severity ?? "")
@@ -283,7 +320,7 @@ private struct TestEntrySheet: View {
                     }
                     if stage == .installation {
                         TextField("OS（任意）", text: $os)
-                        TextField("端末で確認した版（任意）", text: $version)
+                        TextField("端末で確認したバージョン（任意）", text: $version)
                         TextField("ビルド番号（任意）", text: $build)
                         if !trim(build).isEmpty {
                             Picker("ビルド番号の確認元", selection: $buildSource) {
