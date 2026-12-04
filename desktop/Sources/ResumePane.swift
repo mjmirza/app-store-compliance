@@ -88,15 +88,32 @@ struct ReleaseApprovalPacket: Decodable, Sendable {
     }
 }
 
+struct WorkCard<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(15)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.17)))
+    }
+}
+
 struct ResumePane: View {
     let steps: [HandoffStep]
     let history: [ReleaseReadbacks.Observation]
+    /// 先頭の作業が「次にすること」に出ているときは、見出しと理由を繰り返さない。
+    let firstShownAbove: Bool
     let run: ([String]) -> Void
 
     var body: some View {
         if let first = steps.first {
-            // The title, reason, and what to do are already shown above as 次にすること.
-            task(first, summarized: true)
+            task(first, summarized: firstShownAbove)
             if steps.count > 1 {
                 DisclosureGroup("残りの作業 \(steps.count - 1)件") {
                     ForEach(steps.dropFirst()) { remaining in
@@ -205,7 +222,6 @@ extension View {
         #if STOREGATE_UI_CHECK
         accessibilityIdentifier(id)
             .background { DeliveryCheckAnchor(id: id).allowsHitTesting(false) }
-            .onDisappear { DeliveryCheckAnchor.views.removeValue(forKey: id) }
         #else
         accessibilityIdentifier(id)
         #endif
@@ -215,15 +231,28 @@ extension View {
 #if STOREGATE_UI_CHECK
 @MainActor
 struct DeliveryCheckAnchor: NSViewRepresentable {
-    static var views: [String: NSView] = [:]
+    private struct Entry { weak var view: Anchor? }
+    private static var entries: [Entry] = []
+
+    /// いま画面に出ている目印だけを返す。表示が移動・使い回しされても取り違えない。
+    static var views: [String: NSView] {
+        entries.removeAll { $0.view == nil }
+        return entries.compactMap(\.view).filter { $0.window != nil }.reduce(into: [:]) { $0[$1.key] = $1 }
+    }
+
+    private final class Anchor: NSView {
+        var key = ""
+    }
+
     let id: String
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        Self.views[id] = view
+        let view = Anchor()
+        view.key = id
+        Self.entries.append(Entry(view: view))
         return view
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) { Self.views[id] = nsView }
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Anchor)?.key = id }
 }
 #endif

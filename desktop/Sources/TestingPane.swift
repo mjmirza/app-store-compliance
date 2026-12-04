@@ -286,7 +286,7 @@ struct TestEntrySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Text(stage?.title ?? "参加リンク").font(.headline)
+            Text(stage?.title ?? "参加リンク").font(.title2.bold())
             Text(scope).foregroundStyle(.secondary)
             if let stage {
                 Form {
