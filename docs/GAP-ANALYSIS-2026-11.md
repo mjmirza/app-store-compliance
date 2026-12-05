@@ -49,7 +49,7 @@ The regional pass for Asia-Pacific, Canada, Australia, and Brazil was still runn
 
 ## 6. Unverified, deliberately not encoded
 
-- California bills signed in September 2026 (AB 1709 social media for under-16s, SB 1119 companion chatbots, AB 1856 age signals, AB 2246 replacing the Age-Appropriate Design Code, SB 1000 and AB 2713 AI transparency). A research pass read the Governor's releases, but gov.ca.gov refused every fetch from this check, and none of the releases states an effective date. Read the chaptered text on leginfo before encoding.
+- California bills signed in September 2026 (AB 1709 social media for under-16s, SB 1119 companion chatbots, AB 1856 age signals, AB 2246 replacing the Age-Appropriate Design Code, SB 1000 and AB 2713 AI transparency). A research pass read the Governor's releases, but gov.ca.gov refused every fetch from this check, and none of the releases states an effective date. Read the chaptered text on leginfo before encoding. AB 1856 was read from the chaptered bill on 5 December 2026 and folded into `US-CA-AB1043-AGE-SIGNAL-2027`. The 1 January 2027 operative date is unchanged. The other bills in this sentence are still not encoded.
 - Ofcom's amended Illegal Content Codes of Practice (issued 12 October 2026, in force 2 November 2026) and its categorised-services risk assessment dates. ofcom.org.uk answers scripted reads with a browser challenge, so the wording was seen only through a search index.
 - The UK under-16 social media regulations, reported to be laid in December 2026 for spring 2027. Secondary only.
 - The Alabama App Store Accountability Act challenge (CCIA, reported 28 October 2026). No docket found.

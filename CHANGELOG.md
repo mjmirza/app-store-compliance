@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Changed
+
+- `US-CA-AB1043-AGE-SIGNAL-2027`. The 1 January 2027 operative date is unchanged. AB 1856 (Chapter 184, Statutes of 2026), approved and chaptered 10 September 2026, amends Civil Code sections 1798.500 to 1798.504 before that date. The entry now follows the chaptered bill. Where an operating system has an account setup feature, it provides the age-bracket signal for the primary user to a covered application store and to a developer. A person must not request a signal about a particular user unless the Digital Age Assurance Act or another law requires the request. The Title 1.81.9 display on leginfo still showed the unamended AB 1043 text on 5 December 2026, so the requirement is taken from the chaptered bill. The regulatory timeline was regenerated on 5 December 2026, so the overdue day counts move forward with that date.
+
 ### Added
 
 - `KR-PLAY-OUTSIDE-PAYMENT-2026`. From 31 December 2026 Google Play applies its revised service fees and expanded billing choice in South Korea, including an external web link. The fee table and the date were read on Play Console Help answer 16954621. The Korea alternative-billing page (answer 11222040) still required enrollment, the alternative billing APIs, a 24-hour transaction report, and an embedded webview when it was read on 4 December 2026, so the guidance tells a developer to confirm which program applies before shipping a link. The Korea Media and Communications Commission order of 28 October 2026 was read in the commission's Korean press release. It fines Google 42.9 billion won and Apple 20.81 billion won and orders both to allow external payment. Google's 3 December pledge, the 10 to 25 percent service-fee band, and Apple's one-month plan and three-month implementation window are from news coverage. No calendar day for Apple was stated, so none is recorded. The regulatory timeline was regenerated on 4 December 2026, so the overdue day counts move forward with that date.
