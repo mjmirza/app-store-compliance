@@ -4279,6 +4279,7 @@ shapes = {
   "codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd},
   "gemini": {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": cmd}, "cwd": cwd},
   "cursor": {"hook_event_name": "beforeShellExecution", "command": cmd, "cwd": cwd},
+  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
   "copilot-str": {"toolName": "bash", "toolArgs": json.dumps({"command": cmd}), "cwd": cwd},
   "copilot-obj": {"toolName": "bash", "toolArgs": {"command": cmd}, "cwd": cwd},
   "grok": {"hookEventName": "PreToolUse", "toolName": "run_terminal_command", "toolInput": {"command": cmd}, "cwd": cwd},
@@ -4291,6 +4292,8 @@ shapes = {
   "windsurf": {"agent_action_name": "pre_run_command", "tool_info": {"command_line": cmd, "cwd": cwd}},
   "vscode": {"hook_event_name": "PreToolUse", "tool_name": "runInTerminal", "tool_input": {"command": cmd}, "cwd": cwd},
   "kiro": {"hook_event_name": "preToolUse", "tool_name": "execute_bash", "tool_input": {"command": cmd}, "cwd": cwd},
+  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
+  "antigravity-read": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_02", "name": "read_file", "args": {"CommandLine": cmd, "Path": "x"}}, "cwd": cwd, "workspacePaths": [cwd]},
   "goose": {"hook_event_name": "PreToolUse", "tool_name": "shell", "tool_input": {"command": cmd}, "working_dir": cwd},
   "grok-read": {"hookEventName": "PreToolUse", "toolName": "Read", "toolInput": {"command": cmd, "path": "x"}, "cwd": cwd},
   "windsurf-read": {"agent_action_name": "pre_read_code", "tool_info": {"file_path": cmd, "cwd": cwd}},
@@ -4303,11 +4306,11 @@ print(json.dumps(shapes[kind]))' "$1" "$2" "$3"; }
 SUB="fastlane deliver"
 for tier in "$PATH" "$NOJQ"; do
   tn="${tier##*/}"; [ "$tier" = "$PATH" ] && tn=jq
-  for kind in codex gemini cursor copilot-str copilot-obj opencode grok grok-cmd grok-monitor grok-bash droid auggie windsurf vscode kiro goose; do
+  for kind in codex gemini cursor copilot-str copilot-obj opencode grok grok-cmd grok-monitor grok-bash droid auggie windsurf vscode kiro antigravity goose; do
     RC="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" >/dev/null 2>&1; echo $? )"
     [ "$RC" = "2" ] && ok "h-$kind blocks a submit command and scans the payload cwd (tier=$tn)" || bad "h-$kind blocks a submit command and scans the payload cwd (tier=$tn rc=$RC)"
   done
-  for kind in write gemini-write copilot-edit grok-read grok-readfile windsurf-read; do
+  for kind in write gemini-write copilot-edit grok-read grok-readfile windsurf-read antigravity-read; do
     OUT="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" 2>&1 )"; RC=$?
     [ "$RC" = "0" ] && [ -z "$OUT" ] && ok "h-$kind a non-shell tool stays silent (tier=$tn)" || bad "h-$kind a non-shell tool stays silent (tier=$tn rc=$RC)"
   done
@@ -4741,6 +4744,7 @@ kind, cmd, cwd, tool = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 shapes = {
   "bash": {"tool_name": tool, "tool_input": {"command": cmd}, "cwd": cwd},
   "cursor": {"hook_event_name": "beforeShellExecution", "command": cmd, "cwd": cwd},
+  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
   "copilot-str": {"toolName": "bash", "toolArgs": json.dumps({"command": cmd}), "cwd": cwd},
 }
 print(json.dumps(shapes[kind]))' "$1" "$2" "$3" "${4:-Bash}"
@@ -4869,6 +4873,15 @@ OUTJ="$( cd /tmp && cx_payload cursor "$FL deliver" "$EMPTY" | env -u CLAUDE_PRO
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("permission")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11-3 a NOT CHECKED Cursor submit still prints valid JSON" || bad "cx11-3 a NOT CHECKED Cursor submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload cursor "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"permission":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11-4 the no-tools tier also answers Cursor with JSON" || bad "cx11-4 the no-tools tier also answers Cursor with JSON (rc=$RC out=${OUTJ:0:60})"
+# CX11b Antigravity PreToolUse always gets decision JSON on stdout, the report on stderr
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'CLEAR' "$ERRF" && ok "cx11b-1 an allowed Antigravity submit prints decision allow JSON" || bad "cx11b-1 an allowed Antigravity submit prints decision allow JSON (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$D" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="deny" and d.get("reason") else 1)' && [ "$RC" -eq 2 ] && grep -q 'BLOCKED' "$ERRF" && ok "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 2" || bad "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 2 (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$EMPTY" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON" || bad "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
+[ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
 rm -rf "$CLEAN" "$D" "$EMPTY" "$ERRF"
 
 # CX16 a managed Expo config with single-quoted keys is read like a double-quoted one

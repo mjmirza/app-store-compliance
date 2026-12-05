@@ -82,6 +82,7 @@ bash ~/repositories/app-store-compliance/scripts/install.sh --tool all
 | Claude Code | `install.sh` | Hook, skill, `/app-store-audit` | Restart Claude Code |
 | Codex CLI | `install.sh --tool codex` | Hook, skill | Run `/hooks` in Codex once and approve the new hook. Codex runs no new hook until you do |
 | Gemini CLI | `install.sh --tool gemini` | Hook, skill, `/app-store-audit` | Restart Gemini CLI. The hook works from 0.22, the skill needs 0.24 or later |
+| Google Antigravity | `install.sh --tool antigravity` | Hook, skill | Start a new Antigravity session, or restart Antigravity, so it loads `~/.gemini/config/hooks.json` |
 | OpenCode | `install.sh --tool opencode` | Plugin, skill, `/app-store-audit` | Restart OpenCode |
 | Cursor | `install.sh --tool cursor` | Hook, skill | Restart Cursor |
 | GitHub Copilot CLI and Copilot in VS Code | `install.sh --tool copilot` | Hook, skill | Start a new Copilot CLI session and reload VS Code |
@@ -99,8 +100,8 @@ Every run ends with `Install verified.` only after it has fed a submit command t
 What it writes, so you can check it.
 
 - The guard, into that tool's own folder, for example `~/.codex/hooks/` or `~/.gemini/hooks/`.
-- The skill. Claude Code reads it from `~/.claude/skills/` and Kiro from `~/.kiro/skills/`. Every other tool reads one shared copy in `~/.agents/skills/`.
-- One hook entry in that tool's config (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.cursor/hooks.json`, `~/.copilot/hooks/` or `$COPILOT_HOME/hooks/`), or for OpenCode one plugin file in `~/.config/opencode/plugins/`. Every other setting is kept, and a dated backup sits next to a file that already existed. A config that is not valid JSON or repeats a key is never rewritten. You get the exact block to paste instead.
+- The skill. Claude Code reads it from `~/.claude/skills/`, Kiro from `~/.kiro/skills/`, and Google Antigravity from `~/.gemini/config/skills/`. Every other tool reads one shared copy in `~/.agents/skills/`.
+- One hook entry in that tool's config (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.gemini/config/hooks.json`, `~/.cursor/hooks.json`, `~/.copilot/hooks/` or `$COPILOT_HOME/hooks/`), or for OpenCode one plugin file in `~/.config/opencode/plugins/`. Every other setting is kept, and a dated backup sits next to a file that already existed. A config that is not valid JSON or repeats a key is never rewritten. You get the exact block to paste instead.
 - For Gemini CLI it also turns on `tools.enableHooks`, which Gemini needs before version 0.26 to run any hook.
 - For Kimi Code it appends one marked `[[hooks]]` block to `~/.kimi-code/config.toml` (or `$KIMI_CODE_HOME/config.toml`) and never rewrites or prints the rest of that file, which can hold API keys. Uninstall removes exactly that block.
 - For Kiro it writes one standalone `v1` hook file at `~/.kiro/hooks/app-store-compliance.json`, keeping any other hook already in it, with a `PreToolUse` matcher that covers Kiro's `shell`, `execute_bash`, `execute_pwsh` and `execute_cmd` tools. A matcher you change to another form that still covers them, such as `shell` or `@builtin`, is kept, and so is a `timeout` of 0. Kiro reads a global hook from `~/.kiro/hooks/` only on CLI V3.
@@ -129,8 +130,8 @@ Set up the App Store Compliance Playbook from https://github.com/mjmirza/app-sto
 
 Steps:
 1. Clone https://github.com/mjmirza/app-store-compliance into ~/repositories/app-store-compliance.
-2. Find out which AI coding tool you are (Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Kiro, Factory Droid, Auggie, or Windsurf) and run the installer for it, showing me the full output.
-   bash ~/repositories/app-store-compliance/scripts/install.sh --tool <claude|codex|gemini|opencode|cursor|copilot|grok|qwen|kimi|kiro|droid|auggie|windsurf>
+2. Find out which AI coding tool you are (Claude Code, Codex, Gemini CLI, Google Antigravity, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Kiro, Factory Droid, Auggie, or Windsurf) and run the installer for it, showing me the full output.
+   bash ~/repositories/app-store-compliance/scripts/install.sh --tool <claude|codex|gemini|antigravity|opencode|cursor|copilot|grok|qwen|kimi|kiro|droid|auggie|windsurf>
    It must end with "Install verified." (OpenCode on a machine without node ends with "Installed, but not fully verified." instead, install node and run doctor.) If it prints a FAIL line, fix that line and run the same command with doctor added.
    If you are none of these, tell me so and stop. Do not wire the hook by hand.
 3. Tell me the one thing the installer says to do after, such as approving the hook in Codex or restarting the tool.

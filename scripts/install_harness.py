@@ -80,6 +80,7 @@ SPECS = {
     "windsurf": {"name": "Windsurf", "style": "flat", "event": "pre_run_command"},
     "kimi": {"name": "Kimi Code", "style": "toml"},
     "kiro": {"name": "Kiro", "style": "kiro"},
+    "antigravity": {"name": "Google Antigravity", "style": "antigravity"},
     "opencode": {"name": "OpenCode", "style": "plugin"},
 }
 TOOLS = tuple(SPECS)
@@ -96,6 +97,7 @@ AFTER = {
     "windsurf": "Restart Windsurf so it loads the hook.",
     "kimi": "Restart Kimi Code so it loads the hook.",
     "kiro": "Start a new Kiro CLI session, or restart Kiro, so it loads the hook. Kiro reads a global hook from ~/.kiro/hooks/ only on CLI V3.",
+    "antigravity": "Start a new Antigravity session, or restart Antigravity, so it loads ~/.gemini/config/hooks.json.",
     "opencode": "Restart OpenCode so it loads the plugin.",
 }
 
@@ -141,6 +143,9 @@ def skill_dir(tool=None):
     if tool == "kiro":
         # Kiro loads skills only from ~/.kiro/skills/ and .kiro/skills/, never ~/.agents/skills (kiro.dev/docs/skills)
         return os.path.join(home(), ".kiro", "skills", "app-store-compliance")
+    if tool == "antigravity":
+        # Antigravity discovers global skills from ~/.gemini/config/skills/
+        return os.path.join(home(), ".gemini", "config", "skills", "app-store-compliance")
     return os.path.join(home(), ".agents", "skills", "app-store-compliance")
 
 
@@ -190,6 +195,7 @@ def layout(tool, repo_dir=None):
         "windsurf": os.path.join(h, ".codeium", "windsurf"),
         "kimi": kimi_dir(),
         "kiro": os.path.join(h, ".kiro"),
+        "antigravity": os.path.join(h, ".gemini", "config"),
     }
     base = bases[tool]
     configs = {
@@ -203,6 +209,7 @@ def layout(tool, repo_dir=None):
         "windsurf": "hooks.json",
         "kimi": "config.toml",
         "kiro": os.path.join("hooks", "app-store-compliance.json"),
+        "antigravity": "hooks.json",
     }
     command = (
         os.path.join(base, "commands", "app-store-audit.toml")
@@ -658,6 +665,14 @@ def manual_block(tool, lay, cmd):
             + json.dumps(kiro_entry(cmd), indent=2)
             + "\n"
         )
+    if tool == "antigravity":
+        return (
+            "\nMerge this into "
+            + shown(lay["config"])
+            + " yourself.\n\n"
+            + json.dumps({AGY_HOOK_NAME: antigravity_entry(cmd)}, indent=2)
+            + "\n"
+        )
     events_map = {ev: [new_entry(tool, st, cmd)] for ev, st in events(tool)}
     data = {"hooks": events_map} if lay["wrap"] else events_map
     if tool == "gemini":
@@ -698,6 +713,8 @@ def register(tool, lay, guard, dry):
         return register_kimi(lay, cmd, dry)
     if style == "kiro":
         return register_kiro(lay, cmd, dry)
+    if style == "antigravity":
+        return register_antigravity(lay, cmd, dry)
     data = load_json(lay["config"])
     if data is None:
         fail(
@@ -1022,6 +1039,184 @@ def check_kiro(lay, guard, app):
     prove(live[0]["action"]["command"], "kiro", "kiro", app, app)
 
 
+# Google Antigravity keeps named hooks at the top level of ~/.gemini/config/hooks.json:
+# {"app-store-compliance": {"PreToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": ..., "timeout": 120}]}]}}.
+# Each top-level key is a hook name with an optional "enabled" bool (default true) and event arrays.
+AGY_HOOK_NAME = "app-store-compliance"
+
+
+def antigravity_entry(cmd):
+    return {
+        "PreToolUse": [
+            {
+                "matcher": "run_command",
+                "hooks": [{"type": "command", "command": cmd, "timeout": 120}],
+            }
+        ]
+    }
+
+
+def antigravity_handler_live(group, h):
+    """True when Antigravity would run this handler before run_command and give it time to finish."""
+    if not matcher_hits(group.get("matcher"), "run_command"):
+        return False
+    if h.get("type", "command") != "command":
+        return False
+    t = h.get("timeout")
+    return isinstance(t, (int, float)) and not isinstance(t, bool) and t >= 120
+
+
+def antigravity_ours_and_live(data, cmd, guard):
+    """Returns (ours, live) lists of our guard handlers across all named hooks in hooks.json."""
+    ours, live = [], []
+    for spec in data.values():
+        if not isinstance(spec, dict):
+            continue
+        groups = spec.get("PreToolUse")
+        if not isinstance(groups, list):
+            continue
+        enabled = spec.get("enabled") is not False
+        for g in groups:
+            if not isinstance(g, dict) or not isinstance(g.get("hooks"), list):
+                continue
+            for h in g["hooks"]:
+                if is_ours(h, cmd, guard):
+                    ours.append(h)
+                    if enabled and antigravity_handler_live(g, h):
+                        live.append(h)
+    return ours, live
+
+
+def register_antigravity(lay, cmd, dry):
+    guard = guard_of(cmd)
+    data = load_json(lay["config"])
+    if data is None:
+        fail(
+            shown(lay["config"])
+            + " is not valid JSON, repeats a key, is read-only, or has an unexpected shape. It was not changed."
+        )
+        print(manual_block("antigravity", lay, cmd))
+        return False
+    existing = data.get(AGY_HOOK_NAME)
+    if existing is not None and not isinstance(existing, dict):
+        fail(
+            shown(lay["config"])
+            + " has a "
+            + AGY_HOOK_NAME
+            + " entry with an unexpected shape. It was not changed."
+        )
+        print(manual_block("antigravity", lay, cmd))
+        return False
+    if isinstance(existing, dict):
+        pre = existing.get("PreToolUse")
+        if pre is not None and (
+            not isinstance(pre, list)
+            or not all(isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in pre)
+        ):
+            fail(
+                shown(lay["config"])
+                + " has a PreToolUse list with an unexpected shape. It was not changed."
+            )
+            print(manual_block("antigravity", lay, cmd))
+            return False
+    _, live = antigravity_ours_and_live(data, cmd, guard)
+    if live:
+        ok("hook already registered in " + shown(lay["config"]))
+        return True
+    if dry:
+        print(
+            "  would add the hook entry to "
+            + shown(lay["config"])
+            + ", keeping every other key, with a backup"
+        )
+        return True
+    # Drop any non-live entries of ours so a repaired install never leaves a stale duplicate.
+    for name in list(data):
+        spec = data[name]
+        if not isinstance(spec, dict) or not isinstance(spec.get("PreToolUse"), list):
+            continue
+        if not ours_in("nested", spec["PreToolUse"], cmd, guard):
+            continue
+        kept = without_ours("nested", spec["PreToolUse"], cmd, guard)
+        if kept:
+            spec["PreToolUse"] = kept
+        else:
+            spec.pop("PreToolUse", None)
+            if not set(spec) - {"enabled"}:
+                data.pop(name, None)
+    entry = data.get(AGY_HOOK_NAME)
+    if isinstance(entry, dict):
+        if entry.get("enabled") is False:
+            entry["enabled"] = True
+        entry.setdefault("PreToolUse", []).append(antigravity_entry(cmd)["PreToolUse"][0])
+    else:
+        data[AGY_HOOK_NAME] = antigravity_entry(cmd)
+    write_atomic(lay["config"], json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    ok(
+        "hook added to "
+        + shown(lay["config"])
+        + " (a backup sits next to it when the file already existed)"
+    )
+    return True
+
+
+def unregister_antigravity(lay, guard):
+    if not os.path.exists(lay["config"]):
+        return True
+    cmd = hook_cmd("antigravity", guard)
+    data = load_json(lay["config"])
+    if data is None:
+        return False
+    changed = False
+    for name in list(data):
+        spec = data[name]
+        if not isinstance(spec, dict):
+            if name == AGY_HOOK_NAME:
+                return False
+            continue
+        if "PreToolUse" not in spec:
+            continue
+        groups = spec["PreToolUse"]
+        if not isinstance(groups, list) or not all(
+            isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in groups
+        ):
+            if name == AGY_HOOK_NAME:
+                return False
+            continue
+        if not ours_in("nested", groups, cmd, guard):
+            continue
+        kept = without_ours("nested", groups, cmd, guard)
+        if kept:
+            spec["PreToolUse"] = kept
+        else:
+            spec.pop("PreToolUse", None)
+            if not set(spec) - {"enabled"}:
+                data.pop(name, None)
+        changed = True
+    if not changed:
+        return True
+    write_atomic(lay["config"], json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return True
+
+
+def check_antigravity(lay, guard, app):
+    cmd = hook_cmd("antigravity", guard)
+    data = load_json(lay["config"]) or {}
+    ours, live = antigravity_ours_and_live(data, cmd, guard)
+    if not live:
+        if ours:
+            fail(
+                "the hook in "
+                + shown(lay["config"])
+                + " names the guard but would never run it. Check enabled, matcher, type and timeout, or run install again"
+            )
+        else:
+            fail("no PreToolUse hook entry for the guard in " + shown(lay["config"]))
+        return
+    ok("hook registered in " + shown(lay["config"]))
+    prove(live[0]["command"], "antigravity", "antigravity", app, "/")
+
+
 def unregister(tool, lay, guard):
     cmd = hook_cmd(tool, guard)
     style = SPECS[tool]["style"]
@@ -1033,6 +1228,8 @@ def unregister(tool, lay, guard):
         return True
     if style == "kiro":
         return unregister_kiro(lay, guard)
+    if style == "antigravity":
+        return unregister_antigravity(lay, guard)
     if not os.path.exists(lay["config"]):
         return True
     if style == "toml":
@@ -1240,6 +1437,17 @@ def payload_for(tool, style, command, cwd):
             "tool_name": "execute_bash",
             "tool_input": {"command": command},
             "cwd": cwd,
+        }
+    if tool == "antigravity":
+        return {
+            "hookEventName": "PreToolUse",
+            "toolCall": {
+                "id": "toolu_01",
+                "name": "run_command",
+                "args": {"CommandLine": command},
+            },
+            "cwd": cwd,
+            "workspacePaths": [cwd],
         }
     return {
         "hook_event_name": "PreToolUse",
@@ -1465,6 +1673,8 @@ def verify(tool, lay, guard, repo_dir):
             check_kimi(lay, guard, app)
         elif style == "kiro":
             check_kiro(lay, guard, app)
+        elif style == "antigravity":
+            check_antigravity(lay, guard, app)
         else:
             check_hooks(tool, lay, guard, app, repo_dir)
     finally:

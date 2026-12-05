@@ -34,18 +34,32 @@ elif [ ! -t 0 ]; then
   # An empty hook payload has no command to judge; falling back to scanning the working directory can take minutes.
   [ -z "$STDIN_JSON" ] && exit 0
 fi
-# Cursor beforeShellExecution reads a permission object on stdout, prose there is a schema error (cursor.com/docs/hooks).
-IS_CURSOR=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
+# Cursor beforeShellExecution and Antigravity PreToolUse read a JSON decision object on stdout; prose there is a schema error.
+IS_CURSOR=0; IS_ANTIGRAVITY=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
 printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"hook_event_name"[[:space:]]*:[[:space:]]*"beforeShellExecution"' >/dev/null && IS_CURSOR=1
-cursor_reply() {  # $1 exit code about to be returned. Prints the permission JSON once, on the real stdout
-  [ "$IS_CURSOR" -eq 1 ] && [ "$CURSOR_SENT" -eq 0 ] || return 0
-  CURSOR_SENT=1
-  if [ "$1" -eq 2 ]; then
-    local why="with ${CRIT:-0} critical rejection risk(s)"
-    [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
-    printf '{"permission":"deny","user_message":"App Store Compliance Guard blocked this submit %s.","agent_message":"Blocked by app-store-compliance-guard %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "$why" "${CURSOR_IDS:-none listed.}"
-  else
-    printf '{"permission":"allow"}\n'
+printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"hookEventName"[[:space:]]*:[[:space:]]*"PreToolUse"' >/dev/null \
+  && printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null \
+  && IS_ANTIGRAVITY=1
+cursor_reply() {  # $1 exit code about to be returned. Prints the permission/decision JSON once, on the real stdout
+  [ "$CURSOR_SENT" -eq 0 ] || return 0
+  if [ "$IS_CURSOR" -eq 1 ]; then
+    CURSOR_SENT=1
+    if [ "$1" -eq 2 ]; then
+      local why="with ${CRIT:-0} critical rejection risk(s)"
+      [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
+      printf '{"permission":"deny","user_message":"App Store Compliance Guard blocked this submit %s.","agent_message":"Blocked by app-store-compliance-guard %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "$why" "${CURSOR_IDS:-none listed.}"
+    else
+      printf '{"permission":"allow"}\n'
+    fi
+  elif [ "$IS_ANTIGRAVITY" -eq 1 ]; then
+    CURSOR_SENT=1
+    if [ "$1" -eq 2 ]; then
+      local why="with ${CRIT:-0} critical rejection risk(s)"
+      [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
+      printf '{"decision":"deny","reason":"App Store Compliance Guard blocked this submit %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "${CURSOR_IDS:-none listed.}"
+    else
+      printf '{"decision":"allow"}\n'
+    fi
   fi
 }
 
@@ -55,7 +69,7 @@ tool_ok() { command -v "$1" >/dev/null 2>&1 && "$@" >/dev/null 2>&1; }   # prese
 payload_command() {
   local out
   if tool_ok jq -n true; then
-    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
+    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // .toolCall.name? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","run_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolCall.args.CommandLine? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
   fi
   if tool_ok python3 -c pass; then
     out="$(printf '%s' "$STDIN_JSON" | python3 -c '
@@ -65,14 +79,27 @@ try:
 except Exception:
     sys.exit(4)
 c = None
-SHELLS = ("Bash", "PowerShell", "bash", "powershell", "run_shell_command", "shell", "Execute", "launch-process", "execute_bash", "execute_cmd", "runInTerminal", "run_in_terminal", "run_terminal_command", "run_terminal_cmd", "monitor", "execute_pwsh")
+SHELLS = ("Bash", "PowerShell", "bash", "powershell", "run_shell_command", "run_command", "shell", "Execute", "launch-process", "execute_bash", "execute_cmd", "runInTerminal", "run_in_terminal", "run_terminal_command", "run_terminal_cmd", "monitor", "execute_pwsh")
 info = d.get("tool_info") if isinstance(d, dict) else None
+tc = d.get("toolCall") if isinstance(d, dict) else None
 default = "shell" if isinstance(info, dict) and isinstance(info.get("command_line"), str) else "Bash"
-t = d.get("tool_name", d.get("toolName", default)) if isinstance(d, dict) else None
+if isinstance(d, dict):
+    if "tool_name" in d:
+        t = d.get("tool_name")
+    elif "toolName" in d:
+        t = d.get("toolName")
+    elif isinstance(tc, dict):
+        t = tc.get("name")
+    else:
+        t = default
+else:
+    t = None
 if isinstance(d, dict) and isinstance(t, str) and t in SHELLS:
     ti = d.get("tool_input")
     if not isinstance(ti, dict) and isinstance(d.get("toolInput"), dict):
         ti = d["toolInput"]
+    if not isinstance(ti, dict) and isinstance(tc, dict) and isinstance(tc.get("args"), dict) and isinstance(tc["args"].get("CommandLine"), str):
+        ti = {"command": tc["args"]["CommandLine"]}
     if not isinstance(ti, dict) and isinstance(info, dict) and isinstance(info.get("command_line"), str):
         ti = {"command": info["command_line"]}
     ta = d.get("toolArgs")
@@ -96,7 +123,12 @@ sys.stdout.buffer.write((c or "").encode("utf-8"))' 2>/dev/null)"; rc=$?
   # A named tool that is not a shell stays quiet here too, the same list jq and python3 use.
   tn="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"(tool_name|toolName)"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
   if [ -n "$tn" ] && [ "$(printf '%s' "$STDIN_JSON" | grep -oE '"(tool_name|toolName)"[[:space:]]*:' | wc -l | tr -d ' ')" -eq 1 ]; then
-    case "$tn" in Bash|PowerShell|bash|powershell|run_shell_command|shell|Execute|launch-process|execute_bash|execute_cmd|runInTerminal|run_in_terminal|run_terminal_command|run_terminal_cmd|monitor|execute_pwsh) ;; *) return 0 ;; esac
+    case "$tn" in Bash|PowerShell|bash|powershell|run_shell_command|run_command|shell|Execute|launch-process|execute_bash|execute_cmd|runInTerminal|run_in_terminal|run_terminal_command|run_terminal_cmd|monitor|execute_pwsh) ;; *) return 0 ;; esac
+  elif [ -z "$tn" ] && [ "$IS_ANTIGRAVITY" -eq 1 ]; then
+    tn="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"toolCall"[[:space:]]*:[[:space:]]*\{([^{}]|\{[^{}]*\})*"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"name"[[:space:]]*:[[:space:]]*"//; s/"$//')"
+    if [ -n "$tn" ]; then
+      case "$tn" in run_command) ;; *) return 0 ;; esac
+    fi
   fi
   body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"tool_input"[[:space:]]*:[[:space:]]*\{([^{}]|\{[^{}]*\})*"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1)"
   if [ -z "$body" ]; then
@@ -105,6 +137,7 @@ sys.stdout.buffer.write((c or "").encode("utf-8"))' 2>/dev/null)"; rc=$?
   fi
   [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1)"
   [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"command_line"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 | sed 's/"command_line"/"command"/')"
+  [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"CommandLine"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 | sed 's/"CommandLine"/"command"/')"
   [ -z "$body" ] && return 0
   printf '%s' "$body" | sed -E 's/.*"command"[[:space:]]*:[[:space:]]*"//; s/"$//' | json_unescape
 }
@@ -129,7 +162,7 @@ json_unescape() {
 # The working folder another harness reports in the payload (Codex, Gemini CLI, Cursor, Copilot CLI send cwd).
 payload_cwd() {
   if tool_ok jq -n true; then
-    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null
+    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // (.workspacePaths[0]? | strings) // empty) else empty end' 2>/dev/null
     return 0
   fi
   if tool_ok python3 -c pass; then
@@ -141,9 +174,10 @@ except Exception:
     sys.exit(0)
 c = None
 if isinstance(d, dict):
-    ti, info, roots = d.get("tool_input"), d.get("tool_info"), d.get("workspace_roots")
+    ti, info, roots, paths = d.get("tool_input"), d.get("tool_info"), d.get("workspace_roots"), d.get("workspacePaths")
     for v in (d.get("cwd"), info.get("cwd") if isinstance(info, dict) else None, d.get("working_dir"),
-              ti.get("cwd") if isinstance(ti, dict) else None, roots[0] if isinstance(roots, list) and roots else None):
+              ti.get("cwd") if isinstance(ti, dict) else None, roots[0] if isinstance(roots, list) and roots else None,
+              paths[0] if isinstance(paths, list) and paths else None):
         if isinstance(v, str) and v:
             c = v
             break
@@ -8611,7 +8645,7 @@ emit_report() {  # $1 is the exit code about to be returned
   if [ -n "$REPORT" ]; then
     exec 1>&3 3>&-
     CURSOR_IDS="$(grep -oE '\[CRITICAL\] [A-Za-z0-9._-]+' "$REPORT" 2>/dev/null | sed 's/^\[CRITICAL\] //' | sort -u | tr '\n' ' ')"
-    if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
+    if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
     rm -f "$REPORT" 2>/dev/null; REPORT=""
   elif [ "$CURSOR_FD" -eq 1 ]; then
     exec 1>&3 3>&-; CURSOR_FD=0
@@ -8628,8 +8662,8 @@ if [ -n "$STDIN_JSON" ]; then
     { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
   fi
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
-  # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
-  if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
+  # Unbuffered, Cursor and Antigravity still need a clean stdout, so the live report goes to stderr instead.
+  if [ -z "$REPORT" ] && { [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; }; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
 fi
 
 # A stale checklist gives false confidence. Every report names its rule pack version and the newest
