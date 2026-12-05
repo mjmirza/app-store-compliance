@@ -4314,7 +4314,8 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
   if grep_has "$ACCOUNT_RE"; then
-    if ! impl_has 'deleteAccount|delete_account|account deletion|deleteUser'; then
+    # Also the type and route spellings: DeleteAccountView, deleteMyAccount, AccountDeletionWebview, /account-deletion.
+    if ! impl_has '[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'; then
       finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." src "$ACCOUNT_RE"
     fi
   fi
