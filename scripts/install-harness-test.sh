@@ -24,6 +24,7 @@ cfg() {
     qwen) echo "$H/.qwen/settings.json" ;;
     kimi) echo "$H/.kimi-code/config.toml" ;;
     kiro) echo "$H/.kiro/hooks/app-store-compliance.json" ;;
+    antigravity) echo "$H/.gemini/config/hooks.json" ;;
     droid) echo "$H/.factory/hooks.json" ;;
     auggie) echo "$H/.augment/settings.json" ;;
     windsurf) echo "$H/.codeium/windsurf/hooks.json" ;;
@@ -32,14 +33,16 @@ cfg() {
 gdir() {  # where each tool's guard lands
   case "$1" in
     opencode) echo "$H/.config/opencode/hooks" ;; kimi) echo "$H/.kimi-code/hooks" ;; droid) echo "$H/.factory/hooks" ;;
-    auggie) echo "$H/.augment/hooks" ;; windsurf) echo "$H/.codeium/windsurf/hooks" ;; *) echo "$H/.$1/hooks" ;;
+    auggie) echo "$H/.augment/hooks" ;; windsurf) echo "$H/.codeium/windsurf/hooks" ;; antigravity) echo "$H/.gemini/config/hooks" ;; *) echo "$H/.$1/hooks" ;;
   esac
 }
-skdir() {  # where each tool's skill lands. Kiro loads skills only from ~/.kiro/skills
-  if [ "$1" = "kiro" ]; then echo "$H/.kiro/skills/app-store-compliance"; else echo "$H/.agents/skills/app-store-compliance"; fi
+skdir() {  # where each tool's skill lands. Kiro loads from ~/.kiro/skills, Antigravity from ~/.gemini/config/skills
+  if [ "$1" = "kiro" ]; then echo "$H/.kiro/skills/app-store-compliance"
+  elif [ "$1" = "antigravity" ]; then echo "$H/.gemini/config/skills/app-store-compliance"
+  else echo "$H/.agents/skills/app-store-compliance"; fi
 }
 count() {  # how many hook entries point at the guard
-  if [ "$1" = "kimi" ] || [ "$1" = "kiro" ]; then
+  if [ "$1" = "kimi" ] || [ "$1" = "kiro" ] || [ "$1" = "antigravity" ]; then
     if [ -f "$(cfg "$1")" ]; then grep -c "app-store-compliance-guard.sh" "$(cfg "$1")" 2>/dev/null || true; else echo 0; fi; return
   fi
   python3 - "$1" "$(cfg "$1")" <<'PY'
@@ -61,7 +64,7 @@ print(n)
 PY
 }
 
-for t in codex gemini opencode cursor copilot grok qwen kimi kiro droid auggie windsurf; do
+for t in codex gemini antigravity opencode cursor copilot grok qwen kimi kiro droid auggie windsurf; do
   # 1 a fresh install verifies itself end to end
   fresh
   OUT="$(run --tool "$t")"; RC=$?
@@ -199,6 +202,44 @@ run --tool kiro doctor >/dev/null; RC=$?
 run --tool kiro >/dev/null; run --tool kiro doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(kiro_get timeout)" = "120" ] && [ "$(kiro_get enabled)" = "true" ] && [ "$(kiro_get description)" = '"mine"' ] && [ "$(count kiro)" = "1" ] \
   && ok "kiro install repairs a broken entry in place and keeps the person's fields" || bad "kiro install repairs a broken entry in place and keeps the person's fields (rc=$RC)"
+
+# 2b6 Antigravity writes a named PreToolUse hook in ~/.gemini/config/hooks.json, keeps other named hooks, and loads skills from ~/.gemini/config/skills
+fresh; mkdir -p "$H/.gemini/config"
+printf '{\n  "lint-checker": {\n    "PostToolUse": [{"matcher": "run_command", "hooks": [{"type": "command", "command": "./lint.sh"}]}]\n  }\n}\n' > "$(cfg antigravity)"
+run --tool antigravity >/dev/null
+python3 -c 'import json,sys
+d=json.load(open(sys.argv[1]))
+assert "lint-checker" in d and "app-store-compliance" in d
+g=d["app-store-compliance"]["PreToolUse"][0]
+h=g["hooks"][0]
+sys.exit(0 if g["matcher"]=="run_command" and h["type"]=="command" and h["timeout"]==120 and "app-store-compliance-guard.sh" in h["command"] else 1)' "$(cfg antigravity)" \
+  && ok "antigravity writes a named PreToolUse hook for run_command and keeps existing named hooks" || bad "antigravity writes a named PreToolUse hook for run_command and keeps existing named hooks"
+[ -f "$H/.gemini/config/skills/app-store-compliance/SKILL.md" ] && [ ! -e "$H/.agents/skills/app-store-compliance" ] \
+  && ok "antigravity installs the skill into ~/.gemini/config/skills, where Antigravity loads it" || bad "antigravity installs the skill into ~/.gemini/config/skills, where Antigravity loads it"
+AGYLOG="$WORK/agy-payload$RANDOM.json"; AGYG="$(gdir antigravity)/app-store-compliance-guard.sh"; cp "$AGYG" "$WORK/agy-guard.bak"
+printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$AGYLOG" "$AGYLOG" > "$AGYG"
+run --tool antigravity doctor >/dev/null
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); tc=d.get("toolCall",{}); sys.exit(0 if d.get("hookEventName")=="PreToolUse" and tc.get("name")=="run_command" and "CommandLine" in tc.get("args",{}) and d.get("cwd") else 1)' "$AGYLOG" 2>/dev/null \
+  && ok "antigravity doctor feeds a PreToolUse toolCall payload with run_command and CommandLine" || bad "antigravity doctor feeds a PreToolUse toolCall payload with run_command and CommandLine"
+cp "$WORK/agy-guard.bak" "$AGYG"
+# disabled hook or wrong matcher or short timeout fails doctor, and reinstall repairs cleanly
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["app-store-compliance"]["enabled"]=False; json.dump(d,open(p,"w"))' "$(cfg antigravity)"
+run --tool antigravity doctor >/dev/null; RC=$?
+[ "$RC" -eq 1 ] && ok "antigravity doctor fails when the named hook has enabled=false" || bad "antigravity doctor fails when the named hook has enabled=false (rc=$RC)"
+run --tool antigravity >/dev/null; run --tool antigravity doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && [ "$(count antigravity)" = "1" ] && ok "antigravity install repairs a disabled hook once and doctor passes" || bad "antigravity install repairs a disabled hook once and doctor passes (rc=$RC entries=$(count antigravity))"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["app-store-compliance"]["PreToolUse"][0]["matcher"]="read_file"; d["app-store-compliance"]["PreToolUse"][0]["hooks"][0]["timeout"]=30; json.dump(d,open(p,"w"))' "$(cfg antigravity)"
+run --tool antigravity doctor >/dev/null; RC=$?
+[ "$RC" -eq 1 ] && ok "antigravity doctor fails on a wrong matcher and short timeout" || bad "antigravity doctor fails on a wrong matcher and short timeout (rc=$RC)"
+run --tool antigravity >/dev/null; run --tool antigravity doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && [ "$(count antigravity)" = "1" ] && ok "antigravity install repairs a broken matcher and timeout once and doctor passes" || bad "antigravity install repairs a broken matcher and timeout once and doctor passes (rc=$RC entries=$(count antigravity))"
+run --tool antigravity uninstall >/dev/null
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "lint-checker" in d and "app-store-compliance" not in d else 1)' "$(cfg antigravity)" \
+  && ok "antigravity uninstall removes only its named hook and keeps other named hooks" || bad "antigravity uninstall removes only its named hook and keeps other named hooks"
+# --tool all discovers ~/.gemini/antigravity without needing a pre-existing ~/.gemini/config
+fresh; mkdir -p "$H/.gemini/antigravity"
+OUT="$(run --tool all --dry-run)"
+grep -q "== antigravity ==" <<<"$OUT" && ok "auto discovery finds Antigravity under ~/.gemini/antigravity" || bad "auto discovery finds Antigravity under ~/.gemini/antigravity"
 
 # 2c Droid keeps using settings.json when its hooks live there, and never shadows them with a new hooks.json
 fresh; mkdir -p "$H/.factory"
