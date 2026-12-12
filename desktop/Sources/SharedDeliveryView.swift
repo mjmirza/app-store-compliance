@@ -479,10 +479,13 @@ struct SharedDeliveryView: View {
 
     @ViewBuilder private func rowMenu(id: String, app: String) -> some View {
         Button("別名を付ける…") { aliasTarget = AliasTarget(id: id, name: app) }
-        if canReorder, let index = arranged("").firstIndex(where: { $0.id == id }) {
-            Divider()
-            Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
-            Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == arranged("").count - 1)
+        if canReorder {
+            let allItems = arranged("")
+            if let index = allItems.firstIndex(where: { $0.id == id }) {
+                Divider()
+                Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
+                Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == allItems.count - 1)
+            }
         }
     }
 
@@ -548,12 +551,13 @@ struct SharedDeliveryView: View {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty { listTools }
+                let visibleItems = arranged(query)
                 List(selection: $selectedID) {
-                    ForEach(arranged(query), id: \.id) { entry in
+                    ForEach(visibleItems, id: \.id) { entry in
                         listRow(entry.id, entry.item)
                     }
                     .onMove(perform: canReorder ? { move(from: $0, to: $1) } : nil)
-                    if !query.isEmpty && arranged(query).isEmpty {
+                    if !query.isEmpty && visibleItems.isEmpty {
                         Text("一致するアプリはありません").foregroundStyle(Color.subtle)
                     }
                 }
@@ -1418,10 +1422,9 @@ struct SharedDeliveryView: View {
                                 releases[index].workflow?.default_phase = "test"
                             }
                         }
-                        // 打ち上げ状態も保存後の内容に合わせる。
-                        if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
-                           let fresh = try? JSONDecoder().decode(SharedResponse.self, from: data),
-                           let updated = fresh.releases?.first(where: { $0.id == arguments[1] }) {
+                        // 打ち上げ状態も保存後の内容に合わせる（対象1案件のみ取得）。
+                        if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["status", arguments[1]]) }).value,
+                           let updated = try? JSONDecoder().decode(SharedRelease.self, from: data) {
                             releases[index].workflow?.flight = updated.workflow?.flight
                             releases[index].workflow?.journey = updated.workflow?.journey
                             if let phase = updated.workflow?.default_phase { releases[index].workflow?.default_phase = phase }
@@ -1454,14 +1457,35 @@ struct SharedDeliveryView: View {
                             (["submit", "publish"].contains(arguments[0]) && decoded.error == nil) {
                     message = decoded.error ?? String(decoding: first, as: UTF8.self)
                 }
-                let list: SharedResponse
+                let directReleaseCommands: Set<String> = [
+                    "attest", "check", "build", "qa", "capture", "review-finding", "import-qa", "prepare"
+                ]
+                let singleReleaseCommands: Set<String> = [
+                    "intake", "submit", "publish", "store-status", "review-draft", "draft",
+                    "upload-build", "verify-publication", "record-readback"
+                ]
                 if arguments[0] == "list" {
-                    list = decoded
+                    releases = decoded.releases ?? []
+                } else if arguments.count >= 2,
+                          let index = releases.firstIndex(where: { $0.id == arguments[1] }),
+                          directReleaseCommands.contains(arguments[0]),
+                          decoded.error == nil,
+                          var updated = try? JSONDecoder().decode(SharedRelease.self, from: first) {
+                    updated.start_checks = updated.start_checks ?? releases[index].start_checks
+                    releases[index] = updated
+                } else if arguments.count >= 2,
+                          let index = releases.firstIndex(where: { $0.id == arguments[1] }),
+                          directReleaseCommands.contains(arguments[0]) || singleReleaseCommands.contains(arguments[0]) {
+                    let result = try await Task.detached { try Self.call(script, folder, ["status", arguments[1]]) }.value
+                    if var updated = try? JSONDecoder().decode(SharedRelease.self, from: result) {
+                        updated.start_checks = decoded.resume?.environment ?? updated.start_checks ?? releases[index].start_checks
+                        releases[index] = updated
+                    }
                 } else {
                     let result = try await Task.detached { try Self.call(script, folder, ["list"]) }.value
-                    list = try JSONDecoder().decode(SharedResponse.self, from: result)
+                    let list = try JSONDecoder().decode(SharedResponse.self, from: result)
+                    releases = list.releases ?? []
                 }
-                releases = list.releases ?? []
                 if arguments[0] == "release", let intake = decoded.intake {
                     selectedID = intake.id
                     if let index = releases.firstIndex(where: { $0.id == intake.id }) {

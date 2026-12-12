@@ -10,17 +10,34 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 arch="$(uname -m)"
 
 swift_build() {
-  if [[ -n "${STOREGATE_SWIFT_JOBS:-}" ]]; then
-    set -- -j "$STOREGATE_SWIFT_JOBS" "$@"
-  fi
-  xcrun --sdk macosx swiftc \
+  local jobs="${STOREGATE_SWIFT_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
+  xcrun --sdk macosx swiftc -j "$jobs" \
     -swift-version 6 -target "$arch-apple-macosx14.0" -sdk "$sdk" \
     -module-cache-path "$build/ModuleCache" "$@"
 }
 
+sync_file() {
+  local src="$1" dst="$2"
+  if [[ ! -f "$dst" || "$src" -nt "$dst" ]]; then
+    cp "$src" "$dst"
+  fi
+}
+
+sync_files_to_dir() {
+  local dir="$1" src
+  shift
+  for src in "$@"; do
+    sync_file "$src" "$dir/$(basename "$src")"
+  done
+}
+
 build_icon() {
-  local iconset="$build/StoreGate.iconset"
+  local icns="$bundle/Contents/Resources/StoreGate.icns"
   local source="$here/Resources/AppIcon.png"
+  if [[ -f "$icns" && "$icns" -nt "$source" ]]; then
+    return 0
+  fi
+  local iconset="$build/StoreGate.iconset"
   local size retina
   mkdir -p "$iconset"
   for size in 16 32 128 256 512; do
@@ -30,7 +47,53 @@ build_icon() {
     /usr/bin/sips -z "$retina" "$retina" "$source" \
       --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
   done
-  /usr/bin/iconutil --convert icns --output "$bundle/Contents/Resources/StoreGate.icns" "$iconset"
+  /usr/bin/iconutil --convert icns --output "$icns" "$iconset"
+}
+
+build_app() {
+  local swift_flags=()
+  if [[ "${1:-}" == "--release" ]]; then
+    swift_flags=(-O -whole-module-optimization)
+  fi
+  swift_build "${swift_flags[@]}" "$here/Sources/"*.swift -o "$build/StoreGate"
+  mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+  resources="$bundle/Contents/Resources/StoreGateTools"
+  mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
+  build_icon
+  sync_file "$here/Resources/audit_bridge.py" "$resources/audit_bridge.py"
+  sync_files_to_dir "$resources/delivery" \
+    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog}.py
+  local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+  if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
+    cp "$here/Resources/PrivacyInfo.xcprivacy" "$privacy_dst"
+    python3 "$repo/scripts/validate-privacy-manifest.py" "$privacy_dst"
+  fi
+  mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
+  sync_file "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/SKILL.md"
+  mkdir -p "$resources/docs"
+  sync_files_to_dir "$resources/docs" "$repo/docs/"{GO-NO-GO,PRE-SUBMISSION-CHECKLIST,EU-REGULATORY-2026,GLOBAL-REGULATORY-2026}.md
+  sync_file "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/storegate-guard.sh"
+  sync_files_to_dir "$resources/scripts" \
+    "$repo/scripts/metadata-audit.py" "$repo/scripts/ruling-register.py" \
+    "$repo/scripts/macos-source-audit.py" "$repo/scripts/validate-privacy-manifest.py" \
+    "$repo/scripts/android-target-sdk.py" "$repo/scripts/fleet-sweep.py" \
+    "$repo/scripts/deadline-checker.py"
+  local strings_dst="$bundle/Contents/Resources/ja.lproj/Audit.strings"
+  if [[ ! -f "$strings_dst" || "$here/Resources/Audit.xcstrings" -nt "$strings_dst" ]]; then
+    xcrun xcstringstool compile "$here/Resources/Audit.xcstrings" --output-directory "$bundle/Contents/Resources"
+  fi
+  sync_files_to_dir "$resources/data" \
+    "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
+    "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json"
+  sync_files_to_dir "$resources" "$repo/LICENSE" "$repo/NOTICE"
+  local plist_dst="$bundle/Contents/Info.plist"
+  if [[ ! -f "$plist_dst" || "$here/Info.plist" -nt "$plist_dst" ]]; then
+    /usr/bin/plutil -lint "$here/Info.plist"
+    cp "$here/Info.plist" "$plist_dst"
+  fi
+  mv -f "$build/StoreGate" "$bundle/Contents/MacOS/StoreGate"
+  /usr/bin/codesign --force --sign - "$bundle"
+  printf '%s\n' "$bundle"
 }
 
 case "${1:-}" in
@@ -51,36 +114,13 @@ case "${1:-}" in
     "$build/ReleaseListChecks"
     ;;
   "")
-    swift_build "$here/Sources/"*.swift -o "$build/StoreGate"
-    mkdir -p "$bundle/Contents/MacOS"
-    resources="$bundle/Contents/Resources/StoreGateTools"
-    mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
-    build_icon
-    cp "$here/Resources/audit_bridge.py" "$resources/"
-    cp "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog}.py "$resources/delivery/"
-    cp "$here/Resources/PrivacyInfo.xcprivacy" "$bundle/Contents/Resources/"
-    mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
-    cp "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/"
-    mkdir -p "$resources/docs"
-    cp "$repo/docs/"{GO-NO-GO,PRE-SUBMISSION-CHECKLIST,EU-REGULATORY-2026,GLOBAL-REGULATORY-2026}.md "$resources/docs/"
-    python3 "$repo/scripts/validate-privacy-manifest.py" "$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
-    cp "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/"
-    cp "$repo/scripts/metadata-audit.py" "$repo/scripts/ruling-register.py" \
-      "$repo/scripts/macos-source-audit.py" "$repo/scripts/validate-privacy-manifest.py" \
-      "$repo/scripts/android-target-sdk.py" "$repo/scripts/fleet-sweep.py" \
-      "$repo/scripts/deadline-checker.py" "$resources/scripts/"
-    xcrun xcstringstool compile "$here/Resources/Audit.xcstrings" --output-directory "$bundle/Contents/Resources"
-    cp "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
-      "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json" "$resources/data/"
-    cp "$repo/LICENSE" "$repo/NOTICE" "$resources/"
-    /usr/bin/plutil -lint "$here/Info.plist"
-    cp "$here/Info.plist" "$bundle/Contents/Info.plist"
-    mv -f "$build/StoreGate" "$bundle/Contents/MacOS/StoreGate"
-    /usr/bin/codesign --force --sign - "$bundle"
-    printf '%s\n' "$bundle"
+    build_app
+    ;;
+  --release)
+    build_app --release
     ;;
   *)
-    printf 'Usage: bash %s [--test]\n' "$0" >&2
+    printf 'Usage: bash %s [--test|--release]\n' "$0" >&2
     exit 2
     ;;
 esac

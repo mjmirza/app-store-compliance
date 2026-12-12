@@ -2,18 +2,14 @@
 """Shared local StoreGate workflow for the CLI and the macOS app."""
 import argparse
 import hashlib
-import glob
-import importlib.util
+import importlib
 import json
 import os
-import plistlib
 import re
 import sqlite3
 import subprocess
 import sys
 import time
-import traceback
-import zipfile
 from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
@@ -26,37 +22,10 @@ from builds import (BuildStopped, build_commands, build_host, declaration_source
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
                     unresolved as unanswered)
-import app_preview
-import apple_results
-import creative_assets
-import android_capture
-import device_capture
-import device_import
-import policy_pages
-import store_lookup
-import fixplan
-from idrules import bundle_problem
-from jdk import resolve_jdk
-from leadtimes import lead_times
 from preflight import (TOOL_NEXT, auth_checks, build_inputs, build_outputs, build_readiness, build_tool_problems,
                        capacity_checks, device_choices, device_inventory, local_checks, probe_store, signing_inputs,
                        tool_checks)
-import pages
-import products as catalog
-import start as guide
-from suggest import suggestions
-import dependencies
-import contacts
-import source_version
-import locale_check
-import health_terms
-import play_account
-import listing_copy
 import storestate
-import regions as distribution
-import testers
-import uploads
-import update as updating
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -64,6 +33,70 @@ from screenshot_sizes import PLATFORM_KINDS as APPLE_SCREENSHOT_PLATFORMS, repor
 from testing import TEST_STAGES, latest_qa_issues, save_observation, test_progress, validate_invite
 from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, REVIEW_WAIT, SUBMISSION_READY,
                       apple_build_step, decorate_steps, environment_steps, rejection_step, test_steps, workflows)
+
+
+class _LazyModule:
+    """Defer importing command-specific modules until first attribute access."""
+    __slots__ = ("_name", "_mod")
+
+    def __init__(self, name):
+        self._name = name
+        self._mod = None
+
+    def __getattr__(self, attr):
+        mod = self._mod
+        if mod is None:
+            mod = importlib.import_module(self._name)
+            self._mod = mod
+        return getattr(mod, attr)
+
+
+glob = _LazyModule("glob")
+plistlib = _LazyModule("plistlib")
+traceback = _LazyModule("traceback")
+app_preview = _LazyModule("app_preview")
+apple_results = _LazyModule("apple_results")
+creative_assets = _LazyModule("creative_assets")
+android_capture = _LazyModule("android_capture")
+device_capture = _LazyModule("device_capture")
+device_import = _LazyModule("device_import")
+policy_pages = _LazyModule("policy_pages")
+store_lookup = _LazyModule("store_lookup")
+fixplan = _LazyModule("fixplan")
+pages = _LazyModule("pages")
+catalog = _LazyModule("products")
+guide = _LazyModule("start")
+dependencies = _LazyModule("dependencies")
+contacts = _LazyModule("contacts")
+source_version = _LazyModule("source_version")
+locale_check = _LazyModule("locale_check")
+health_terms = _LazyModule("health_terms")
+play_account = _LazyModule("play_account")
+listing_copy = _LazyModule("listing_copy")
+distribution = _LazyModule("regions")
+testers = _LazyModule("testers")
+uploads = _LazyModule("uploads")
+updating = _LazyModule("update")
+
+
+def bundle_problem(*args, **kwargs):
+    from idrules import bundle_problem as _fn
+    return _fn(*args, **kwargs)
+
+
+def resolve_jdk(*args, **kwargs):
+    from jdk import resolve_jdk as _fn
+    return _fn(*args, **kwargs)
+
+
+def lead_times(*args, **kwargs):
+    from leadtimes import lead_times as _fn
+    return _fn(*args, **kwargs)
+
+
+def suggestions(*args, **kwargs):
+    from suggest import suggestions as _fn
+    return _fn(*args, **kwargs)
 
 ROOT = Path(__file__).resolve().parents[1]
 STORES = {"ios": ("App Store Connect", "https://appstoreconnect.apple.com/apps"),
@@ -590,6 +623,7 @@ def artifact_status(target, release, db=None):
                        category="decision", uploaded=uploaded)
     if not release.get("artifact"):
         return finding("artifact", "pending", "署名済み成果物を登録するかビルドしてください。")
+    import zipfile
     try:
         path = Path(release["artifact"])
         artifact = file_identity(path, target)
@@ -1222,7 +1256,7 @@ def import_capture(db, args):
     return result
 
 
-def snapshot(db, profile, release):
+def snapshot(db, profile, release, *, rules=None):
     target = profile["targets"][release["platform"]]
     images, problems = inspect_images(release.get("pack"), target["platform"], target["locales"],
                                       target["locales"][0], target.get("slots", {}))
@@ -1231,7 +1265,7 @@ def snapshot(db, profile, release):
     notes = required.get("warnings", []) + required.get("unverified", [])
     artifact = artifact_status(target, release, db)
     source = git_source(Path(profile["repo"]))
-    rules = rule_digests()
+    rules = rule_digests() if rules is None else rules
     keys, legacy = context_keys(profile, target, release, source, images, artifact,
                                 declared=declaration_source(Path(profile["repo"])), rules=rules)
     # 指摘ごとの判定は、その指摘（名前に含む）と、署名済み成果物と、確認リストの入力に結びつける。
@@ -1366,6 +1400,7 @@ def privacy_corrections(repo, target, artifact):
 
 def guard_details(report, code, platform, corrections=None):
     # Use the Fleet Sweep parser so deadlines and findings keep the same meaning in both workflows.
+    import importlib.util
     spec = importlib.util.spec_from_file_location("storegate_fleet", ROOT / "scripts/fleet-sweep.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
@@ -1566,12 +1601,15 @@ def build_failure_note(db, release):
 
 def list_releases(db, folder=None):
     registered = []
+    rules = None
     for row in db.execute("SELECT data FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id"):
         release = json.loads(row["data"])
         profile = None
         try:
+            if rules is None:
+                rules = rule_digests()
             profile = fetch(db, "profiles", release["app"])
-            state, _ = snapshot(db, profile, release)
+            state, _ = snapshot(db, profile, release, rules=rules)
             target = profile["targets"][release["platform"]]
             state["start_checks"] = (auth_checks(target, release)
                                      + capacity_checks(folder or workspace(), profile["repo"], target, release)
@@ -2518,7 +2556,7 @@ def parse():
     noted = commands.add_parser("update-record", help="更新固有の点検結果を記録する")
     noted.add_argument("id")
     noted.add_argument("item")
-    noted.add_argument("--outcome", choices=updating.OUTCOMES)
+    noted.add_argument("--outcome", choices=("ok", "needs_change", "not_applicable", "waiting_person"))
     noted.add_argument("--note")
     noted.add_argument("--values-json", help="store.listing_text のみ。画面の掲載文を {言語: {項目: 文}} で渡す")
     noted.add_argument("--source", help="読み取った管理画面のURL")
@@ -2530,7 +2568,7 @@ def parse():
     looked.add_argument("--bundle", help="手入力したBundle ID。指定すると照合する")
     previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
     previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
-    previewed.add_argument("--kind", choices=app_preview.KINDS, help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
+    previewed.add_argument("--kind", choices=("iphone", "ipad", "mac", "tv", "vision"), help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")
     device = commands.add_parser("device-capture", help="起動中のiOSシミュレータ、またはadbにつながったAndroid端末の画面を、指定したフォルダへ撮る（シミュレータ・エミュレータ・アプリは起動しない。何も保存・送信しない）")
@@ -2558,7 +2596,7 @@ def parse():
     device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
     device_put.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード。iOSは ja・en-US、Google Playは ja-JP・en-US など）")
     device_put.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。表にない言語は、これで指定したときだけ取り込む。複数回指定可")
-    device_put.add_argument("--slot", choices=device_import.APPLE_SLOTS + device_import.PLAY_SLOTS, help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
+    device_put.add_argument("--slot", choices=("ipad", "iphone", "iphone-medium", "phone", "tablet-7", "tablet-10"), help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
     device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
     device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
@@ -2570,14 +2608,14 @@ def parse():
     checked.add_argument("--url", action="append", default=[], help="開けるか確認するhttpsのURL（複数可。結果にはホスト名と状態だけを出す）")
     linked = commands.add_parser("pages-connect", help="GitHub Pagesで公開するために、GitHubとつなぐ手順を示す。--check だけが読み取りでネットワークに触れる")
     linked.add_argument("--repo", help="アプリのフォルダ（リモートの有無を読む）")
-    linked.add_argument("--method", choices=sorted(pages.CONNECT_KEYS), help="つなぎ方。省略すると4つの選択肢を示す")
+    linked.add_argument("--method", choices=("browser", "existing_auth", "gh_login", "later"), help="つなぎ方。省略すると4つの選択肢を示す")
     linked.add_argument("--check", action="store_true", help="`gh auth status`・リモートへの到達・push権限・Pagesの有効を、読み取りだけで確認する（結果は保存しない）")
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
     kind = commands.add_parser("play-account", help="Google Playの開発者アカウントの種類（個人・組織）を登録済みアプリに足し、組織限定の申告との突き合わせを表示する")
     kind.add_argument("app", help="アプリID（プロファイルのid）")
-    kind.add_argument("--set", choices=sorted(play_account.KIND_KEYS), help="種類を保存する。省略すると現在の登録と判定だけ表示")
+    kind.add_argument("--set", choices=("none", "organization", "personal"), help="種類を保存する。省略すると現在の登録と判定だけ表示")
     kickoff = commands.add_parser("kickoff", help="確認した対象版の開始時質問をまとめて表示する")
     kickoff.add_argument("ids", nargs="+", metavar="ID")
     kickoff.add_argument("--store", action="store_true", help="確認済みの対象だけストアAPIで読み取り照会する")

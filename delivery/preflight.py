@@ -13,7 +13,22 @@ import appleauth
 from builds import BUILD_FREE_BYTES, disk_for, memory_problem, run, running_build_problem, temporary_path
 from intake import DEVICE_KEYS
 from jdk import resolve_jdk
-from stores import Apple, Google, StoreError, REVIEW_CONTACT_ENV
+
+_REVIEW_CONTACT_ENV_KEYS = (
+    "STOREGATE_REVIEW_CONTACT_FIRST_NAME",
+    "STOREGATE_REVIEW_CONTACT_LAST_NAME",
+    "STOREGATE_REVIEW_CONTACT_PHONE",
+    "STOREGATE_REVIEW_CONTACT_EMAIL",
+)
+
+
+def __getattr__(name):
+    if name in ("Apple", "Google", "StoreError", "REVIEW_CONTACT_ENV"):
+        import stores
+        for attr in ("Apple", "Google", "StoreError", "REVIEW_CONTACT_ENV"):
+            globals()[attr] = getattr(stores, attr)
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def row(name, title, state, message):
@@ -235,7 +250,7 @@ def auth_checks(target, release):
                              if transporter else "API入稿用の参照が不足しています。Transporterの利用許諾、サインインと配信プロバイダを確認してください。"),
                        "outcome": "reference_present" if transporter else "reference_missing"})
         if release["track"] == "production":
-            present = sum(bool(os.environ.get(key, "").strip()) for key in REVIEW_CONTACT_ENV.values())
+            present = sum(bool(os.environ.get(key, "").strip()) for key in _REVIEW_CONTACT_ENV_KEYS)
             result.append({**row("review_contact", "案件専用の審査連絡先", "pending",
                                  f"既存の案件専用 .env 等から渡された設定は {present}/4 項目です。公式画面で保存結果を照合してください。"),
                            "outcome": "reference_present" if present == 4 else "credential_unavailable"})
@@ -343,14 +358,16 @@ def device_choices(report):
 
 
 def probe_store(target, release):
+    mod = sys.modules[__name__]
+    store_error = mod.StoreError
     source = "play_api" if target["platform"] == "android" else "app_store_connect_api"
     observations = {}
     try:
         if target["platform"] == "android":
-            remote = Google(target).status(release)
+            remote = mod.Google(target).status(release)
             message = "Play APIで対象アプリIDとトラックを照会できました。"
         else:
-            adapter = Apple(target)
+            adapter = mod.Apple(target)
             remote = adapter.status(release)
             try:
                 territories = adapter.configured_territories()
@@ -364,7 +381,7 @@ def probe_store(target, release):
             message = "App Store Connectのアプリ、Bundle ID、対象版を照会できました。"
         return {**row("store_probe", "APIの読み取り結果", "pass", message), "outcome": "verified",
                 "source": source, "remote": remote, **observations}
-    except StoreError as exc:
+    except store_error as exc:
         messages = {
             401: "認証を確認できません。認証ランナーで認証を更新してください。",
             403: "対象アプリの読み取り権限、契約やアカウント状態を管理画面で確認してください。",
