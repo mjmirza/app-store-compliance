@@ -789,7 +789,7 @@
     },
     {
       "feature": "register",
-      "name": "proposed AU children code never acts",
+      "name": "AU children code does not block before commencement",
       "guard_exit": 0,
       "report": "Summary. critical=0 high=0 medium=0\nCoverage. complete ios=1 android=1 web=0\n",
       "app": {
