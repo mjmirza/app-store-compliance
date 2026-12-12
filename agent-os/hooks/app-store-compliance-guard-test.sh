@@ -7581,6 +7581,44 @@ let api = "https://staging.acme.io"')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 sh_at 'App/Net.swift:2' && ok "cmt-9 the finding names the string, not the comment above it" || bad "cmt-9 the finding names the string, not the comment above it"
 rm -rf "$D"
+# Issue #2498. A Swift host comparison or SMTP greeting does not set the connection target.
+cmt_case "2498-1 a normalized host comparison stays silent" 0 'let local = host.lowercased() == "localhost"'
+cmt_case "2498-2 a host inequality stays silent" 0 'guard host != "localhost" else { return }'
+cmt_case "2498-3 a reversed comparison stays silent" 0 'let local = "localhost" == host.lowercased()'
+cmt_case "2498-4 the SMTP greeting fallback stays silent" 0 'let smtp = SMTP(
+    hostname: configuration.host,
+    port: configuration.port,
+    domainName: configuration.from.split(separator: "@").last.map(String.init) ?? "localhost"
+)'
+cmt_case "2498-5 a host assignment still fires" 1 'let host = "localhost"'
+cmt_case "2498-6 a local URL still fires" 1 'let url = URL(string: "http://localhost:8080")'
+cmt_case "2498-7 a comparison must not hide a target on the same line" 1 'let local = host.lowercased() == "localhost"; let endpoint = "localhost"'
+cmt_case "2498-8 a domainName fallback outside SMTP still fires" 1 'let server = Server(hostname: configuration.host, domainName: overrideHost ?? "localhost")'
+cmt_case "2498-9 the SMTP connection host still fires" 1 'let smtp = SMTP(hostname: "localhost", domainName: "mail.acme.io")'
+D="$(mk_ship 'let local = host.lowercased() == "localhost"
+let endpoint = "http://localhost:8080"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-10 the finding names the endpoint below the comparison" || bad "2498-10 the finding names the endpoint below the comparison"
+rm -rf "$D"
+D="$(mk_ship 'let mail = SMTP(hostname: configuration.host, domainName: {
+    let endpoint = overrideHost ?? "localhost"
+    return greetingFrom(endpoint)
+}())')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-11 a host inside a closure still fires" || bad "2498-11 a host inside a closure still fires"
+rm -rf "$D"
+D="$(mk_ship '/*
+SMTP(hostname: configuration.host, domainName: name
+*/
+let endpoint = overrideHost ?? "localhost"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:4' && ok "2498-12 an incomplete example must not hide a host below it" || bad "2498-12 an incomplete example must not hide a host below it"
+rm -rf "$D"
+cmt_case "2498-13 a typed domainName declaration still fires" 1 '/*
+SMTP(hostname: configuration.host,
+*/
+let domainName: String = overrideHost ?? "localhost"'
+cmt_case "2498-14 a host after an inline example still fires" 1 '/* SMTP(hostname: host, domainName: name */ let endpoint = overrideHost ?? "localhost"'
 D="$(mk_rn_ship api.ts '// Point at "http://localhost:3000" when debugging
 export const api = "https://api.acme.io";')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
