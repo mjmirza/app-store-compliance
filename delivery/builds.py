@@ -370,7 +370,9 @@ def jdk_checked(jdk, tool, args):
                          "ツールと署名の設定を確認してください。別のJDKを使う場合は java_home を指定してください。") from None
 
 
-def file_identity(path, target):
+def file_identity(path, target, jdk=None):
+    """The identity of a signed artifact, read from the artifact itself. `jdk` is the JDK resolve_jdk would choose for
+    the target, when the caller has already resolved it."""
     if not path.exists():
         raise ValueError("署名済み成果物を登録するかビルドしてください。")
     if target["platform"] == "android":
@@ -386,7 +388,7 @@ def file_identity(path, target):
             required = target.get("required_entries", [])
             if any(entry not in bundle.namelist() for entry in required):
                 raise ValueError("AABに必要な同梱ファイルがありません。")
-        jdk = resolve_jdk(target)
+        jdk = jdk or resolve_jdk(target)
         verified = jdk_checked(jdk, "jarsigner", ["-J-Duser.language=en", "-verify", str(path)]).lower()
         if b"jar verified." not in verified or b"unsigned entries" in verified:
             raise ValueError("AABの署名をすべてのエントリで確認できません。")

@@ -42,8 +42,38 @@ def settings(value):
 def git(repo, *argv):
     result = subprocess.run(["git", "-C", str(repo), *argv], capture_output=True, timeout=60, check=False)
     if result.returncode:
-        raise ValueError("公開版との差分を読めません。リポジトリとコミット・タグの指定を確認してください。")
+        raise ValueError(UNREADABLE)
     return result.stdout.decode("utf-8", errors="replace")
+
+
+UNREADABLE = "公開版との差分を読めません。リポジトリとコミット・タグの指定を確認してください。"
+BLOB_HEADER = re.compile(rb"[0-9a-f]{40,64} blob ([0-9]+)")
+
+
+def blobs(repo, names):
+    """The text of many `<commit>:<path>` objects, read by one `git cat-file --batch` instead of one `git show` per file.
+    Any object that is missing or not a file fails the whole reading, as `git show` would."""
+    names = list(names)
+    if not names:
+        return {}
+    if any("\n" in name or "\r" in name for name in names):  # one name per line cannot carry a line break
+        return {name: git(repo, "show", name) for name in names}
+    result = subprocess.run(["git", "-C", str(repo), "cat-file", "--batch"], input="".join(name + "\n" for name in names).encode(),
+                            capture_output=True, timeout=60, check=False)
+    if result.returncode:
+        raise ValueError(UNREADABLE)
+    output, position, found = result.stdout, 0, {}
+    for name in names:
+        end = output.find(b"\n", position)
+        header = BLOB_HEADER.fullmatch(output[position:end]) if end >= 0 else None
+        if header is None:
+            raise ValueError(UNREADABLE)
+        size, position = int(header.group(1)), end + 1
+        if len(output) < position + size + 1:
+            raise ValueError(UNREADABLE)
+        found[name] = output[position:position + size].decode("utf-8", errors="replace")
+        position += size + 1
+    return found
 
 
 def relevant(path):
@@ -83,8 +113,10 @@ def source_diff(repo, platform, ref):
     before, after = {}, {}
     old = filter(None, git(repo, "ls-tree", "-r", "-z", "--name-only", commit).split("\0"))
     new = filter(None, git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0"))
-    for path in filter(relevant, old):
-        before[path] = git(repo, "show", f"{commit}:{prefix}{path}")
+    paths = list(filter(relevant, old))
+    texts = blobs(repo, [f"{commit}:{prefix}{path}" for path in paths])
+    for path in paths:
+        before[path] = texts[f"{commit}:{prefix}{path}"]
     for path in filter(relevant, new):
         file = top / prefix / path
         if file.is_file() and not file.is_symlink() and file.stat().st_size <= 4 * 1024 * 1024:

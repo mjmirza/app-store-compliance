@@ -315,6 +315,9 @@ struct SharedDeliveryView: View {
     @State private var query = ""
     @AppStorage("releaseSort") private var sort = ReleaseSort.manual
     @State private var icons: [String: NSImage] = [:]
+    @State private var releasesRevision = 0
+    @State private var cachedVisibleItems: [(id: String, item: ListItem)] = []
+    @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
     @State private var jump = Jump()
@@ -373,12 +376,12 @@ struct SharedDeliveryView: View {
 
     private func loadIcons() async {
         let sources = iconSources
-        let found = await Task.detached {
-            sources.compactMap { source in
-                AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0) }
+        let found = await Task.detached(priority: .utility) {
+            sources.compactMap { source -> (String, String)? in
+                AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0.path) }
             }
         }.value
-        icons = Dictionary(uniqueKeysWithValues: found.compactMap { key, url in NSImage(contentsOf: url).map { (key, $0) } })
+        icons = await ThumbnailCache.shared.loadBatch(items: found, maxPixelSize: 128)
     }
 
     private func status(_ release: SharedRelease) -> (label: String, symbol: String, tone: ReleaseTone) {
@@ -437,18 +440,37 @@ struct SharedDeliveryView: View {
         ["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func arranged(_ query: String) -> [(id: String, item: ListItem)] {
+    private struct ArrangeTrigger: Equatable {
+        let releasesRevision: Int
+        let projects: [DeliveryProject]
+        let aliases: [String: String]
+        let order: [String]
+        let sort: ReleaseSort
+        let query: String
+    }
+
+    private var arrangeTrigger: ArrangeTrigger {
+        ArrangeTrigger(releasesRevision: releasesRevision, projects: delivery.workspace.projects,
+                       aliases: aliases.values, order: order.ids, sort: sort, query: query)
+    }
+
+    private func recomputeArranged() {
         let items = listItems
         let byID = Dictionary(items.map { ($0.key.id, $0.item) }, uniquingKeysWith: { first, _ in first })
-        return ReleaseListArrangement.arrange(items.map(\.key), query: query, sort: sort, order: order.ids)
-            .compactMap { key in byID[key.id].map { (key.id, $0) } }
+        let keys = items.map(\.key)
+        let all = ReleaseListArrangement.arrange(keys, query: "", sort: sort, order: order.ids)
+        cachedAllIDs = all.map(\.id)
+        let visibleKeys = query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? all
+            : ReleaseListArrangement.arrange(keys, query: query, sort: sort, order: order.ids)
+        cachedVisibleItems = visibleKeys.compactMap { key in byID[key.id].map { (key.id, $0) } }
     }
 
     /// 絞り込み中は一部しか見えないので、並べ替えは全件が見えるときだけ。
     private var canReorder: Bool { sort == .manual && query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func move(from offsets: IndexSet, to destination: Int) {
-        var ids = arranged("").map(\.id)
+        var ids = cachedAllIDs
         ids.move(fromOffsets: offsets, toOffset: destination)
         if !order.set(ids) { message = "並び順を保存できませんでした。保存先を確認してください。" }
     }
@@ -480,11 +502,10 @@ struct SharedDeliveryView: View {
     @ViewBuilder private func rowMenu(id: String, app: String) -> some View {
         Button("別名を付ける…") { aliasTarget = AliasTarget(id: id, name: app) }
         if canReorder {
-            let allItems = arranged("")
-            if let index = allItems.firstIndex(where: { $0.id == id }) {
+            if let index = cachedAllIDs.firstIndex(of: id) {
                 Divider()
                 Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
-                Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == allItems.count - 1)
+                Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == cachedAllIDs.count - 1)
             }
         }
     }
@@ -551,7 +572,7 @@ struct SharedDeliveryView: View {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty { listTools }
-                let visibleItems = arranged(query)
+                let visibleItems = cachedVisibleItems
                 List(selection: $selectedID) {
                     ForEach(visibleItems, id: \.id) { entry in
                         listRow(entry.id, entry.item)
@@ -652,6 +673,7 @@ struct SharedDeliveryView: View {
         }
         .task { perform(["list"]) }
         .task(id: iconSources) { await loadIcons() }
+        .onChange(of: arrangeTrigger, initial: true) { _, _ in recomputeArranged() }
         .sheet(item: $aliasTarget) { target in
             AliasSheet(original: target.name, save: { aliases.set($0, for: target.id) }, alias: aliases[target.id] ?? "")
         }
@@ -1175,10 +1197,8 @@ struct SharedDeliveryView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
                     ForEach(images) { item in
                         VStack {
-                            if let image = NSImage(contentsOfFile: item.path) {
-                                Image(nsImage: image).resizable().scaledToFit().frame(height: 106)
-                                    .accessibilityLabel("\(item.locale) \(item.slot) \(item.order)枚目")
-                            }
+                            AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220,
+                                           accessibilityLabel: "\(item.locale) \(item.slot) \(item.order)枚目")
                             Text("\(item.locale) · \(item.slot) · \(item.order)").font(.caption)
                         }
                     }
@@ -1406,6 +1426,7 @@ struct SharedDeliveryView: View {
                         releases[index].testing = result.testing ?? releases[index].testing
                         // Refresh reconciled request states without initiating a second store call.
                         releases[index].operations = result.operations ?? releases[index].operations
+                        releasesRevision += 1
                     }
                     return
                 }
@@ -1429,6 +1450,7 @@ struct SharedDeliveryView: View {
                             releases[index].workflow?.journey = updated.workflow?.journey
                             if let phase = updated.workflow?.default_phase { releases[index].workflow?.default_phase = phase }
                         }
+                        releasesRevision += 1
                         onFinish(nil)
                     } else {
                         outcome = .failed
@@ -1498,6 +1520,7 @@ struct SharedDeliveryView: View {
                 } else if selectedID == nil || !releases.contains(where: { $0.id == selectedID }) {
                     selectedID = releases.first?.id
                 }
+                releasesRevision += 1
                 if savingIntake {
                     message = decoded.resume?.local_issue ?? decoded.resume?.progress?.compactMap(\.message).first
                     editingIntake = nil
@@ -1537,19 +1560,36 @@ struct SharedDeliveryView: View {
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String]) throws -> Data {
-        let process = Process()
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        process.environment = environment
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["python3", script, "--workspace", folder] + arguments
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let result = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return result
+        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments)
+    }
+}
+
+/// 掲載画像のサムネイルをバックグラウンドでダウンサンプリング・キャッシュして表示する。
+private struct AsyncThumbnail: View {
+    let path: String
+    let height: CGFloat
+    let maxPixelSize: Int
+    let accessibilityLabel: String
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: height)
+                    .accessibilityLabel(accessibilityLabel)
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(0.08))
+                    .frame(height: height)
+                    .accessibilityHidden(true)
+            }
+        }
+        .task(id: path) {
+            image = await ThumbnailCache.shared.load(path: path, maxPixelSize: maxPixelSize)
+        }
     }
 }
 

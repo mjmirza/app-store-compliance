@@ -6,6 +6,7 @@ import importlib
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -36,19 +37,35 @@ from workflow import (NON_GATING, PUBLISHED, REVIEW_APPROVED, REVIEW_REJECTED, R
 
 
 class _LazyModule:
-    """Defer importing command-specific modules until first attribute access."""
+    """A module imported on first use. Most commands need only a few of the modules, and importing all of them made
+    every call wait. Reading, setting or deleting an attribute acts on the real module, as with a plain import."""
     __slots__ = ("_name", "_mod")
 
     def __init__(self, name):
-        self._name = name
-        self._mod = None
+        object.__setattr__(self, "_name", name)
+        object.__setattr__(self, "_mod", None)
+
+    def _load(self):
+        mod = object.__getattribute__(self, "_mod")
+        if mod is None:
+            mod = importlib.import_module(object.__getattribute__(self, "_name"))
+            object.__setattr__(self, "_mod", mod)
+        return mod
 
     def __getattr__(self, attr):
-        mod = self._mod
-        if mod is None:
-            mod = importlib.import_module(self._name)
-            self._mod = mod
-        return getattr(mod, attr)
+        return getattr(self._load(), attr)
+
+    def __setattr__(self, attr, value):
+        setattr(self._load(), attr, value)
+
+    def __delattr__(self, attr):
+        delattr(self._load(), attr)
+
+    def __dir__(self):
+        return dir(self._load())
+
+    def __repr__(self):
+        return f"<lazy module {object.__getattribute__(self, '_name')!r}>"
 
 
 glob = _LazyModule("glob")
@@ -395,6 +412,7 @@ def database(folder):
             CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
             CREATE INDEX IF NOT EXISTS readbacks_release_scope
                 ON readbacks(release, scope, kind, subject, id);
+            CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
         """)
         yield db
 
@@ -613,7 +631,89 @@ def uploaded_record(db, target, release):
     return None
 
 
-def artifact_status(target, release, db=None):
+# A list or status view verifies each signed artifact again only when something its verification reads has changed. The
+# verification runs jarsigner, keytool and bundletool (or codesign) and takes about a second per artifact. Commands that
+# gate a store step never read this record: they verify the artifact in full and refresh the record.
+ARTIFACT_CHECK_HOURS = 24
+ARTIFACT_VERIFIER_FILES = ("delivery/builds.py", "delivery/jdk.py", "scripts/validate-privacy-manifest.py")
+
+
+def artifact_signature(path):
+    """What changes whenever the bytes can have changed: device, inode, size, mode, modification and change time of the
+    file, or of every entry of an archive folder. The change time cannot be set back by a program."""
+    def one(item):
+        info = item.lstat()
+        return [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns]
+    if path.is_dir() and not path.is_symlink():
+        return [str(path.resolve()), one(path),
+                *([item.relative_to(path).as_posix(), one(item)] for item in sorted(path.rglob("*")))]
+    return [str(path.resolve()), one(path)]
+
+
+def artifact_check_key(path, target, jdk, memo):
+    """Everything the verification reads: the artifact, the whole store target, the JDK it uses (details) and StoreGate's
+    own verification code. Any change gives another key."""
+    if "verifier" not in memo:
+        memo["verifier"] = [digest(ROOT / name) for name in ARTIFACT_VERIFIER_FILES]
+    return fingerprint([1, artifact_signature(path), target, jdk, memo["verifier"]])
+
+
+def saved_artifact_check(db, key):
+    try:
+        row = db.execute("SELECT data,time FROM artifact_checks WHERE key=?", (key,)).fetchone()
+    except sqlite3.Error:
+        return None
+    if not row:
+        return None
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(row["time"])
+        values = json.loads(row["data"])
+        if age.total_seconds() < 0 or age.total_seconds() > ARTIFACT_CHECK_HOURS * 3600:
+            return None
+        from builds import Artifact
+        return Artifact(**values)
+    except (ValueError, TypeError):
+        return None
+
+
+def save_artifact_check(db, key, artifact):
+    """Best effort: a record that cannot be written only means the next view verifies again."""
+    oldest = datetime.fromtimestamp(time.time() - ARTIFACT_CHECK_HOURS * 3600, timezone.utc).isoformat()
+    try:
+        with db:
+            db.execute("DELETE FROM artifact_checks WHERE time < ?", (oldest,))
+            db.execute("INSERT OR REPLACE INTO artifact_checks(key,data,time) VALUES (?,?,?)",
+                       (key, encoded(artifact._asdict()), now()))
+    except sqlite3.Error:
+        pass
+
+
+def verified_identity(path, target, db=None, memo=None):
+    """file_identity. A view (`memo` given) reads the record of an earlier full verification of the same bytes and
+    settings; anything else verifies in full and records the result for the next view."""
+    if db is None or not path.exists():
+        return file_identity(path, target)
+    if memo is None:
+        artifact = file_identity(path, target)
+        save_artifact_check(db, artifact_check_key(path, target, artifact.jdk, {}), artifact)
+        return artifact
+    jdk = None
+    if target["platform"] == "android" and path.suffix == ".aab":
+        import builds
+        settings = json.dumps([target.get("java_home"), os.environ.get("JAVA_HOME"), os.environ.get("PATH")])
+        known = memo.setdefault("jdk", {})
+        if settings not in known:
+            known[settings] = builds.resolve_jdk(target)
+        jdk = known[settings]
+    key = artifact_check_key(path, target, jdk.details() if jdk else None, memo)
+    if saved := saved_artifact_check(db, key):
+        return saved
+    artifact = file_identity(path, target, jdk=jdk) if jdk else file_identity(path, target)
+    save_artifact_check(db, key, artifact)
+    return artifact
+
+
+def artifact_status(target, release, db=None, memo=None):
     path = Path(release["artifact"]) if release.get("artifact") else None
     if db is not None and (path is None or not path.exists()) and (uploaded := uploaded_record(db, target, release)):
         # ストアに上げた記録はあるが、手元に成果物がない。未登録・失敗とは別の状態として出す。
@@ -626,7 +726,7 @@ def artifact_status(target, release, db=None):
     import zipfile
     try:
         path = Path(release["artifact"])
-        artifact = file_identity(path, target)
+        artifact = verified_identity(path, target, db, memo)
         if (artifact.bundle, artifact.version, artifact.build) != (target["bundle"], release["version"], release["build"]):
             raise ValueError("成果物のアプリID・版・ビルド番号が案件と一致しません。")
         manifests = {"privacy_manifests": artifact.manifests} if artifact.manifests else {}
@@ -1256,18 +1356,30 @@ def import_capture(db, args):
     return result
 
 
-def snapshot(db, profile, release, *, rules=None):
+def repo_reads(memo, repo):
+    """git_source and declaration_source of one repository, read once per view (a list reads several releases of the
+    same app). Without a memo every call reads the repository again."""
+    if memo is None:
+        return git_source(repo), declaration_source(repo)
+    cached = memo.setdefault("repos", {})
+    if repo not in cached:
+        cached[repo] = (git_source(repo), declaration_source(repo))
+    return cached[repo]
+
+
+def snapshot(db, profile, release, *, rules=None, memo=None):
+    """The state of one release. `memo` is for views only (list, status): it lets the view reuse one reading of a
+    repository and a recorded full verification of an unchanged artifact. Gating commands pass none."""
     target = profile["targets"][release["platform"]]
     images, problems = inspect_images(release.get("pack"), target["platform"], target["locales"],
                                       target["locales"][0], target.get("slots", {}))
     required = required_sizes(target, release, images)
     problems = problems + required.get("gaps", [])
     notes = required.get("warnings", []) + required.get("unverified", [])
-    artifact = artifact_status(target, release, db)
-    source = git_source(Path(profile["repo"]))
+    artifact = artifact_status(target, release, db, memo)
+    source, declared = repo_reads(memo, Path(profile["repo"]))
     rules = rule_digests() if rules is None else rules
-    keys, legacy = context_keys(profile, target, release, source, images, artifact,
-                                declared=declaration_source(Path(profile["repo"])), rules=rules)
+    keys, legacy = context_keys(profile, target, release, source, images, artifact, declared=declared, rules=rules)
     # 指摘ごとの判定は、その指摘（名前に含む）と、署名済み成果物と、確認リストの入力に結びつける。
     # ソース監査の入力（アプリ全体のツリーと検査ルール）は入れない。監査をやり直して同じ指摘が出れば、判定はそのまま使える。
     keys["finding_review"] = fingerprint([keys["checklist"], artifact.get("sha256")])
@@ -1602,14 +1714,15 @@ def build_failure_note(db, release):
 def list_releases(db, folder=None):
     registered = []
     rules = None
-    for row in db.execute("SELECT data FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id"):
+    memo = {}
+    for row in db.execute("SELECT data FROM releases WHERE COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id").fetchall():
         release = json.loads(row["data"])
         profile = None
         try:
             if rules is None:
                 rules = rule_digests()
             profile = fetch(db, "profiles", release["app"])
-            state, _ = snapshot(db, profile, release, rules=rules)
+            state, _ = snapshot(db, profile, release, rules=rules, memo=memo)
             target = profile["targets"][release["platform"]]
             state["start_checks"] = (auth_checks(target, release)
                                      + capacity_checks(folder or workspace(), profile["repo"], target, release)
@@ -2506,11 +2619,12 @@ def record_update(db, profile, release, args):
             "update": update_report(db, profile, release)}
 
 
-def parse():
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=workspace())
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list")
+    commands.add_parser("worker", help="macOSアプリが使う常駐の配信エンジン。1行のJSON要求ごとに1行のJSONで答え、標準入力が閉じると終わる")
     commands.add_parser("migrate")
     commands.add_parser("legacy").add_argument("legacy_id")
     commands.add_parser("register").add_argument("file", type=Path)
@@ -2741,7 +2855,12 @@ def parse():
             command.add_argument("--outcome", default="pass", choices=("pass", "blocked"))
             command.add_argument("--note", required=True)
             command.add_argument("--region", action="append")
-    return parser.parse_args()
+    return parser
+
+
+def parse(argv=None, parser=None):
+    """Read the command line. The worker builds the parser once and passes it in: building it takes tens of ms."""
+    return (parser or build_parser()).parse_args(argv)
 
 
 def import_qa(db, profile, release, path):
@@ -3034,7 +3153,7 @@ def execute(folder, db, args, *, already_locked=False):
             raise ValueError("iOSのTestFlight案件またはGoogle Playのテストトラック案件を選んでください。")
         return result
     if command == "status":
-        return snapshot(db, profile, release)[0]
+        return snapshot(db, profile, release, memo={})[0]
     if command == "upload-plan":
         return {"upload_plan": upload_plan(release, args.file, args.readable_root, args.stage_dir)}
     if command == "apple-results":
@@ -3373,19 +3492,17 @@ def execute(folder, db, args, *, already_locked=False):
                               save_approval=bool(deferred), use_approval=getattr(args, "use_approval", False))
 
 
-def main():
-    args = parse()
+def run_parsed(args):
     try:
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
-        print(encoded(result))
-        return 0
+        return 0, result
     except Blocked as exc:
-        print(encoded({"error": str(exc), "details": exc.result}))
+        return 1, {"error": str(exc), "details": exc.result}
     except BuildStopped as exc:
-        print(encoded({"error": str(exc), "build_stop": exc.info}))
+        return 1, {"error": str(exc), "build_stop": exc.info}
     except subprocess.TimeoutExpired:
-        print(encoded({"error": "登録された処理が時間内に完了しませんでした。実行状況を確認してください。"}))
+        return 1, {"error": "登録された処理が時間内に完了しませんでした。実行状況を確認してください。"}
     except sqlite3.Error as exc:
         code = getattr(exc, "sqlite_errorcode", 0)
         if not code:  # Python 3.11未満はコードを持たないので、SQLiteの定型文から読み替える。
@@ -3398,18 +3515,154 @@ def main():
             11: "案件の保存ファイルが壊れています。上書きせずに控えを取り、バックアップから復元してください。",
             26: "案件の保存ファイルが壊れています。上書きせずに控えを取り、バックアップから復元してください。",
         }.get(code & 0xFF, "案件の保存先の権限、空き容量、実行中のLaunch Towerを確認してください。")
-        print(encoded({"error": message}))
+        return 1, {"error": message}
     except (ValueError, KeyError, OSError, TypeError, AttributeError) as exc:
         message = str(exc) if isinstance(exc, ValueError) else "設定・ファイル・ツールまたはストア応答を確認してください。"
         if isinstance(exc, OSError) and exc.filename:
             message += f" 対象：{exc.filename}"
-        print(encoded({"error": message}))
+        return 1, {"error": message}
     except Exception as exc:
         # 呼び出し元は常にJSONを読む。例外の本文は秘密値を含み得るので、種類と発生位置だけを出す。
-        traceback.print_tb(exc.__traceback__)
-        print(encoded({"error": f"想定外のエラーで中断しました（{type(exc).__name__}）。"
-                                "ストアへの操作中だった場合は、再実行の前に状態を再照会してください。"}))
-    return 1
+        traceback.print_tb(exc.__traceback__, file=sys.stderr)
+        return 1, {"error": f"想定外のエラーで中断しました（{type(exc).__name__}）。"
+                            "ストアへの操作中だった場合は、再実行の前に状態を再照会してください。"}
+
+
+def response_line(payload):
+    """One result as one line of JSON. A result that cannot be written as JSON is reported as such, never half-written."""
+    try:
+        return encoded(payload)
+    except (TypeError, ValueError):
+        return encoded({"error": "処理結果をJSONにできませんでした。再実行の前に状態を再照会してください。"})
+
+
+# The resident worker that the macOS app keeps open (StoreGateBridge.swift reads the same lines).
+# 1. Right after it starts it writes WORKER_HELLO as one line, so the caller knows the requests are understood.
+# 2. Each request is one line {"args": [...], "workspace": "<optional folder>"}, and each answer is one line of JSON.
+# 3. The requests end when its input closes. A line cut off before its newline is never run.
+WORKER_HELLO = {"worker": "storegate", "protocol": 1}
+WORKER_SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name))
+WORKER_STOPPED = ("処理が中断されました。保存やストアへの操作の途中だった場合は、再実行の前に状態を再照会してください。")
+
+
+def isolate_worker_streams():
+    """Keep private copies of the request and answer pipes, then point descriptor 0 at /dev/null and descriptor 1 at
+    stderr. A command, a child process or a stray print can then neither read the next request nor write into an answer.
+    os.dup gives descriptors that child processes do not inherit."""
+    requests = os.fdopen(os.dup(0), "rb")
+    answers = os.fdopen(os.dup(1), "wb")
+    sys.stdout.flush()
+    null = os.open(os.devnull, os.O_RDONLY)
+    try:
+        pass
+    finally:
+        os.close(null)
+    os.dup2(2, 1)
+    return requests, answers
+
+
+def process_state():
+    """What a command may change in the process and the next request must not inherit."""
+    try:
+        folder = os.getcwd()
+    except OSError:
+        folder = None
+    return dict(os.environ), folder, {number: signal.getsignal(number) for number in WORKER_SIGNALS}
+
+
+def restore_process_state(state):
+    environment, folder, handlers = state
+    if dict(os.environ) != environment:
+        os.environ.clear()
+        os.environ.update(environment)
+    if folder is not None:
+        try:
+            os.chdir(folder)
+        except OSError:
+            pass
+    for number, handler in handlers.items():
+        if handler is not None and signal.getsignal(number) is not handler:
+            try:
+                signal.signal(number, handler)
+            except (ValueError, OSError):  # handlers can only be set from the main thread
+                pass
+
+
+def worker_request(raw, default_workspace, parser=None):
+    """Run one request line. Returns the answer (None for an empty line) and whether the worker has to stop."""
+    import contextlib
+    import io
+    line = raw.strip()
+    if not line:
+        return None, False
+    try:
+        request = json.loads(line.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return {"error": "配信エンジンへの要求をJSONとして読めません。"}, False
+    if not isinstance(request, dict):
+        return {"error": "配信エンジンへの要求はJSONオブジェクトで渡してください。"}, False
+    args, folder = request.get("args"), request.get("workspace", default_workspace)
+    if not isinstance(args, list) or not args or not all(isinstance(item, str) for item in args):
+        return {"error": "配信エンジンへの要求には、コマンドと引数を文字列の配列 args で渡してください。"}, False
+    if not isinstance(folder, (str, Path)) or not str(folder).strip():
+        return {"error": "保存先 workspace は空でない文字列で渡してください。"}, False
+    usage, shown = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(shown), contextlib.redirect_stderr(usage):
+            parsed = parse(["--workspace", str(folder), *args], parser)
+    except SystemExit as exc:
+        if exc.code in (0, None):
+            return {"error": "ヘルプは単発の実行（storegate.py <コマンド> --help）で表示してください。"}, False
+        lines = usage.getvalue().strip().splitlines()
+        return {"error": lines[-1] if lines else "コマンドの引数を確認してください。"}, False
+    if parsed.command == "worker":
+        return {"error": "worker の中で worker は起動できません。"}, False
+    # The parser is reused, so a list default (action="append") must not be shared with the next request.
+    for name, value in vars(parsed).items():
+        if isinstance(value, list):
+            setattr(parsed, name, list(value))
+    state = process_state()
+    try:
+        return run_parsed(parsed)[1], False
+    except (SystemExit, KeyboardInterrupt):
+        # A terminate or hang-up signal unwinds the command (android_capture). Answer, then stop as asked.
+        return {"error": WORKER_STOPPED}, True
+    finally:
+        restore_process_state(state)
+
+
+def serve_worker(default_workspace, requests, answers):
+    """Answer each request line with one line of JSON until the requests end. Returns the exit code."""
+    def answer(payload):
+        answers.write(response_line(payload).encode("utf-8") + b"\n")
+        answers.flush()
+
+    parser = build_parser()
+    try:
+        answer(WORKER_HELLO)
+        for raw in requests:
+            if not raw.endswith(b"\n"):
+                break  # cut off: whoever sent it is gone, and part of a command is never run
+            payload, stop = worker_request(raw, default_workspace, parser)
+            if payload is not None:
+                answer(payload)
+            if stop:
+                break
+    except BrokenPipeError:
+        pass  # whoever asked is gone; nothing is left to answer
+    except KeyboardInterrupt:
+        return 130
+    return 0
+
+
+def main():
+    args = parse()
+    if args.command == "worker":
+        requests, answers = isolate_worker_streams()
+        return serve_worker(args.workspace.resolve(), requests, answers)
+    code, payload = run_parsed(args)
+    print(response_line(payload))
+    return code
 
 
 if __name__ == "__main__":

@@ -112,6 +112,9 @@ case "${1:-}" in
       "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/ReleaseListModel.swift" \
       "$here/Tests/ReleaseListChecks.swift" -o "$build/ReleaseListChecks"
     "$build/ReleaseListChecks"
+    swift_build "$here/Sources/StoreGateBridge.swift" "$here/Sources/ThumbnailCache.swift" \
+      "$here/Tests/BridgeAndThumbnailChecks.swift" -o "$build/BridgeAndThumbnailChecks"
+    "$build/BridgeAndThumbnailChecks"
     ;;
   "")
     build_app
