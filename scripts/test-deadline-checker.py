@@ -186,6 +186,29 @@ class TestDeadlineDayBoundary(unittest.TestCase):
         self.assertIn("Due Yesterday Act", overdue_part)
         self.assertNotIn("Due Today Act", overdue_part)
 
+    def test_timeline_keeps_absorbed_history_without_overdue_alerts(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._db(tmp)
+            with open(path) as f:
+                db = json.load(f)
+            for row in db["deadlines"]:
+                row["absorbed_into"] = "docs/APPLE.md"
+            with open(path, "w") as f:
+                json.dump(db, f)
+            out_md = os.path.join(tmp, "timeline.md")
+            result = self._run("generate-timeline.py", {"DEADLINES_FILE": path, "TIMELINE_OUTPUT_FILE": out_md})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out_md) as f:
+                warnings, history = f.read().split("## Full Chronological Timeline")
+        for text in (warnings, result.stderr):
+            self.assertNotIn("Due Yesterday Act", text)
+            self.assertIn("Due Today Act", text)
+            self.assertIn("Due Tomorrow Act", text)
+        self.assertIn("Due Yesterday Act", history)
+        self.assertIn("### ID: DUE-YESTERDAY-ACT", history)
+        self.assertEqual(history.count("**Covered in:** docs/APPLE.md"), 1)
+
 
 class TestDatabaseReadAsUtf8(unittest.TestCase):
     """#2330: the database is read as UTF-8 whatever the platform default is, the
