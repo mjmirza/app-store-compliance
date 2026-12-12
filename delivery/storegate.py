@@ -3554,10 +3554,11 @@ def isolate_worker_streams():
     sys.stdout.flush()
     null = os.open(os.devnull, os.O_RDONLY)
     try:
-        pass
+        os.dup2(null, 0)
     finally:
         os.close(null)
     os.dup2(2, 1)
+    sys.stdin = open(os.devnull, encoding="utf-8")
     return requests, answers
 
 
@@ -3644,6 +3645,10 @@ def serve_worker(default_workspace, requests, answers):
             if not raw.endswith(b"\n"):
                 break  # cut off: whoever sent it is gone, and part of a command is never run
             payload, stop = worker_request(raw, default_workspace, parser)
+            if stop:
+                # Close the requests before answering: once the answer arrives, any later request fails to be written
+                # instead of being taken in and never answered, so the caller knows it was not run.
+                requests.close()
             if payload is not None:
                 answer(payload)
             if stop:

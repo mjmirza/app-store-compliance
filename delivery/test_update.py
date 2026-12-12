@@ -212,5 +212,69 @@ class UpdateTests(unittest.TestCase):
                 self.adopt(**extra)
 
 
+
+class PublishedTextTests(unittest.TestCase):
+    """The published files are read in one `git cat-file --batch`, and must read exactly as `git show` read them."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name).resolve() / "app"
+        self.repo.mkdir()
+        self.git("init", "-q")
+
+    def git(self, *argv):
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                               "-c", "commit.gpgsign=false", *argv], check=True, capture_output=True).stdout
+
+    def commit(self, files):
+        for name, data in files.items():
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "published")
+        return self.git("rev-parse", "HEAD").decode().strip()
+
+    def test_batch_reads_what_git_show_reads(self):
+        files = {"ios/Info.plist": PLIST.format(HEALTH).encode(), "with space/a b.plist": b"x\n",
+                 "empty.entitlements": b"", "latin.xml": b"caf\xe9\r\n", "nested/deep/AndroidManifest.xml": b"<m/>" * 5000,
+                 "-dash.plist": b"dash"}
+        commit = self.commit(files)
+        (self.repo / "link.plist").symlink_to("ios/Info.plist")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "link")
+        commit = self.git("rev-parse", "HEAD").decode().strip()
+        names = [f"{commit}:{name}" for name in [*files, "link.plist"]]
+        with patch("update.subprocess.run", wraps=subprocess.run) as run:
+            batch = updating.blobs(self.repo, names)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(batch, {name: updating.git(self.repo, "show", name) for name in names})
+        self.assertEqual(batch[f"{commit}:link.plist"], "ios/Info.plist")
+
+    def test_a_missing_or_non_file_object_fails_the_whole_reading(self):
+        commit = self.commit({"a.plist": b"a", "dir/b.plist": b"b"})
+        for name in (f"{commit}:missing.plist", f"{commit}:dir", f"{commit}"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "公開版との差分を読めません"):
+                updating.blobs(self.repo, [f"{commit}:a.plist", name])
+
+    def test_a_name_with_a_line_break_is_read_one_by_one(self):
+        commit = self.commit({"odd\nname.plist": b"odd", "plain.plist": b"plain"})
+        names = [f"{commit}:odd\nname.plist", f"{commit}:plain.plist"]
+        self.assertEqual(updating.blobs(self.repo, names), {names[0]: "odd", names[1]: "plain"})
+
+    def test_nothing_to_read_runs_nothing(self):
+        with patch("update.subprocess.run") as run:
+            self.assertEqual(updating.blobs(self.repo, []), {})
+        run.assert_not_called()
+
+    def test_source_diff_from_a_subfolder_reads_the_subfolder(self):
+        self.commit({"app/ios/Info.plist": PLIST.format(HEALTH + WRITE).encode(), "ios/Info.plist": PLIST.format("").encode()})
+        self.git("tag", "v1")
+        (self.repo / "app/ios/Info.plist").write_text(PLIST.format(HEALTH))
+        diff = updating.source_diff(self.repo / "app", "ios", "v1")
+        self.assertEqual(diff["removed"], {"purpose_strings": ["NSHealthUpdateUsageDescription"]})
+
+
 if __name__ == "__main__":
     unittest.main()

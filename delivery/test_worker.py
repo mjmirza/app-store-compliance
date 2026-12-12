@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -190,12 +191,23 @@ class ResidentWorkerProcessTests(unittest.TestCase):
         return subprocess.Popen([sys.executable, str(script), "--workspace", str(workspace), "worker", *extra],
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
+    def read_line(self, process, timeout=30):
+        """One answer line, or a failure (not a hang) when none comes."""
+        result = []
+        reader = threading.Thread(target=lambda: result.append(process.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout)
+        if reader.is_alive():
+            process.kill()
+            reader.join(5)
+            self.fail(f"the worker gave no answer within {timeout} s")
+        self.assertTrue(result[0].endswith(b"\n"), "the worker closed its answers")
+        return result[0]
+
     def ask(self, process, payload):
         process.stdin.write(lines([payload]))
         process.stdin.flush()
-        raw = process.stdout.readline()
-        self.assertTrue(raw.endswith(b"\n"), "the worker closed its answers")
-        return json.loads(raw)
+        return json.loads(self.read_line(process))
 
     def finish(self, process):
         process.stdin.close()
@@ -210,7 +222,7 @@ class ResidentWorkerProcessTests(unittest.TestCase):
     def test_requests_answers_and_end_of_input(self):
         with tempfile.TemporaryDirectory() as folder:
             process = self.spawn(folder)
-            self.assertEqual(json.loads(process.stdout.readline()), storegate.WORKER_HELLO)
+            self.assertEqual(json.loads(self.read_line(process)), storegate.WORKER_HELLO)
             self.assertEqual(self.ask(process, {"args": ["list"]}), {"legacy": [], "releases": []})
             self.assertIn("error", self.ask(process, b"{not json"))
             self.assertIn("regions", self.ask(process, {"args": ["defaults"]})["defaults"])
@@ -220,13 +232,13 @@ class ResidentWorkerProcessTests(unittest.TestCase):
     def test_a_command_that_reads_standard_input_does_not_take_the_next_request(self):
         with tempfile.TemporaryDirectory() as folder:
             process = self.spawn(folder)
-            process.stdout.readline()
+            self.read_line(process)
             # tester-check reads the addresses from standard input. In the worker it must read nothing, and the
             # list request written right behind it must still be answered.
             process.stdin.write(lines([{"args": ["tester-check"]}, {"args": ["list"]}]))
             process.stdin.flush()
-            checked = json.loads(process.stdout.readline())
-            listed = json.loads(process.stdout.readline())
+            checked = json.loads(self.read_line(process))
+            listed = json.loads(self.read_line(process))
             self.finish(process)
         self.assertNotIn("error", checked)
         self.assertEqual(listed, {"legacy": [], "releases": []})
@@ -267,16 +279,44 @@ class ResidentWorkerProcessTests(unittest.TestCase):
                 "storegate.run_parsed = slow\n"
                 "sys.exit(storegate.main())\n")
             process = self.spawn(folder, helper)
-            process.stdout.readline()
+            self.read_line(process)
             process.stdin.write(lines([{"args": ["list"]}]))
             process.stdin.flush()
             time.sleep(1.5)
             process.send_signal(signal.SIGTERM)
-            answer = json.loads(process.stdout.readline())
+            answer = json.loads(self.read_line(process))
             remaining = self.finish(process)
         self.assertEqual(answer, {"error": storegate.WORKER_STOPPED})
         self.assertEqual(remaining, b"")
         self.assertEqual(process.returncode, 0)
+
+    def test_after_a_stop_answer_a_later_request_cannot_be_written(self):
+        # The caller must be able to tell "not delivered" (safe to send elsewhere) from "delivered, never answered".
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "stopping_engine.py"
+            helper.write_text(
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "import storegate\n"
+                "def stop(args):\n"
+                "    raise SystemExit(143)\n"
+                "storegate.run_parsed = stop\n"
+                "requests, answers = storegate.isolate_worker_streams()\n"
+                f"storegate.serve_worker(Path({folder!r}), requests, answers)\n"
+                "time.sleep(3)\n")  # still running, and still holding the stream, when the next request is written
+            process = self.spawn(folder, helper)
+            self.read_line(process)
+            self.assertEqual(self.ask(process, {"args": ["list"]}), {"error": storegate.WORKER_STOPPED})
+            self.assertIsNone(process.poll())
+            with self.assertRaises(BrokenPipeError):
+                process.stdin.write(lines([{"args": ["list"]}]))
+                process.stdin.flush()
+            process.stdin = None
+            process.kill()
+            process.wait(timeout=30)
+            process.stdout.close()
+            process.stderr.close()
 
 
 if __name__ == "__main__":
