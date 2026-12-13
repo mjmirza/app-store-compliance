@@ -208,9 +208,15 @@ def slug(name):
     return value if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", value) else ""
 
 
+INTERNAL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
+
+
 def app_id(values):
-    """The internal ID StoreGate files the app under. It never reaches a store. It comes from the name when the name has
-    letters or digits, otherwise from the last part of the Bundle ID, so a name written only in Japanese is accepted."""
+    """The internal ID StoreGate files the app under. It never reaches a store. It is the one chosen with `start --id`,
+    or comes from the name when the name has letters or digits, otherwise from the last part of the Bundle ID, so a
+    name written only in Japanese is accepted."""
+    if values.get("app_id"):
+        return values["app_id"]
     name, bundle = values.get("name", PENDING), values.get("bundle", PENDING)
     return (slug(name) if name != PENDING else "") or (slug(bundle.split(".")[-1]) if bundle != PENDING else "")
 
@@ -374,6 +380,14 @@ def update(draft, answers):
     return {**kept, "id": DRAFT_ID, "answers": values}
 
 
+def choose_id(draft, value):
+    """Set the internal ID by hand, when the one taken from the name is already another app's."""
+    if not isinstance(value, str) or not INTERNAL_ID.match(value):
+        raise ValueError("内部IDは英小文字・数字・ハイフンで、先頭を英小文字か数字にして64文字以内で指定してください。")
+    kept = {k: v for k, v in draft.items() if k not in ("written", "registered")}
+    return {**kept, "id": DRAFT_ID, "answers": {**draft.get("answers", {}), "app_id": value}}
+
+
 def accepted_language(code, values):
     """One language of the app may be unknown to a chosen store; the others are still recommended."""
     try:
@@ -463,6 +477,16 @@ def blockers(values):
         missing.append(FIELDS["bundle"]["title"] + "（選んだストアのIDルールに合いません）")
     if bundle != PENDING and not app_id(values):
         missing.append("内部のID（アプリ名にもBundle IDの末尾にも英数字がありません）")
+    # An answer checked against the stores chosen then is checked again: a store added later can refuse it
+    # (an App Store name needs 2 characters; a language one store does not list).
+    for key in ("name", "locales"):
+        value = values.get(key, PENDING)
+        if value == PENDING or not applies(FIELDS[key], values):
+            continue
+        try:
+            clean(key, value, values)
+        except ValueError:
+            missing.append(FIELDS[key]["title"] + "（選んだストアでは使えません。答え直してください）")
     return missing
 
 
@@ -848,7 +872,9 @@ def default_answers(draft):
     if repo not in (None, PENDING):
         found = suggestions(repo)
         items = [prefilled(item, found) for item in items]
-    return {item["key"]: item["default"] for item in items if item.get("default")}
+    # A list-style declaration filled in from the folder is only what was found, not the whole list: it is shown as the
+    # starting value but never saved unseen.
+    return {item["key"]: item["default"] for item in items if item.get("default") and item["key"] not in repo_hints.PARTIAL}
 
 
 def unanswered(item, values):
@@ -1002,19 +1028,23 @@ LISTING_DIR = "listing"
 PACK_DIR = "pack"
 DEFAULT_LOCALES = ("ja",)
 REVIEW_NOTES = "review_information/notes.txt"
+# The limits come from listing_copy, which a test keeps equal to scripts/metadata-audit.py, so the labels follow them.
+_APPLE_LIMITS, _GOOGLE_LIMITS = listing_copy.LIMITS["apple"], listing_copy.LIMITS["google"]
 # The caption copy `screenshot-compose` draws (delivery/compose.py CAPTIONS_FILE; a test keeps the two equal). Optional:
 # a release that composes no screenshots leaves it empty.
 CAPTIONS_FILE = "screenshot_captions.json"
 CAPTIONS_SCAFFOLD = '{\n  "version": 1,\n  "captions": {}\n}\n'
 # One file per value the store draft takes. The names are the ones `stores.py` reads and `scripts/metadata-audit.py` audits.
 LISTING_FIELDS = {
-    "apple": (("name", "アプリ名（2〜30文字）"), ("subtitle", "サブタイトル（30文字まで）"),
-              ("description", "説明（4000文字まで）"), ("keywords", "キーワード（カンマ区切り、100バイトまで）"),
-              ("promotional_text", "プロモーション用テキスト（170文字まで、任意）"),
+    "apple": (("name", f"アプリ名（2〜{_APPLE_LIMITS['name']}文字）"), ("subtitle", f"サブタイトル（{_APPLE_LIMITS['subtitle']}文字まで）"),
+              ("description", f"説明（{_APPLE_LIMITS['description']}文字まで）"),
+              ("keywords", f"キーワード（カンマ区切り、{_APPLE_LIMITS['keywords']}バイトまで）"),
+              ("promotional_text", f"プロモーション用テキスト（{_APPLE_LIMITS['promotional_text']}文字まで、任意）"),
               ("support_url", "サポートページの公開URL"), ("privacy_url", "プライバシーポリシーの公開URL"),
               ("marketing_url", "マーケティングURL（任意）")),
-    "android": (("name", "アプリ名（30文字まで）"), ("short_description", "短い説明（80文字まで）"),
-                ("full_description", "詳しい説明（4000文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
+    "android": (("name", f"アプリ名（{_GOOGLE_LIMITS['name']}文字まで）"),
+                ("short_description", f"短い説明（{_GOOGLE_LIMITS['short_description']}文字まで）"),
+                ("full_description", f"詳しい説明（{_GOOGLE_LIMITS['description']}文字まで）"), ("privacy_url", "プライバシーポリシーの公開URL")),
 }
 NOT_COVERED = ("Appleの年齢制限と暗号化は、`start` の申告の回答から作ります（当てはまる内容がない場合）。当てはまる内容がある場合や、"
                "基準の地域を指定する場合は、`apple_declarations.json` を各ストアの原稿フォルダに書きます。",
@@ -1214,15 +1244,24 @@ def apply_missing(profile, release, answers):
     merged = dict(values)
     for key in sorted(fresh, key=lambda name: 0 if name in ("default_language", "locales") else 1):
         merged[key] = clean(key, fresh[key], merged)
-    # 既定の言語が未回答でも files() を組み立てられるよう仮の値を置く。仮の値は保存しない（fresh にない項目は足さない）。
+    # ほかの必須の質問が未回答でも files() を組み立てられるよう仮の値を置く。仮の値は保存しない（fresh にない項目は足さない）。
     if merged.get("default_language", PENDING) == PENDING:
         merged["default_language"] = "ja"
+    for key in required(merged):
+        if merged.get(key, PENDING) == PENDING and FIELDS[key]["options"]:
+            merged[key] = next(option["value"] for option in FIELDS[key]["options"] if option["value"] != PENDING)
     _, built, _ = files(merged)
     added = []
     for platform, target in built["targets"].items():
         current = updated["targets"][platform]
         for key, value in target.items():
-            if key in ("bundle", "build_method", "build_command", "locales", "store_id"):
+            if key in ("bundle", "build_method", "build_command", "store_id"):
+                continue
+            if key == "locales":
+                # Each store's own codes, worked out by files(); only when the profile has none.
+                if "locales" in fresh and not current.get("locales"):
+                    current["locales"] = value
+                    added.append(f"{platform}.locales")
                 continue
             if key == "declarations":
                 for name, answer in value.items():

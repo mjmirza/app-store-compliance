@@ -28,6 +28,11 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Changed
 
+- `start` and `register` never write over another app's registration or registration files when two apps come to the same internal ID; `start --id <ID>` chooses another one. Adding a store later checks the name and the listing languages again.
+- `start --accept-defaults` no longer saves a list-style declaration (`data_types`, `regulated`) that was only partly found. `start --missing` adds the listing languages in each store's codes and takes one answer while others are still open.
+- `pages-draft` stops on "the data stays on the device" together with user-posted content, uses the app's production answer about purchases for a test release, refuses an output folder named in another letter case inside the workspace, and no longer prints a digest of pages that hold the support address.
+- Recommendations skip build variables such as `$(PRODUCT_NAME)` and `${appLabel}`, and every scan skips sample apps and test folders in any letter case. `suggest-answers` weighs a suggested `regulated` code (VPN and others) against a personal Play account. The health word search skips `ios/Flutter` by its path and marks a search cut at the file limit as `truncated`.
+- The listing file labels take their limits from `listing_copy`, which a test keeps equal to `scripts/metadata-audit.py`.
 - `device-capture shot` for iOS now puts the status bar and the app back on a terminate or hang-up signal too, as Android already did, and prints the commands that put them back before it changes anything. The note after the last restart no longer says the language is "back": the app is started again with no launch arguments, so arguments it was first started with (an Xcode scheme) are not passed again, and the note and `docs/DEVICE-CAPTURE.md` say so.
 - On Android, a serial of the emulator's shape is taken as an emulator only when the device says so (`ro.kernel.qemu` or `ro.boot.qemu`), read before anything is changed; otherwise it is a phone and needs `--allow-physical`, and its language and status bar are never changed.
 - `device-capture import` puts at most Google Play's own count (8) in each Play slot instead of 10, and the pack check holds Play tablet screenshots to the same 2.3:1 ratio as the import and capture steps, from `play_sizes`.
