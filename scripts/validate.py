@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import datetime
+import unicodedata
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATTERNS = os.path.join(ROOT, "data", "rejection-patterns.json")
@@ -247,6 +248,7 @@ def main():
     validate_store_contacts()
     validate_play_account_data()
     validate_dependency_declarations()
+    validate_listing_vocabulary()
     validate_submission_facts()
     validate_distribution_regions()
     validate_id_rules()
@@ -499,6 +501,52 @@ def validate_dependency_declarations():
                 warnings.append(f"dependency rule '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {src['url']}")
     if not isinstance(data.get("foreground_service_types"), dict) or not data["foreground_service_types"]:
         errors.append("dependency-declarations.json needs foreground_service_types")
+
+
+LISTING_VOCABULARY = os.environ.get("LISTING_VOCABULARY_FILE", os.path.join(ROOT, "data", "listing-vocabulary.json"))
+VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+
+
+def validate_listing_vocabulary():
+    """The words metadata-audit.py looks for: every group it needs, each tied to sources that name the page and the
+    day it was read, and each word written in the form the audit matches (NFKC, lower case)."""
+    try:
+        with open(LISTING_VOCABULARY, encoding="utf-8") as f:
+            data = json.load(f)
+        sources, groups = data["sources"], data["groups"]
+    except Exception as e:
+        errors.append(f"Failed to parse listing-vocabulary.json: {e}")
+        return
+    for sid, src in sources.items():
+        check_read_day("listing vocabulary source", src, sid)
+    for name in VOCABULARY_GROUPS:
+        group = groups.get(name)
+        if not isinstance(group, dict):
+            errors.append(f"listing vocabulary has no group '{name}', which metadata-audit.py needs")
+            continue
+        refs = group.get("sources") or []
+        if not refs:
+            errors.append(f"listing vocabulary group '{name}' names no source")
+        for ref in refs:
+            if ref not in sources:
+                errors.append(f"listing vocabulary group '{name}' names an unknown source '{ref}'")
+        terms = group.get("terms")
+        if not isinstance(terms, list) or not terms:
+            errors.append(f"listing vocabulary group '{name}' has no terms")
+            continue
+        seen = set()
+        for term in terms:
+            if not isinstance(term, str) or not term.strip():
+                errors.append(f"listing vocabulary group '{name}' has an empty term")
+                continue
+            if term != unicodedata.normalize("NFKC", term).lower() or term != term.strip():
+                errors.append(f"listing vocabulary group '{name}' term '{term}' is not in NFKC lower case, so it never matches")
+            if term in seen:
+                errors.append(f"listing vocabulary group '{name}' lists '{term}' twice")
+            seen.add(term)
+    for name in groups:
+        if name not in VOCABULARY_GROUPS:
+            errors.append(f"listing vocabulary group '{name}' is not read by metadata-audit.py")
 
 
 REGION_RULES = os.environ.get("DISTRIBUTION_REGIONS_FILE", os.path.join(ROOT, "data", "store-distribution-regions.json"))
@@ -1160,7 +1208,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json", "listing-vocabulary.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

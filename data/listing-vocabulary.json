@@ -1,0 +1,180 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-13",
+  "description": "Words scripts/metadata-audit.py looks for in a store listing, in English and Japanese. The rules are the stores' own (each source names the page and the day it was read). The words are StoreGate's own selection from those rules, not a store's list: a hit is a finding for the person to look at, and finding nothing proves nothing. Text is matched after NFKC and lower-casing, so full-width letters and digits count. An ASCII word must stand alone (no ASCII letter or digit next to the end that is a letter or digit). A Japanese word may sit inside a longer phrase, so a Japanese entry is a compound that rarely means anything else (対応予定, not 予定).",
+  "sources": {
+    "apple-2.3": {
+      "title": "App Review Guidelines 2.3 Accurate Metadata",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_on": "2026-12-13",
+      "source_note": "Read on Apple's own page: metadata, including the description, screenshots and previews, must accurately reflect the app's core experience. A promise of a feature the build does not have is StoreGate's reading of that rule."
+    },
+    "apple-2.3.7": {
+      "title": "App Review Guidelines 2.3.7",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_on": "2026-12-13",
+      "source_note": "Read on Apple's own page: do not pack metadata with pricing information or other irrelevant phrases; app names, subtitles, screenshots and previews should not include prices, terms or descriptions not specific to the metadata type; subtitles must not make unverifiable product claims."
+    },
+    "apple-2.3.10": {
+      "title": "App Review Guidelines 2.3.10",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_on": "2026-12-13",
+      "source_note": "Read on Apple's own page: do not include names, icons or imagery of other mobile platforms or alternative app marketplaces in the app or its metadata."
+    },
+    "google-metadata": {
+      "title": "Play Console Help, Metadata policy",
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/9898842",
+      "verified_on": "2026-12-13",
+      "source_note": "Read on Google's own page: no text in the app title, icon or developer name that indicates store performance or ranking ('#1', 'Popular', 'App of the year') or price and promotional information ('10% off', 'free for limited time only'); no emojis or repeated special characters there; avoid ALL CAPS unless it is part of the brand."
+    },
+    "apple-3.1.2": {
+      "title": "App Review Guidelines 3.1.2 Subscriptions",
+      "status": "unverified",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "source_note": "The original text of 3.1.2 was not read on 2026-12-13. These words only widen the existing trigger of APPLE-3.1.2-MISLEADING-PRICING to Japanese; they state no new requirement."
+    },
+    "storegate": {
+      "title": "StoreGate's own selection",
+      "status": "unverified",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "source_note": "No store page read on 2026-12-13 names profanity in metadata. These words keep the existing APPLE-2.3-CURSE-WORD check and add Japanese; they state no store rule."
+    }
+  },
+  "groups": {
+    "ranking": {
+      "sources": [
+        "apple-2.3.7",
+        "google-metadata"
+      ],
+      "fields": "name and subtitle",
+      "terms": [
+        "#1",
+        "number one",
+        "best app",
+        "top app",
+        "free",
+        "no.1",
+        "no. 1",
+        "ナンバーワン",
+        "ナンバー1",
+        "ランキング上位",
+        "1位",
+        "第一位",
+        "no1",
+        "大人気",
+        "日本一",
+        "世界一",
+        "史上最高",
+        "最高の",
+        "最強の",
+        "無料",
+        "0円",
+        "セール中",
+        "期間限定",
+        "%off",
+        "% off",
+        "%オフ"
+      ]
+    },
+    "future": {
+      "sources": [
+        "apple-2.3"
+      ],
+      "fields": "every listing field except review notes, Apple only",
+      "terms": [
+        "coming soon",
+        "coming-soon",
+        "will be available",
+        "in a future update",
+        "stay tuned",
+        "future release",
+        "近日公開",
+        "近日対応",
+        "近日追加",
+        "近日配信",
+        "近日リリース",
+        "近日中に",
+        "近日登場",
+        "今後追加",
+        "今後対応",
+        "今後実装",
+        "今後提供",
+        "今後のアップデート",
+        "対応予定",
+        "追加予定",
+        "実装予定",
+        "提供予定",
+        "搭載予定",
+        "次のアップデートで",
+        "次回のアップデート",
+        "次回アップデート"
+      ],
+      "note": "Words such as 公開予定 or 配信予定 also describe content an app lists (a TV guide, a release calendar), so only compounds that name the app's own features or the next update are listed."
+    },
+    "other_platforms": {
+      "sources": [
+        "apple-2.3.10"
+      ],
+      "fields": "every listing field except review notes, Apple only",
+      "terms": [
+        "android",
+        "google play",
+        "play store",
+        "playストア",
+        "windows phone",
+        "blackberry",
+        "アンドロイド",
+        "グーグルプレイ",
+        "プレイストア"
+      ]
+    },
+    "subscription": {
+      "sources": [
+        "apple-3.1.2"
+      ],
+      "fields": "description and promotional text, Apple only",
+      "terms": [
+        "subscription",
+        "subscribe",
+        "auto-renew",
+        "per month",
+        "per year",
+        "サブスク",
+        "定期購読",
+        "自動更新",
+        "自動継続",
+        "月額",
+        "年額"
+      ]
+    },
+    "terms_words": {
+      "sources": [
+        "apple-3.1.2"
+      ],
+      "fields": "the description, beside a Terms of Use or EULA link, Apple only",
+      "terms": [
+        "terms",
+        "eula",
+        "利用規約",
+        "使用許諾"
+      ]
+    },
+    "curse": {
+      "sources": [
+        "storegate"
+      ],
+      "fields": "every listing field",
+      "terms": [
+        "fuck",
+        "shit",
+        "asshole",
+        "bitch",
+        "bastard",
+        "クソ",
+        "ファック",
+        "死ね",
+        "ちくしょう"
+      ]
+    }
+  }
+}

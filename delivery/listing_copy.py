@@ -18,6 +18,31 @@ HINT = ("ストア掲載文（アプリ名・短い説明・詳しい説明・�
 # Limits per store, equal to scripts/metadata-audit.py (FIELD_LIMITS, GOOGLE_FIELD_LIMITS).
 LIMITS = {"google": {"name": 30, "short_description": 80, "description": 4000},
           "apple": {"name": 30, "subtitle": 30, "keywords": 100, "promotional_text": 170, "description": 4000}}
+# The unit of each limit: characters unless named here. Apple states the keyword limit in bytes
+# (scripts/metadata-audit.py BYTE_LIMITED); counting them as UTF-8 is StoreGate's reading, as the page names no encoding.
+UNITS = {"apple": {"keywords": "bytes"}}
+# Where the limits were read, and the day.
+LIMIT_SOURCES = {
+    "apple": ({"fields": ("keywords", "promotional_text", "description"), "verified_on": "2026-12-13",
+               "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/"
+                             "platform-version-information"},
+              {"fields": ("name", "subtitle"), "verified_on": "2026-12-13",
+               "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/"
+                             "app-and-compliance-information"}),
+    "google": ({"fields": ("name", "short_description", "description"), "verified_on": "2026-10-15",
+                "source_url": "https://support.google.com/googleplay/android-developer/answer/9859152"},),
+}
+
+
+def unit(store, field):
+    """'bytes' or 'chars' for one store field."""
+    return UNITS.get(store, {}).get(field, "chars")
+
+
+def limit_label(store, field):
+    """The limit as a person reads it, for example 100バイト or 30文字."""
+    return f"{LIMITS[store][field]}{'バイト' if unit(store, field) == 'bytes' else '文字'}"
+
 RULES = ("価格・割引・順位（No.1、最高、人気など）を書かない",
          "他のストアや他のアプリ・他社サービスに触れない",
          "まだ実装していない機能や、将来の予定を約束しない",
@@ -51,6 +76,8 @@ def summary(values):
             "tone": chosen["tone"] if chosen["choice"] == "draft" else None,
             "rules": list(RULES) if chosen["choice"] == "draft" else [],
             "limits": limits_for(values) if chosen["choice"] == "draft" else {},
+            "limit_units": {store: dict(UNITS[store]) for store in limits_for(values) if store in UNITS}
+            if chosen["choice"] == "draft" else {},
             "approved": False,
             "after_draft": AFTER_DRAFT if chosen["choice"] == "draft" else None}
 

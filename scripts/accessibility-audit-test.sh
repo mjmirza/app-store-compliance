@@ -605,7 +605,7 @@ with open(os.path.join(d, "mod_perf", "Mods.swift"), "w") as fh:
     fh.write(("Button(action: {}) { Image(systemName: " + q + "trash" + q + ") }.overlay(") * n + "EmptyView()" + ")" * n + nl)
 PY
 
-mkdir -p "$ISSUE_DIR/icon_r7" "$ISSUE_DIR/nested_labels"
+mkdir -p "$ISSUE_DIR/icon_r7" "$ISSUE_DIR/nested_labels" "$ISSUE_DIR/nested_labels_small"
 cat << 'EOF' > "$ISSUE_DIR/icon_r7/R7.swift"
 import SwiftUI
 struct V: View {
@@ -618,12 +618,12 @@ EOF
 python3 - "$ISSUE_DIR" << 'PY'
 import os, sys
 q = chr(34)
-n = 16000
-with open(os.path.join(sys.argv[1], "nested_labels", "Labels.swift"), "w") as fh:
-    fh.write(("Button(action: {}) {" + chr(10)) * n + "Image(systemName: " + q + "trash" + q + ")" + (chr(10) + "}") * n + chr(10))
+for folder, n in (("nested_labels", 16000), ("nested_labels_small", 1600)):
+    with open(os.path.join(sys.argv[1], folder, "Labels.swift"), "w") as fh:
+        fh.write(("Button(action: {}) {" + chr(10)) * n + "Image(systemName: " + q + "trash" + q + ")" + (chr(10) + "}") * n + chr(10))
 PY
 
-mkdir -p "$ISSUE_DIR/icon_r6" "$ISSUE_DIR/clean_r6" "$ISSUE_DIR/deep_interp" "$ISSUE_DIR/nested_perf"
+mkdir -p "$ISSUE_DIR/icon_r6" "$ISSUE_DIR/clean_r6" "$ISSUE_DIR/deep_interp" "$ISSUE_DIR/nested_perf" "$ISSUE_DIR/nested_perf_small"
 cat << 'EOF' > "$ISSUE_DIR/icon_r6/R6.swift"
 import SwiftUI
 struct V: View {
@@ -647,10 +647,34 @@ d = sys.argv[1]
 q = chr(34); bs = chr(92)
 with open(os.path.join(d, "deep_interp", "Deep.swift"), "w") as fh:
     fh.write("let text = " + (q + bs + "(") * 3000 + q + "x" + q + (")" + q) * 3000 + "\n")
-n = 3000
-with open(os.path.join(d, "nested_perf", "Nested.swift"), "w") as fh:
-    fh.write("Button(action: {" * n + "work()" + ("}) { Image(systemName: " + q + "trash" + q + ") }") * n + "\n")
+for folder, n in (("nested_perf", 3000), ("nested_perf_small", 300)):
+    with open(os.path.join(d, folder, "Nested.swift"), "w") as fh:
+        fh.write("Button(action: {" * n + "work()" + ("}) { Image(systemName: " + q + "trash" + q + ") }") * n + "\n")
 PY
+
+# Scan time is judged by how it grows, not by seconds, so a busy machine cannot fail a linear scan: ten times the
+# input must cost well under 30 times the time (a quadratic scan costs about 100 times). In process, the fastest of
+# several runs, and the small input is timed over five scans at a time so a few milliseconds still measure well.
+growth() {
+  python3 - "$HERE/accessibility-audit.py" "$1" "$2" << 'PY'
+import importlib.util, sys, time
+spec = importlib.util.spec_from_file_location("a11y_audit", sys.argv[1])
+audit = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(audit)
+def best(folder, repeat, rounds):
+    ios, android = audit.scan_files(folder)
+    runs = []
+    for _ in range(rounds):
+        start = time.perf_counter()
+        for _ in range(repeat):
+            found = audit.run_rule_scan("APPLE-ACCESSIBILITY-VOICEOVER", ios, android)
+        runs.append((time.perf_counter() - start) / repeat)
+    return min(runs), len(found)
+small, small_count = best(sys.argv[2], 5, 5)
+big, big_count = best(sys.argv[3], 1, 3)
+print(f"{big / max(small, 1e-4):.1f} {small:.4f}s {big:.3f}s {small_count} {big_count}")
+PY
+}
 
 mkdir -p "$ISSUE_DIR/icon_role" "$ISSUE_DIR/role_clean"
 cat << 'EOF' > "$ISSUE_DIR/icon_role/Role.swift"
@@ -768,13 +792,11 @@ else
   bad "#834 whole-label behaviour changed for a returned local or a Text after return. Output:"; echo "$OUT"
 fi
 
-START=$(python3 -c 'import time; print(time.time())')
-OUT=$($AUDIT "$ISSUE_DIR/nested_labels" --rule APPLE-ACCESSIBILITY-VOICEOVER 2>&1); RC=$?
-ELAPSED=$(python3 -c "import time; print(round(time.time() - $START, 2))")
-if [ "$RC" -eq 0 ] && python3 -c "import sys; sys.exit(0 if $ELAPSED < 3 else 1)"; then
-  ok "#834 16000 nested Button labels scan in under 3s (${ELAPSED}s)"
+read -r RATIO T_SMALL T_BIG _ _ <<< "$(growth "$ISSUE_DIR/nested_labels_small" "$ISSUE_DIR/nested_labels")"
+if python3 -c "import sys; sys.exit(0 if float('${RATIO:-999}') < 30 else 1)"; then
+  ok "#834 16000 nested Button labels scan in linear time (10x the input took ${RATIO}x: ${T_SMALL} to ${T_BIG})"
 else
-  bad "#834 nested labels were slow (rc=$RC ${ELAPSED}s)"
+  bad "#834 nested labels grew faster than linear (10x the input took ${RATIO:-?}x: ${T_SMALL:-?} to ${T_BIG:-?})"
 fi
 
 OUT=$($AUDIT "$ISSUE_DIR/icon_r6" --rule APPLE-ACCESSIBILITY-VOICEOVER 2>&1)
@@ -798,14 +820,11 @@ else
   bad "#834 deep interpolation crashed the audit (rc=$RC). Output:"; echo "$OUT" | tail -3
 fi
 
-START=$(python3 -c 'import time; print(time.time())')
-OUT=$($AUDIT "$ISSUE_DIR/nested_perf" --rule APPLE-ACCESSIBILITY-VOICEOVER 2>&1); RC=$?
-ELAPSED=$(python3 -c "import time; print(round(time.time() - $START, 2))")
-COUNT=$(echo "$OUT" | grep -c "APPLE-ACCESSIBILITY-VOICEOVER  (")
-if [ "$RC" -eq 0 ] && [ "$COUNT" -eq 3000 ] && python3 -c "import sys; sys.exit(0 if $ELAPSED < 3 else 1)"; then
-  ok "#834 3000 nested Buttons report all 3000 in under 3s (${ELAPSED}s)"
+read -r RATIO T_SMALL T_BIG SMALL_COUNT BIG_COUNT <<< "$(growth "$ISSUE_DIR/nested_perf_small" "$ISSUE_DIR/nested_perf")"
+if [ "${SMALL_COUNT:-0}" -eq 300 ] && [ "${BIG_COUNT:-0}" -eq 3000 ] && python3 -c "import sys; sys.exit(0 if float('${RATIO:-999}') < 30 else 1)"; then
+  ok "#834 3000 nested Buttons report all 3000 in linear time (10x the input took ${RATIO}x: ${T_SMALL} to ${T_BIG})"
 else
-  bad "#834 nested Buttons were slow or miscounted (rc=$RC count=$COUNT ${ELAPSED}s)"
+  bad "#834 nested Buttons grew faster than linear or were miscounted (counts ${SMALL_COUNT:-?}/${BIG_COUNT:-?}, 10x the input took ${RATIO:-?}x)"
 fi
 
 OUT=$($AUDIT "$ISSUE_DIR/icon_role" --rule APPLE-ACCESSIBILITY-VOICEOVER 2>&1)
@@ -1025,6 +1044,26 @@ printf '%s\n' 'import SwiftUI' 'let q = #"three: """ here"#' 'let text = Text(#"
 OUT=$($AUDIT "$R24_DIR/app" --rule APPLE-ACCESSIBILITY-VOICEOVER 2>&1)
 if echo "$OUT" | grep -q 'Image("hero")'; then ok "a raw-string interpolated Image is still reported"; else bad "a raw-string interpolated Image was lost. Output:"; echo "$OUT"; fi
 rm -rf "$R24_DIR" 2>/dev/null || true
+# A run that read nothing is NOT CHECKED with exit 1, never Clean
+OUT=$($AUDIT "/nonexistent/storegate-a11y-$$" 2>&1); RC=$?
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "NOT CHECKED. Directory not found" && ! echo "$OUT" | grep -q "Clean."; then
+  ok "a missing directory is NOT CHECKED with exit 1"
+else
+  bad "a missing directory was not NOT CHECKED with exit 1 (rc=$RC). Output:"; echo "$OUT"
+fi
+EMPTY_DIR="$(mktemp -d)"; mkdir -p "$EMPTY_DIR/node_modules/pkg" "$EMPTY_DIR/web"
+printf 'let a = 1\n' > "$EMPTY_DIR/node_modules/pkg/A.swift"
+printf 'export default 1\n' > "$EMPTY_DIR/web/App.tsx"
+OUT=$($AUDIT "$EMPTY_DIR" 2>&1); RC=$?
+if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "Scanned files. iOS=0 Android=0" && echo "$OUT" | grep -q "NOT CHECKED" && ! echo "$OUT" | grep -q "Clean."; then
+  ok "a folder with no iOS or Android source (dependencies skipped) is NOT CHECKED with exit 1"
+else
+  bad "a folder with no iOS or Android source was reported (rc=$RC). Output:"; echo "$OUT"
+fi
+OUT=$($AUDIT "$EMPTY_DIR" --rule NO-SUCH-RULE 2>&1); RC=$?
+[ "$RC" -eq 2 ] && ok "an unknown rule is still exit 2 before any scan" || bad "an unknown rule is still exit 2 before any scan (rc=$RC)"
+rm -rf "$EMPTY_DIR" 2>/dev/null || true
+
 echo ""
 echo "Accessibility Compliance test suite complete: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
