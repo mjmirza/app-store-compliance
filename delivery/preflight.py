@@ -10,7 +10,6 @@ import sys
 from xml.parsers.expat import ExpatError
 
 import appleauth
-import stores
 from builds import BUILD_FREE_BYTES, disk_for, memory_problem, run, running_build_problem, temporary_path
 from intake import DEVICE_KEYS
 from jdk import resolve_jdk
@@ -236,7 +235,8 @@ def auth_checks(target, release):
             authentication.update(outcome="credential_present", message=
                                   "実行環境に認証情報があります。対象アプリを照会して読み取り権限を確認してください。")
             if release["platform"] == "android":
-                kind, problem = stores.play_credential_kind(supplied)
+                from stores import play_credential_kind  # read only here: a plain call never loads the store clients
+                kind, problem = play_credential_kind(supplied)
                 if kind == "invalid":
                     authentication.update(state="blocked", outcome="unreadable", message=problem + PLAY_KEY_ADVICE)
                 elif kind == "service_account":
@@ -488,7 +488,8 @@ def tool_checks(platforms, target=None, targets=None, repo=None):
         reference = target.get("auth_env")
         value = os.environ.get(reference, "").strip() if reference else ""
         supplied = bool(value and not value.startswith("op://"))
-        kind, problem = stores.play_credential_kind(value) if supplied else ("", "")
+        from stores import play_credential_kind
+        kind, problem = play_credential_kind(value) if supplied else ("", "")
         checks.append(tool_row(
             "play_credential", "Google Playの認証参照", "blocked" if kind == "invalid" else "pass" if supplied else "pending",
             problem if kind == "invalid" else
