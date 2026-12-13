@@ -226,6 +226,18 @@ class ResumeTests(unittest.TestCase):
         self.observe(release, "qa", operation="Open PDF")
         self.assertEqual(self.resume(release, phase="test")["state"], "complete")
 
+    def test_readback_and_test_notes_refuse_addresses_urls_phones_and_secrets_without_repeating_them(self):
+        release = self.release(build="111", test_plan={"Phone": ["Open PDF"]})
+        for note in ["連絡先 person＠example.com", "taro (at) example (dot) jp", "HTTPS://example.com/x", "090-1234-5678", "pw=abc"]:
+            with self.subTest(note=note):
+                with self.assertRaises(ValueError) as caught:
+                    self.call("record-readback", release, surface="running_app", device="Phone", version="1.0.12",
+                              build="111", note=note, source=None, state=None)
+                self.assertNotIn(note, str(caught.exception))
+                with self.assertRaises(ValueError) as caught:
+                    self.observe(release, "participation", note=note)
+                self.assertNotIn(note, str(caught.exception))
+
     def test_testflight_recovery_does_not_reuse_qa_from_before_a_build_conflict(self):
         release = self.release(build="111", test_plan={"Phone": ["Open PDF"]})
         self.call("record-readback", release, surface="test_store", device=None, version="1.0.12", build="111",
@@ -576,6 +588,12 @@ class EvidenceScopeTests(unittest.TestCase):
         checks = {item["name"]: item for item in state["checks"]}
         checks["declaration_plan"] = observe(self.db, self.release, "declaration_plan", keys["declaration_plan"], "")
         return {name: checks[name]["state"] for name in ("source", *self.PERSON)}, checks, state
+
+    def test_attest_refuses_a_note_with_an_address_url_phone_or_secret(self):
+        for note in ["連絡先 person＠example.com", "taro (at) example (dot) jp", "HTTPS://example.com/x", "090-1234-5678", "pw=abc"]:
+            with self.subTest(note=note), self.assertRaises(ValueError) as caught:
+                self.call("attest", check="device", outcome="pass", note=note, region=None)
+            self.assertNotIn(note, str(caught.exception))
 
     def test_readme_edit_and_untracked_note_keep_what_the_person_confirmed(self):
         self.confirm()

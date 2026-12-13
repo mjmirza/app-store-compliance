@@ -2,6 +2,8 @@
 import json
 import re
 
+import privacy_text
+
 
 TEST_STAGES = ("distribution", "participation", "availability", "installation", "qa")
 
@@ -42,6 +44,7 @@ def save_observation(db, release, scope, args, timestamp, *, after_conflict=None
         raise ValueError("反映待ちは端末での入手可否に記録してください。")
     if not note:
         raise ValueError("結果の根拠を入力してください。")
+    privacy_text.refuse(note, "結果の根拠")
     if (stage != "distribution") != bool(device):
         raise ValueError("テスターの確認には端末名を入力してください。配信状況は案件ごとに記録します。")
     if (stage == "qa") != bool(operation):

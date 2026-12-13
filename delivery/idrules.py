@@ -7,6 +7,8 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+import privacy_text
+
 DATA = Path(__file__).resolve().parent.parent / "data" / "store-id-rules.json"
 STALE_DAYS = 180
 FAMILY = {"ios": "apple", "macos": "apple", "android": "android"}
@@ -71,6 +73,9 @@ def suggestion(value):
 def bundle_problem(value, platforms=None):
     """None when the ID is acceptable to every chosen store, otherwise a sentence saying which store refuses what."""
     families = families_of(platforms)
+    if privacy_text.kinds(value):
+        # The refusal lists neither the offending part nor a corrected example: both would repeat the value.
+        return "Bundle ID / パッケージ名に、メールアドレス・電話番号・URLのような値は使えません。com.example.app の形で入力してください。"
     segments = value.split(".")
     if len(segments) < 2 or any(not part for part in segments):
         return "Bundle ID / パッケージ名は com.example.app のように、空でない部分をドットで2つ以上つなげてください。"
