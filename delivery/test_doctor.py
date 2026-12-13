@@ -41,15 +41,22 @@ class DoctorTests(unittest.TestCase):
         secret = "-----BEGIN PRIVATE KEY-----\nSECRETVALUE\n-----END PRIVATE KEY-----"
         with patch.dict(os.environ, {"APP_STORE_CONNECT_API_KEY_CONTENT": secret, "APP_STORE_CONNECT_API_KEY_ID": "KEY1234567",
                                      "APP_STORE_CONNECT_ISSUER_ID": "11111111-2222-3333-4444-555555555555",
-                                     "PLAY_REF": "/outside/repo/service.json"}), \
+                                     "PLAY_REF": "ya29.runner-minted-value"}), \
              patch("preflight.shutil.which", return_value=None):
             rows = tool_checks(["ios", "android"], {"auth_env": "PLAY_REF"})
         text = repr(rows)
         self.assertNotIn("SECRETVALUE", text)
-        self.assertNotIn("service.json", text)
+        self.assertNotIn("runner-minted", text)
         states = by_name(rows)
         self.assertEqual("pass", states["tool_apple_key"]["state"])
         self.assertEqual("pass", states["tool_play_credential"]["state"])
+        # A key path that names no file is stopped here, without the path, instead of being sent to Google as a token.
+        with patch.dict(os.environ, {"PLAY_REF": "/outside/repo/service.json"}), \
+             patch("preflight.shutil.which", return_value=None):
+            missing = by_name(tool_checks(["android"], {"auth_env": "PLAY_REF"}))["tool_play_credential"]
+        self.assertEqual("blocked", missing["state"])
+        self.assertNotIn("service.json", repr(missing))
+        self.assertNotIn("/outside", repr(missing))
 
     def test_gh_is_read_offline_from_whether_a_sign_in_file_or_token_exists(self):
         gh = patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None)
