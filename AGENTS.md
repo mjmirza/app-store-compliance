@@ -87,6 +87,8 @@ On a production release the Apple `draft` step also saves what belongs to the ap
 
 The Play `draft` step on a test track with `play_staging` also puts on the uncommitted edit the release notes (`release_notes.txt` in each locale folder, 500 characters at most), the contact details and the tablet screenshots (`screenshots/google-play/tablet-7` and `tablet-10`, only when the target's `slots` names a count), and reads each back. The edit is validated and never committed. A production draft stays a browser step.
 
+The Play API key is a service account JSON that the person's authentication runner puts in the variable `auth_env` names (the JSON itself, for example from 1Password through `op run`, or its path). StoreGate makes the access tokens in memory and never writes, prints or stores the key; `doctor` and `preflight` read only its shape. An edit built from other inputs, or one Play dropped, is thrown away (StoreGate never commits one) and opened again; `draft <ID> --discard-edit` only throws them away.
+
 The contact email, phone and website are read only from `STOREGATE_PLAY_CONTACT_EMAIL`, `_PHONE` and `_WEBSITE`, handed over by the person's authentication runner. They are never stored or printed; the result names the fields only, and a variable that is not set leaves the store's value as it is.
 
 `python3 delivery/storegate.py data-safety <ID>` checks the shape of `data_safety.csv` in the listing folder (the format Play Console exports). Only `--send` writes it to Play. That replaces the Data safety answers, it cannot be read back through the API, and it needs the person's approval each time. Confirm the result under App content > Data safety. StoreGate does not write the answers: the person fills in Play Console's own CSV.

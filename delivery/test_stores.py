@@ -483,3 +483,168 @@ class GoogleReadTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GoogleAuthTests(unittest.TestCase):
+    """A service account key becomes Play API tokens in this process; nothing of the key is ever shown."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.folder = Path(folder.name)
+        subprocess.run(["openssl", "genrsa", "-out", str(cls.folder / "key.pem"), "2048"],
+                       check=True, capture_output=True)
+        subprocess.run(["openssl", "rsa", "-in", str(cls.folder / "key.pem"), "-pubout", "-out", str(cls.folder / "pub.pem")],
+                       check=True, capture_output=True)
+        cls.pem = (cls.folder / "key.pem").read_text()
+        cls.account = {"type": "service_account", "client_email": "uploader@example-project.iam.gserviceaccount.com",
+                       "private_key_id": "kid-1", "private_key": cls.pem, "token_uri": "https://oauth2.googleapis.com/token"}
+
+    def token_response(self, value="ya29.first", expires=3599):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"access_token": value, "expires_in": expires, "token_type": "Bearer"}).encode()
+        return response
+
+    def google_client(self, supplied):
+        with patch.dict(os.environ, {"PLAY_KEY": supplied}):
+            instance = Client("https://androidpublisher.googleapis.com", {"auth_env": "PLAY_KEY"})
+        instance.opener = MagicMock()
+        if instance.minter:
+            instance.minter.opener = instance.opener
+        return instance
+
+    def test_the_json_itself_or_its_path_is_accepted_and_a_plain_token_still_works(self):
+        from stores import GoogleMinter
+        self.assertIsInstance(self.google_client(json.dumps(self.account)).minter, GoogleMinter)
+        path = self.folder / "account.json"
+        path.write_text(json.dumps(self.account))
+        self.assertIsInstance(self.google_client(str(path)).minter, GoogleMinter)
+        with patch.dict(os.environ, {"PLAY_KEY": "ya29.minted-by-a-runner"}):
+            plain = Client("https://androidpublisher.googleapis.com", {"auth_env": "PLAY_KEY"})
+        self.assertIsNone(plain.minter)
+        self.assertEqual("ya29.minted-by-a-runner", plain.token)
+
+    def test_a_wrong_json_is_refused_without_showing_any_of_it(self):
+        for broken in ({**self.account, "type": "authorized_user"}, {**self.account, "private_key": "not a key"},
+                       {**self.account, "client_email": ""}, {**self.account, "token_uri": "https://evil.example.com/token"}):
+            with self.subTest(broken=sorted(set(broken.items()) ^ set(self.account.items()))):
+                with self.assertRaises(StoreError) as caught:
+                    self.google_client(json.dumps(broken))
+                self.assertNotIn("BEGIN", str(caught.exception))
+                self.assertNotIn("example", str(caught.exception))
+        with self.assertRaises(StoreError) as caught:
+            self.google_client('{"type": "service_account", "private_key": "-----BEGIN PRIVATE KEY-----')
+        self.assertNotIn("BEGIN", str(caught.exception))
+
+    def test_the_signed_assertion_goes_only_to_googles_token_endpoint_and_verifies(self):
+        import base64
+        import subprocess
+        client = self.google_client(json.dumps(self.account))
+        client.opener.open.return_value = self.token_response()
+        self.assertEqual("ya29.first", client.token)
+        request = client.opener.open.call_args.args[0]
+        self.assertEqual("https://oauth2.googleapis.com/token", request.full_url)
+        self.assertIsNone(request.get_header("Authorization"))
+        form = dict(pair.split("=", 1) for pair in request.data.decode().split("&"))
+        self.assertEqual("urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer", form["grant_type"])
+        header, claims, signature = form["assertion"].split(".")
+
+        def decode(part):
+            return base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))
+
+        self.assertEqual({"alg": "RS256", "typ": "JWT", "kid": "kid-1"}, json.loads(decode(header)))
+        body = json.loads(decode(claims))
+        self.assertEqual(("https://www.googleapis.com/auth/androidpublisher", "https://oauth2.googleapis.com/token", 3600),
+                         (body["scope"], body["aud"], body["exp"] - body["iat"]))
+        (self.folder / "sig").write_bytes(decode(signature))
+        verified = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(self.folder / "pub.pem"),
+                                   "-signature", str(self.folder / "sig")], input=f"{header}.{claims}".encode(),
+                                  capture_output=True)
+        self.assertEqual(0, verified.returncode)
+
+    def test_the_token_is_kept_until_shortly_before_it_expires(self):
+        client = self.google_client(json.dumps(self.account))
+        clock = [1000.0]
+        client.minter.clock = lambda: clock[0]
+        client.opener.open.side_effect = [self.token_response("ya29.first", 3599), self.token_response("ya29.second")]
+        self.assertEqual("ya29.first", client.token)
+        clock[0] += 3000
+        self.assertEqual("ya29.first", client.token)
+        clock[0] += 500
+        self.assertEqual("ya29.second", client.token)
+        self.assertEqual(2, client.opener.open.call_count)
+
+    def test_a_refused_token_is_made_again_once_and_the_call_repeated(self):
+        client = self.google_client(json.dumps(self.account))
+        answer = MagicMock()
+        answer.__enter__.return_value.read.return_value = b'{"releases": []}'
+        refused = HTTPError("https://androidpublisher.googleapis.com/x", 401, "secret-body", {}, io.BytesIO())
+        client.opener.open.side_effect = [self.token_response("ya29.first"), refused,
+                                          self.token_response("ya29.second"), answer]
+        self.assertEqual({"releases": []}, client.request("/androidpublisher/v3/applications/a/tracks/production/releases"))
+        self.assertEqual("Bearer ya29.second", client.opener.open.call_args.args[0].get_header("Authorization"))
+        client.opener.open.side_effect = [refused, self.token_response("ya29.third"), refused]
+        with self.assertRaises(StoreError) as caught:
+            client.request("/androidpublisher/v3/applications/a/edits", "POST", {})
+        self.assertEqual(401, caught.exception.status)
+        self.assertFalse(caught.exception.uncertain)
+
+    def test_a_token_endpoint_refusal_names_no_part_of_the_key(self):
+        client = self.google_client(json.dumps(self.account))
+        client.opener.open.side_effect = HTTPError("https://oauth2.googleapis.com/token", 400, "invalid_grant", {}, io.BytesIO())
+        with self.assertRaises(StoreError) as caught:
+            client.token
+        self.assertIn("HTTP 400", str(caught.exception))
+        for part in ("BEGIN", "uploader", "kid-1"):
+            self.assertNotIn(part, str(caught.exception))
+
+    def test_a_large_bundle_gets_time_in_proportion_to_its_size(self):
+        client = self.google_client("ya29.minted-by-a-runner")
+        client.opener.open.return_value.__enter__.return_value.read.return_value = b"{}"
+        small, large = self.folder / "small.aab", self.folder / "large.aab"
+        small.write_bytes(b"x")
+        large.write_bytes(b"x" * (64 * 1024 * 1024))
+        timeouts = []
+        for artifact in (small, large):
+            client.request("/upload/androidpublisher/v3/applications/a/edits/1/bundles", "POST",
+                           media=(artifact, "application/octet-stream"))
+            timeouts.append(client.opener.open.call_args.kwargs["timeout"])
+        self.assertEqual(120, timeouts[0])
+        self.assertGreater(timeouts[1], 300)
+
+
+class ReviewSigninTests(unittest.TestCase):
+    def test_a_reference_with_spaces_around_it_is_still_a_reference(self):
+        from stores import review_signin_from_env
+        with patch.dict(os.environ, {"STOREGATE_REVIEW_SIGNIN_NAME": "  op://vault/item/name",
+                                     "STOREGATE_REVIEW_SIGNIN_PASSWORD": "example-password"}):
+            with self.assertRaisesRegex(StoreError, "認証ランナー"):
+                review_signin_from_env()
+
+
+class PlayCredentialPreflightTests(unittest.TestCase):
+    """doctor and preflight read only the shape of the key, offline, and never show any of it."""
+
+    def test_the_shape_is_checked_offline_and_nothing_of_it_is_shown(self):
+        from preflight import auth_checks
+        release = {"platform": "android", "track": "production"}
+        target = {"auth_env": "PLAY_KEY", "bundle": "com.example.app"}
+        account = {"type": "service_account", "client_email": "uploader@example-project.iam.gserviceaccount.com",
+                   "private_key": "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}
+        with patch.dict(os.environ, {"PLAY_KEY": json.dumps(account)}), patch("stores.build_opener") as network:
+            good = auth_checks(target, release)[0]
+        network.assert_not_called()
+        self.assertEqual(("pending", "credential_present"), (good["state"], good["outcome"]))
+        self.assertIn("形を確かめました", good["message"])
+        with patch.dict(os.environ, {"PLAY_KEY": json.dumps({**account, "type": "authorized_user"})}):
+            bad = auth_checks(target, release)[0]
+        self.assertEqual(("blocked", "unreadable"), (bad["state"], bad["outcome"]))
+        for row in (good, bad):
+            for part in ("BEGIN", "uploader", "AAAA"):
+                self.assertNotIn(part, row["message"])
+        with patch.dict(os.environ, {}, clear=True):
+            missing = auth_checks({}, release)[0]
+        self.assertIn("op run", missing["message"])
