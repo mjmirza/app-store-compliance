@@ -282,6 +282,20 @@ class StartTests(unittest.TestCase):
         self.assertEqual(["platforms", "app_source", "name"], [q["key"] for q in report["round"]["questions"]])
         self.assertEqual(2, report["round"]["number"])
 
+    def test_coming_soon_stores_are_listed_with_the_choices_but_cannot_be_chosen(self):
+        asked = self.start()["round"]["questions"][0]
+        soon = {row["value"]: row["label"] for row in asked["coming_soon"]}
+        self.assertEqual({"chrome_web_store", "microsoft_store", "edge_addons", "firefox_addons"}, set(soon))
+        self.assertIn("準備中", asked["hint"])
+        for answer, store in (("chrome_web_store", "Chrome ウェブストア"), ("ios,microsoft_store", "Microsoft Store")):
+            with self.subTest(answer=answer):
+                with self.assertRaises(ValueError) as caught:
+                    self.start({"platforms": answer})
+                self.assertIn(f"{store}は準備中", str(caught.exception))
+                self.assertIn("ios, android, macos", str(caught.exception))
+        self.assertNotIn("platforms", self.start()["answers"])
+        self.assertEqual("ios", self.start({"platforms": "ios"})["answers"]["platforms"])
+
     def test_rounds_advance_and_stay_resumable_across_calls(self):
         self.start({"platforms": "ios, android", "app_source": "new", "name": "Simple Timer"})
         report = self.start()

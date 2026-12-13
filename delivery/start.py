@@ -28,6 +28,10 @@ import dependencies
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
+# ストア選択に「準備中」として並べるだけのストア。まだ選べず、規則・手続き・登録用ファイルは何も持たない。
+COMING_SOON = (("chrome_web_store", "Chrome ウェブストア"), ("microsoft_store", "Microsoft Store"),
+               ("edge_addons", "Microsoft Edge アドオン"), ("firefox_addons", "Firefox アドオン"))
+PLATFORM_CHOICE = "対象ストアは ios, android, macos から選んでください。"
 SECRET_LIKE = re.compile(r"[@]|https?:|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
 YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
@@ -72,7 +76,9 @@ REPO_HINT = ("最初に、この端末にあるアプリのソースのフォル
 ROUNDS = (
     ("repo", "アプリのフォルダ", (question("repo", "アプリのフォルダ", REPO_HINT, group="start"),)),
     ("platforms", "対象とアプリ", (
-        question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで", group="start"),
+        {**question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで。"
+                    + "・".join(label for _, label in COMING_SOON) + "は準備中で、まだ選べません", group="start"),
+         "coming_soon": [{"value": value, "label": label} for value, label in COMING_SOON]},
         question("app_source", "使うアプリ", "既存のアプリか、テスト用の新規か",
                  (("existing", "既存のアプリ"), ("new", "テスト用に新規"))),
         question("name", "アプリ名", "ストアに出す名前です。日本語でも構いません（2〜30文字。連絡先やURLは入力しない）。例　Simple Timer", group="start"))),
@@ -267,8 +273,11 @@ def clean(key, value, values=None):
         value = code_list(key, value)
     elif key == "platforms":
         chosen = sorted({part for part in re.split(r"[\s,、]+", value.lower()) if part})
+        waiting = [label for code, label in COMING_SOON if code in chosen]
+        if waiting:
+            raise ValueError(f"{'・'.join(waiting)}は準備中のため、まだ選べません。{PLATFORM_CHOICE}")
         if not chosen or set(chosen) - set(PLATFORMS):
-            raise ValueError("対象ストアは ios, android, macos から選んでください。")
+            raise ValueError(PLATFORM_CHOICE)
         value = ",".join(chosen)
     elif key == "name":
         least = 2 if set(APPLE) & set(platforms_of(values)) else 1

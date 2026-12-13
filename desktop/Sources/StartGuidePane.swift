@@ -15,10 +15,13 @@ struct StartGuideReport: Decodable, Sendable {
         let options: [Option]
         /// The option taken when the person goes on without choosing (GitHub Pages for the policy place).
         let defaultValue: String?
+        /// Stores listed beside the choices as coming soon (準備中). They are shown only and cannot be chosen.
+        var comingSoon: [Option]? = nil
 
         enum CodingKeys: String, CodingKey {
             case key, title, hint, options
             case defaultValue = "default"
+            case comingSoon = "coming_soon"
         }
     }
 
@@ -78,9 +81,10 @@ struct StartGuideReport: Decodable, Sendable {
         let value: String
         let label: String
         let evidence: [String]
+        let coming_soon: [Option]?
 
         var question: Question {
-            Question(key: key, title: title, hint: hint, options: options, defaultValue: value)
+            Question(key: key, title: title, hint: hint, options: options, defaultValue: value, comingSoon: coming_soon)
         }
 
         var shown: String {
@@ -327,6 +331,7 @@ struct StartGuidePane: View {
                             }))
                     }
                 }
+                if let soon = question.comingSoon, !soon.isEmpty { comingSoon(soon) }
             } else if question.options.isEmpty {
                 TextField(question.title, text: answer, prompt: Text(""))
                     .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
@@ -339,6 +344,22 @@ struct StartGuidePane: View {
             }
             if question.key != "platforms" { Text(question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }
+    }
+
+    /// Stores that are on the way. They sit with the choices so the person knows they are planned, but stay off and
+    /// cannot be switched on until StoreGate supports them.
+    private func comingSoon(_ stores: [StartGuideReport.Option]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("準備中（まだ選べません）").font(.caption).foregroundStyle(Color.subtle)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 6) {
+                ForEach(stores, id: \.value) { store in
+                    Toggle(store.label, isOn: .constant(false))
+                        .disabled(true)
+                        .accessibilityLabel("\(store.label)、準備中")
+                }
+            }
+        }
+        .padding(.top, 4)
     }
 
     private func chooseFolder() {
