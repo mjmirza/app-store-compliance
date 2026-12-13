@@ -65,8 +65,12 @@ build_app() {
     "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text}.py
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
+    # 検証してからコピーする。通らなければコピー先を消し、次の実行で検証が飛ばされないようにする。
+    if ! python3 "$repo/scripts/validate-privacy-manifest.py" "$here/Resources/PrivacyInfo.xcprivacy"; then
+      rm -f "$privacy_dst"
+      return 1
+    fi
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$privacy_dst"
-    python3 "$repo/scripts/validate-privacy-manifest.py" "$privacy_dst"
   fi
   mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
   sync_file "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/SKILL.md"
@@ -115,6 +119,9 @@ case "${1:-}" in
     swift_build "$here/Sources/StoreGateBridge.swift" "$here/Sources/ThumbnailCache.swift" \
       "$here/Tests/BridgeAndThumbnailChecks.swift" -o "$build/BridgeAndThumbnailChecks"
     "$build/BridgeAndThumbnailChecks"
+    swift_build "$here/Sources/DeliveryCommandText.swift" \
+      "$here/Tests/DeliveryCommandTextChecks.swift" -o "$build/DeliveryCommandTextChecks"
+    "$build/DeliveryCommandTextChecks"
     ;;
   "")
     build_app
