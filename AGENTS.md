@@ -149,6 +149,15 @@ Updating an app that is already on a store starts with `python3 delivery/storega
 
 Then work from `update-status <ID>`: read every `browser` item in one pass over the store screens, check the `source` items, and ask the person for everything in `person_requests` at once instead of stopping at each one. Record each result with `update-record <ID> <item> --outcome ok|needs_change|not_applicable|waiting_person --note <what was seen>`. Compare the listing with `update-record <ID> store.listing_text --values-json`. The items are in `data/update-checks.json`. Until all are `ok` or `not_applicable` the release is not ready for review. Never put a contact address, phone number or URL in a note.
 
+## Compose screenshots, never fill in a caption
+
+`python3 delivery/storegate.py screenshot-compose render <ID> --from <capture folder> --template <json> --out <new folder>` adds a background, a device frame and captions to the pictures `device-capture shot` took (`docs/SCREENSHOT-COMPOSE.md`). It writes only into a new or empty folder outside the workspace, the repository and any store pack, changes no capture, and sends nothing.
+
+- Captions: the person writes them in `listing/<platform>/<locale>/screenshot_captions.json`. A missing language or headline stops the run and is named. Never fill one in, copy it from another language or picture, or machine-translate it; ask the person for the text.
+- Stops: wording the listing audit marks high, a price, contrast below WCAG 2.1, text under StoreGate's size floor, text that does not fit (it is never cut), a character the font cannot draw, Google Play's 20% text share, and a size the store does not take. Fix the copy or the template, not the check. Warnings (emoji, ALL CAPS, words Google asks to avoid, a frame on Google Play pictures, an enlarged capture) and counts go to the person as they are.
+- Look: open every written picture before calling it done. The command cannot tell whether the framed screen is the one the person meant.
+- Drawing needs macOS; the first run compiles a helper into the workspace after the memory and running-build checks. Never stop another process to make room.
+
 ## Do store procedures through browser use
 
 Steps a release needs on a store's own screens (App Store Connect, Apple Developer account pages, Play Console) are done by the agent through browser use, not handed to the person as a list of clicks. Use the session's browser tool and read its skill first. If none is available, say so, give the steps to the person, and never report a step as done that was not read back from the screen. Sign-in, two-step verification, accepting agreements or declarations, payments and identity, issuing or downloading keys, and the final submission and publication stay with the person; submission still needs the per-app, per-version approval. Before typing an ID or name that is fixed once the app exists, show the exact value and wait for a yes. See `docs/BROWSER-PROCEDURES.md`.

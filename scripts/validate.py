@@ -262,6 +262,7 @@ def main():
     validate_play_screenshot_rules()
     validate_store_locales()
     validate_creative_assets()
+    validate_screenshot_composition()
     validate_policy_sentences()
     validate_app_preview_specs()
     validate_lookup_facts()
@@ -823,6 +824,71 @@ def validate_store_locales():
             elif code in used[store]:
                 errors.append(f"store locale pair {pair!r} uses the {store} code {code} a second time")
             used[store].add(code)
+SCREENSHOT_COMPOSITION = os.environ.get("SCREENSHOT_COMPOSITION_FILE",
+                                        os.path.join(ROOT, "data", "store-screenshot-composition.json"))
+COMPOSITION_KINDS = ("in_use", "no_prices", "other_platforms", "creative_assets", "generic_device", "tagline_share",
+                     "avoid_terms", "device_imagery", "metadata_policy", "feature_graphic", "feature_design")
+COMPOSITION_FIGURES = ("max_share", "terms", "cta_terms", "terms_ja", "size", "formats", "alpha_allowed")
+
+
+def validate_screenshot_composition():
+    """Each fact about a composed screenshot or the feature graphic names the operator's page. A verified one carries the
+    day it was read and a statement, and its machine fields are well formed (a share from 0 to 1, a list of words, a pixel
+    size); an unverified one states no figure and no word. A Japanese word list must say it is StoreGate's own."""
+    try:
+        with open(SCREENSHOT_COMPOSITION, encoding="utf-8") as f:
+            entries = json.load(f)["composition_rules"]
+        if not isinstance(entries, list) or not all(isinstance(d, dict) for d in entries):
+            raise ValueError("composition_rules must be a list of objects")
+    except Exception as e:
+        errors.append(f"Failed to parse store-screenshot-composition.json: {e}")
+        return
+    seen = set()
+    for d in entries:
+        did = d.get("id", "?")
+        if did in seen:
+            errors.append(f"composition rule '{did}' is listed twice")
+        seen.add(did)
+        for key in ("id", "family", "kind", "status", "title", "source_url"):
+            if not str(d.get(key) or "").strip():
+                errors.append(f"composition rule '{did}' is missing {key}")
+        if d.get("family") not in ("apple", "google-play"):
+            errors.append(f"composition rule '{did}' has family '{d.get('family')}', must be apple or google-play")
+        if d.get("kind") not in COMPOSITION_KINDS:
+            errors.append(f"composition rule '{did}' has kind '{d.get('kind')}', must be one of {', '.join(COMPOSITION_KINDS)}")
+        status = d.get("status")
+        if status not in ("verified", "unverified"):
+            errors.append(f"composition rule '{did}' has status '{status}', must be verified or unverified")
+            continue
+        if status == "unverified":
+            if any(key in d for key in COMPOSITION_FIGURES + ("statement",)):
+                errors.append(f"composition rule '{did}' is unverified but states a figure, a word or a statement")
+            check_read_day("composition rule", d, did)
+            continue
+        check_read_day("composition rule", d, did)
+        if not str(d.get("statement") or "").strip():
+            errors.append(f"composition rule '{did}' needs a statement saying what the page says")
+        share = d.get("max_share")
+        if "max_share" in d and (isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share <= 1):
+            errors.append(f"composition rule '{did}' needs max_share as a number above 0 and at most 1")
+        if d.get("kind") == "tagline_share" and "max_share" not in d:
+            errors.append(f"composition rule '{did}' is a tagline share without max_share")
+        for key in ("terms", "cta_terms", "terms_ja"):
+            if key in d and (not isinstance(d[key], list) or not all(isinstance(t, str) and t.strip() for t in d[key])):
+                errors.append(f"composition rule '{did}' needs {key} as a list of words")
+        if d.get("kind") == "avoid_terms" and (not d.get("terms") or d.get("applies_to") not in ("screenshot", "feature_graphic")):
+            errors.append(f"composition rule '{did}' needs terms and applies_to (screenshot or feature_graphic)")
+        if "terms_ja" in d and "StoreGate" not in str(d.get("terms_ja_note") or ""):
+            errors.append(f"composition rule '{did}' has terms_ja without a terms_ja_note saying they are StoreGate's own")
+        if d.get("kind") == "feature_graphic":
+            size = d.get("size")
+            if (not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and n > 0 for n in size)
+                    or not isinstance(d.get("alpha_allowed"), bool)):
+                errors.append(f"composition rule '{did}' needs size as two whole pixels and alpha_allowed as true or false")
+        if "applies_to_screenshots" in d and d["applies_to_screenshots"] not in ("yes", "no", "not_stated"):
+            errors.append(f"composition rule '{did}' has applies_to_screenshots that is not yes, no or not_stated")
+
+
 CREATIVE_ASSETS = os.environ.get("CREATIVE_ASSETS_FILE", os.path.join(ROOT, "data", "store-creative-assets.json"))
 
 
@@ -1214,7 +1280,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json", "listing-vocabulary.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-screenshot-composition.json", "listing-vocabulary.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

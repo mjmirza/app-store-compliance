@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "background": {"type": "gradient", "colors": ["#EEF3FF", "#C9D8FF"], "angle": 180},
+  "margin": 0.06,
+  "spacing": 0.045,
+  "caption": {
+    "position": "top",
+    "align": "center",
+    "color": "#14213D",
+    "line_spacing": 1.15,
+    "gap": 0.02,
+    "max_height": 0.3,
+    "headline": {"weight": "bold", "size": 0.075, "min_size": 0.05, "max_lines": 3},
+    "subtitle": {"weight": "regular", "size": 0.045, "min_size": 0.034, "max_lines": 3}
+  },
+  "frame": {
+    "type": "generated",
+    "color": "#1C1C1E",
+    "bezel": 0.022,
+    "radius": 0.085,
+    "screen_radius": 0.065,
+    "shadow": {"color": "#00000040", "blur": 0.04, "offset": 0.012}
+  }
+}

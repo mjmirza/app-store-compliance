@@ -417,6 +417,54 @@ class TestCreativeAssets(unittest.TestCase):
         self.assertIn("Re-read", out)
 
 
+def run_composition(change):
+    with open(os.path.join(ROOT, "data", "store-screenshot-composition.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    change(data)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "composition.json")
+        with open(path, "w") as f:
+            json.dump(data, f)
+        env = dict(os.environ, SCREENSHOT_COMPOSITION_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+class TestScreenshotComposition(unittest.TestCase):
+    def test_the_real_file_passes(self):
+        rc, out = run_composition(lambda data: None)
+        self.assertEqual(rc, 0, out)
+
+    def test_a_broken_entry_fails(self):
+        def rule(rule_id):
+            return lambda d: next(e for e in d["composition_rules"] if e["id"] == rule_id)
+        share, terms, feature = rule("PLAY-SHOT-TAGLINE-SHARE"), rule("PLAY-SHOT-AVOID-TERMS"), rule("PLAY-FEATURE-GRAPHIC")
+        cases = (
+            (lambda d: share(d).update(max_share=1.5), "max_share"),
+            (lambda d: share(d).pop("max_share"), "without max_share"),
+            (lambda d: terms(d).update(terms=["Best", ""]), "list of words"),
+            (lambda d: terms(d).update(terms_ja_note="Japanese words"), "StoreGate's own"),
+            (lambda d: terms(d).pop("applies_to"), "applies_to"),
+            (lambda d: feature(d).update(size=[1024, "500"]), "two whole pixels"),
+            (lambda d: feature(d).update(verified_on=day(3)), "in the future"),
+            (lambda d: feature(d).update(source_url="docs/GOOGLE-PLAY.md"), "https"),
+            (lambda d: feature(d).update(statement=" "), "statement"),
+            (lambda d: feature(d).update(kind="banner"), "kind"),
+            (lambda d: feature(d).update(status="unverified"), "unverified but states"),
+            (lambda d: d["composition_rules"].append(dict(feature(d))), "listed twice"),
+        )
+        for change, word in cases:
+            rc, out = run_composition(change)
+            self.assertEqual(rc, 1, word)
+            self.assertIn(word, out)
+
+    def test_a_stale_read_warns_but_passes(self):
+        rc, out = run_composition(lambda d: [e.update(verified_on=day(-181)) for e in d["composition_rules"]])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Re-read", out)
+
+
 def run_policy(change):
     with open(os.path.join(ROOT, "data", "policy-sentences.json"), encoding="utf-8") as f:
         data = json.load(f)

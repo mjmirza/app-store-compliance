@@ -21,7 +21,8 @@ Usage:
     metadata-audit.py <dir> --check-urls        also HEAD-check URLs (needs network)
     metadata-audit.py <dir> --release-check     also exit 3 when a URL check could not be verified
     metadata-audit.py <dir> --platform google   use the Google Play limits and rules (default apple)
-    metadata-audit.py <dir> --claims-from copy.txt   also list the counts a screenshot manuscript states (repeatable)
+    metadata-audit.py <dir> --claims-from copy.txt   also list the counts a screenshot manuscript states (repeatable;
+                                                     a screenshot_captions.json is read as its captions)
 
 Counts such as "102 samples" or "5 languages" in a listing field or in a --claims-from file are listed as low
 BOTH-LISTING-COUNT-CLAIM findings. They are claims to check against the source by hand, never a verdict, and
@@ -301,69 +302,14 @@ def lc(s):
     return (s or "").lower()
 
 
-def audit_fields(fields, check_urls=False, platform="apple", require_listing=False, require_review_notes=False):
-    """Findings for one listing. Raises VocabularyError when data/listing-vocabulary.json cannot be read."""
-    vocabulary()
-    # A BOM or decomposed (NFD) text would inflate every count and hide words, so values are NFC first.
-    fields = {k: unicodedata.normalize("NFC", v).replace("\ufeff", "") if isinstance(v, str) else v
-              for k, v in fields.items()}
-    findings = []
-    apple = platform == "apple"
-    notes = fields.get("review_notes", "").strip()
-    if apple and (notes or require_review_notes):
-        absent = missing_review_sections(notes)
-        if absent:
-            add(
-                findings,
-                "high",
-                "APPLE-2.1-REVIEW-NOTES-INCOMPLETE",
-                "review_notes",
-                ("review notes are missing or empty for a first submission"
-                 if not notes else "review notes do not cover: " + ", ".join(absent)),
-                "Fill all six sections of templates/REVIEW-NOTES-TEMPLATE.md in the App Review notes. "
-                "The check looks for each section's heading or a close synonym, so use the template headings",
-            )
-    for field in CLAIM_FIELDS:
-        claims = numeric_claims(fields.get(field, ""))
-        if claims:
-            add_claim_finding(findings, field, claims, f"The {field}")
-    name = fields.get("name", "")
-    subtitle = fields.get("subtitle", "")
-    keywords = fields.get("keywords", "")
-
-    # A directory represents a listing, while explicit fields may intentionally be partial.
-    if require_listing:
-        required = ("name", "description") if apple else ("name", "short_description", "description")
-        for field in required:
-            if not fields.get(field, "").strip():
-                add(
-                    findings,
-                    "high",
-                    "BOTH-MISSING-REQUIRED-METADATA",
-                    field,
-                    f"{field} is missing or empty; this directory cannot be audited as a complete {platform} listing",
-                    f"Pull the complete listing or add the real {field} value for this locale, then audit the directory again",
-                )
-
-    # char limits; Apple's keyword limit is in bytes
-    for f, limit in (FIELD_LIMITS if apple else GOOGLE_FIELD_LIMITS).items():
-        v = fields.get(f, "")
-        in_bytes = apple and f in BYTE_LIMITED
-        size = len(v.encode("utf-8")) if in_bytes else len(v)
-        if v and size > limit:
-            add(
-                findings,
-                "high",
-                "BOTH-METADATA-DECORATION",
-                f,
-                f"{f} is {size} bytes in UTF-8, over the {limit} byte limit" if in_bytes
-                else f"{f} is {size} chars, over the {limit} limit",
-                f"Trim {f} to {limit} bytes or fewer. A Japanese character takes 3 bytes" if in_bytes
-                else f"Trim {f} to {limit} characters or fewer",
-            )
-
-    # decoration in name / subtitle
-    for f in ("name", "subtitle"):
+def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
+    """The wording rules every listing text goes through, appended to findings in a fixed order: decoration (emoji,
+    ranking or price words, ALL CAPS) in the `decorated` fields, then, on Apple, other platforms, future functionality
+    and negative Apple references in every field, then placeholder text and profanity in every field. Screenshot
+    captions (delivery/compose.py) go through the same function, so the rules live here only. The words come from
+    data/listing-vocabulary.json; raises VocabularyError when it cannot be read."""
+    # decoration in name / subtitle (or the fields given)
+    for f in decorated:
         v = fields.get(f, "")
         if v and has_emoji(v):
             add(
@@ -465,6 +411,71 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                 f"{f} contains profanity",
                 "Remove profanity from the listing",
             )
+    return findings
+
+
+def audit_fields(fields, check_urls=False, platform="apple", require_listing=False, require_review_notes=False):
+    """Findings for one listing. Raises VocabularyError when data/listing-vocabulary.json cannot be read."""
+    vocabulary()
+    # A BOM or decomposed (NFD) text would inflate every count and hide words, so values are NFC first.
+    fields = {k: unicodedata.normalize("NFC", v).replace("\ufeff", "") if isinstance(v, str) else v
+              for k, v in fields.items()}
+    findings = []
+    apple = platform == "apple"
+    notes = fields.get("review_notes", "").strip()
+    if apple and (notes or require_review_notes):
+        absent = missing_review_sections(notes)
+        if absent:
+            add(
+                findings,
+                "high",
+                "APPLE-2.1-REVIEW-NOTES-INCOMPLETE",
+                "review_notes",
+                ("review notes are missing or empty for a first submission"
+                 if not notes else "review notes do not cover: " + ", ".join(absent)),
+                "Fill all six sections of templates/REVIEW-NOTES-TEMPLATE.md in the App Review notes. "
+                "The check looks for each section's heading or a close synonym, so use the template headings",
+            )
+    for field in CLAIM_FIELDS:
+        claims = numeric_claims(fields.get(field, ""))
+        if claims:
+            add_claim_finding(findings, field, claims, f"The {field}")
+    name = fields.get("name", "")
+    subtitle = fields.get("subtitle", "")
+    keywords = fields.get("keywords", "")
+
+    # A directory represents a listing, while explicit fields may intentionally be partial.
+    if require_listing:
+        required = ("name", "description") if apple else ("name", "short_description", "description")
+        for field in required:
+            if not fields.get(field, "").strip():
+                add(
+                    findings,
+                    "high",
+                    "BOTH-MISSING-REQUIRED-METADATA",
+                    field,
+                    f"{field} is missing or empty; this directory cannot be audited as a complete {platform} listing",
+                    f"Pull the complete listing or add the real {field} value for this locale, then audit the directory again",
+                )
+
+    # char limits; Apple's keyword limit is in bytes
+    for f, limit in (FIELD_LIMITS if apple else GOOGLE_FIELD_LIMITS).items():
+        v = fields.get(f, "")
+        in_bytes = apple and f in BYTE_LIMITED
+        size = len(v.encode("utf-8")) if in_bytes else len(v)
+        if v and size > limit:
+            add(
+                findings,
+                "high",
+                "BOTH-METADATA-DECORATION",
+                f,
+                f"{f} is {size} bytes in UTF-8, over the {limit} byte limit" if in_bytes
+                else f"{f} is {size} chars, over the {limit} limit",
+                f"Trim {f} to {limit} bytes or fewer. A Japanese character takes 3 bytes" if in_bytes
+                else f"Trim {f} to {limit} characters or fewer",
+            )
+
+    text_findings(findings, fields, apple)
 
     # keywords formatting (Apple only, Google Play has no keywords field)
     if keywords and apple:
@@ -671,6 +682,18 @@ def _listing_paths(d):
             base, ext = os.path.splitext(name)
             if (ext == ".txt" and base.lower() in ALIASES) or ext == ".json":
                 yield os.path.join(top, name)
+
+
+def _claims_text(path):
+    """The text of a --claims-from file: a plain text file as it is, or, for a screenshot_captions.json (the caption copy
+    screenshot-compose draws), every headline and subtitle, one per line. None when the file cannot be read."""
+    if path.lower().endswith(".json"):
+        data = _read_json(path)
+        captions = data.get("captions") if isinstance(data, dict) else None
+        if isinstance(captions, dict):
+            return "\n".join(str(entry.get(key, "")) for entry in captions.values() if isinstance(entry, dict)
+                             for key in ("headline", "subtitle") if entry.get(key))
+    return _read_text(path)
 
 
 def _read_group_files(d):
@@ -947,7 +970,7 @@ def main():
             )
         if position == 0:
             for path in claim_files:
-                text = _read_text(path)
+                text = _claims_text(path)
                 if text is None:
                     add(unit, "low", "BOTH-LISTING-COUNT-CLAIM", "claims-from",
                         f"{os.path.basename(path)} could not be read, so its counts were not listed",
