@@ -29,11 +29,19 @@ from operator import and_
 PNG = b"\x89PNG\r\n\x1a\n"
 # 16 million pixels is four times an iPad Pro's screen; the raw size is then at most 64 MB.
 PIXEL_LIMIT = 16_000_000
+# Rows are undone one at a time in Python, so a picture one pixel wide and millions of rows tall would cost seconds within
+# PIXEL_LIMIT. No store screenshot has a side longer than 7680 pixels (Google Play's tablet range), so twice that is kept.
+ROW_LIMIT = 16_384
 # Bytes that may go through the Average and Paeth filters, which run in Python one byte at a time (about a third of a
 # microsecond each, measured on 2026-12-09). The largest simulator screen, an iPad Pro 13-inch at 2064x2752 with alpha, is
 # 22.7 million bytes, so a picture that is Paeth all the way down still fits.
 SLOW_LIMIT = 24_000_000
 CHANNELS = {2: 3, 6: 4}
+
+
+def too_many_pixels(width, height):
+    """Whether a picture of this size is too big to be undone here: read from the header, before anything is inflated."""
+    return width * height > PIXEL_LIMIT or max(width, height) > ROW_LIMIT
 
 
 class _TooSlow(Exception):
@@ -79,7 +87,7 @@ def _read(data):
         return _unchecked("unsupported_format")
     if interlace:
         return _unchecked("interlaced")
-    if width * height > PIXEL_LIMIT:
+    if too_many_pixels(width, height):
         return _unchecked("too_large")
     expected = height * (width * CHANNELS[color] + 1)
     stream = zlib.decompressobj()

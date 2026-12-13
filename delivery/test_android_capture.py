@@ -118,7 +118,7 @@ class FakeAdb:
                  ignore_enter=False, ignore_exit=False, broadcast_code=0, broadcast_text=None, settings_code=None, dump_text=None,
                  on_demo=None, keep_setting=None):
         self.rows, self.client, self.build = rows, client, build
-        self.props = {"sys.boot_completed": "1", "ro.build.version.sdk": "35", **(props or {})}
+        self.props = {"sys.boot_completed": "1", "ro.build.version.sdk": "35", "ro.kernel.qemu": "1", **(props or {})}
         self.pids, self.pid_code = pids, pid_code
         self.picture = real_png(*ROOMY) if picture is STANDARD else picture
         self.screencap_code, self.screencap_error, self.raises = screencap_code, screencap_error, raises or {}
@@ -683,7 +683,8 @@ class ShotTests(Folders):
     def test_one_shot_asks_adb_exactly_these_questions_and_each_call_to_the_device_names_it(self):
         fake = FakeAdb()
         result = self.run_shot(fake, app=APP)
-        self.assertEqual([["version"], ["devices", "-l"], ["-s", EMULATOR, "shell", "getprop", "sys.boot_completed"],
+        self.assertEqual([["version"], ["devices", "-l"], ["-s", EMULATOR, "shell", "getprop", "ro.kernel.qemu"],
+                ["-s", EMULATOR, "shell", "getprop", "sys.boot_completed"],
                           ["-s", EMULATOR, "shell", "getprop", "ro.build.version.sdk"], ["-s", EMULATOR, "shell", "pidof", APP],
                           ["-s", EMULATOR, "exec-out", "screencap", "-p"]], fake.args())
         for argv, kwargs in fake.calls:
@@ -802,6 +803,24 @@ class ShotTests(Folders):
         fake = FakeAdb(rows=(("emulator-5555", "device"),))
         with self.assertRaisesRegex(ValueError, "--allow-physical"):
             self.run_shot(fake, serial="emulator-5555")
+
+    def test_an_emulator_serial_that_the_device_does_not_back_is_taken_as_a_phone_before_anything_changes(self):
+        # A forwarded port can carry a phone under an emulator-shaped serial: the device's own qemu property decides.
+        quiet = {"ro.kernel.qemu": "", "ro.boot.qemu": ""}
+        fake = FakeAdb(props=quiet)
+        with self.assertRaisesRegex(ValueError, "--allow-physical"):
+            self.run_shot(fake)
+        self.assertFalse(self.out.exists())
+        for options, word in ((dict(app=APP, language=["ja"], recreate=True), "言語"), (dict(clean_status_bar=True), "ステータスバー")):
+            fake = FakeAdb(props=quiet)
+            with self.subTest(word), self.assertRaisesRegex(ValueError, word):
+                self.run_shot(fake, allow_physical=True, **options)
+            self.assertFalse(any("set-app-locales" in args or "broadcast" in args or "put" in args for args in fake.args()))
+        taken = self.run_shot(FakeAdb(props=quiet), allow_physical=True)
+        self.assertEqual("physical", taken["device"]["kind"])
+        self.assertTrue(any("個人情報" in note for note in taken["notes"]))
+        newer = self.run_shot(FakeAdb(props={"ro.kernel.qemu": "", "ro.boot.qemu": "1"}))
+        self.assertEqual("emulator", newer["device"]["kind"])
 
     def test_the_flag_changes_nothing_for_an_emulator(self):
         without = self.run_shot(FakeAdb())
@@ -1038,7 +1057,8 @@ class LanguageRun(Folders):
             return self.run_shot(fake, **{**options, **kwargs})
 
     def calls(self, *tail):
-        return [["version"], ["devices", "-l"], ["-s", EMULATOR, "shell", "getprop", "sys.boot_completed"],
+        return [["version"], ["devices", "-l"], ["-s", EMULATOR, "shell", "getprop", "ro.kernel.qemu"],
+                ["-s", EMULATOR, "shell", "getprop", "sys.boot_completed"],
                 ["-s", EMULATOR, "shell", "getprop", "ro.build.version.sdk"], ["-s", EMULATOR, "shell", "pidof", APP], *tail]
 
 
