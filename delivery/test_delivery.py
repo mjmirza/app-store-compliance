@@ -537,6 +537,31 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT state FROM operations").fetchone()["state"], "received")
             self.assertEqual(adapter.calls, 1)
 
+    def test_a_rejected_submission_is_closed_and_the_same_build_can_be_sent_again_with_a_new_approval(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "1", "regions": ["JP"]}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track", "console")}
+            state.update(checks=[], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, plan["confirmation"])
+            self.assertEqual(adapter.calls, 1)
+            adapter.remote["state"] = "REJECTED"
+            again = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            self.assertEqual(again["state"], "confirmation_required")
+            self.assertNotEqual(again["confirmation"], plan["confirmation"])
+            closed = db.execute("SELECT state, data FROM operations WHERE action='submit'").fetchall()
+            self.assertEqual([row["state"] for row in closed], ["closed_by_rejection"])
+            self.assertEqual(json.loads(closed[0]["data"])["closed_by"], "REJECTED")
+            dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, again["confirmation"])
+            self.assertEqual(adapter.calls, 2)
+            # Another build in the rejected state does not close the request for this one.
+            adapter.remote.update(state="REJECTED", build="2")
+            other = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            self.assertEqual(other["state"], "reconciliation_required")
+            self.assertEqual(adapter.calls, 2)
+
     def test_saved_authorization_only_applies_to_current_operation(self):
         with self.workspace() as (_, db):
             release = {"id": "fixture", "build": "111", "regions": ["JP"], "publication": "automatic"}
