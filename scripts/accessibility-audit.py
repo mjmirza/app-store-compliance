@@ -824,11 +824,10 @@ def main():
     parser.add_argument("--rule", help="Scan only a specific accessibility rule ID.")
     args = parser.parse_args()
 
+    # A run that read nothing is never reported as Clean: exit 1, as the guard's NOT CHECKED does.
     if not os.path.isdir(args.directory):
-        print(f"Directory not found: {args.directory}")
-        return 0
-
-    ios_files, android_files = scan_files(args.directory)
+        print(f"NOT CHECKED. Directory not found: {args.directory}. Nothing was audited.", file=sys.stderr)
+        return 1
 
     if args.rule and args.rule not in RULE_META:
         print(
@@ -836,6 +835,16 @@ def main():
             file=sys.stderr,
         )
         return 2
+
+    ios_files, android_files = scan_files(args.directory)
+    if not ios_files and not android_files:
+        print("== Accessibility Compliance Audit ==")
+        print(f"Audited directory. {args.directory}")
+        print("Scanned files. iOS=0 Android=0")
+        print("")
+        print("NOT CHECKED. No iOS source (.swift, .m, .h, .plist, .storyboard, .xib) or Android source (.kt, .java, "
+              "XML) was found, outside dependency, build and test folders. Point the audit at the app's project folder.")
+        return 1
 
     rules_to_scan = [args.rule] if args.rule else list(RULE_META.keys())
 
@@ -887,7 +896,7 @@ def main():
     print(f"Summary. critical={crit} high={high} medium={med} low={low}")
     print("Reference. docs/EU-REGULATORY-2026.md and docs/PLATFORM-MECHANICS-2026.md")
 
-    # Exit with 0 on advisory findings since accessibility represents medium store risk
+    # Exit 0 on findings: they are advisory, as accessibility is a medium store risk. 1 means nothing was audited.
     return 0
 
 if __name__ == "__main__":
