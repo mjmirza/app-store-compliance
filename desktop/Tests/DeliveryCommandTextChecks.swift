@@ -1,0 +1,118 @@
+import Foundation
+
+/// 配信画面の言葉と決まりごとの確認（DeliveryCommandText.swift）。画面の組み立てに頼らない部分だけを確かめ、
+/// 画面のファイルは、直した書き方に戻っていないかを文字列で確かめる。
+@main
+struct DeliveryCommandTextChecks {
+    nonisolated(unsafe) static var failures = 0
+
+    static func main() throws {
+        checkOperationNames()
+        checkStoredApprovalConfirmation()
+        checkStartGuideAnswers()
+        checkListReloadQueue()
+        try checkScreenSources()
+
+        if failures > 0 {
+            print("DeliveryCommandTextChecks: \(failures) failure(s)")
+            exit(1)
+        }
+        print("DeliveryCommandTextChecks: ok")
+    }
+
+    /// 履歴に内部の操作名を出さない。
+    static func checkOperationNames() {
+        expect(DeliveryCommandText.operationTitle("authorization-submit") == "審査送信の承認", "names: authorization-submit")
+        expect(DeliveryCommandText.operationTitle("authorization-publish") == "本番公開の承認", "names: authorization-publish")
+        expect(DeliveryCommandText.operationTitle("resume-upload_build") == "自動でできる作業", "names: resume-*")
+        for action in ["store-status", "submit", "publish", "upload-build", "play-edit", "build", "authorization-submit",
+                       "authorization-publish", "listing-draft", "review-draft", "review-watch", "rejection-note", "resume-build"] {
+            let title = DeliveryCommandText.operationTitle(action)
+            expect(title != action && !title.contains("-"), "names: \(action) has a screen name (\(title))")
+        }
+        expect(DeliveryCommandText.operationStatus("approved") == "承認を保存済み", "status: approved")
+        expect(DeliveryCommandText.operationStatus("unknown") == "結果未確定", "status: unknown")
+    }
+
+    /// 保存した承認で送る前の確認は、アプリ名・版・送信先を示し、確認した後にだけ --use-approval を渡す。
+    static func checkStoredApprovalConfirmation() {
+        let submit = StoredApprovalConfirmation(releaseID: "demo/ios/1.2.0/34/production", action: "submit", app: "デモ",
+                                                version: "1.2.0", build: "34", platform: "ios", platformTitle: "iPhone・iPad")
+        expect(submit.arguments == ["submit", "demo/ios/1.2.0/34/production", "--use-approval"], "confirm: submit arguments")
+        expect(submit.message.contains("デモ") && submit.message.contains("1.2.0") && submit.message.contains("ビルド 34"),
+               "confirm: app, version and build are shown (\(submit.message))")
+        expect(submit.message.contains("App Storeの審査"), "confirm: the destination is the review (\(submit.message))")
+        expect(submit.title.contains("審査") && submit.confirmLabel == "審査に送る", "confirm: submit wording")
+        let publish = StoredApprovalConfirmation(releaseID: "demo/android/1.2.0/34/production", action: "publish", app: "デモ",
+                                                 version: "1.2.0", build: "34", platform: "android",
+                                                 platformTitle: "Google Play · 本番")
+        expect(publish.arguments == ["publish", "demo/android/1.2.0/34/production", "--use-approval"], "confirm: publish arguments")
+        expect(publish.message.contains("Google Playでの本番公開"), "confirm: the destination is production (\(publish.message))")
+        expect(publish.title.contains("公開") && publish.confirmLabel == "公開する", "confirm: publish wording")
+        expect(submit.id != publish.id, "confirm: distinct ids")
+    }
+
+    /// 「未記入」を選んだ問いと、まだ触っていない問いを分ける。
+    static func checkStartGuideAnswers() {
+        let defaults: [(key: String, value: String?)] = [
+            (key: "pages_place", value: "github_pages"), (key: "distribution", value: "worldwide"), (key: "name", value: nil),
+        ]
+        let untouched = StartGuideAnswers.encode([:], defaults: defaults)
+        expect(untouched == ["pages_place": "github_pages", "distribution": "worldwide"], "answers: untouched questions take the default (\(untouched))")
+        let blank = StartGuideAnswers.encode(["pages_place": "", "distribution": ""], defaults: defaults)
+        expect(blank.isEmpty, "answers: a chosen 未記入 is not replaced by the default (\(blank))")
+        let mixed = StartGuideAnswers.encode(["pages_place": "", "distribution": "list", "name": "デモ"], defaults: defaults)
+        expect(mixed == ["distribution": "list", "name": "デモ"], "answers: given values are sent as they are (\(mixed))")
+        expect(StartGuideAnswers.blanked(["a": "", "b": "x"], keys: ["a", "b", "c"]) == ["a"], "answers: blanked review rows")
+    }
+
+    /// 実行中に来た一覧の読み直しは捨てず、終わった後に1回だけ行う。
+    static func checkListReloadQueue() {
+        var queue = ListReloadQueue()
+        expect(queue.request(whileBusy: false) && !queue.queued, "reload: runs now when idle")
+        expect(!queue.request(whileBusy: true) && queue.queued, "reload: queued while busy")
+        expect(!queue.request(whileBusy: true), "reload: queued again while busy")
+        expect(queue.take(), "reload: the queued reload runs after the work")
+        expect(!queue.take(), "reload: two requests become one reload")
+    }
+
+    /// 画面と同梱ファイルが、直した書き方に戻っていないこと。
+    static func checkScreenSources() throws {
+        let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        func read(_ path: String) throws -> String {
+            try String(contentsOf: desktop.appendingPathComponent(path), encoding: .utf8)
+        }
+        let view = try read("Sources/SharedDeliveryView.swift")
+        expect(!view.contains("attributesOfItem"), "screen: thumbnails do not read file attributes while drawing")
+        expect(!view.contains("\"--use-approval\""), "screen: stored approvals run only through the confirmation")
+        expect(view.contains("StoredApprovalConfirmation(") && view.contains(".alert(storedApproval"),
+               "screen: the stored approval confirmation is shown")
+        expect(!view.contains("配信エンジンを読み込めませんでした"), "screen: launch and unreadable answers are told apart")
+        expect(view.contains("listQueue.request(whileBusy: busy)") && view.contains("listQueue.take()"),
+               "screen: a list reload during work is queued")
+        expect(view.contains("control: control") && view.contains("runningControl?.cancel()"), "screen: work can be cancelled")
+
+        let usesDefaults = try FileManager.default.contentsOfDirectory(atPath: desktop.appendingPathComponent("Sources").path)
+            .filter { $0.hasSuffix(".swift") }
+            .contains { (try? read("Sources/\($0)"))?.contains("@AppStorage") == true }
+        let privacy = try read("Resources/PrivacyInfo.xcprivacy")
+        expect(!usesDefaults || (privacy.contains("NSPrivacyAccessedAPICategoryUserDefaults") && privacy.contains("CA92.1")),
+               "privacy: @AppStorage is declared as UserDefaults (CA92.1)")
+
+        let build = try read("build.sh")
+        if let validate = build.range(of: "validate-privacy-manifest.py\" \"$here/Resources/PrivacyInfo.xcprivacy\""),
+           let copy = build.range(of: "cp \"$here/Resources/PrivacyInfo.xcprivacy\" \"$privacy_dst\"") {
+            expect(validate.lowerBound < copy.lowerBound, "build.sh: the privacy manifest is validated before it is copied")
+            expect(build.contains("rm -f \"$privacy_dst\""), "build.sh: a failed validation removes the copy")
+        } else {
+            expect(false, "build.sh: privacy manifest validation and copy not found")
+        }
+    }
+
+    static func expect(_ condition: Bool, _ message: @autoclosure () -> String) {
+        if !condition {
+            failures += 1
+            print("FAIL: \(message())")
+        }
+    }
+}
