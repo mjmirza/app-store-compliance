@@ -366,55 +366,85 @@ def release_from(source, profile, value):
     return value
 
 
+_INITIALIZED_DBS = set()
+
+
+def schema_key(db, path):
+    """Which ledger file, and which version of its schema, this process already created the tables in.
+
+    The file's identity tells a replaced ledger (a restore, another workspace) from the one seen before, and
+    schema_version changes whenever a table is created or dropped, so a file overwritten in place with an older
+    ledger, or one whose tables were dropped, is set up again instead of failing with "no such table"."""
+    try:
+        info = path.stat()
+        identity = (str(path), info.st_dev, info.st_ino)
+    except OSError:
+        return None
+    return (*identity, db.execute("PRAGMA schema_version").fetchone()[0])
+
+
 @contextmanager
 def database(folder):
     folder.mkdir(parents=True, mode=0o700, exist_ok=True)
     path = folder / "delivery.sqlite3"
     with closing(sqlite3.connect(path, timeout=10)) as db:
         db.row_factory = sqlite3.Row
-        db.executescript("""
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS evidence (
-                release TEXT NOT NULL REFERENCES releases(id), name TEXT NOT NULL,
-                digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
-                PRIMARY KEY(release, name, digest)
-            );
-            CREATE TABLE IF NOT EXISTS operations (
-                release TEXT NOT NULL REFERENCES releases(id), action TEXT NOT NULL,
-                digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
-                PRIMARY KEY(release, action, digest)
-            );
-            CREATE TABLE IF NOT EXISTS legacy_mac (
-                id TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS test_observations (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id),
-                scope TEXT NOT NULL, stage TEXT NOT NULL, device TEXT NOT NULL,
-                operation TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS test_observations_scope
-                ON test_observations(release, scope, stage, device, operation, id);
-            CREATE TABLE IF NOT EXISTS readbacks (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id), scope TEXT NOT NULL,
-                kind TEXT NOT NULL, subject TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS store_conditions (
-                id INTEGER PRIMARY KEY, scope TEXT NOT NULL, field TEXT NOT NULL,
-                value TEXT NOT NULL, source TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS store_conditions_scope ON store_conditions(scope, field, id);
-            CREATE TABLE IF NOT EXISTS store_states (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL, scope TEXT NOT NULL, item TEXT NOT NULL,
-                value TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, local TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
-            CREATE INDEX IF NOT EXISTS readbacks_release_scope
-                ON readbacks(release, scope, kind, subject, id);
-            CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
-        """)
+        db.execute("PRAGMA foreign_keys = ON")
+        # synchronous is a setting of the connection, not of the file, so every connection sets it. With WAL,
+        # NORMAL keeps the ledger consistent after a crash; only the last commits before a power loss can be lost.
+        db.execute("PRAGMA synchronous = NORMAL")
+        known = schema_key(db, path)
+        if known is None or known not in _INITIALIZED_DBS:
+            try:
+                # Kept in the file. A file system without shared memory keeps the rollback journal instead.
+                db.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.OperationalError:
+                pass
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS evidence (
+                    release TEXT NOT NULL REFERENCES releases(id), name TEXT NOT NULL,
+                    digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
+                    PRIMARY KEY(release, name, digest)
+                );
+                CREATE TABLE IF NOT EXISTS operations (
+                    release TEXT NOT NULL REFERENCES releases(id), action TEXT NOT NULL,
+                    digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
+                    PRIMARY KEY(release, action, digest)
+                );
+                CREATE TABLE IF NOT EXISTS legacy_mac (
+                    id TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS test_observations (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id),
+                    scope TEXT NOT NULL, stage TEXT NOT NULL, device TEXT NOT NULL,
+                    operation TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS test_observations_scope
+                    ON test_observations(release, scope, stage, device, operation, id);
+                CREATE TABLE IF NOT EXISTS readbacks (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id), scope TEXT NOT NULL,
+                    kind TEXT NOT NULL, subject TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS store_conditions (
+                    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, field TEXT NOT NULL,
+                    value TEXT NOT NULL, source TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS store_conditions_scope ON store_conditions(scope, field, id);
+                CREATE TABLE IF NOT EXISTS store_states (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL, scope TEXT NOT NULL, item TEXT NOT NULL,
+                    value TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, local TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
+                CREATE INDEX IF NOT EXISTS readbacks_release_scope
+                    ON readbacks(release, scope, kind, subject, id);
+                CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
+            """)
+            known = schema_key(db, path)
+            if known is not None:
+                _INITIALIZED_DBS.add(known)
         yield db
 
 
