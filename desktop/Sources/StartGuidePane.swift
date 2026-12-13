@@ -7,6 +7,13 @@ struct StartGuideReport: Decodable, Sendable {
         let label: String
     }
 
+    /// A store or device listed beside the choices as coming soon (準備中), with the kind it is shown under.
+    struct ComingSoon: Decodable, Sendable {
+        let value: String
+        let label: String
+        let group: String?
+    }
+
     struct Question: Decodable, Identifiable, Sendable {
         var id: String { key }
         let key: String
@@ -15,10 +22,13 @@ struct StartGuideReport: Decodable, Sendable {
         let options: [Option]
         /// The option taken when the person goes on without choosing (GitHub Pages for the policy place).
         let defaultValue: String?
+        /// Stores listed beside the choices as coming soon (準備中). They are shown only and cannot be chosen.
+        var comingSoon: [ComingSoon]? = nil
 
         enum CodingKeys: String, CodingKey {
             case key, title, hint, options
             case defaultValue = "default"
+            case comingSoon = "coming_soon"
         }
     }
 
@@ -78,9 +88,10 @@ struct StartGuideReport: Decodable, Sendable {
         let value: String
         let label: String
         let evidence: [String]
+        let coming_soon: [ComingSoon]?
 
         var question: Question {
-            Question(key: key, title: title, hint: hint, options: options, defaultValue: value)
+            Question(key: key, title: title, hint: hint, options: options, defaultValue: value, comingSoon: coming_soon)
         }
 
         var shown: String {
@@ -333,6 +344,7 @@ struct StartGuidePane: View {
                             }))
                     }
                 }
+                if let soon = question.comingSoon, !soon.isEmpty { comingSoon(soon) }
             } else if question.options.isEmpty {
                 TextField(question.title, text: answer, prompt: Text(""))
                     .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
@@ -345,6 +357,41 @@ struct StartGuidePane: View {
             }
             if question.key != "platforms" { Text(question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }
+    }
+
+    private struct ComingSoonGroup: Identifiable {
+        let id: String
+        var stores: [StartGuideReport.ComingSoon]
+    }
+
+    /// Stores and devices that are on the way, by kind. They sit with the choices so the person knows they are planned,
+    /// but are drawn smaller, stay off and cannot be switched on until StoreGate supports them.
+    private func comingSoon(_ stores: [StartGuideReport.ComingSoon]) -> some View {
+        let groups = stores.reduce(into: [ComingSoonGroup]()) { groups, store in
+            let kind = store.group ?? ""
+            if let index = groups.firstIndex(where: { $0.id == kind }) {
+                groups[index].stores.append(store)
+            } else {
+                groups.append(ComingSoonGroup(id: kind, stores: [store]))
+            }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("準備中（まだ選べません）").font(.callout).foregroundStyle(Color.subtle)
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    if !group.id.isEmpty { Text(group.id).font(.caption).foregroundStyle(Color.subtle) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 4) {
+                        ForEach(group.stores, id: \.value) { store in
+                            Toggle(store.label, isOn: .constant(false))
+                                .disabled(true)
+                                .accessibilityLabel("\(store.label)、準備中")
+                        }
+                    }
+                    .controlSize(.small)
+                }
+            }
+        }
+        .padding(.top, 6)
     }
 
     private func chooseFolder() {
