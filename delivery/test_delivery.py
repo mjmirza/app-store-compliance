@@ -146,6 +146,14 @@ class DeliveryTests(unittest.TestCase):
             self.assertTrue(any("frame-01" in issue for issue in
                                 inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1]))
             entries.pop()
+            # Inside the tablet sides but longer than Google Play's 2.3:1: refused like the import step refuses it.
+            add("screenshots/google-play/tablet-7/frame-01.png", 1080, 2560, 2)
+            self.assertTrue(any("frame-01" in issue for issue in
+                                inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1]))
+            entries.pop()
+            add("screenshots/google-play/tablet-7/frame-01.png", 1200, 1920, 2)
+            self.assertEqual([], inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1])
+            entries.pop()
             manifest.write_text(json.dumps({"images": entries}))
             shot.write_bytes(shot.read_bytes()[:-1] + b"\x00")
             self.assertTrue(inspect_images(root, "android", ["ja"], "ja", {})[1])

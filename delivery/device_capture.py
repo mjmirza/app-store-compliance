@@ -27,8 +27,10 @@ import hashlib
 import json
 import os
 import plistlib
+import signal
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -330,12 +332,29 @@ def match_language(language, available):
     and `es_419.lproj` (read in the iOS 27.2 simulator on 2026-12-09), while the launch argument is written `pt-BR`. When one
     app has both spellings of a folder, the one with the hyphen is taken. None when the app has no folder for it."""
     folders = {name.lower().replace("_", "-"): name for name in sorted(available, reverse=True)}
-    parts = language.lower().split("-")
-    for count in range(len(parts), 0, -1):
-        found = folders.get("-".join(parts[:count]))
+    for tag in language_candidates(language):
+        found = folders.get(tag)
         if found is not None:
             return found
     return None
+
+
+# Chinese written with a region but no script: the script that region writes in, so `zh-TW` reaches a `zh-Hant` folder and
+# `zh-CN` a `zh-Hans` one. These are the likely subtags of the Unicode CLDR (likelySubtags: zh-TW, zh-HK and zh-MO give
+# zh-Hant, zh-CN and zh-SG give zh-Hans); only regions whose script is settled there are listed, and plain `zh` gets none.
+CHINESE_SCRIPTS = {"tw": "hant", "hk": "hant", "mo": "hant", "cn": "hans", "sg": "hans"}
+
+
+def language_candidates(language):
+    """The folder names, in lowercase with hyphens, that can serve `language`, best first: the exact tag, then shorter ones.
+    For Chinese with a region and no script, the region's script is tried after the exact tag and before plain `zh`."""
+    parts = language.lower().replace("_", "-").split("-")
+    tags = ["-".join(parts[:count]) for count in range(len(parts), 0, -1)]
+    script = CHINESE_SCRIPTS.get(parts[1]) if parts[0] == "zh" and len(parts) > 1 else None
+    if script is not None:
+        full = ["zh", script, *parts[1:]]
+        tags = tags[:-1] + ["-".join(full[:count]) for count in range(len(full), 1, -1)] + ["zh"]
+    return tags
 
 
 def check_app_languages(udid, app, languages):
@@ -633,6 +652,10 @@ def restore_status_bar(udid, bar):
         bar["restore_command"] = f"xcrun simctl status_bar {udid} clear"
 
 
+# The relaunch passes no arguments: it cannot know the ones the app was first started with, so it never claims them back.
+RELAUNCH_ARGUMENTS = "最初に起動したときの起動引数（Xcodeのスキームで付けたものなど）は付けていないため、その引数で動かしていたときは、Xcodeなどからもう一度起動し直してください（画面は起動直後の状態です）。"
+
+
 def restore_app(udid, app, state):
     """Start the app again without a language when it was restarted with one. Says how to do it by hand when that fails."""
     if not state["changed"]:
@@ -752,6 +775,28 @@ def shoot_many(udid, folder, tidy, bar, plan, state, taken):
             folder.rmdir()
 
 
+def terminate(number, frame):
+    raise SystemExit(128 + number)
+
+
+def catch_signals():
+    """Make a terminate or hang-up signal unwind like an interrupt, so the language is put back when the command is stopped.
+    The earlier handlers are returned; nothing is changed away from the main thread, where handlers cannot be set."""
+    saved = {}
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            saved[number] = signal.signal(number, terminate)
+        except ValueError:
+            pass
+    return saved
+
+
+def release_signals(saved):
+    for number, handler in saved.items():
+        if handler is not None:
+            signal.signal(number, handler)
+
+
 def put_back(udid, bar, plan, state):
     """Undo what the shot changed on the device: the app first, then the status bar. Each is tried even if the other fails."""
     try:
@@ -768,6 +813,21 @@ def take(udid, out, tidy, plan=None):
     bar = {"requested": tidy, "changed": False, "restored": None}
     state = {"changed": False, "restored": None}
     taken = []
+    # Said before anything changes, so even a forced stop leaves the way back on the screen.
+    undo = [*([f"xcrun simctl status_bar {udid} clear"] if tidy else []),
+            *([f"xcrun simctl launch --terminate-running-process {udid} {plan['app']}"] if plan is not None else [])]
+    if undo:
+        print("撮影のために端末の表示を一時的に変えます。途中で止まって戻らなかったときは、次で戻せます: " + " ; ".join(undo),
+              file=sys.stderr)
+    # A terminate or hang-up signal unwinds like an interrupt, so the device is put back as it is for Ctrl-C.
+    saved = catch_signals()
+    try:
+        return take_caught(udid, out, tidy, plan, bar, state, taken)
+    finally:
+        release_signals(saved)
+
+
+def take_caught(udid, out, tidy, plan, bar, state, taken):
     try:
         if plan is not None and len(plan["items"]) > 1:
             shoot_many(udid, Path(out), tidy, bar, plan, state, taken)
@@ -816,9 +876,10 @@ def language_notes(plan, shipped, state, files, system=None):
         notes.append(f"アプリを「{items[0]['language']}」で再起動してから撮りました。撮れたのは{after}で、"
                      "再起動前に開いていた画面には戻りません。")
         if state["restored"]:
-            notes.append("撮影後、アプリを言語の指定なしで再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
+            notes.append("撮影後、アプリを言語の指定なしで再起動し直しました。アプリはシミュレータの言語で動きます。"
+                         + RELAUNCH_ARGUMENTS)
         else:
-            notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
+            notes.append("アプリを言語の指定なしで再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
         if items[0]["locale"] is None:
             notes.append("地域（--locale）を渡していないため、地域の書式（短い日付の並び、数値の区切り、通貨など）はシミュレータの設定のままです。"
                          "曜日や月の名前など、文字で書く部分は言語に従って変わることがあります。")
@@ -827,9 +888,10 @@ def language_notes(plan, shipped, state, files, system=None):
         notes.append(f"アプリを{names}の順に、1つずつ再起動して撮りました。撮れたのは各言語での{after}で、"
                      "再起動前に開いていた画面には戻りません。画像は、言語ごとのフォルダに入れました。")
         if state["restored"]:
-            notes.append("全部撮り終えた後、アプリを言語の指定なしで1回だけ再起動し直しました。言語は元に戻っています（画面は起動直後の状態です）。")
+            notes.append("全部撮り終えた後、アプリを言語の指定なしで1回だけ再起動し直しました。アプリはシミュレータの言語で動きます。"
+                         + RELAUNCH_ARGUMENTS)
         else:
-            notes.append("アプリを元の言語で再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
+            notes.append("アプリを言語の指定なしで再起動し直せませんでした。次を実行して戻してください: " + state["restore_command"])
         bare = [item["language"] for item in items if item["locale"] is None]
         if bare:
             notes.append("地域（--locale）を渡していない言語があります: " + "、".join(bare)

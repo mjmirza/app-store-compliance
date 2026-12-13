@@ -375,6 +375,24 @@ class ShotTests(Folders):
             self.run_shot(fake, tidy=True)
         self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
 
+    def test_a_terminate_or_hang_up_signal_clears_the_tidy_and_the_way_back_is_said_first(self):
+        import contextlib
+        import io
+        import os
+        import signal
+        for number in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=number):
+                before = {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)}
+                fake = Fake()
+                told = io.StringIO()
+                with patch("device_capture.grab", side_effect=lambda *a, **k: os.kill(os.getpid(), number)), \
+                     contextlib.redirect_stderr(told), self.assertRaises(SystemExit) as caught:
+                    self.run_shot(fake, tidy=True)
+                self.assertEqual(128 + int(number), caught.exception.code)
+                self.assertEqual(("status_bar", "clear"), fake.subs()[-1])
+                self.assertIn(f"xcrun simctl status_bar {UDID} clear", told.getvalue())
+                self.assertEqual(before, {name: signal.getsignal(name) for name in (signal.SIGTERM, signal.SIGHUP)})
+
     def test_a_clear_that_fails_says_how_to_clear_by_hand_after_a_good_shot(self):
         result = self.run_shot(Fake(clear=1), tidy=True)
         self.assertEqual({"requested": True, "changed": True, "restored": False,
@@ -627,6 +645,17 @@ class LanguageTagTests(unittest.TestCase):
             with self.subTest(language):
                 self.assertEqual(found, device_capture.match_language(language, folders))
 
+    def test_chinese_with_a_region_reaches_the_folder_of_its_script(self):
+        folders = ["en", "zh-Hans", "zh-Hant"]
+        for language, found in (("zh-TW", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh_MO", "zh-Hant"), ("zh-CN", "zh-Hans"),
+                                ("zh-SG", "zh-Hans"), ("ZH-tw", "zh-Hant"), ("zh", None), ("zh-US", None)):
+            with self.subTest(language):
+                self.assertEqual(found, device_capture.match_language(language, folders))
+        # A folder named for the region itself still wins, and a script folder with the region is taken before the bare one.
+        self.assertEqual("zh_TW", device_capture.match_language("zh-TW", ["zh-Hant", "zh_TW"]))
+        self.assertEqual("zh-Hant-HK", device_capture.match_language("zh-HK", ["zh-Hant", "zh-Hant-HK"]))
+        self.assertEqual("zh", device_capture.match_language("zh-TW", ["zh", "en"]))
+
     def test_when_an_app_has_both_spellings_of_a_folder_the_hyphen_one_is_taken_in_either_order(self):
         for folders in (["pt-BR", "pt_BR"], ["pt_BR", "pt-BR"]):
             with self.subTest(folders):
@@ -759,8 +788,10 @@ class RelaunchTests(Languages):
 
     def test_the_result_says_what_changed_and_what_did_not(self):
         notes = " ".join(self.go(self.fake())["notes"])
-        for word in ("再起動してから撮りました", "再起動前に開いていた画面には戻りません", "言語は元に戻っています", "シミュレータ本体の言語は変えていません"):
+        for word in ("再起動してから撮りました", "再起動前に開いていた画面には戻りません", "言語の指定なしで再起動し直しました", "最初に起動したときの起動引数", "シミュレータ本体の言語は変えていません"):
             self.assertIn(word, notes)
+        # The relaunch drops the arguments the app was first started with, so the note never says it is back as it was.
+        self.assertNotIn("元に戻っています", notes)
 
     def test_every_launch_stops_the_running_copy_and_none_blocks_or_writes_a_file(self):
         fake = self.fake()
