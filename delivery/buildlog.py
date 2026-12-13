@@ -11,8 +11,12 @@ MASK = "***"
 KEEP_LOGS = 5
 SECTION_BYTES = 1_000_000
 EXCERPT_LINES = 8
-SECRET_ENV = re.compile(r"PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|PRIVATE|SIGNIN|CONTACT|KEY_CONTENT|_KEY$|_PASS$|AUTH(?!OR)", re.I)
+SECRET_ENV = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|CREDENTIAL|PRIVATE|SIGNIN|CONTACT|KEY_CONTENT|_KEY$|_PASS$"
+                        r"|_PW$|^PW_|_PW_|_B64$|_BASE64$|AUTH(?!OR)", re.I)
 PROPERTIES_NAME = re.compile(r"(?:key|keystore|[\w.-]*signing[\w.-]*)\.properties\Z", re.I)
+# Build settings that hold signing values beside ordinary ones: only the values of secret-looking keys are taken.
+SHARED_PROPERTIES = re.compile(r"(?:gradle|local)\.properties\Z", re.I)
+SECRET_PROPERTY = re.compile(r"pass|secret|token|credential|private|key|auth|(?:^|[._-])pw(?:$|[._-])", re.I)
 SKIPPED_FOLDERS = {"build", ".build", "node_modules", "Pods", ".git", ".gradle", ".dart_tool", "DerivedData"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 SECRET_WORD = r"(?:password|passwd|pwd|secret|token|api[_-]?key|credential|storepass|keypass|private[_-]?key)"
@@ -20,26 +24,32 @@ PATTERNS = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), MASK),
     (re.compile(r"(?i)(authorization:\s*(?:bearer|basic|token)\s+)\S+"), r"\1" + MASK),
     (re.compile(r"(?i)(--?(?:storepass|keypass|ks-pass|key-pass|password|token|secret)(?:\s*=\s*|\s+))\S+"), r"\1" + MASK),
-    (re.compile(r"(?i)([\w.-]*" + SECRET_WORD + r"[\w.-]*[\"']?\s*[=:]\s*)(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;]+)"), r"\1" + MASK),
+    # The name before the secret word is left as it is, so the match starts at the word. `name = value`, `name: value`
+    # and Groovy's method-call form `storePassword 'value'` (only a quoted value, so prose and getenv(...) stay).
+    # (?=(x))\2 takes the name's tail without giving any of it back (Python 3.9 has no possessive quantifier).
+    (re.compile(r"(?i)(" + SECRET_WORD + r"(?=([\w.-]{0,40}))\2(?:[\"']?[ \t]*[=:]\s*|[ \t]+(?=[\"'])))"
+                r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;]+)"), r"\1" + MASK),
     (re.compile(r"\bpass:[^\s\"']+"), "pass:" + MASK),
     (re.compile(r"op://[^\s\"']+"), "op://" + MASK),
-    (re.compile(r"eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), MASK),
+    (re.compile(r"(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), MASK),
     (re.compile(r"\b(?:ya29\.[\w.-]+|gh[pousr]_[A-Za-z0-9]{20,}|AIza[\w-]{30,})"), MASK),
     (re.compile(r"(https?://)[^/\s:@]+:[^/\s@]+@"), r"\1" + MASK + "@"),
-    (re.compile(r"[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), MASK),
+    (re.compile(r"(?<![\w.+-])[\w.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}"), MASK),
 )
 
 
 def property_values(path):
-    """Values of a signing properties file, read only to mask them. File and folder locations are left readable."""
+    """Values of a signing properties file, read only to mask them. File and folder locations are left readable.
+    In gradle.properties and local.properties only the values of secret-looking keys are taken."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
+    shared = bool(SHARED_PROPERTIES.match(Path(path).name))
     values = []
     for line in text.splitlines():
         match = re.match(r"\s*([^#!\s=:][^=:]*?)\s*[=:]\s*(.*?)\s*$", line)
-        if match and not re.search(r"file|path|dir", match[1], re.I):
+        if match and not re.search(r"file|path|dir", match[1], re.I) and (not shared or SECRET_PROPERTY.search(match[1])):
             values.append(match[2])
     return values
 
@@ -51,7 +61,7 @@ def property_files(repo, argvs, environment):
         if len(Path(folder).relative_to(root).parts) >= 3:
             folders.clear()
         folders[:] = [name for name in folders if name not in SKIPPED_FOLDERS]
-        found.update(Path(folder) / name for name in files if PROPERTIES_NAME.match(name))
+        found.update(Path(folder) / name for name in files if PROPERTIES_NAME.match(name) or SHARED_PROPERTIES.match(name))
     named = [token for argv in argvs for token in argv] + [value for value in environment.values()]
     for value in named:
         value = value.rsplit("=", 1)[-1]
