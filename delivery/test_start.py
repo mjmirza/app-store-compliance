@@ -284,10 +284,16 @@ class StartTests(unittest.TestCase):
 
     def test_coming_soon_stores_are_listed_with_the_choices_but_cannot_be_chosen(self):
         asked = self.start()["round"]["questions"][0]
-        soon = {row["value"]: row["label"] for row in asked["coming_soon"]}
-        self.assertEqual({"chrome_web_store", "microsoft_store", "edge_addons", "firefox_addons"}, set(soon))
+        soon = {row["value"]: row for row in asked["coming_soon"]}
+        self.assertLessEqual({"chrome_web_store", "edge_addons", "firefox_addons", "safari_extension", "microsoft_store", "steam",
+                              "galaxy_store", "japan_alternative", "watchos", "wear_os"}, set(soon))
+        self.assertEqual(len(soon), len(asked["coming_soon"]))
+        self.assertFalse(set(soon) & set(guide.PLATFORMS))
+        self.assertTrue(all(row["label"] and row["group"] for row in soon.values()))
+        self.assertEqual("拡張機能", soon["safari_extension"]["group"])
         self.assertIn("準備中", asked["hint"])
-        for answer, store in (("chrome_web_store", "Chrome ウェブストア"), ("ios,microsoft_store", "Microsoft Store")):
+        for answer, store in (("chrome_web_store", "Chrome ウェブストア"), ("ios,microsoft_store", "Microsoft Store"),
+                              ("steam", "Steam"), ("android,safari_extension", "Safari 拡張（App Store）")):
             with self.subTest(answer=answer):
                 with self.assertRaises(ValueError) as caught:
                     self.start({"platforms": answer})

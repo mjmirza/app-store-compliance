@@ -7,6 +7,13 @@ struct StartGuideReport: Decodable, Sendable {
         let label: String
     }
 
+    /// A store or device listed beside the choices as coming soon (準備中), with the kind it is shown under.
+    struct ComingSoon: Decodable, Sendable {
+        let value: String
+        let label: String
+        let group: String?
+    }
+
     struct Question: Decodable, Identifiable, Sendable {
         var id: String { key }
         let key: String
@@ -16,7 +23,7 @@ struct StartGuideReport: Decodable, Sendable {
         /// The option taken when the person goes on without choosing (GitHub Pages for the policy place).
         let defaultValue: String?
         /// Stores listed beside the choices as coming soon (準備中). They are shown only and cannot be chosen.
-        var comingSoon: [Option]? = nil
+        var comingSoon: [ComingSoon]? = nil
 
         enum CodingKeys: String, CodingKey {
             case key, title, hint, options
@@ -81,7 +88,7 @@ struct StartGuideReport: Decodable, Sendable {
         let value: String
         let label: String
         let evidence: [String]
-        let coming_soon: [Option]?
+        let coming_soon: [ComingSoon]?
 
         var question: Question {
             Question(key: key, title: title, hint: hint, options: options, defaultValue: value, comingSoon: coming_soon)
@@ -346,20 +353,39 @@ struct StartGuidePane: View {
         }
     }
 
-    /// Stores that are on the way. They sit with the choices so the person knows they are planned, but stay off and
-    /// cannot be switched on until StoreGate supports them.
-    private func comingSoon(_ stores: [StartGuideReport.Option]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("準備中（まだ選べません）").font(.caption).foregroundStyle(Color.subtle)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), alignment: .leading)], alignment: .leading, spacing: 6) {
-                ForEach(stores, id: \.value) { store in
-                    Toggle(store.label, isOn: .constant(false))
-                        .disabled(true)
-                        .accessibilityLabel("\(store.label)、準備中")
+    private struct ComingSoonGroup: Identifiable {
+        let id: String
+        var stores: [StartGuideReport.ComingSoon]
+    }
+
+    /// Stores and devices that are on the way, by kind. They sit with the choices so the person knows they are planned,
+    /// but are drawn smaller, stay off and cannot be switched on until StoreGate supports them.
+    private func comingSoon(_ stores: [StartGuideReport.ComingSoon]) -> some View {
+        let groups = stores.reduce(into: [ComingSoonGroup]()) { groups, store in
+            let kind = store.group ?? ""
+            if let index = groups.firstIndex(where: { $0.id == kind }) {
+                groups[index].stores.append(store)
+            } else {
+                groups.append(ComingSoonGroup(id: kind, stores: [store]))
+            }
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("準備中（まだ選べません）").font(.callout).foregroundStyle(Color.subtle)
+            ForEach(groups) { group in
+                VStack(alignment: .leading, spacing: 4) {
+                    if !group.id.isEmpty { Text(group.id).font(.caption).foregroundStyle(Color.subtle) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 170), alignment: .leading)], alignment: .leading, spacing: 4) {
+                        ForEach(group.stores, id: \.value) { store in
+                            Toggle(store.label, isOn: .constant(false))
+                                .disabled(true)
+                                .accessibilityLabel("\(store.label)、準備中")
+                        }
+                    }
+                    .controlSize(.small)
                 }
             }
         }
-        .padding(.top, 4)
+        .padding(.top, 6)
     }
 
     private func chooseFolder() {
