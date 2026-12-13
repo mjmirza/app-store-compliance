@@ -45,6 +45,7 @@ from pathlib import Path
 
 import device_capture
 import play_sizes
+import png_pixels
 import screenshot_sizes
 import store_locales
 from assets import MANIFEST, PNG, SLOTS, inspect_images, inspect_png
@@ -55,6 +56,14 @@ FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # a language code is a f
 SOURCE_LIMIT = device_capture.FILE_LIMIT
 OUTPUT_LIMIT = 8 * 1024 * 1024  # what assets.inspect_images accepts for a screenshot
 PER_SLOT = 10  # what assets.inspect_images accepts as the order of a screenshot
+
+
+def slot_limit(platform, slot):
+    """How many pictures one slot takes: Google Play's own counts (assets.PLAY_COUNTS) for Android, PER_SLOT otherwise."""
+    if platform == "android":
+        from assets import PLAY_COUNTS
+        return PLAY_COUNTS.get(slot, (0, PER_SLOT))[1]
+    return PER_SLOT
 SCREENSHOTS = "02_images/screenshots/apple"
 APPLE_SLOTS = sorted(set(SLOTS["ios"].values()))
 # StoreGate's own convention for the two iPhone folders (not a value from Apple): `iphone` holds the Dynamic Island large
@@ -168,6 +177,10 @@ def strip_alpha(data):
         raise ValueError("透明色の指定（tRNS）があります。透過のない画像にしてください。")
     if color != 6:
         raise ValueError("RGB（アルファなし）またはRGBAのPNGだけ取り込めます。")
+    # The header's size is checked before inflating: a small file can name a size whose pixels would take gigabytes.
+    if png_pixels.too_many_pixels(width, height):
+        raise ValueError(f"画素が多すぎるため（{width}x{height}）、アルファを外せません。"
+                         f"{png_pixels.PIXEL_LIMIT:,}画素まで、1辺{png_pixels.ROW_LIMIT:,}画素までの画像だけ扱います。")
     expected = height * (1 + 4 * width)
     inflater = zlib.decompressobj()
     try:
@@ -546,15 +559,17 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
             refused.append({"source": str(path), "reason": f"同じ画像が、すでに{where} {code} / {item['slot']} の"
                                                            f"{number_before}枚目にあります。"})
             continue
-        most = 1 if item["slot"] == FEATURE_SLOT else PER_SLOT
-        for order in range(1, most + 1):
+        # Google Play's own counts (assets.PLAY_COUNTS) give the feature graphic folder one picture per language.
+        limit = slot_limit(platform, item["slot"])
+        for order in range(1, limit + 1):
             relative = f"{base}/{item['slot']}/{code}/shot-{order:02d}.png"
             if (code, item["slot"], order) not in taken and relative not in listed and not os.path.lexists(root / relative):
                 break
         else:
-            refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{most}枚あります。"
+            refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{limit}枚あります"
+                                                           + ("（Google Playの上限）。" if platform == "android" else "。")
                                                            + ("フィーチャーグラフィックは言語ごとに1枚です。入れ替えるときは、古い画像を素材パックと"
-                                                              "マニフェストから外してください。" if most == 1 else "")})
+                                                              "マニフェストから外してください。" if item["slot"] == FEATURE_SLOT else "")})
             continue
         taken.add((code, item["slot"], order))
         present[(code, item["slot"], item["sha256"])] = (order, "この取り込みの")

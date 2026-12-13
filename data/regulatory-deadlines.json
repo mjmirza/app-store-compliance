@@ -283,16 +283,17 @@
       "id": "US-AL-ASAA",
       "jurisdiction": "Alabama (USA State)",
       "law": "Alabama HB 161 (App Store Accountability Act)",
-      "requirement": "App stores verify age category, link minors to a parent account, and obtain verifiable parental consent per download and in-app purchase. Effective 1 January 2027 per HB 161 Section 14 (enrolled text). Accounts in existence on 2 October 2026 must be age-verified with consent before 1 October 2027.",
+      "requirement": "App stores verify age category, link minors to a parent account, and obtain verifiable parental consent per download and in-app purchase. Developers verify age category and consent through the store's data-sharing methods. Effective 1 January 2027 per HB 161 Section 15 (enrolled text). Accounts that existed on 2 October 2026 must be brought into compliance before 1 October 2027 (Section 2). The Attorney General adopts the rules and is the only enforcer, up to 7,500 dollars per violation.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.2, references/rules/privacy.md",
       "priority": "critical",
-      "source_url": "https://fpf.org/blog/comparing-enacted-app-store-accountability-acts/",
-      "verified_on": "2026-11-14",
-      "source_note": "Secondary comparison by the Future of Privacy Forum. The enrolled Alabama bill was not read."
+      "source_url": "https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/2026RS/HB161-enr.pdf",
+      "verified_on": "2026-12-13",
+      "source_note": "Enrolled HB 161 read on the Alabama Legislature site on 2026-12-13. The governor's signing date and any court challenge were not read on a primary source.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.2"
     },
     {
       "id": "US-CA-CPRA",
@@ -300,14 +301,16 @@
       "law": "California CPRA (CPPA 2026 Regulations)",
       "requirement": "Honoring Global Privacy Control (GPC), privacy policy/notice at collection, opt-out of sale/sharing/profiling, and sensitive personal info limits.",
       "effective_date": "2026-01-01",
-      "grace_period": "automated decision-making from 2027-04-01; cybersecurity audits from 2028-04-01",
+      "grace_period": "automated decision-making technology from 2027-01-01 (11 CCR 7200(b)); first cybersecurity audit reports from 2028-04-01 by revenue tier (7121(a))",
       "mandatory_date": "2026-01-01",
       "enforcement_date": "2026-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md",
       "priority": "high",
       "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md",
       "source_url": "https://cppa.ca.gov/regulations/ccpa_updates.html",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "CPPA regulations page and the approved regulation text (ccpa_updates_cyber_risk_admt_appr_text.pdf), read on 2026-12-13.",
+      "history": "grace_period gave 2027-04-01 for automated decision-making until 2026-12-13. Corrected to 2027-01-01: section 7200(b) of the approved text requires a business using ADMT for a significant decision before 1 January 2027 to comply by that date."
     },
     {
       "id": "US-IL-BIPA",
@@ -746,7 +749,9 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/16909972?hl=en",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "Play Console Help (the store operator's own pages, primary for Google Play's rules only). The Developer Program Deadlines table 12921780 lists 27 January 2027 for the contacts, location button, and geofencing foreground-service changes, announced 15 April 2026. Policy page 16909972 says effective 27 January 2027. Both read on 2026-12-13.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on"
     },
     {
       "id": "GOOGLE-TECH-QUALITY-FEB-2027",
@@ -972,30 +977,35 @@
       "id": "UK-DMCCA-SUBSCRIPTIONS-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime",
-      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft commencement instrument, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, states 1 January 2027 but had not been made on 14 November 2026, so the day stays provisional until it is.",
+      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026 (SI 2026/1275) are made and come into force on 1 January 2027 (regulation 1(2)), with consequential amendments in SI 2026/1279.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/payments.md",
       "priority": "high",
-      "source_url": "https://www.gov.uk/government/news/pm-starts-roll-out-of-everyday-fixes-on-the-cost-of-living-ending-rip-off-discounts-and-subscription-traps",
-      "verified_on": "2026-11-14"
+      "source_url": "https://www.legislation.gov.uk/uksi/2026/1275/regulation/1/made",
+      "verified_on": "2026-12-13",
+      "source_note": "SI 2026/1275 as made, read on legislation.gov.uk on 2026-12-13 (published 9 December 2026). SI 2026/1279 found by title search on the same site. No separate commencement instrument for Part 4 Chapter 2 was found by title search, which is not proof that none exists. Whether the rules reach only contracts made from 1 January 2027 rests on secondary sources and is not stated here.",
+      "history": "Until 2026-12-13 the day was provisional: the draft regulations named 1 January 2027 but had not been made on 14 November 2026. Confirmed by the made instrument on 2026-12-13, date unchanged.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1"
     },
     {
       "id": "UK-OSA-APP-STORES-REPORT-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Online Safety Act 2023, Ofcom statutory report on the use of app stores by children",
-      "requirement": "Ofcom publishes its report on app stores by January 2027. It feeds the Secretary of State decision on whether app stores are brought into scope of the Online Safety Act. Watch item, no direct developer duty yet.",
-      "effective_date": "2027-01-31",
+      "requirement": "Ofcom's report on the use of app stores by children under section 161 of the Online Safety Act was due by January 2027 and was published on 29 October 2026. It finds app stores could make greater use of highly effective age assurance, and leaves to the government whether app stores are brought into regulation. App stores are not regulated services under the Act. Watch item, no direct developer duty.",
+      "effective_date": "2026-10-29",
       "grace_period": "none",
-      "mandatory_date": "2027-01-31",
-      "enforcement_date": "2027-01-31",
+      "mandatory_date": "2026-10-29",
+      "enforcement_date": "2026-10-29",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1",
       "priority": "medium",
-      "source_url": "https://www.ofcom.org.uk/online-safety/illegal-and-harmful-content/roadmap-to-regulation",
-      "verified_on": "2026-09-05",
-      "source_note": "Ofcom serves a browser challenge to scripted reads. This date is when the citation was added after a headed browser read, re-read it at the next sweep."
+      "source_url": "https://www.ofcom.org.uk/online-safety/protecting-children/report-on-the-use-of-app-stores-by-children",
+      "verified_on": "2026-12-13",
+      "source_note": "Ofcom report page (published 29 October 2026), read on 2026-12-13 with an ordinary request. The section 161 text on legislation.gov.uk returned not found for the section URL and was not read.",
+      "history": "effective_date, mandatory_date and enforcement_date were 2027-01-31, the end of the January 2027 window on the Ofcom roadmap read on 2026-09-05. Changed to 2026-10-29 on 2026-12-13, the day Ofcom published the report.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1"
     },
     {
       "id": "UK-UNDER16-SOCIAL-MEDIA-2027",
@@ -1047,7 +1057,7 @@
       "id": "EU-DATA-ACT-SWITCHING-2027",
       "jurisdiction": "European Union (EU)",
       "law": "Data Act, Regulation (EU) 2023/2854, Article 29(1)",
-      "requirement": "Providers of data processing services charge zero for a customer switching away. Legacy indefinite or long-dated contracts concluded on or before 12 September 2025 must meet Chapter IV unfair-terms rules by 12 September 2027.",
+      "requirement": "From 12 January 2027 providers of data processing services charge no switching charges (Article 29(1)), ending the period from 11 January 2024 in which reduced charges were allowed (Article 29(2)). Chapter IV unfair-terms rules apply from 12 September 2027 to contracts concluded on or before 12 September 2025 that are of indefinite duration or due to expire at least 10 years from 11 January 2024 (Article 50).",
       "effective_date": "2027-01-12",
       "grace_period": "none",
       "mandatory_date": "2027-01-12",
@@ -1055,8 +1065,9 @@
       "affected_repository_sections": "docs/EU-REGULATORY-2026.md section 5",
       "priority": "medium",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202302854",
-      "verified_on": "2026-11-14",
-      "source_note": "EUR-Lex serves scripted clients an empty page, so the text was read through the Publications Office CELLAR record for CELEX 32023R2854."
+      "verified_on": "2026-12-13",
+      "source_note": "EUR-Lex HTML of Regulation (EU) 2023/2854 read directly on 2026-12-13 (earlier reads went through the CELLAR record). The Digital Omnibus proposal (2025/0360(COD)), which would amend the Data Act, was not adopted on the European Parliament Legislative Train page updated 20 November 2026.",
+      "absorbed_into": "docs/EU-REGULATORY-2026.md section 5"
     },
     {
       "id": "EU-EIDAS-WALLET-ACCEPTANCE-2027",
@@ -1244,15 +1255,18 @@
       "id": "BR-ANPD-ECA-ENFORCEMENT-2027",
       "jurisdiction": "Brazil",
       "law": "ANPD Digital ECA roadmap, Etapa II and III",
-      "requirement": "ANPD publishes guidance and normative parameters on age-assurance mechanisms from August 2026 with adaptation through November 2026, and starts active enforcement of the Digital ECA age-assurance obligations from January 2027.",
+      "requirement": "ANPD publishes guidance and normative parameters on age-assurance mechanisms from August 2026 with adaptation through November 2026, and its enforcement stage (Etapa III) on the Digital ECA age-assurance obligations runs from 18 March 2027.",
       "effective_date": "2026-08-01",
       "grace_period": "none",
-      "mandatory_date": "2027-01-01",
-      "enforcement_date": "2027-01-01",
+      "mandatory_date": "2027-03-18",
+      "enforcement_date": "2027-03-18",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md",
       "priority": "high",
       "source_url": "https://www.gov.br/anpd/pt-br/assuntos/eca-digital",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "ANPD ECA Digital page (gov.br, last modified 9 December 2026), cronograma read on 2026-12-13.",
+      "history": "mandatory_date and enforcement_date were 2027-01-01, from the roadmap read on 2026-11-14 that put enforcement in January 2027. Changed to 2027-03-18 on 2026-12-13: the ANPD page, modified 9 December 2026, now dates Etapa III enforcement actions from 18 March 2027.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.3"
     },
     {
       "id": "US-TAKE-IT-DOWN-ACT-2026",
@@ -1273,35 +1287,39 @@
       "id": "US-CA-AB1043-AGE-SIGNAL-2027",
       "jurisdiction": "California (USA State)",
       "law": "AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9",
-      "requirement": "Operating systems and app stores collect age at setup and expose an age-bracket signal by API. Developers request and use the signal. Operative 1 January 2027.",
+      "requirement": "Operative 1 January 2027 (Civil Code 1798.505). Operating systems collect age at account setup and give a requesting developer an age-bracket signal by API. Developers request the signal when the app is downloaded and launched and treat it as the primary indicator of age. For devices set up before 1 January 2027, operating systems offer the interface before 1 July 2027, and developers of apps updated on or after 1 January 2026 and downloaded before then request the signal before 1 July 2027.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md",
       "priority": "critical",
-      "source_url": "https://leginfo.legislature.ca.gov/faces/billNavClient.xhtml?bill_id=202520260AB1043",
-      "verified_on": "2026-11-14"
+      "source_url": "https://leginfo.legislature.ca.gov/faces/codes_displayText.xhtml?lawCode=CIV&division=3.&title=1.81.9.&part=4.&chapter=&article=",
+      "verified_on": "2026-12-13",
+      "source_note": "Civil Code Title 1.81.9 on leginfo, read on 2026-12-13. Every section still shows only Stats. 2025, Ch. 675, so it had not been amended. Court challenges were not checked.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-SB976-ADDICTIVE-FEEDS-2027",
       "jurisdiction": "California (USA State)",
       "law": "SB 976, Protecting Our Kids from Social Media Addiction Act, Health and Safety Code sections 27001 to 27006",
-      "requirement": "From 1 January 2027 treat every user as a minor unless age assurance reasonably determines otherwise before serving an addictive feed or sending notifications between midnight and 6am or during school hours. AG age-assurance regulations due the same day.",
+      "requirement": "From 1 January 2027 an operator may serve an addictive feed, or send notifications between midnight and 6am or between 8am and 3pm on weekdays from September to May, only to a user it has reasonably determined is not a minor, including under the Attorney General's regulations, or with verifiable parental consent (Health and Safety Code 27001(a)(1)(B) and 27002(a)(2)). The AG age-assurance and parental-consent regulations are due by 1 January 2027 and were still in review on the AG page last modified 15 September 2026.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "high",
-      "source_url": "https://oag.ca.gov/sb976",
-      "verified_on": "2026-11-14"
+      "source_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?lawCode=HSC&sectionNum=27001.",
+      "verified_on": "2026-12-13",
+      "source_note": "Health and Safety Code 27001 and 27002 on leginfo, and the AG SB 976 rulemaking page (notice published 15 May 2026), read on 2026-12-13. Whether the regulations were adopted after 15 September 2026, and the status of the NetChoice litigation, were not checked.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-AB56-WARNING-LABEL-2027",
       "jurisdiction": "California (USA State)",
       "law": "AB 56, Health and Safety Code Chapter 25 from section 28000",
-      "requirement": "Covered social media platforms display the Surgeon General black-box warning daily on first use, again after three cumulative hours, then hourly. Operative 1 January 2027.",
+      "requirement": "Operative 1 January 2027 (Health and Safety Code 28002(f)). A covered platform shows the Surgeon General black-box warning each day on first access, for at least 10 seconds over at least 25 percent of the screen unless dismissed, then after three hours of cumulative active use and at least hourly after that, for 30 seconds over at least 75 percent of the screen with no bypass. Not required for a user reasonably determined to be over 17.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
@@ -1309,7 +1327,9 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "high",
       "source_url": "https://leginfo.legislature.ca.gov/faces/billNavClient.xhtml?bill_id=202520260AB56",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "Chaptered AB 56 (Chapter 671, Statutes of 2025) read on leginfo on 2026-12-13. Court challenges were not checked.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-CPPA-ADMT-2027",
@@ -1323,7 +1343,9 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md",
       "priority": "high",
       "source_url": "https://cppa.ca.gov/regulations/ccpa_updates.html",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "CPPA regulations page and the approved regulation text (ccpa_updates_cyber_risk_admt_appr_text.pdf) read on 2026-12-13. Section 7200(b) requires a business using automated decision-making technology for a significant decision before 1 January 2027 to comply by that date. This settles the 1 April 2027 date that docs/GLOBAL-REGULATORY-2026.md section 2.4 used to give.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-SB243-COMPANION-CHATBOT-2027",
@@ -1342,23 +1364,24 @@
     {
       "id": "US-NY-SAFE-FOR-KIDS-2027",
       "jurisdiction": "New York (USA State)",
-      "law": "Stop Addictive Feeds Exploitation (SAFE) for Kids Act, AG final rules published 29 July 2026",
-      "requirement": "From 25 January 2027 restrict addictive feeds and midnight-to-6am notifications for minors absent verifiable parental consent, using certified age assurance.",
+      "law": "Stop Addictive Feeds Exploitation (SAFE) for Kids Act and the AG final rules, 13 NYCRR Part 700, published 29 July 2026",
+      "requirement": "From 25 January 2027 an addictive online platform (user-generated content where users spend at least 20 percent of their time on addictive feeds) serves no addictive feed and sends no notifications from midnight to 6am to a user unless age assurance shows the user is not a minor or a parent has given verifiable consent. It offers at least one age assurance method other than government ID, tests accuracy every year and keeps the results for 10 years, and deletes or de-identifies age data after use.",
       "effective_date": "2027-01-25",
       "grace_period": "none",
       "mandatory_date": "2027-01-25",
       "enforcement_date": "2027-01-25",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "critical",
-      "source_url": "https://ag.ny.gov/",
-      "verified_on": "2026-11-14",
-      "source_note": "Attorney General home page. The deep link to the final rules was not recorded."
+      "source_url": "https://ag.ny.gov/press-release/2026/attorney-general-james-and-governor-hochul-release-final-safe-kids-act-rules",
+      "verified_on": "2026-12-13",
+      "source_note": "NY AG press release of 28 July 2026, read on 2026-12-13. It says the final rules were published in the State Register on 29 July 2026 and the Act takes effect 180 days later on 25 January 2027. The rule text is at ag.ny.gov/safe-for-kids-act-final-rule.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-VT-AADC-2027",
       "jurisdiction": "Vermont (USA State)",
       "law": "Age-Appropriate Design Code Act, Act 63",
-      "requirement": "Highest-privacy defaults for minors, minimised collection, no late-night push notifications, AG age-assurance rules apply. Effective 1 January 2027. Rulemaking comments due 2 October 2026.",
+      "requirement": "Effective 1 January 2027 (9 V.S.A. 2449a et seq., Act 63 of 2025). Covered businesses set a covered minor's privacy settings to the highest level by default, including no push notifications at all, and delete or unpublish a social media account within 15 days of a request. Attorney General rules on design practices that lead to compulsive use and on age assurance take effect the same day.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
@@ -1366,21 +1389,25 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
       "source_url": "https://ago.vermont.gov/vermont-age-appropriate-design-code-rulemaking",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "9 V.S.A. 2449d on the Vermont Statutes Online (including 2026 session actions) and the AG rulemaking page with revised drafts dated 19 October 2026, both read on 2026-12-13. Whether the rules were finally adopted, and any court challenge, were not checked.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-WA-HB2225-COMPANION-CHATBOT-2027",
       "jurisdiction": "Washington (USA State)",
       "law": "HB 2225, Chapter 168, Laws of 2026, regulating artificial intelligence companion chatbots",
-      "requirement": "Companion chatbot disclosure and minor protections, including an hourly disclosure for continuing minor use. Effective 1 January 2027.",
+      "requirement": "Effective 1 January 2027 (Chapter 168, Laws of 2026). Operators disclose that an AI companion chatbot is not human at the start and at least every three hours, or every hour for a known minor or a minor-directed chatbot, stop it from claiming to be human, prevent sexually explicit content and manipulative engagement techniques for minors, and run and publish a self-harm and suicidal-ideation protocol. Violations are enforced under the Consumer Protection Act.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/guidelines/by-app-type/ai-and-generative-apps.md",
       "priority": "high",
-      "source_url": "https://app.leg.wa.gov/billsummary?BillNumber=2225&Year=2026",
-      "verified_on": "2026-11-14"
+      "source_url": "https://lawfilesext.leg.wa.gov/biennium/2025-26/Pdf/Bills/Session%20Laws/House/2225-S.SL.pdf",
+      "verified_on": "2026-12-13",
+      "source_note": "Washington session law (signed 24 March 2026) and the bill summary page, read on 2026-12-13.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-CO-SB26-051-AGE-SIGNAL-2028",
@@ -1400,16 +1427,17 @@
       "id": "US-OK-SB546-PRIVACY-2027",
       "jurisdiction": "Oklahoma (USA State)",
       "law": "SB 546, Oklahoma Consumer Data Privacy Act",
-      "requirement": "Honour access, correction, deletion, portability, and opt-out of sale, targeted advertising, and profiling from 1 January 2027.",
+      "requirement": "From 1 January 2027 a controller that processes personal data of at least 100,000 Oklahoma consumers, or of at least 25,000 while deriving over half of gross revenue from selling it, honours requests to access, correct, delete, and port personal data and to opt out of targeted advertising, sale, and profiling, answers within 45 days, and processes a known child's data under COPPA. The Attorney General gives 30 days to cure before an action.",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/rules/privacy.md",
       "priority": "medium",
-      "source_url": "https://okhouse.gov/posts/news-20260323_2",
-      "verified_on": "2026-11-14",
-      "source_note": "Oklahoma House press release. The enrolled bill was not read."
+      "source_url": "https://www.oklegislature.gov/BillInfo.aspx?Bill=SB546&Session=2600",
+      "verified_on": "2026-12-13",
+      "source_note": "Oklahoma Legislature bill record (approved by the Governor on 20 March 2026) and the enrolled text (Section 22, effective 1 January 2027), read on 2026-12-13.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "APPLE-IPHONE-DUO-LAUNCH",
@@ -1445,21 +1473,24 @@
       "id": "APPLE-AGE-RATING-LOCATION-DATING-2027",
       "jurisdiction": "Apple App Store (Global)",
       "law": "Apple age rating content descriptors, Shared Location and Dating and Relationships (Apple Developer news yxkh08us)",
-      "requirement": "From 16 November 2026 the App Store Connect age rating questionnaire asks whether the app includes Shared Location (sharing real-world location with another person or group) and Dating and Relationships (features that enable dating or relationship connections between real people). Every app must complete both declarations by 12 January 2027, and any update or questionnaire change before then must answer them. Dating and Relationships sets a minimum age rating of 18+.",
-      "effective_date": "2026-11-16",
+      "requirement": "From 19 November 2026 the App Store Connect age rating questionnaire asks whether the app includes Shared Location (sharing real-world location with another person or group) and Dating and Relationships (features that enable dating or relationship connections between real people, or a virtual companion that engages a user in sexual or romantic content). Every app must complete both declarations by 12 January 2027, and any update or questionnaire change must answer them. Dating and Relationships sets a minimum age rating of 18+. In Brazil, Shared Location gives A16 and Dating and Relationships A18, and a lower official rating can be requested from the Ministry of Justice and Public Security.",
+      "effective_date": "2026-11-19",
       "grace_period": "none",
       "mandatory_date": "2027-01-12",
       "enforcement_date": "2027-01-12",
       "affected_repository_sections": "docs/APPLE.md 2026 changes you must act on",
       "priority": "high",
-      "source_url": "https://developer.apple.com/news/?id=yxkh08us",
-      "verified_on": "2026-11-14"
+      "source_url": "https://developer.apple.com/help/app-store-connect/release-notes/",
+      "verified_on": "2026-12-13",
+      "source_note": "App Store Connect release notes entry of 19 November 2026 and Apple Developer news yxkh08us of 2 November 2026 (Apple's own pages, primary for App Store rules only), read on 2026-12-13.",
+      "history": "effective_date was 2026-11-16, from the news post of 2 November 2026. Changed to 2026-11-19 on 2026-12-13: the release notes entry of 19 November 2026 says the questions start that day. The 12 January 2027 deadline is unchanged.",
+      "absorbed_into": "docs/APPLE.md 2026 changes you must act on"
     },
     {
       "id": "APPLE-DEVELOPER-ID-SUBCA-EXPIRY-2027",
       "jurisdiction": "Apple App Store (Global)",
       "law": "Original Developer ID Certification Authority (Sub-CA) expiry (Apple Developer news w4atic4c)",
-      "requirement": "The original Developer ID Sub-CA expires on 1 February 2027 and certificates it issued stop working that day. Generate a replacement Developer ID certificate from the Developer ID Certification Authority (G2) and re-sign every installer package distributed outside the Mac App Store before then.",
+      "requirement": "The original Developer ID Sub-CA expires on 1 February 2027. Installer packages (.pkg) signed with a certificate it issued no longer install from that day, so generate a Developer ID certificate from the Developer ID Certification Authority (G2) and re-sign them before then, choosing the G2 Sub-CA when asked for the intermediary (Xcode 11.4 or earlier must be updated first). Mac apps already signed and notarized with a secure timestamp keep working and need no action.",
       "effective_date": "2026-10-01",
       "grace_period": "none",
       "mandatory_date": "2027-02-01",
@@ -1467,7 +1498,9 @@
       "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 1.1",
       "priority": "high",
       "source_url": "https://developer.apple.com/news/?id=w4atic4c",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "Apple Developer news w4atic4c of 1 October 2026 (Apple's own page, primary for Apple's rules only), read on 2026-12-13.",
+      "absorbed_into": "docs/PLATFORM-MECHANICS-2026.md section 1.1"
     },
     {
       "id": "GOOGLE-JAPAN-PAYMENTS-AUTHORIZATION-2026",
@@ -1496,7 +1529,9 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds",
       "priority": "medium",
       "source_url": "https://support.google.com/googleplay/android-developer/table/12921780",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-13",
+      "source_note": "Play Console Help Developer Program Deadlines table 12921780 (the store operator's own page, primary for Google Play's rules only), read on 2026-12-13. It lists 27 January 2027 for the Subscriptions policy (answer 9900533) with detail page answer 18204939, announced 29 October 2026.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on"
     },
     {
       "id": "GOOGLE-APPFUNCTIONS-POLICY-2027",
@@ -1546,16 +1581,17 @@
       "id": "ID-PP-TUNAS-SELF-ASSESSMENT-2026",
       "jurisdiction": "Indonesia",
       "law": "Government Regulation No. 17 of 2025 (PP TUNAS) and Minister of Communication and Digital Regulation No. 9 of 2026",
-      "requirement": "Every electronic system operator must complete the child-protection self-assessment for each product, service, and feature by 31 December 2026. Kemkomdigi says it can designate a product that misses the deadline as high-risk directly, which brings the stricter high-risk obligations.",
+      "requirement": "Every electronic system operator must complete the child-protection self-assessment for each product, service, and feature by 31 December 2026, after earlier deadlines of 6 June and 30 June 2026. After the date the government can set the risk profile itself for an operator that did not finish. On 6 September 2026 it had verified profiles for 60 products, services, or features (22 high-risk, 38 low-risk).",
       "effective_date": "2026-12-31",
       "grace_period": "none",
       "mandatory_date": "2026-12-31",
       "enforcement_date": "2026-12-31",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.11, references/rules/safety.md",
       "priority": "high",
-      "source_url": "https://portal.komdigi.go.id/kanal-publik/berita-kini/10541",
-      "verified_on": "2026-11-15",
-      "source_note": "Kemkomdigi press release of 14 September 2026. The portal serves a bot check to scripted reads, so it was read through a browser-equivalent fetch."
+      "source_url": "https://infopublik.id/kategori/pp-tunas/988959/komdigi-dorong-platform-digital-segera-lakukan-self-assessment-pp-tunas",
+      "verified_on": "2026-12-13",
+      "source_note": "InfoPublik, the ministry's public-communication portal, article of 14 September 2026 read on 2026-12-13, with its PP TUNAS headlines through December 2026 showing no further extension. The Kemkomdigi release (portal.komdigi.go.id 10541) serves a bot check and was not read again. The earlier 6 June and 30 June 2026 dates come from secondary reports (bisnis.com).",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.11"
     },
     {
       "id": "KR-PIPA-AI-DATA-REUSE-2027",
@@ -1576,7 +1612,7 @@
       "id": "APPLE-ODR-UPLOAD-BLOCK-2027",
       "jurisdiction": "Apple App Store (Global)",
       "law": "App Store Connect release notes, 12 November 2026",
-      "requirement": "Starting in early 2027, App Store Connect will no longer accept uploads containing On-Demand Resources from new apps or apps that have never used this feature. Migrating to Background Assets is recommended. Apple has published no exact day, so 1 January 2027 is the earliest possible date, kept only as a reminder to migrate early. It is not Apple's enforcement date. From that day the deadline checker lists it as passed, which is the intended prompt to confirm the real date, and the entry must be replaced when Apple names one. Apps that already use On-Demand Resources are not named in the block.",
+      "requirement": "Starting in early 2027, App Store Connect will no longer accept uploads containing On-Demand Resources from new apps or apps that have never used this feature. Migrating to Background Assets is recommended. On 13 December 2026 Apple still had not named a day, so 1 January 2027 is the earliest possible date, kept as a reminder to migrate early and not as Apple's enforcement date. Update this entry when Apple names the day. Apps that already use On-Demand Resources are not named in the block.",
       "effective_date": "2026-11-12",
       "grace_period": "until early 2027",
       "mandatory_date": "2027-01-01",
@@ -1584,7 +1620,9 @@
       "affected_repository_sections": "docs/APPLE.md, data/rejection-patterns.json APPLE-ODR-DEPRECATED-27",
       "priority": "high",
       "source_url": "https://developer.apple.com/help/app-store-connect/release-notes/",
-      "verified_on": "2026-11-15"
+      "verified_on": "2026-12-13",
+      "source_note": "App Store Connect release notes (Apple's own page, primary for App Store rules only), entries through 10 December 2026, read on 2026-12-13. The 12 November 2026 entry still says early 2027 with no day.",
+      "absorbed_into": "docs/APPLE.md 2026 changes you must act on, data/rejection-patterns.json APPLE-ODR-DEPRECATED-27"
     },
     {
       "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS13",

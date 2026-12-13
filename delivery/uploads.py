@@ -7,6 +7,7 @@ Either one alone means the browser cannot carry the file. This module says so be
 fallback into a planned step for the person (reveal in Finder, drag and drop, read back), never a failure.
 Nothing here reads file contents, touches the network, or copies a secret.
 """
+import os
 import shlex
 import shutil
 from pathlib import Path
@@ -21,11 +22,21 @@ SHRINK_HINTS = ("R8によるコード縮小とリソース縮小を有効にす�
                 "画像はWebPなどの圧縮形式にする")  # proposals only: the app owner decides
 
 
-def is_secret(path):
-    path = Path(path)
+def secret_name(path):
     name = path.name.lower()
     return (path.suffix.lower() in SECRET_SUFFIXES or name in SECRET_NAMES or name.startswith(".env")
             or any(word in name for word in SECRET_WORDS))
+
+
+def is_secret(path):
+    """By the name given and, through any link, by the name of the file it reaches."""
+    path = Path(path)
+    if secret_name(path):
+        return True
+    try:
+        return secret_name(path.resolve())
+    except (OSError, RuntimeError):
+        return True
 
 
 def inside(path, roots):
@@ -110,19 +121,31 @@ def shrink_options(rows):
 
 
 def stage(paths, folder):
-    """Copy non-secret files into a folder the session can read. This fixes the scope reason only, never the 10 MB one."""
+    """Copy non-secret files into a folder the session can read. This fixes the scope reason only, never the 10 MB one.
+
+    Paths keep their place below the folder the files share, so two files of one name (phone/01.png, tablet-7/01.png)
+    never land on each other. A link is never followed, and a copy is never written over a file already there."""
     folder = Path(folder)
-    copied, refused = [], []
+    copied, refused, collided = [], [], []
+    usable = []
     for raw in paths:
-        path = Path(raw)
-        if is_secret(path) or not path.is_file():
+        path = Path(raw).expanduser()
+        if path.is_symlink() or is_secret(path) or not path.is_file():
             refused.append(path.name)
+        else:
+            usable.append(path.absolute())
+    base = Path(os.path.commonpath([str(path.parent) for path in usable])) if usable else None
+    taken = set()
+    for path in usable:
+        target = folder / path.relative_to(base)
+        if target in taken or target.exists() or target.is_symlink():
+            collided.append(str(path.relative_to(base)))
             continue
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / path.name
-        shutil.copy2(path, target)
+        taken.add(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target, follow_symlinks=False)
         copied.append(str(target))
-    return {"copied": copied, "refused": refused}
+    return {"copied": copied, "refused": refused, **({"collided": collided} if collided else {})}
 
 
 def plan(paths, destination, readable_roots=None, limit=BROWSER_LIMIT_BYTES):

@@ -1087,7 +1087,7 @@ STORE_IDS = {
         "bundletool": (None, "bundletool の JAR の場所（絶対パス）", "本人が取得したJARのパス。ファイルの中身は読み込みません。"),
         "provider": (TOKEN, "Play Consoleのアカウント名の識別子", "プロファイル内で使う半角の識別子（例 my-play-account）。"),
         "auth_env": (re.compile(r"[A-Z_][A-Z0-9_]{0,63}\Z"), "認証情報を渡す環境変数の名前",
-                     "サービスアカウントJSONの場所を入れる環境変数の「名前」だけを登録します。値やJSONは入力しません。"),
+                     "サービスアカウント鍵のJSON（1Passwordから `op run` で中身を渡すか、ファイルの場所）を入れる環境変数の「名前」だけを登録します。値やJSONは入力しません。"),
     },
 }
 

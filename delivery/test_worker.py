@@ -233,14 +233,16 @@ class ResidentWorkerProcessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             process = self.spawn(folder)
             self.read_line(process)
-            # tester-check reads the addresses from standard input. In the worker it must read nothing, and the
-            # list request written right behind it must still be answered.
+            # tester-check reads the addresses from standard input. In the worker that input carries the requests, so
+            # it is refused with the reason (a count of zero would look like an answer), and the list request written
+            # right behind it is still answered.
             process.stdin.write(lines([{"args": ["tester-check"]}, {"args": ["list"]}]))
             process.stdin.flush()
             checked = json.loads(self.read_line(process))
             listed = json.loads(self.read_line(process))
             self.finish(process)
-        self.assertNotIn("error", checked)
+        self.assertIn("単発の実行", checked["error"])
+        self.assertNotIn("testers", checked)
         self.assertEqual(listed, {"legacy": [], "releases": []})
 
     def test_output_of_a_command_or_its_child_process_never_reaches_the_answers(self):

@@ -6,15 +6,18 @@ import importlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
 from contextlib import closing, contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import appleauth
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from buildlog import BuildLog, secret_values
@@ -589,7 +592,8 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
         "source": source_rules,
         "build_preflight": [identity, source, target.get("preflight")] +
                            ([target["java_home"]] if target.get("java_home") else []),
-        "metadata": [identity, listing, target["locales"], listing_rules],
+        "metadata": [identity, listing, target["locales"], listing_rules,
+                     *(["review_notes"] if review_notes_required(target, release) else [])],
         "account": store,
         "declaration_plan": [store, declared, terms],
         "device": [identity, artifact_digest],
@@ -683,11 +687,20 @@ def artifact_signature(path):
     file, or of every entry of an archive folder. The change time cannot be set back by a program."""
     def one(item):
         info = item.lstat()
-        return [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns]
-    if path.is_dir() and not path.is_symlink():
-        return [str(path.resolve()), one(path),
-                *([item.relative_to(path).as_posix(), one(item)] for item in sorted(path.rglob("*")))]
-    return [str(path.resolve()), one(path)]
+        row = [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns]
+        if stat.S_ISLNK(info.st_mode):
+            # A link keeps its own times when the file it points to is rebuilt, so the target is read as well.
+            try:
+                real = item.stat()
+                row += [real.st_dev, real.st_ino, real.st_size, real.st_mode, real.st_mtime_ns, real.st_ctime_ns]
+            except OSError:
+                row.append(None)
+        return row
+    real = path.resolve()
+    if real.is_dir():
+        return [str(real), one(path),
+                *([item.relative_to(real).as_posix(), one(item)] for item in sorted(real.rglob("*")))]
+    return [str(real), one(path)]
 
 
 def artifact_check_key(path, target, jdk, memo):
@@ -695,7 +708,7 @@ def artifact_check_key(path, target, jdk, memo):
     own verification code. Any change gives another key."""
     if "verifier" not in memo:
         memo["verifier"] = [digest(ROOT / name) for name in ARTIFACT_VERIFIER_FILES]
-    return fingerprint([1, artifact_signature(path), target, jdk, memo["verifier"]])
+    return fingerprint([2, artifact_signature(path), target, jdk, memo["verifier"]])
 
 
 def saved_artifact_check(db, key):
@@ -1080,6 +1093,25 @@ def start_missing(folder, db, args):
                                   "kept_unchanged": kept, "releases_updated": carried}}
 
 
+VERSION_STATE_ITEMS = (*storestate.DECLARATION_ITEMS,
+                       *(item for item, (_, level) in storestate.OWN_ITEMS.items() if level == "release"))
+
+
+def version_scopes(db, release):
+    """The scopes a release's own store readings sit under: the current target's version scope, and the one each saved
+    version-level reading was written with (setting a store ID later changes the app scope)."""
+    marks = ",".join("?" * len(VERSION_STATE_ITEMS))
+    scopes = {row["scope"] for row in db.execute(
+        f"SELECT DISTINCT scope FROM store_states WHERE release=? AND item IN ({marks}) AND item NOT IN ({','.join('?' * len(storestate.DECLARATION_ITEMS))})",
+        (release["id"], *VERSION_STATE_ITEMS, *storestate.DECLARATION_ITEMS))}
+    try:
+        target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+        scopes.add(fingerprint([readback_scope(target), release["id"]]))
+    except (KeyError, ValueError, TypeError):
+        pass
+    return sorted(scopes)
+
+
 def archive_releases(folder, db, args):
     """版を一覧から外す（既定）、戻す、または確認つきで台帳から消す。台帳は書き換えるが、ストアには何も送らない。"""
     if args.app:
@@ -1094,19 +1126,30 @@ def archive_releases(folder, db, args):
             raise ValueError("--restore と --delete は同時に指定できません。")
         if not args.confirm_delete:
             return {"archive": {"state": "confirm_required", "releases": ids,
-                                "message": "完全な削除です。版の記録・証跡・読み戻し・テスト結果を台帳から消し、元に戻せません（プロファイルとファイルは残ります）。"
+                                "message": "完全な削除です。版の記録・証跡・読み戻し・テスト結果と、この版について画面から読み戻した申告・条件を台帳から消し、元に戻せません"
+                                           "（プロファイル、ファイル、アカウント・契約などアプリ単位の読み戻しは残ります）。"
                                            "一覧から外すだけなら `archive` だけで足ります。消すなら同じIDを --confirm-delete に渡してください。"}}
         if args.confirm_delete != args.id:
             raise ValueError("--confirm-delete には、対象と同じIDを渡してください。")
         with lock(folder / (rows[0]["app"] + ".lock")), db:
-            for identifier in ids:
+            for release in rows:
+                identifier = release["id"]
                 for table in ("evidence", "operations", "test_observations", "readbacks"):
                     db.execute(f"DELETE FROM {table} WHERE release=?", (identifier,))
+                # Readings kept for this version (declarations, listing text, pricing, the version's store conditions)
+                # go with it, so registering the same ID again starts clean. Readings about the app itself (account,
+                # agreements, the health or finance declarations) stay: the app and its profile are not removed.
+                for scope in version_scopes(db, release):
+                    db.execute("DELETE FROM store_conditions WHERE scope=?", (scope,))
+                db.execute(f"DELETE FROM store_states WHERE release=? AND item IN ({','.join('?' * len(VERSION_STATE_ITEMS))})",
+                           (identifier, *VERSION_STATE_ITEMS))
                 db.execute("DELETE FROM releases WHERE id=?", (identifier,))
         return {"archive": {"state": "deleted", "releases": ids}}
     changed = []
     with lock(folder / (rows[0]["app"] + ".lock")):
-        for release in rows:
+        for identifier in ids:
+            # Read again under the lock: another command may have saved the release since it was listed above.
+            release = fetch(db, "releases", identifier)
             if bool(release.get("archived")) == (not args.restore):
                 continue
             if args.restore:
@@ -1197,16 +1240,44 @@ def record_store_state(db, target, release, args):
     elif item in storestate.DECLARATION_ITEMS:
         save_conditions(db, target, release, argparse.Namespace(
             values_json=json.dumps({"declarations": {item: value}}), source=args.source))
-        app_scope, _ = store_state_scopes(target, release)
-        storestate.save(db, release, app_scope, item, value, console_source(args.source, target), note, "", now())
+        _, release_scope = store_state_scopes(target, release)
+        storestate.save(db, release, release_scope, item, value, console_source(args.source, target), note, "", now())
     else:
         source = console_source(args.source, target, app_required=True)
+        if item == "listing_text" and not store_state_inputs(release, None)["listing_text"]:
+            raise ValueError("掲載文の読み戻しは、版に掲載文のフォルダ（metadata）を登録してから記録してください。"
+                             "照合した手元の掲載文がないと、あとで掲載文を変えても記録が古くなったと分かりません。")
         app_scope, release_scope = store_state_scopes(target, release)
         scope = app_scope if storestate.OWN_ITEMS[item][1] == "app" else release_scope
         storestate.save(db, release, scope, item, value, source, note,
                         store_state_inputs(release, None).get(item, ""), now())
     return {"recorded": {"item": item, "value": value}, "store_states": store_state_report(db, target, release),
             "rule": "画面から読み戻した記録です。承認・送信・公開の代わりにはなりません。"}
+
+
+# How long a reading of the account and the agreements stands in for the person's own confirmation of a version.
+# StoreGate's own choice, not a store rule: an agreement can lapse or need renewal, so an old reading is asked again.
+ACCOUNT_READING_DAYS = 30
+
+
+def account_reading_current(entry, target, release, *, app_page=False):
+    """True when a saved account or agreements reading was taken after this version was registered, within
+    ACCOUNT_READING_DAYS, and, for the account, on the target app's own console page."""
+    try:
+        observed = datetime.fromisoformat(entry["observed_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if entry.get("unavailable_since") or datetime.now(timezone.utc) - observed > timedelta(days=ACCOUNT_READING_DAYS):
+        return False
+    registered = release.get("registered_at")
+    if registered and observed < datetime.fromisoformat(registered):
+        return False
+    if app_page:
+        try:
+            console_source(entry.get("source") or "", target, app_required=True)
+        except ValueError:
+            return False
+    return True
 
 
 def observed_intake(release, target, conditions):
@@ -1246,8 +1317,11 @@ def attach_workflow(db, target, release, state, keys=None):
     account_condition = conditions.get("account", {}).get("value")
     agreement_condition = conditions.get("agreements", {}).get("value")
     account_check = next((item for item in state["checks"] if item["name"] == "account"), None)
-    if account_check and account_check["state"] in {"pending", "stale"} and account_condition == "ready" and agreement_condition == "active":
-        account_check.update(state="pass", message="対象アプリに紐づくアカウントと契約を管理画面で確認済みです。")
+    if (account_check and account_check["state"] == "pending" and account_condition == "ready" and agreement_condition == "active"
+            and account_reading_current(conditions["account"], target, release, app_page=True)
+            and account_reading_current(conditions["agreements"], target, release)):
+        account_check.update(state="pass", message="対象アプリに紐づくアカウントと契約を、この版の登録後に管理画面で確認済みです。",
+                             observed_at=min(conditions["account"]["observed_at"], conditions["agreements"]["observed_at"]))
     if account_condition in {"sign_in", "identity", "restricted"} or agreement_condition == "action_required":
         state["checks"].append(finding("account_setup", "blocked", "管理画面で認証、本人確認または規約・契約への対応が必要です。"))
     declarations = conditions.get("declarations", {}).get("fields", {})
@@ -1630,6 +1704,16 @@ def audit_build_preflight(db, profile, release, target, key, folder=None):
                 message = "\n".join([message, "出力の末尾:", *("  " + row for row in log.excerpt), f"ログ: {log.path}"])
     except ValueError as exc:
         outcome, message = "blocked", str(exc)
+    except subprocess.TimeoutExpired as exc:
+        outcome, message = "blocked", "登録された事前検査が時間内に終わりませんでした。コマンドと実行環境を確認してください。"
+        if folder is not None:
+            log = build_log(folder, release, profile["repo"], [exc.cmd if isinstance(exc.cmd, list) else []], None)
+            log.add("ビルド前検査", exc.cmd if isinstance(exc.cmd, list) else [], None, exc.output)
+            message += f"\nログ: {log.path}"
+    except OSError as exc:
+        # The command could not be started (permission, a broken interpreter line...): recorded, never a crash.
+        outcome = "blocked"
+        message = f"登録された事前検査を実行できません（{exc.strerror or type(exc).__name__}）。コマンドと実行権限を確認してください。"
     record(db, release, "build_preflight", key, outcome, {"message": message})
 
 def audit_source(db, profile, release, target, artifact, key):
@@ -1657,10 +1741,15 @@ def audit_source(db, profile, release, target, artifact, key):
            {"message": text or "ガードの実行結果を確認してください。", "findings": findings, "audit_complete": complete, **sdk_evidence})
 
 
+def review_notes_required(target, release):
+    """A first Apple production submission is audited with its App Review notes; changing `first` changes the audit."""
+    return target["platform"] != "android" and release["track"] == "production" and release.get("first") is True
+
+
 def audit_metadata(db, release, target, key):
     cmd = [sys.executable, str(ROOT / "scripts/metadata-audit.py"), release["metadata"],
            "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls", "--release-check"]
-    if target["platform"] != "android" and release["track"] == "production" and release.get("first") is True:
+    if review_notes_required(target, release):
         cmd.append("--require-review-notes")
     meta = run(cmd, timeout=240)
     state = {0: "pass", 2: "blocked"}.get(meta.returncode, "not_checked")
@@ -1715,6 +1804,17 @@ def build(db, profile, release, folder):
         record_build(db, release, "verified", {"log": str(log.path)} if log.path else {})
     state, _ = snapshot(db, profile, release)
     return state
+
+
+def transporter_problem(target):
+    """What stops iTMSTransporter before it sends anything, found before the attempt is recorded."""
+    if not shutil.which("xcrun"):
+        return "xcrun が見つかりません。Xcodeのコマンドラインツールを入れてから upload-build を実行してください。"
+    if not appleauth.transporter_key(target.get("transporter_key_id")):
+        return (f"Transporterは AuthKey_{target.get('transporter_key_id')}.p8 を private_keys、~/private_keys、~/.private_keys、"
+                "~/.appstoreconnect/private_keys のどれかからしか読みません（環境変数や STOREGATE_ASC_KEY_PATH は読みません）。"
+                "鍵の置き場所を本人が決めてから実行してください。鍵の中身はチャットやリポジトリに貼らないでください。")
+    return None
 
 
 def build_log(folder, release, repo, argvs, environment):
@@ -1839,6 +1939,21 @@ def operation_statuses(db, release):
             entry["remoteState"] = json.loads(row["data"]).get("state")
         operations.append(entry)
     return operations
+
+
+def discard_play_edits(db, release, adapter, keep=None):
+    """Throw away every uncommitted Play edit the ledger holds for the release except `keep` (a digest).
+    StoreGate never commits an edit, so this never touches what is published. Returns how many were thrown away."""
+    gone = 0
+    for row in history(db, release, "play-edit"):
+        if row["digest"] == keep or row["state"] == "discarded":
+            continue
+        edit = json.loads(row["data"]).get("edit")
+        if edit:
+            adapter.discard_edit(edit)
+        save_operation(db, release, "play-edit", row["digest"], "discarded", {"edit": edit} if edit else {})
+        gone += 1
+    return gone
 
 
 def save_operation(db, release, action, digest, state, data):
@@ -2000,7 +2115,11 @@ def sync_apple_review(adapter, release, target):
         except StoreError as error:
             left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
         else:
-            done["review_signin"] = adapter.sync_review_signin(release, True, signin)["state"]
+            saved = adapter.sync_review_signin(release, True, signin)
+            done["review_signin"] = saved["state"]
+            if "password" in saved:
+                # The password is sent and never read back: say so instead of letting it look verified.
+                done["review_signin_password"] = saved["password"]
     return {**done, **({"skipped": left} if left else {})}
 
 
@@ -2154,6 +2273,16 @@ def submit_with_saved_approval(folder, db, release):
     return row
 
 
+def rejected_since(action, details, remote, release):
+    """True when the store shows this same version rejected, so an earlier submit request of it has ended."""
+    before = details.get("before") or {}
+    if action != "submit" or remote.get("state") not in REVIEW_REJECTED:
+        return False
+    if before.get("version_id") and remote.get("version_id") and before["version_id"] != remote["version_id"]:
+        return False
+    return not remote.get("build") or str(remote["build"]) == str(release["build"])
+
+
 def dispatch_store(db, release, action, adapter, state=None, keys=None, approval=None, target=None, *,
                    save_approval=False, use_approval=False):
     from stores import StoreError
@@ -2167,6 +2296,12 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         return {"remote": remote, "console": state["console"]}
     for previous in history(db, release, action):
         details = json.loads(previous["data"])
+        if previous["state"] in {"running", "unknown", "requested", "received"} and rejected_since(action, details, remote, release):
+            # The store rejected this version after the request: that request is over. A new submission of the same
+            # build needs its own approval, because the state it is compared with (`before`) is the rejection now.
+            save_operation(db, release, action, previous["digest"], "closed_by_rejection",
+                           {**details, "closed_by": remote.get("state"), "closed_at": now()})
+            continue
         if previous["state"] in {"running", "unknown", "requested"}:
             if adapter.reconciled(action, details["before"], remote, release, details):
                 save_operation(db, release, action, previous["digest"], "received", details)
@@ -2381,7 +2516,8 @@ UPLOAD_DESTINATION = {"android": "Play Consoleの対象トラックのリリー�
 
 
 def upload_plan(release, files=None, readable_roots=None, stage_dir=None):
-    """Read-only: size and place of what must go through a store screen, and the planned manual step if a browser tool cannot carry it."""
+    """Size and place of what must go through a store screen, and the planned manual step if a browser tool cannot carry it.
+    Read-only, except that `stage_dir` copies the non-secret files into that folder."""
     paths = list(files or ([release["artifact"]] if release.get("artifact") else []))
     if not paths:
         return {"route": "none", "summary": "アップロードする成果物が未登録です。署名済み成果物を登録してください。"}
@@ -2389,7 +2525,8 @@ def upload_plan(release, files=None, readable_roots=None, stage_dir=None):
     result = uploads.plan(paths, destination, readable_roots or None)
     if stage_dir:
         result["staged"] = uploads.stage(paths, stage_dir)
-        result["staged"]["note"] = "コピーで解決するのは読める範囲の問題だけです。10MB以上は手動のドラッグ＆ドロップが必要です。鍵・認証情報はコピーしません。"
+        result["staged"]["note"] = ("コピーで解決するのは読める範囲の問題だけです。10MB以上は手動のドラッグ＆ドロップが必要です。鍵・認証情報とリンクはコピーせず、"
+                                    "同じ名前のファイルは元の場所の構造のまま置き、既にあるファイルには上書きしません（collided）。")
     return result
 
 
@@ -2751,7 +2888,7 @@ def build_parser():
     looked.add_argument("--published-version", help="手入力した公開中の版。指定すると照合する")
     looked.add_argument("--bundle", help="手入力したBundle ID。指定すると照合する")
     previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
-    previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
+    previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ（フォルダでは、名前が「.」で始まるファイルとフォルダ、たとえば ._clip.mov は読まない）")
     previewed.add_argument("--kind", choices=("iphone", "ipad", "mac", "tv", "vision"), help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")
@@ -2828,7 +2965,7 @@ def build_parser():
     precheck = commands.add_parser("preflight", help="配布設定を診断し、初回に必要な確認を表示する")
     precheck.add_argument("id")
     precheck.add_argument("--store", action="store_true", help="対象ストアを読み取り照会する")
-    plan_upload = commands.add_parser("upload-plan", help="ストア画面へ渡すファイルの大きさと場所を点検し、ブラウザで渡せないときの手動手順を表示する（読み取りだけ）")
+    plan_upload = commands.add_parser("upload-plan", help="ストア画面へ渡すファイルの大きさと場所を点検し、ブラウザで渡せないときの手動手順を表示する（--stage-dir を付けたときだけコピーし、それ以外は読み取りだけ）")
     plan_upload.add_argument("id")
     plan_upload.add_argument("--file", action="append", help="点検するファイル（複数可）。省略すると登録済みの成果物")
     plan_upload.add_argument("--readable-root", action="append", help="ブラウザ操作が読める作業フォルダ（複数可）。省略すると未確認として扱う")
@@ -2939,6 +3076,9 @@ def build_parser():
             permission.add_argument("--approve")
             permission.add_argument("--save-approval", help="確認済みの操作を保存する。ストアには送信しない")
             permission.add_argument("--use-approval", action="store_true", help="同じ影響範囲の保存済み承認で実行する")
+        if name == "draft":
+            command.add_argument("--discard-edit", action="store_true",
+                                 help="Google Playの未確定の編集を捨てるだけ（commitしていないので公開中の内容は変わらない）")
         if name == "attest":
             command.add_argument("check", choices=[*MANUAL, "publication", "declaration_plan"])
             command.add_argument("--outcome", default="pass", choices=("pass", "blocked"))
@@ -3231,6 +3371,8 @@ def execute(folder, db, args, *, already_locked=False):
             elif not supplied & {"regions", "region_scope"} and release["track"] == "production" and release_defaults(db) == WORLDWIDE:
                 release["region_scope"] = WORLDWIDE
             release["registration_identity"] = identity
+            # When the version was first registered: a store reading taken before it says nothing about this version.
+            release["registered_at"] = (previous or {}).get("registered_at") or now()
             save_config(db, "releases", release)
         target = profile["targets"][release["platform"]]
         return {"id": release["id"], "intake": checklist(release, target),
@@ -3481,9 +3623,15 @@ def execute(folder, db, args, *, already_locked=False):
             elif result.returncode:
                 raise ValueError(f"再撮影の終了コードは {result.returncode} です。")
             return snapshot(db, profile, release)[0]
-        from stores import Apple, Google, play_listing, play_release_notes
+        from stores import Apple, Google, StoreError, play_listing, play_release_notes
         state, keys = snapshot(db, profile, release)
         android = release["platform"] == "android"
+        if command == "draft" and getattr(args, "discard_edit", False):
+            if not android:
+                raise ValueError("--discard-edit はGoogle Playの版で使います。")
+            gone = discard_play_edits(db, release, Google(target))
+            return {"state": "edits_discarded", "discarded": gone,
+                    "note": "未確定の編集だけを捨てました。StoreGateは編集をcommitしないため、公開中の内容は変わりません。"}
         if command == "draft" and android and (not target.get("play_staging") or release["track"] == "production"):
             require_ready(state, {item["name"] for item in state["checks"]} - {"screenshots", "metadata"})
             return {"state": "console_required", "console": state["console"], "images": state["images"],
@@ -3526,16 +3674,29 @@ def execute(folder, db, args, *, already_locked=False):
                     raise ValueError("ストアのビルド紐づけを読み戻せません。")
                 save_operation(db, release, "upload-build", sha, "verified", {})
                 return {"state": "build_verified", "build": release["build"], "remote": readback}
-            if known:
+            # A Transporter run that ended with an error code and left no build in the store may be sent again; a run
+            # whose end is not known (still running, cut off) is reconciled with the store first.
+            if known and known[0]["state"] != "failed":
                 raise ValueError("Transporterの送信結果が未確定です。App Store Connectのビルド処理を照会してください。")
             argv = adapter.transporter(path)
+            if problem := transporter_problem(target):
+                raise ValueError(problem)
             if digest(path) != sha:
                 raise ValueError("投入前に成果物が変更されました。")
+            log = build_log(folder, release, profile.get("repo") or folder, [argv], None)
             save_operation(db, release, "upload-build", sha, "running", {})
-            result = run(argv, timeout=3600)
+            try:
+                result = run(argv, timeout=3600, merge=True)
+            except subprocess.TimeoutExpired as exc:
+                log.add("Transporter", argv, None, exc.output)
+                save_operation(db, release, "upload-build", sha, "unknown", {"log": str(log.path)})
+                raise ValueError(f"Transporterが時間内に終わりませんでした。App Store Connectのビルド処理を照会してください。ログ: {log.path}") from None
             if result.returncode:
-                save_operation(db, release, "upload-build", sha, "unknown", {})
-                raise ValueError("Transporterの送信結果を確認できません。対象版のストア状態を照会してください。")
+                log.add("Transporter", argv, result.returncode, result.stdout)
+                save_operation(db, release, "upload-build", sha, "failed", {"log": str(log.path), "returncode": result.returncode})
+                tail = "\n".join(log.excerpt)
+                raise ValueError(f"Transporterが終了コード {result.returncode} で止まりました。出力は伏せ字にしてログに残しました: {log.path}\n"
+                                 f"{tail}\nApp Store Connectにこのビルドが届いていなければ、原因を直して upload-build をもう一度実行できます。")
             save_operation(db, release, "upload-build", sha, "requested", {})
             return {"state": "processing", "build": release["build"]}
         if command == "draft":
@@ -3545,28 +3706,40 @@ def execute(folder, db, args, *, already_locked=False):
                 require_ready(state, {"device", "declarations", "checklist", "storefront", "qa", "publication", "conditions", "build_preflight"})
                 artifact = next(item["sha256"] for item in state["checks"] if item["name"] == "artifact")
                 edit_key = fingerprint([target, keys, artifact])
-                prior = history(db, release, "play-edit")
-                if prior and (prior[0]["state"] == "opening" or prior[0]["digest"] != edit_key):
-                    raise ValueError("既存の編集中のPlay変更を、公式画面と照合してください。")
-                if prior:
-                    edit = json.loads(prior[0]["data"])["edit"]
-                else:
+                mine = next((row for row in history(db, release, "play-edit")
+                             if row["digest"] == edit_key and row["state"] in ("open", "validated")), None)
+                # An edit built from other inputs, or one whose opening never finished, is thrown away (it was never
+                # committed) instead of stopping every later draft.
+                discard_play_edits(db, release, adapter, keep=mine["digest"] if mine else None)
+
+                def opened():
                     adapter.status(release)
                     save_operation(db, release, "play-edit", edit_key, "opening", {})
-                    edit = adapter.new_edit()
-                    if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
+                    created = adapter.new_edit()
+                    if not isinstance(created, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", created):
                         raise ValueError("Playが返した編集IDを確認できません。")
-                    save_operation(db, release, "play-edit", edit_key, "open", {"edit": edit})
+                    save_operation(db, release, "play-edit", edit_key, "open", {"edit": created})
+                    return created
+
+                edit = json.loads(mine["data"])["edit"] if mine else opened()
                 contact, left = play_contact()
-                result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
+                try:
+                    result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
+                except StoreError as error:
+                    # An edit Play has dropped (it expires, or another edit replaced it) answers 404 or 400: open a
+                    # new one once. A second refusal is reported as it is.
+                    if not mine or error.status not in (400, 404):
+                        raise
+                    discard_play_edits(db, release, adapter)
+                    edit = opened()
+                    result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
                 save_operation(db, release, "play-edit", edit_key, "validated", {"edit": edit})
                 if not result.get("release_notes"):
                     left.append(skipped("release_notes", "各言語フォルダに release_notes.txt（500文字以内）がないため、"
                                         "リリースノートは送っていません。"))
                 return {**result, **({"skipped": left} if left else {})}
             result = adapter.sync_draft(release, state["images"])
-            save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
-                           "verified", {})
+            left = []
             if release["track"] == "production":
                 parts = [sync_apple_info(adapter, release, target), sync_apple_terms(adapter, release, target),
                          sync_apple_pack(adapter, release, target), sync_apple_review(adapter, release, target)]
@@ -3575,6 +3748,9 @@ def execute(folder, db, args, *, already_locked=False):
                     result.update(part)
                 if left:
                     result["skipped"] = left
+            # Recorded only once every part was saved and read back; what was not sent is kept beside it.
+            save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
+                           "verified", {"skipped": [item["item"] for item in left]} if left else {})
             return result
         if command == "review-draft":
             if release["platform"] == "android":
@@ -3688,6 +3864,9 @@ def restore_process_state(state):
                 pass
 
 
+STDIN_COMMANDS = {"tester-check"}
+
+
 def worker_request(raw, default_workspace, parser=None):
     """Run one request line. Returns the answer (None for an empty line) and whether the worker has to stop."""
     import contextlib
@@ -3717,6 +3896,9 @@ def worker_request(raw, default_workspace, parser=None):
         return {"error": lines[-1] if lines else "コマンドの引数を確認してください。"}, False
     if parsed.command == "worker":
         return {"error": "worker の中で worker は起動できません。"}, False
+    if parsed.command in STDIN_COMMANDS:
+        # The worker's standard input carries the requests: a command that reads its own input there would count nothing.
+        return {"error": f"{parsed.command} は標準入力を読むため、単発の実行（storegate.py {parsed.command}）で使ってください。"}, False
     # The parser is reused, so a list default (action="append") must not be shared with the next request.
     for name, value in vars(parsed).items():
         if isinstance(value, list):
