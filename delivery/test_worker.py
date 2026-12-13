@@ -321,5 +321,70 @@ class ResidentWorkerProcessTests(unittest.TestCase):
             process.stderr.close()
 
 
+class Phase3CacheAndWALTests(unittest.TestCase):
+    def test_database_enables_wal_and_reuses_ddl_cache(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Path(folder)
+            with storegate.database(ws) as db:
+                mode = db.execute("PRAGMA journal_mode").fetchone()[0]
+                fk = db.execute("PRAGMA foreign_keys").fetchone()[0]
+            self.assertEqual(mode.lower(), "wal")
+            self.assertEqual(fk, 1)
+            with storegate.database(ws) as db:
+                fk2 = db.execute("PRAGMA foreign_keys").fetchone()[0]
+            self.assertEqual(fk2, 1)
+
+    def test_every_connection_sets_synchronous_normal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Path(folder)
+            for _ in range(3):
+                with storegate.database(ws) as db:
+                    self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 1)
+
+    def test_tables_dropped_or_a_ledger_replaced_in_place_are_created_again(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Path(folder)
+            with storegate.database(ws) as db:
+                db.execute("SELECT 1 FROM store_states").fetchall()
+            other = sqlite3.connect(ws / "delivery.sqlite3")
+            other.execute("DROP TABLE store_states")
+            other.commit()
+            other.close()
+            with storegate.database(ws) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM store_states").fetchone()[0], 0)
+            (ws / "delivery.sqlite3").unlink()
+            for leftover in ws.glob("delivery.sqlite3-*"):
+                leftover.unlink()
+            with storegate.database(ws) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM releases").fetchone()[0], 0)
+
+    def test_a_read_only_reader_still_opens_the_wal_ledger(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            ws = Path(folder)
+            with storegate.database(ws) as db:
+                db.execute("INSERT INTO profiles VALUES ('a', '{}')")
+                db.commit()
+            reader = sqlite3.connect(f"file:{ws / 'delivery.sqlite3'}?mode=ro", uri=True, timeout=5)
+            self.assertEqual(reader.execute("SELECT id FROM profiles").fetchall(), [("a",)])
+            reader.close()
+
+    def test_digest_cache_hits_and_invalidates_on_change(self):
+        import builds
+        with tempfile.TemporaryDirectory() as folder:
+            sample = Path(folder) / "sample.bin"
+            sample.write_bytes(b"first-content")
+            first = builds.digest(sample)
+            second = builds.digest(sample)
+            self.assertEqual(first, second)
+            sample.write_bytes(b"second-different-content")
+            third = builds.digest(sample)
+            self.assertNotEqual(first, third)
+            with self.assertRaises(ValueError):
+                builds.verified_digest(sample, first)
+            self.assertEqual(builds.verified_digest(sample, third), third)
+
+
 if __name__ == "__main__":
     unittest.main()
