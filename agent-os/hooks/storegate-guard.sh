@@ -39,7 +39,7 @@ resolve_helper() {
   return 1
 }
 mark_incomplete() { CHECKS_INCOMPLETE="${CHECKS_INCOMPLETE:+$CHECKS_INCOMPLETE; }$1"; }
-FILELIST=""
+FILELIST=""; SCAN_TMP=""
 REPORT=""; REPORT_DEGRADED=0
 cleanup() {
   local b="${FL_BASE:-$FILELIST}" s
@@ -47,7 +47,8 @@ cleanup() {
     for s in "" .apple .android; do rm -f "$b$s" "$b$s.blob" "$b$s.code" "$b$s.impl" 2>/dev/null; done
     rm -f "$b.manifest" "$b.list" 2>/dev/null; rm -rf "$b.pp" 2>/dev/null
   fi
-  [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; true
+  [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null
+  [ -n "$SCAN_TMP" ] && rm -rf "$SCAN_TMP" 2>/dev/null; true
 }
 trap cleanup EXIT
 
@@ -59,18 +60,32 @@ STANDALONE_TARGET=""
 ARTIFACT_ANDROID_SDK=""
 if [ "$#" -ge 1 ] && [ -d "$1" ]; then
   DIR="$1"                                   # standalone with explicit path
-  if [ "${2:-}" = "--platform" ]; then
-    case "${3:-}" in
-      ios|android|macos) STANDALONE_TARGET="$3" ;;
-      *) echo "Select ios, android or macos for --platform." >&2; exit 1 ;;
+  shift
+  # Options come in any order after the path. An unknown, repeated or valueless one stops the run before
+  # anything is scanned, so a typo never yields a report that silently ignored what was asked.
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --platform)
+        [ -z "$STANDALONE_TARGET" ] || { echo "app-store-compliance-guard: --platform was given twice. Nothing was scanned." >&2; exit 1; }
+        case "${2:-}" in
+          ios|android|macos) STANDALONE_TARGET="$2" ;;
+          *) echo "Select ios, android or macos for --platform." >&2; exit 1 ;;
+        esac
+        shift 2 ;;
+      --android-artifact-sdk)
+        if [ -n "$ARTIFACT_ANDROID_SDK" ] || ! [[ "${2:-}" =~ ^[1-9][0-9]{0,2}$ ]]; then
+          echo "Use --android-artifact-sdk with an Android standalone release audit and an integer API level." >&2
+          exit 1
+        fi
+        ARTIFACT_ANDROID_SDK="$2"; shift 2 ;;
+      *)
+        echo "app-store-compliance-guard: unknown argument '$1'. Use <project dir> [--platform ios|android|macos] [--android-artifact-sdk N]. Nothing was scanned." >&2
+        exit 1 ;;
     esac
-  fi
-  if [ "${4:-}" = "--android-artifact-sdk" ]; then
-    if [ "$STANDALONE_TARGET" != android ] || [ "$#" -ne 5 ] || ! [[ "${5:-}" =~ ^[1-9][0-9]{0,2}$ ]]; then
-      echo "Use --android-artifact-sdk with an Android standalone release audit and an integer API level." >&2
-      exit 1
-    fi
-    ARTIFACT_ANDROID_SDK="$5"
+  done
+  if [ -n "$ARTIFACT_ANDROID_SDK" ] && [ "$STANDALONE_TARGET" != android ]; then
+    echo "Use --android-artifact-sdk with an Android standalone release audit and an integer API level." >&2
+    exit 1
   fi
 elif [ "$#" -ge 1 ] && [ -z "$1" ]; then
   echo "app-store-compliance-guard: the project path is empty. Nothing was scanned." >&2; exit 1
@@ -543,28 +558,50 @@ android_permission_rows() {
   python3 - "$FILELIST" "$DIR" <<'PY'
 import sys
 from pathlib import Path
+import re
 from xml.parsers import expat
 
 filelist, root = map(Path, sys.argv[1:])
 android_name = 'http://schemas.android.com/apk/res/android name'
 tools_node = 'http://schemas.android.com/tools node'
+PERMS = ('uses-permission', 'uses-permission-sdk-23')
 for line in filelist.read_text().splitlines():
     path = Path(line)
-    if path.name != 'AndroidManifest.xml':
+    # A Cordova or Ionic config.xml adds manifest entries through <config-file> and <edit-config>.
+    cordova = path.name == 'config.xml'
+    if path.name != 'AndroidManifest.xml' and not cordova:
         continue
     parents = []
     parser = expat.ParserCreate(namespace_separator=' ')
 
     def start(name, attrs):
-        if (parents == ['manifest'] and name in ('uses-permission', 'uses-permission-sdk-23')
-                and android_name in attrs and attrs.get(tools_node) not in ('remove', 'removeAll')):
+        local = name.rsplit(' ', 1)[-1]
+        if cordova:
+            placed = any(p in ('config-file', 'edit-config') for p in parents)
+        else:
+            placed = parents == ['manifest']
+        if (placed and local in PERMS and android_name in attrs
+                and attrs.get(tools_node) not in ('remove', 'removeAll')):
             print(f'{attrs[android_name]}\t{path.relative_to(root)}:{parser.CurrentLineNumber}')
-        parents.append(name)
+        parents.append(local)
 
     parser.StartElementHandler = start
     parser.EndElementHandler = lambda _: parents.pop()
-    with path.open('rb') as manifest:
-        parser.ParseFile(manifest)
+    try:
+        with path.open('rb') as manifest:
+            parser.ParseFile(manifest)
+    except expat.ExpatError:
+        if not cordova:
+            raise
+        # A config.xml that never declares the android prefix is still read, comments removed, never skipped.
+        text = re.sub(r'<!--.*?-->', lambda m: '\n' * m.group(0).count('\n'), path.read_text(errors='replace'), flags=re.S)
+        for m in re.finditer(r'<uses-permission(?:-sdk-23)?\b[^>]*>', text):
+            tag = m.group(0)
+            if re.search(r'tools:node\s*=\s*["\'](remove|removeAll)["\']', tag):
+                continue
+            n = re.search(r'android:name\s*=\s*["\']([^"\']+)["\']', tag)
+            if n:
+                print(f'{n.group(1)}\t{path.relative_to(root)}:{text.count(chr(10), 0, m.start()) + 1}')
 PY
 }
 
@@ -585,6 +622,416 @@ config_has() {  # 0 if regex found in a config file, never in Swift or Kotlin so
   local out
   out="$(grep -E "$CONFIG_FILES_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | head -1)"
   [ -n "$out" ]
+}
+
+# A purpose string is a value, not a word (issue A1). Each config file is read by its own format: a plist through
+# plistlib (XML or binary), build settings and xcconfig with their comments removed, JSON as JSON, and YAML, Swift,
+# JavaScript and XML with their comments removed. A key counts only when it is there with a non-empty value, so a key
+# in a comment, INFOPLIST_KEY_X = "" or <string></string> is not a declaration. InfoPlist.strings never declares one.
+# The same reader checks the cross-platform packages in data/guard-purpose-strings.json (issue A4). Rows:
+#   K <key>                    declared with a value       E <key> <file:line>         present but empty
+#   T read|unreadable          the package table           M <capability> <package> <keys> <file:line> <page>
+purpose_table() {  # the package table that ships beside the guard's own scripts, or nothing
+  local h
+  h="$(resolve_helper validate-privacy-manifest.py 2>/dev/null)" || return 1
+  h="$(dirname "$h")/../data/guard-purpose-strings.json"
+  [ -f "$h" ] && printf '%s\n' "$h"
+}
+purpose_rows() {  # $1 native, or expo followed by the app config files
+  local mode="$1"; shift
+  CONFIG_FILES_RE="$CONFIG_FILES_RE" PURPOSE_TABLE="$(purpose_table || true)" python3 - "$mode" "$FILELIST" "$DIR" "$@" <<'PURPOSEPY'
+import json
+import os
+import plistlib
+import re
+import sys
+from pathlib import Path
+
+mode, filelist, root = sys.argv[1:4]
+root = Path(root)
+CONFIG_RE = re.compile(os.environ.get('CONFIG_FILES_RE', r'$^'))
+CAND = re.compile(r'(NS[A-Za-z0-9]*UsageDescription|ITSAppUsesNonExemptEncryption|[a-z][A-Za-z0-9]*Permission[A-Za-z0-9]*)')
+KEY_RE = re.compile(r'(?<![A-Za-z0-9_])(?:INFOPLIST_KEY_)?(' + CAND.pattern + r')(?![A-Za-z0-9_])')
+EMPTY_RE = re.compile(r'(""|\'\'|``|<string>\s*</string>|<string\s*/>|\.string\(\s*""\s*\)|(null|nil|undefined|~)(?![A-Za-z0-9_]))')
+SHUT_STRING = re.compile(r'\s*(<string>\s*</string>|<string\s*/>)')
+declared, empties = set(), []
+
+
+def rel(path):
+    try:
+        return str(Path(path).relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+def line_of(text, index):
+    return text.count('\n', 0, max(index, 0)) + 1
+
+
+def note(key, filled, path, line):
+    if not CAND.fullmatch(key):
+        return
+    if filled:
+        declared.add(key)
+    else:
+        empties.append((key, f'{rel(path)}:{line}'))
+
+
+def has_value(key, value):
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        # An Expo plugin option set to false adds no purpose string. A plist boolean is a value.
+        return value or 'Permission' not in key
+    if isinstance(value, str):
+        return value.strip() != ''
+    if isinstance(value, (list, dict, bytes)):
+        return len(value) > 0
+    return True
+
+
+def strip_c(text, quotes):
+    """Drops // and /* */ comments outside strings, keeping every newline so line numbers hold."""
+    out, i, n, q = [], 0, len(text), None
+    while i < n:
+        c = text[i]
+        if q:
+            out.append(c)
+            if c == '\\' and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if c == q or (c == '\n' and q != '`'):
+                q = None
+            i += 1
+            continue
+        if c in quotes:
+            q = c
+        elif text.startswith('//', i):
+            j = text.find('\n', i)
+            i = n if j < 0 else j
+            continue
+        elif text.startswith('/*', i):
+            j = text.find('*/', i + 2)
+            j = n if j < 0 else j + 2
+            out.append('\n' * text.count('\n', i, j))
+            i = j
+            continue
+        out.append(c)
+        i += 1
+    return ''.join(out)
+
+
+def strip_yaml(text):
+    lines = []
+    for line in text.split('\n'):
+        q, cut = None, None
+        for idx, ch in enumerate(line):
+            if q:
+                if ch == q:
+                    q = None
+                continue
+            if ch in '"\'' and (idx == 0 or line[idx - 1] in ' \t:[{,-'):
+                q = ch
+            elif ch == '#' and (idx == 0 or line[idx - 1] in ' \t'):
+                cut = idx
+                break
+        lines.append(line if cut is None else line[:cut])
+    return '\n'.join(lines)
+
+
+def strip_xml(text):
+    return re.sub(r'<!--.*?-->', lambda m: '\n' * m.group(0).count('\n'), text, flags=re.S)
+
+
+def indent(line):
+    return len(line) - len(line.lstrip(' \t'))
+
+
+def block_follows(text, start, end):
+    """A YAML key with nothing after the colon holds a value only when an indented line follows."""
+    line_start = text.rfind('\n', 0, start) + 1
+    own = indent(text[line_start:text.find('\n', start) if text.find('\n', start) >= 0 else len(text)])
+    pos = text.find('\n', end)
+    while pos >= 0:
+        nxt = text.find('\n', pos + 1)
+        line = text[pos + 1: nxt if nxt >= 0 else len(text)]
+        if line.strip():
+            return indent(line) > own
+        pos = nxt
+    return False
+
+
+def lenient(path, text, kind):
+    """Formats read as text: the key counts unless an empty literal is its value."""
+    for m in KEY_RE.finditer(text):
+        j = m.end()
+        if j < len(text) and text[j] in '"\'':
+            j += 1
+        rest = text[j:j + 2000]
+        s = rest.lstrip(' \t')
+        filled = True
+        if s.startswith('</key>'):
+            filled = not SHUT_STRING.match(s[6:])
+        else:
+            sep = re.match(r'(=>|:|=)', s)
+            if sep:
+                after = s[sep.end():]
+                if kind == 'yaml':
+                    first = after.split('\n', 1)[0].strip()
+                    filled = block_follows(text, m.start(), j) if first == '' else not EMPTY_RE.match(first)
+                else:
+                    filled = not EMPTY_RE.match(after.lstrip())
+            elif text[max(0, m.start() - 2):m.start()] in ('="', "='"):
+                # An attribute value, such as the target of a Cordova <edit-config>: the element's body is the value.
+                gt = s.find('>')
+                if gt >= 0:
+                    filled = s[gt - 1:gt] != '/' and not SHUT_STRING.match(s[gt + 1:])
+        note(m.group(1), filled, path, line_of(text, m.start()))
+
+
+def read_plist(path, raw):
+    try:
+        data = plistlib.loads(raw)
+    except Exception:
+        lenient(path, strip_xml(raw.decode('utf-8', 'replace')), 'xml')
+        return
+    if not isinstance(data, dict):
+        return
+    text = raw.decode('utf-8', 'replace')
+    for key, value in data.items():
+        if isinstance(key, str):
+            note(key, has_value(key, value), path, line_of(text, text.find(f'<key>{key}</key>')))
+
+
+PBX_RE = re.compile(r'(?<![A-Za-z0-9_])"?(?:INFOPLIST_KEY_)?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]\n]*\])?"?[ \t]*=[ \t]*("(?:[^"\\\n]|\\.)*"|[^;\s]+)[ \t]*;')
+
+
+def read_pbx(path, text):
+    text = strip_c(text, '"')
+    for m in PBX_RE.finditer(text):
+        value = m.group(2)
+        if value.startswith('"'):
+            value = value[1:-1].replace('\\"', '"').strip().strip('"')
+        note(m.group(1), value.strip() != '', path, line_of(text, m.start()))
+
+
+def read_xcconfig(path, text):
+    for number, line in enumerate(text.split('\n'), 1):
+        line = line.split('//', 1)[0]
+        m = re.match(r'\s*(?:INFOPLIST_KEY_)?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])*\s*=\s*(.*)$', line)
+        if m:
+            value = m.group(2).strip().strip('"').strip("'").strip()
+            note(m.group(1), value != '', path, number)
+
+
+def read_json(path, text):
+    try:
+        data = json.loads(text.lstrip('﻿'))
+    except Exception:
+        lenient(path, strip_c(text, '"\''), 'js')
+        return
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(key, str):
+                    note(key, has_value(key, value), path, line_of(text, text.find(f'"{key}"')))
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+    walk(data)
+
+
+def read_config(path):
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return
+    name = path.lower()
+    if name.endswith('.plist'):
+        read_plist(path, raw)
+        return
+    text = raw.decode('utf-8', 'replace')
+    if name.endswith('.pbxproj'):
+        read_pbx(path, text)
+    elif name.endswith('.xcconfig'):
+        read_xcconfig(path, text)
+    elif name.endswith('.json'):
+        read_json(path, text)
+    elif name.endswith(('.yml', '.yaml')):
+        lenient(path, strip_yaml(text), 'yaml')
+    elif name.endswith('.swift'):
+        lenient(path, strip_c(text, '"'), 'swift')
+    elif name.endswith(('.xml', '.csproj')):
+        lenient(path, strip_xml(text), 'xml')
+    else:
+        lenient(path, strip_c(text, '"\'`'), 'js')
+
+
+listed = []
+try:
+    listed = [line for line in Path(filelist).read_text().splitlines() if line]
+except OSError:
+    pass
+configs = sys.argv[4:] if mode == 'expo' else [p for p in listed if CONFIG_RE.search(p)]
+for path in configs:
+    read_config(path)
+for key in sorted(declared):
+    print(f'K\t{key}')
+for key, where in empties:
+    if key.startswith('NS'):
+        print(f'E\t{key}\t{where}')
+
+# The package table: a package the app depends on, whose page asks for a purpose string the config does not give.
+table_path = os.environ.get('PURPOSE_TABLE', '')
+if not table_path:
+    sys.exit(0)
+try:
+    table = json.loads(Path(table_path).read_text(encoding='utf-8'))
+except Exception:
+    print('T\tunreadable')
+    sys.exit(0)
+print('T\tread')
+
+
+def npm_deps():
+    path = root / 'package.json'
+    try:
+        text = path.read_text(encoding='utf-8')
+        deps = json.loads(text.lstrip('﻿')).get('dependencies') or {}
+    except Exception:
+        return {}
+    return {name: f'package.json:{line_of(text, text.find(chr(34) + name + chr(34)))}' for name in deps if isinstance(name, str)}
+
+
+def pub_deps():
+    path = root / 'pubspec.yaml'
+    try:
+        lines = path.read_text(encoding='utf-8').split('\n')
+    except Exception:
+        return {}
+    found, inside, base = {}, False, None
+    for number, line in enumerate(lines, 1):
+        bare = line.split('#', 1)[0].rstrip()
+        if not bare:
+            continue
+        if not line[0].isspace():
+            inside = re.match(r'dependencies\s*:', line) is not None
+            base = None
+            continue
+        if inside:
+            depth = indent(bare)
+            if base is None:
+                base = depth
+            m = re.match(r'\s*([A-Za-z0-9_]+)\s*:', bare)
+            if m and depth == base:
+                found[m.group(1)] = f'pubspec.yaml:{number}'
+    return found
+
+
+code_cache = {}
+
+
+def code_text(ecosystem):
+    if ecosystem not in code_cache:
+        exts = ('.dart',) if ecosystem == 'pub' else ('.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs')
+        quotes = '"\'' if ecosystem == 'pub' else '"\'`'
+        parts = []
+        for path in listed:
+            if path.endswith(exts):
+                try:
+                    parts.append(strip_c(Path(path).read_text(encoding='utf-8', errors='replace'), quotes))
+                except OSError:
+                    pass
+        code_cache[ecosystem] = '\n'.join(parts)
+    return code_cache[ecosystem]
+
+
+checked = set(table.get('checked_capabilities') or [])
+options = {}
+for entry in table.get('packages') or []:
+    for need in entry.get('requires') or []:
+        options.setdefault(need.get('capability'), set()).update(need.get('expo_options') or [])
+
+
+def satisfied(need):
+    if any(key in declared for key in need.get('keys') or []):
+        return True
+    if mode == 'expo':
+        # The plugin options of any package for the same capability count, so a renamed option such as
+        # cameraPermissionText is still read as the camera purpose string it is.
+        return any(d.startswith(o) for o in options.get(need.get('capability'), ()) for d in declared)
+    return False
+
+
+deps = {'npm': npm_deps(), 'pub': pub_deps() if mode == 'native' else {}}
+for entry in table.get('packages') or []:
+    if entry.get('status') != 'verified':
+        continue
+    where = deps.get(entry.get('ecosystem'), {}).get(entry.get('package'))
+    if not where:
+        continue
+    for need in entry.get('requires') or []:
+        if need.get('capability') not in checked:
+            continue
+        if need.get('page_says') == 'conditional':
+            trigger = need.get('trigger')
+            if not trigger or not re.search(trigger, code_text(entry['ecosystem']), re.M):
+                continue
+        if satisfied(need):
+            continue
+        print('\t'.join(('M', need['capability'], entry['package'], ' or '.join(need['keys']), where, entry.get('source_url', ''))))
+PURPOSEPY
+}
+PURPOSE_SCOPE=""; PURPOSE_ROWS=""; PURPOSE_OK=0
+purpose_load() {  # reads the config of the current scope once
+  [ -n "$PURPOSE_SCOPE" ] && [ "$PURPOSE_SCOPE" = "$FILELIST" ] && return 0
+  PURPOSE_SCOPE="$FILELIST"; PURPOSE_ROWS=""; PURPOSE_OK=0
+  tool_ok python3 -c pass || return 0
+  PURPOSE_ROWS="$(purpose_rows native 2>/dev/null)" && PURPOSE_OK=1
+}
+config_declares() {  # $1 key ERE, $2 "blob" to fall back to the whole source as before. 0 when a config gives it a value
+  purpose_load
+  if [ "$PURPOSE_OK" -eq 1 ]; then
+    printf '%s\n' "$PURPOSE_ROWS" | awk -F '\t' -v re="^($1)$" '$1 == "K" && $2 ~ re { found=1 } END { exit !found }'
+    return
+  fi
+  # Without Python the keys are matched as text, as before, so an empty or commented-out key may count. Say so.
+  if { [ "${2:-}" = blob ] && grep_has "$1"; } || { [ "${2:-}" != blob ] && config_has "$1"; }; then
+    case "$CHECKS_INCOMPLETE" in
+      *"matched as text"*) ;;
+      *) mark_incomplete "purpose strings and the encryption key were matched as text without Python 3, so an empty or commented-out key may have counted as declared" ;;
+    esac
+    return 0
+  fi
+  return 1
+}
+REPORTED_CAPS=""
+cap_label() { case "$1" in photos) printf 'photo library' ;; *) printf '%s' "$1" ;; esac; }
+package_purpose_findings() {  # $1 rows, $2 severity for camera and location, $3 native|expo
+  # One finding per capability and purpose string: two packages that need the same key report it once, and a capability
+  # the native checks already reported is not repeated.
+  local kind cap pkg keys loc src sev label done_caps=" $REPORTED_CAPS " seen=" " now=""
+  while IFS=$'\t' read -r kind cap pkg keys loc src; do
+    [ "$kind" = M ] || continue
+    case "$done_caps" in *" $cap "*) continue ;; esac
+    case "$seen" in *" $cap:$keys "*) continue ;; esac
+    seen="$seen$cap:$keys "; now="$now $cap"
+    case "$cap" in camera|location) sev="$2" ;; *) sev=high ;; esac
+    label="$(cap_label "$cap")"
+    if [ "$3" = expo ]; then
+      case "$cap" in
+        camera) finding "$sev" "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera module in the Expo app with no camera purpose string in the app config ($pkg)" "Set ios.infoPlist.NSCameraUsageDescription, or the plugin cameraPermission option, to a specific reason. The generic plugin default is a common 5.1.1 rejection. $pkg's own page asks for it: $src" path "$loc" ;;
+        location) finding "$sev" "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location module in the Expo app with no location purpose string in the app config ($pkg)" "Set ios.infoPlist.NSLocationWhenInUseUsageDescription, or the plugin locationWhenInUsePermission option, to a specific reason. $pkg's own page asks for it: $src" path "$loc" ;;
+        *) finding "$sev" "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Module needing the $label in the Expo app with no $label purpose string in the app config ($pkg)" "Set $keys under ios.infoPlist, or the plugin's own option, to a specific reason. $pkg's own page asks for it: $src" path "$loc" ;;
+      esac
+    else
+      finding "$sev" "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "$pkg needs a $label purpose string ($keys) and the app declares none" "Add $keys to Info.plist with a specific reason. $pkg's own page asks for it: $src" path "$loc"
+    fi
+  done <<< "$1"
+  REPORTED_CAPS="$REPORTED_CAPS$now"
 }
 
 # Comments dropped line by line, with no string state, so a misread quote can never hide a later line.
@@ -635,19 +1082,40 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
   grep_has "$1"
 }
 
-# The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's.
+# The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's,
+# and one under a test folder (AppTests/Fixtures, test/fixtures) is a fixture: the same folders the source scan skips.
 own_privacy_manifest() {
   find "$DIR" -mindepth 1 \( -type d \( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name DerivedData \
-    -o -name build -o -name .git -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
+    -o -name build -o -name .git -o -name .local -o \( -name dist -not -path '*/src/dist' \) \
+    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
+    -o -name .venv -o -name venv -o -name site-packages \
+    -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
     | grep . >/dev/null
 }
 
+# Tooling that never ships in the app: CI and editor settings, dev-server and bundler configs, end-to-end tests.
+# A source file kept under .github (not a workflow) is still read.
+not_shipped() {  # $1 path relative to the scanned folder
+  case "/$1" in
+    */.github/workflows/*|*/.github/actions/*|*/.github/*.yml|*/.github/*.yaml|*/.github/*.json) return 0 ;;
+    */.vscode/*|*/.idea/*|*/.fleet/*|*/.devcontainer/*|*/.circleci/*|*/.gitlab/*|*/.buildkite/*|*/.husky/*) return 0 ;;
+    */.gitlab-ci.yml|*/.travis.yml|*/.drone.yml|*/bitrise.yml|*/codemagic.yaml|*/codemagic.yml|*/azure-pipelines.yml|*/appveyor.yml) return 0 ;;
+    */cloudbuild.yaml|*/cloudbuild.yml|*/buildspec.yml|*/docker-compose*.yml|*/docker-compose*.yaml|*/compose.yaml|*/compose.yml) return 0 ;;
+    */metro.config.*|*/babel.config.*|*/jest.config.*|*/webpack.config.*|*/vite.config.*|*/vitest.config.*) return 0 ;;
+    */playwright.config.*|*/cypress.config.*|*/karma.conf.*|*/proxy.conf.json|*/proxy.conf.js) return 0 ;;
+    */e2e/*|*/cypress/*|*.test.[jt]s|*.test.[jt]sx|*.spec.[jt]s|*.spec.[jt]sx) return 0 ;;
+  esac
+  return 1
+}
+
 app_behavior_files() {
-  local file
+  local file rel
   while IFS= read -r file; do
+    rel="$(rel_path "$file")"
+    not_shipped "$rel" && continue
     # Local signing and store authentication templates describe tooling, not app behavior.
-    case "$(rel_path "$file")" in
+    case "$rel" in
       auth/*.example.json)
         if grep -Eq '"local_auth"[[:space:]]*:' "$file" &&
            grep -Eq '"secret_references"[[:space:]]*:' "$file" &&
@@ -870,8 +1338,98 @@ NESTED_PRUNE=(); PLATFORM_PRUNE=()
 find_tree() {  # find "$DIR" <expr>, the whole tree as before, minus the nested app roots when the root is itself an app
   find "$DIR" \( -type d \( -path '*/.github/hooks/storegate' -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) -o "$@" 2>/dev/null
 }
-FILELIST="$(mktemp 2>/dev/null)" || FILELIST=""
-{ [ -n "$FILELIST" ] && : > "$FILELIST" 2>/dev/null; } || FILELIST="/tmp/ascg.$$"
+# The files the source scan reads, and the folders it never enters. Shared by the walk of the tree and the walk of a
+# linked folder, so a link reads exactly what a real folder in its place would.
+SRC_PRUNE=( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name .git -o -name .build -o -name .local -o -name build -o \( -name dist -not -path '*/src/dist' \)
+  -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name Carthage
+  -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests
+  -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache
+  -o -path '*/.claude/worktrees' )
+SRC_NAMES=( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.kt' -o -name '*.java'
+  -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts'
+  -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx'
+  -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
+  -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
+  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' )
+source_find() {  # $1 a folder, walked through it when it is a link (-H). Prints the files the scan reads
+  find -H "$1" -mindepth 1 \( -type d \( "${SRC_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
+    -o -type f \( "${SRC_NAMES[@]}" \) -print
+}
+source_links() {  # $1 a folder. Prints the symbolic links in it, outside the folders the scan never enters
+  find -H "$1" -mindepth 1 \( -type d \( "${SRC_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
+    -o -type l -print 2>/dev/null
+}
+# Linked sources (issue A3). find -type f passes over a symbolic link, so a linked Swift file or a shared folder linked
+# into the app was never read while the run said complete. A linked file is now read through its link. A linked folder
+# outside the tree is walked through its link like a real folder, each real folder once and nested links level by level,
+# so a cycle ends. Skipped, as before: a link back into the tree (its files are read where they are), one to the tree's
+# own parent, an app the scan takes as its own root (issue #657), a link named like a folder the scan never enters, and
+# tool folders (Flutter .symlinks and ephemeral, SwiftPM checkouts, any hidden folder). A linked ios or android folder
+# is not followed (see docs/CROSS-PLATFORM-FRAMEWORKS.md), and it, a broken link or one that cannot be opened makes the
+# run incomplete instead of passing in silence.
+add_linked_sources() {
+  local root_real l t rel x q n=0 unread=0 nofollow=0 queue next seen
+  root_real="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
+  local ROOT_REAL="$root_real"   # linked_app_dir measures "outside the tree" against the tree being scanned
+  queue=("$DIR"); seen=()
+  while [ "${#queue[@]}" -gt 0 ]; do
+    next=()
+    for q in "${queue[@]}"; do
+      while IFS= read -r l; do
+        rel="${l#"${DIR%/}"/}"
+        case "/$rel/" in */.*/*|*/ephemeral/*|*/SourcePackages/*|*/checkouts/*) continue ;; esac
+        n=$((n+1))
+        if [ "$n" -gt 2000 ]; then mark_incomplete "more than 2000 links in the project; the rest were not followed"; return 0; fi
+        if [ -d "$l" ]; then
+          # A link named like a folder the scan never enters stays out, as that folder would (issue #657, 657-8)
+          case "${l##*/}" in
+            node_modules|Pods|.git|.build|.local|build|DerivedData|vendor|.dart_tool|.toolchains|.fvm|Carthage|androidTest|__tests__|test|tests|integration_test|.venv|venv|site-packages|.pub-cache|*Tests) continue ;;
+            dist) case "/$rel" in */src/dist) ;; *) continue ;; esac ;;
+            ios|android) nofollow=$((nofollow+1)); continue ;;
+          esac
+          t="$(cd "$l" 2>/dev/null && pwd -P)" || { unread=$((unread+1)); continue; }
+          case "$t/" in "$root_real"/*) continue ;; esac
+          case "$root_real/" in "$t"/*) continue ;; esac
+          linked_app_dir "$l" && continue
+          for x in ${seen[@]+"${seen[@]}"}; do [ "$x" = "$t" ] && continue 2; done
+          seen+=("$t")
+          source_find "$l" >> "$FILELIST" 2>/dev/null || unread=$((unread+1))
+          next+=("$l")
+        elif [ -f "$l" ]; then
+          [ -r "$l" ] || { unread=$((unread+1)); continue; }
+          find -H "$l" -maxdepth 0 -type f \( "${SRC_NAMES[@]}" \) -print >> "$FILELIST" 2>/dev/null
+        else
+          # A broken link counts when it could have been a source the scan reads: a source name, or no extension (a folder)
+          case "${l##*/}" in
+            *.*) [ -n "$(find "$l" -maxdepth 0 \( "${SRC_NAMES[@]}" \) -print 2>/dev/null)" ] && unread=$((unread+1)) ;;
+            *) unread=$((unread+1)) ;;
+          esac
+        fi
+      done < <(source_links "$q")
+    done
+    queue=(${next[@]+"${next[@]}"})
+  done
+  [ "$unread" -eq 0 ] || mark_incomplete "$unread linked file(s) or folder(s) in the project could not be read (a broken link or no permission)"
+  [ "$nofollow" -eq 0 ] || mark_incomplete "$nofollow linked ios or android folder(s) were not followed; scan the folder the link points at on its own"
+  return 0
+}
+# Every scan buffer lives in one private folder. When mktemp is missing or hands back a folder that cannot be
+# written, a fresh folder under /tmp is made with mkdir, which fails when the name already exists, so a name
+# someone else planted (a link, a file) is never written through. The old fixed /tmp/ascg.<pid> names are gone.
+private_dir() {  # prints a new empty folder only this user can write, or fails
+  local d n mk
+  # A hook can run with a bare PATH, so mkdir is also looked for where every system keeps it
+  mk="$(command -v mkdir 2>/dev/null)"; [ -n "$mk" ] || { [ -x /bin/mkdir ] && mk=/bin/mkdir; } || mk=/usr/bin/mkdir
+  d="$(mktemp -d 2>/dev/null)" && [ -d "$d" ] && [ ! -L "$d" ] && [ -w "$d" ] && [ -O "$d" ] && { printf '%s\n' "$d"; return 0; }
+  d="$(mktemp -d /tmp/ascg.XXXXXXXX 2>/dev/null)" && [ -d "$d" ] && [ ! -L "$d" ] && [ -w "$d" ] && [ -O "$d" ] && { printf '%s\n' "$d"; return 0; }
+  for n in 1 2 3 4 5 6 7 8; do
+    d="/tmp/ascg.$$.$RANDOM$RANDOM$n"
+    if (umask 077 && "$mk" "$d") 2>/dev/null && [ ! -L "$d" ] && [ -O "$d" ] && [ -w "$d" ]; then printf '%s\n' "$d"; return 0; fi
+  done
+  return 1
+}
+SCAN_TMP="$(private_dir)" || SCAN_TMP=""
+FILELIST=""; [ -n "$SCAN_TMP" ] && FILELIST="$SCAN_TMP/files"
 FL_BASE="$FILELIST"   # the whole list. A platform block reads $FL_BASE.apple or $FL_BASE.android through use_scope
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
 if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
@@ -934,24 +1492,17 @@ fi
 # scanned as empty, and it still walked every excluded tree. Test code, Python virtualenvs, and
 # bundled web output (dist) never ship in the binary, and a virtualenv's vendored JSON otherwise
 # reads as app source. .xcprivacy is scanned because NSPrivacyCollectedDataTypes lives there.
-find "$DIR" -mindepth 1 \
-  \( -type d \( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name .git -o -name .build -o -name .local -o -name build -o \( -name dist -not -path '*/src/dist' \) \
-    -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name Carthage \
-    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
-    -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
-    -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
-  -o -type f \( \
-  -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -name '*.kt' -o -name '*.java' \
-  -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts' \
-  -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
-  -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml' \
-  -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy' \
-  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' \
-  \) -print 2>/dev/null \
-  > "$FILELIST" || : 2>/dev/null >> "$FILELIST" || SCAN_ERROR="the file list could not be written to $FILELIST"
+FIND_ERR="${SCAN_TMP:+$SCAN_TMP/find.err}"; FIND_ERR="${FIND_ERR:-/dev/null}"
+source_find "$DIR" > "$FILELIST" 2>"$FIND_ERR" || : 2>/dev/null >> "$FILELIST" || SCAN_ERROR="the file list could not be written to $FILELIST"
+# A folder find could not open was never read. Say so rather than end complete (issue A3).
+if [ "$FIND_ERR" != /dev/null ] && [ -s "$FIND_ERR" ]; then
+  mark_incomplete "$(grep -c . "$FIND_ERR" | tr -d ' ') path(s) in the project could not be read (permission or I/O error)"
+fi
+add_linked_sources
 preprocess_sources
 scope_lists
 build_blob
+PURPOSE_SCOPE=""; REPORTED_CAPS=""
 CODE_STATE=""
 IS_MAC=0
 # Mac source checks have their own scope; never label a macOS-only target as iOS.
@@ -1114,11 +1665,19 @@ if [ "$IS_RN" -eq 1 ] && [ "$NEEDS_NATIVE" -eq 1 ]; then
     ex_cfg() { grep -Eqs -e "$1" "${EXPO_CFG[@]}"; }
     ex_dep() { grep -Eqs -e "$1" "$DIR/package.json" "${EXPO_CFG[@]}"; }
     if [ "$CMD_TARGET_ANDROID_ONLY" -eq 0 ]; then
-      if ex_dep '"(expo-camera|expo-image-picker|expo-barcode-scanner|react-native-vision-camera)"' && ! ex_cfg 'NSCameraUsageDescription|cameraPermission'; then
-        finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera module in the Expo app with no camera purpose string in the app config" "Set ios.infoPlist.NSCameraUsageDescription, or the plugin cameraPermission option, to a specific reason. The generic plugin default is a common 5.1.1 rejection."
-      fi
-      if ex_dep '"(expo-location|react-native-geolocation-service|@react-native-community/geolocation)"' && ! ex_cfg 'NSLocation[A-Za-z]*UsageDescription|location(WhenInUse|AlwaysAndWhenInUse|Always)Permission'; then
-        finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location module in the Expo app with no location purpose string in the app config" "Set ios.infoPlist.NSLocationWhenInUseUsageDescription, or the plugin locationWhenInUsePermission option, to a specific reason."
+      # The packages and their purpose strings come from data/guard-purpose-strings.json, read against the app config
+      # as values. Without Python or the table, the camera and location modules are matched as text, as before.
+      EXPO_ROWS=""
+      if tool_ok python3 -c pass; then EXPO_ROWS="$(purpose_rows expo "${EXPO_CFG[@]}" 2>/dev/null)" || EXPO_ROWS=""; fi
+      if printf '%s\n' "$EXPO_ROWS" | grep '^T	read$' >/dev/null; then
+        package_purpose_findings "$EXPO_ROWS" high expo
+      else
+        if ex_dep '"(expo-camera|expo-image-picker|expo-barcode-scanner|react-native-vision-camera)"' && ! ex_cfg 'NSCameraUsageDescription|cameraPermission'; then
+          finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera module in the Expo app with no camera purpose string in the app config" "Set ios.infoPlist.NSCameraUsageDescription, or the plugin cameraPermission option, to a specific reason. The generic plugin default is a common 5.1.1 rejection."
+        fi
+        if ex_dep '"(expo-location|react-native-geolocation-service|@react-native-community/geolocation)"' && ! ex_cfg 'NSLocation[A-Za-z]*UsageDescription|location(WhenInUse|AlwaysAndWhenInUse|Always)Permission'; then
+          finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location module in the Expo app with no location purpose string in the app config" "Set ios.infoPlist.NSLocationWhenInUseUsageDescription, or the plugin locationWhenInUsePermission option, to a specific reason."
+        fi
       fi
       if ex_dep '"(@react-native-async-storage/async-storage|expo-file-system|expo-application|@react-native-firebase/[a-z-]+)"' && ! ex_cfg 'privacyManifests'; then
         finding medium "RN-PRIVACY-MANIFEST-MISSING" "Required-reason modules installed but the Expo app config sets no ios.privacyManifests" "Declare the accessed API categories and reasons under ios.privacyManifests, so the manifest EAS generates carries them."
@@ -1159,6 +1718,9 @@ if [ "$IS_IONIC" -eq 1 ] && [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   fi
 fi
 
+# A privacy policy reference in the app: a policy URL, the words Privacy Policy in any common spelling, or the Japanese
+# name. Shared by the Apple and Google Play checks so the two stores never disagree about the same source.
+POLICY_RE='[Pp]rivacy[_ -]?[Pp]olicy|PRIVACY_POLICY|https?://[^"'"'"' )<>]*privacy|プライバシー(ポリシー|policy)'
 # ===== iOS checks =====
 # Gated like the framework checks, so an Android-only command never meets an Apple finding.
 if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
@@ -1171,26 +1733,46 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   if [ -n "$ACCOUNT_LOCATION" ] && ! impl_has 'deleteAccount|delete_account|account deletion|deleteUser'; then
     finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." path "$ACCOUNT_LOCATION"
   fi
-  if code_has 'AVCaptureDevice|UIImagePickerController'; then
-    config_has 'NSCameraUsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason." src 'AVCaptureDevice|UIImagePickerController'
+  if code_has 'AVCaptureDevice|UIImagePickerController' && ! config_declares 'NSCameraUsageDescription'; then
+    REPORTED_CAPS="$REPORTED_CAPS camera"; finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason." src 'AVCaptureDevice|UIImagePickerController'
   fi
-  if [ -s "$FILELIST" ] && grep -E '\.plist$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk '
+  # An empty purpose string in any config format, read by the same parser. Without Python, the plists as before.
+  purpose_load
+  VAGUE_AT=""
+  if [ "$PURPOSE_OK" -eq 1 ]; then
+    VAGUE_AT="$(printf '%s\n' "$PURPOSE_ROWS" | awk -F '\t' '!done && $1 == "E" { print $3; done=1 }')"
+  elif [ -s "$FILELIST" ] && grep -E '\.plist$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk '
       /<key>NS[A-Za-z]*UsageDescription<\/key>/ { want=1; sub(/.*UsageDescription<\/key>/, "") }
       want && /[^ \t\r]/ { if ($0 ~ /^[ \t]*(<string>[ \t]*<\/string>|<string[ \t]*\/>)/) bad=1; want=0 }
       END { exit !bad }' 2>/dev/null; then
-    finding high "APPLE-5.1.1-VAGUE-PURPOSE-STRING" "A usage description is empty" "Write what the data is used for in every NS...UsageDescription value." config 'UsageDescription'
+    VAGUE_AT="$(hit_file config 'UsageDescription')"
   fi
-  if grep_has 'ImageSource\.camera|package:camera/' && ! config_has 'NSCameraUsageDescription'; then
-    finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used through a Flutter plugin without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason to Info.plist." src 'ImageSource\.camera|package:camera/'
+  if [ -n "$VAGUE_AT" ]; then
+    finding high "APPLE-5.1.1-VAGUE-PURPOSE-STRING" "A usage description is empty" "Write what the data is used for in every NS...UsageDescription value. An empty value is not a declaration." path "$VAGUE_AT"
   fi
-  if code_has 'CLLocationManager'; then
-    config_has 'NSLocation.*UsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location used without a location usage description" "Add the matching NSLocation usage description with a specific reason." src 'CLLocationManager'
+  if grep_has 'ImageSource\.camera|package:camera/' && ! config_declares 'NSCameraUsageDescription'; then
+    REPORTED_CAPS="$REPORTED_CAPS camera"; finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used through a Flutter plugin without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason to Info.plist." src 'ImageSource\.camera|package:camera/'
   fi
-  if code_has 'PHPhotoLibrary'; then
-    config_has 'NSPhotoLibrary.*UsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Photos used without a photo library usage description" "Add NSPhotoLibraryUsageDescription with a specific reason." src 'PHPhotoLibrary'
+  if code_has 'CLLocationManager' && ! config_declares 'NSLocation[A-Za-z]*UsageDescription'; then
+    REPORTED_CAPS="$REPORTED_CAPS location"; finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location used without a location usage description" "Add the matching NSLocation usage description with a specific reason." src 'CLLocationManager'
   fi
-  if code_has 'CNContactStore'; then
-    config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
+  if code_has 'PHPhotoLibrary' && ! config_declares 'NSPhotoLibrary[A-Za-z]*UsageDescription'; then
+    REPORTED_CAPS="$REPORTED_CAPS photos"; finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Photos used without a photo library usage description" "Add NSPhotoLibraryUsageDescription with a specific reason." src 'PHPhotoLibrary'
+  fi
+  if code_has 'CNContactStore' && ! config_declares 'NSContactsUsageDescription'; then
+    REPORTED_CAPS="$REPORTED_CAPS contacts"; finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
+  fi
+  # A Flutter, React Native or Capacitor package whose own page asks for a purpose string (issue A4). The package
+  # table lists only pages that were read; a capability the native checks above already reported is not repeated.
+  if [ "$IS_FLUTTER" -eq 1 ] || [ "$IS_RN" -eq 1 ] || [ "$IS_IONIC" -eq 1 ]; then
+    purpose_load
+    if [ "$PURPOSE_OK" -ne 1 ]; then
+      mark_incomplete "the purpose strings the app's packages need were not checked without Python 3"
+    elif ! printf '%s\n' "$PURPOSE_ROWS" | grep '^T	read$' >/dev/null; then
+      mark_incomplete "the purpose strings the app's packages need were not checked, because data/guard-purpose-strings.json was not found or could not be read beside the guard"
+    else
+      package_purpose_findings "$PURPOSE_ROWS" critical native
+    fi
   fi
   if grep_has 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'; then
     grep_has 'SignInWithApple|ASAuthorizationAppleIDProvider' || finding high "APPLE-4.8-SOCIAL-LOGIN-ONLY" "Third party social login without Sign in with Apple" "Add Sign in with Apple or an equal privacy preserving login (Apple 4.8)." src 'FacebookLogin|GoogleSignIn|GIDSignIn|LoginWithFacebook'
@@ -1219,10 +1801,14 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   # App Store Connect refuses uploads that target below iOS 13 (Upcoming Requirements page).
   pbx_below_ios13() {  # reads the app target's build settings, never a framework's or a test bundle's
     [ -s "$FILELIST" ] || return 1
-    command -v python3 >/dev/null 2>&1 || return 1
     local pf
     pf="$(grep '[.]xcodeproj/project[.]pbxproj$' "$FILELIST")"
     [ -n "$pf" ] || return 1
+    # The target is read only through Python. Without it the check did not run, and the run must not say complete.
+    if ! tool_ok python3 -c pass; then
+      mark_incomplete "the iOS deployment target in project.pbxproj was not read, because Python 3 is not available"
+      return 1
+    fi
     printf '%s\n' "$pf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'PBXPY'
 import re
 import sys
@@ -1300,7 +1886,7 @@ PBXPY
   # tracking SDK that is not present.
   if grep_has 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'; then
     ATT_MISS=""
-    config_has 'NSUserTrackingUsageDescription|userTrackingPermission' || ATT_MISS="NSUserTrackingUsageDescription in Info.plist or the build settings"
+    config_declares 'NSUserTrackingUsageDescription|userTrackingPermission' || ATT_MISS="NSUserTrackingUsageDescription in Info.plist or the build settings"
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
@@ -1310,7 +1896,8 @@ PBXPY
   if grep_has 'api\.openai\.com|anthropic|generativelanguage|chat/completions'; then
     finding medium "APPLE-5.1.2-AI-NO-CONSENT-MODAL" "Third party AI integration detected" "If personal data is sent, show a consent modal naming the AI provider and data types (Apple 5.1.2)." src 'api\.openai\.com|anthropic|generativelanguage|chat/completions'
   fi
-  if ! grep_has 'privacyPolicy|privacy-policy|PrivacyPolicy'; then
+  # The same policy reference as Google Play: a policy URL, a "Privacy Policy" label (SwiftUI Link) or the Japanese name.
+  if ! grep_has "$POLICY_RE"; then
     finding high "APPLE-5.1.1-MISSING-PRIVACY-POLICY" "No privacy policy reference found in sources" "Publish a privacy policy, link it in App Store Connect, and reach it from inside the app."
   fi
   if grep_has 'UserDefaults\.standard'; then
@@ -1371,7 +1958,7 @@ MANIFEST_RESULTS
       finding medium "APPLE-MANIFEST-VALIDATOR-UNAVAILABLE" "Privacy manifest internals were not validated because the bundled validator or working python3 is missing" "Install python3 and reinstall StoreGate with its scripts payload, then run the guard again."
     fi
   fi
-  [ "$IS_UNITY" -eq 1 ] || grep_has 'ITSAppUsesNonExemptEncryption' || finding high "APPLE-EXPORT-COMPLIANCE-MISSING" "ITSAppUsesNonExemptEncryption not set" "Set it in Info.plist or the build stalls in Missing Compliance and never reaches review."
+  [ "$IS_UNITY" -eq 1 ] || config_declares 'ITSAppUsesNonExemptEncryption' blob || finding high "APPLE-EXPORT-COMPLIANCE-MISSING" "ITSAppUsesNonExemptEncryption not set" "Set it in Info.plist or the build stalls in Missing Compliance and never reaches review."
   # Native StoreKit keeps the original restore list. A plugin's own restore call only counts for a plugin app.
   RESTORE_RE='restorePurchases|restoreCompletedTransactions|AppStore\.sync|Restore Purchases'
   grep_has 'SKProduct|Product\.purchase|StoreKit' || RESTORE_RE="$RESTORE_RE|RestorePurchases|restoreTransactions|RestoreTransactions|getAvailablePurchases|queryPastPurchases"
@@ -1428,15 +2015,18 @@ if [ "$IS_AND" -eq 1 ]; then
   else
     mark_incomplete "Android permission declarations could not be parsed; inspect the merged release manifest"
   fi
-  if grep_has 'ACCESS_BACKGROUND_LOCATION'; then
-    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." src 'ACCESS_BACKGROUND_LOCATION'
+  # Read from the parsed declarations, as all files access is, so a commented line or tools:node="remove" is no grant.
+  BG_LOCATION_LOCATION="$(android_permission_location 'android[.]permission[.]ACCESS_BACKGROUND_LOCATION')"
+  if [ -n "$BG_LOCATION_LOCATION" ]; then
+    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." path "$BG_LOCATION_LOCATION"
   fi
   ALL_FILES_LOCATION="$(android_permission_location 'android[.]permission[.]MANAGE_EXTERNAL_STORAGE')"
   if [ -n "$ALL_FILES_LOCATION" ]; then
     finding critical "GOOGLE-PERM-ALL-FILES" "All files access declared" "Use scoped storage. Request all files access only for a qualifying use case." path "$ALL_FILES_LOCATION"
   fi
-  if grep_has 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)'; then
-    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." src 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)'
+  SMS_LOCATION="$(android_permission_location 'android[.]permission[.](READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)')"
+  if [ -n "$SMS_LOCATION" ]; then
+    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." path "$SMS_LOCATION"
   fi
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
@@ -1498,7 +2088,6 @@ if [ "$IS_AND" -eq 1 ]; then
   fi
   # An in-app policy is a link (a URL string, a WebView or an Intent opening it) or the text itself. Google asks for it
   # inside the app as well as on the listing (Play Console Help answer/10144311), so a listing URL alone does not clear this.
-  POLICY_RE='[Pp]rivacy[_ -]?[Pp]olicy|PRIVACY_POLICY|https?://[^"'"'"' )<>]*privacy|プライバシー(ポリシー|policy)'
   if ! grep_has "$POLICY_RE"; then
     finding high "GOOGLE-MISSING-PRIVACY-POLICY" "No privacy policy inside the app" "Google requires the policy link or text inside the app as well as on the Play Console listing (Play Console Help answer 10144311). Add a screen, such as Settings or Help, that opens the policy URL or shows its text, then rebuild and upload a new release. Setting the URL on the listing alone does not fix this."
   fi
@@ -2035,9 +2624,8 @@ emit_report() {  # $1 is the exit code about to be returned
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
 trap 'emit_report 2; exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
-  REPORT="$(mktemp 2>/dev/null)" || REPORT=""
-  # An unusable mktemp falls back to /tmp, as the scan buffer does, so the report still reaches stderr.
-  { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
+  # The report sits in the scan's private folder, so an unusable mktemp still gets it to stderr without a guessable name.
+  REPORT=""; [ -n "$SCAN_TMP" ] && [ -d "$SCAN_TMP" ] && REPORT="$SCAN_TMP/report"
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
   # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
   if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi

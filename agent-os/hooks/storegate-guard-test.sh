@@ -3709,6 +3709,237 @@ printf '%s\n' "$OUT" | grep -qE '^[[:space:]]+\[MEDIUM\][[:space:]]+ANDROID-R8-O
 echo "$OUT" | grep -q 'before February 2027' && bad "FP3 the unsourced February 2027 wording is gone" || ok "FP3 the unsourced February 2027 wording is gone"
 rm -rf "$D"
 
+# ===== Guard accuracy A1 to A9. A declaration is read as a value, test copies and tool files are left out, linked
+# sources are read, the package table names purpose strings, and arguments and temp names are strict =====
+ga_app() {  # an iOS app with a project file, an Info.plist body ($1) and a Swift file ($2)
+  local d; d="$(mktemp -d)"; mkdir -p "$d/App.xcodeproj" "$d/App"
+  printf '// !$*UTF8*$!\n{ objects = { A1 = { isa = XCBuildConfiguration; buildSettings = {\n  IPHONEOS_DEPLOYMENT_TARGET = 16.0;\n  PRODUCT_BUNDLE_IDENTIFIER = com.example.app;\n}; name = Release; }; }; }\n' > "$d/App.xcodeproj/project.pbxproj"
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n%s\n</dict></plist>\n' "$1" > "$d/App/Info.plist"
+  printf '%s\n' "$2" > "$d/App/Main.swift"
+  echo "$d"
+}
+ga_run() { OUT="$(bash "$GUARD" "$@" 2>&1)"; RC=$?; }
+ga_has() { printf '%s\n' "$OUT" | grep -E -e "$1" >/dev/null; }
+ga_nopy() {  # a PATH with the guard's tools and no Python
+  local d b p; d="$(mktemp -d)"
+  for b in bash grep sed awk find xargs tr head tail mktemp cat rm printf wc sort uniq cut plutil xmllint dirname basename date env ls mkdir mv cmp; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$d/$b"; done
+  echo "$d"
+}
+GA_CAM='import AVFoundation
+let s = AVCaptureDevice.default(for: .video)
+let policy = "privacyPolicy"'
+GA_ENC='<key>ITSAppUsesNonExemptEncryption</key><false/>'
+
+# A1 a purpose string or the encryption key counts only as a value in a config file
+D="$(ga_app "$GA_ENC
+<!-- <key>NSCameraUsageDescription</key><string>Scan receipts</string> -->" "$GA_CAM")"; ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && ok "A1-1 a purpose string in a plist comment is not a declaration" || bad "A1-1 a purpose string in a plist comment is not a declaration (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app '<!-- <key>ITSAppUsesNonExemptEncryption</key><false/> --><key>NSCameraUsageDescription</key><string>Scan receipts</string>' "$GA_CAM")"; ga_run "$D"
+ga_has 'APPLE-EXPORT-COMPLIANCE-MISSING' && ok "A1-2 the encryption key in a plist comment is not a declaration" || bad "A1-2 the encryption key in a plist comment is not a declaration (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app "$GA_ENC" "$GA_CAM")"
+printf '// !$*UTF8*$!\n{ objects = { A1 = { isa = XCBuildConfiguration; buildSettings = {\n  IPHONEOS_DEPLOYMENT_TARGET = 16.0;\n  INFOPLIST_KEY_NSCameraUsageDescription = "";\n}; name = Release; }; }; }\n' > "$D/App.xcodeproj/project.pbxproj"
+ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && ga_has 'VAGUE-PURPOSE-STRING' && ok "A1-3 INFOPLIST_KEY_ with an empty value is missing and empty" || bad "A1-3 INFOPLIST_KEY_ with an empty value is missing and empty (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app "$GA_ENC<key>NSCameraUsageDescription</key><string></string>" "$GA_CAM")"; ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && ok "A1-4 an empty <string> in Info.plist is not a declaration" || bad "A1-4 an empty <string> in Info.plist is not a declaration (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app '<key>NSCameraUsageDescription</key><string>Scan receipts</string>' "$GA_CAM
+let note = \"ITSAppUsesNonExemptEncryption\"")"; ga_run "$D"
+ga_has 'APPLE-EXPORT-COMPLIANCE-MISSING' && ok "A1-5 the encryption key in a Swift string is not a declaration" || bad "A1-5 the encryption key in a Swift string is not a declaration (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app "$GA_ENC" "$GA_CAM")"
+python3 -c 'import plistlib,sys; plistlib.dump({"ITSAppUsesNonExemptEncryption": False, "NSCameraUsageDescription": "Scan receipts"}, open(sys.argv[1], "wb"), fmt=plistlib.FMT_BINARY)' "$D/App/Info.plist"
+ga_run "$D"
+! ga_has 'MISSING-USAGE-DESCRIPTION' && ! ga_has 'APPLE-EXPORT-COMPLIANCE-MISSING' && ok "A1-6 a binary Info.plist is read" || bad "A1-6 a binary Info.plist is read (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app "$GA_ENC" "$GA_CAM")"; mkdir -p "$D/targets"
+printf 'App:\n  info:\n    properties:\n      NSCameraUsageDescription: ""\n      # NSCameraUsageDescription: Scan receipts\n' > "$D/targets/App.yml"
+ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && ok "A1-7 an empty or commented-out value in an XcodeGen file is not a declaration" || bad "A1-7 an empty or commented-out value in an XcodeGen file is not a declaration (rc=$RC)"
+rm -rf "$D"
+D="$(ga_app "$GA_ENC
+<!-- <key>NSCameraUsageDescription</key><string>Scan receipts</string> -->" "$GA_CAM")"; NOPY="$(ga_nopy)"
+OUT="$(PATH="$NOPY" bash "$GUARD" "$D" 2>&1)"; RC=$?
+ga_has '^Coverage\. incomplete.*matched as text' && ok "A1-8 without Python a key matched as text makes the run incomplete" || bad "A1-8 without Python a key matched as text makes the run incomplete (rc=$RC)"
+rm -rf "$D" "$NOPY"
+
+# A2 a privacy manifest in a test folder is a fixture, not the app's own
+for t in AppTests/Fixtures test/fixtures; do
+  D="$(ga_app "$GA_ENC" 'import Foundation
+let seen = UserDefaults.standard.bool(forKey: "seen")
+let policy = "privacyPolicy"')"; mkdir -p "$D/$t"; printf '%s' "$PLIST_EMPTY" > "$D/$t/PrivacyInfo.xcprivacy"
+  ga_run "$D"
+  ga_has 'PRIVACY-MANIFEST-MISSING' && ok "A2-1 a manifest under $t does not stand for the app's own" || bad "A2-1 a manifest under $t does not stand for the app's own (rc=$RC)"
+  rm -rf "$D"
+done
+
+# A3 linked sources are read, and a link that cannot be read makes the run incomplete
+D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"; EXT="$(mktemp -d)"; mkdir -p "$EXT/Feature"
+printf '%s\n' "$GA_CAM" > "$EXT/Feature/Camera.swift"
+ln -s "$EXT/Feature/Camera.swift" "$D/App/Camera.swift"
+ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && ga_has '^Coverage\. complete' && ok "A3-1 a linked source file is read" || bad "A3-1 a linked source file is read (rc=$RC)"
+rm -f "$D/App/Camera.swift"; ln -s "$EXT/Feature" "$D/App/Feature"; ln -s "$EXT/Feature" "$EXT/Feature/again"
+ga_run "$D"
+ga_has 'MISSING-USAGE-DESCRIPTION.*Camera' && [ "$(printf '%s\n' "$OUT" | grep -c 'MISSING-USAGE-DESCRIPTION.*Camera')" -eq 1 ] && ok "A3-2 a linked source folder is read once, through a link back into itself" || bad "A3-2 a linked source folder is read once, through a link back into itself (rc=$RC)"
+rm -f "$D/App/Feature"; ln -s missing.swift "$D/App/Broken.swift"
+ga_run "$D"
+ga_has '^Coverage\. incomplete.*could not be read' && ok "A3-3 a broken link to a source makes the run incomplete" || bad "A3-3 a broken link to a source makes the run incomplete (rc=$RC)"
+rm -f "$D/App/Broken.swift"; ln -s missing.png "$D/App/Icon.png"
+ga_run "$D"
+ga_has '^Coverage\. complete' && ok "A3-4 a broken link to an image does not" || bad "A3-4 a broken link to an image does not (rc=$RC)"
+rm -f "$D/App/Icon.png"; mkdir -p "$EXT/ios"; ln -s "$EXT/ios" "$D/ios"
+ga_run "$D"
+ga_has '^Coverage\. incomplete.*ios or android' && ok "A3-5 a linked ios folder that is not followed makes the run incomplete" || bad "A3-5 a linked ios folder that is not followed makes the run incomplete (rc=$RC)"
+rm -f "$D/ios"; for x in vendor node_modules AppTests; do ln -s "$EXT/Feature" "$D/$x"; done
+ga_run "$D"
+! ga_has 'MISSING-USAGE-DESCRIPTION' && ga_has '^Coverage\. complete' && ok "A3-6 a source folder linked as vendor, node_modules or a test folder stays out like the real folder" || bad "A3-6 a source folder linked as vendor, node_modules or a test folder stays out like the real folder (rc=$RC)"
+rm -rf "$D" "$EXT"
+
+# A4 a cross-platform package whose own page asks for a purpose string, read from data/guard-purpose-strings.json
+D="$(mktemp -d)"; mkdir -p "$D/ios/App.xcodeproj" "$D/ios/App" "$D/src"
+printf 'X=1;\n' > "$D/ios/App.xcodeproj/project.pbxproj"
+printf '<plist version="1.0"><dict>%s</dict></plist>' "$GA_ENC" > "$D/ios/App/Info.plist"; printf '%s' "$PLIST_EMPTY" > "$D/ios/App/PrivacyInfo.xcprivacy"
+printf '{"name":"a","dependencies":{"react-native":"0.76.0","react-native-vision-camera":"4.6.0"}}' > "$D/package.json"
+printf "import { Camera } from 'react-native-vision-camera';\nexport const policyUrl = 'https://example.com/privacy-policy';\n" > "$D/src/Scan.tsx"
+ga_run "$D"
+ga_has 'CRITICAL.*react-native-vision-camera needs a camera purpose string' && ok "A4-1 React Native with an ios folder: a camera package with no purpose string" || bad "A4-1 React Native with an ios folder: a camera package with no purpose string (rc=$RC)"
+printf '<plist version="1.0"><dict>%s<key>NSCameraUsageDescription</key><string>Scan receipts</string></dict></plist>' "$GA_ENC" > "$D/ios/App/Info.plist"
+ga_run "$D"
+! ga_has 'MISSING-USAGE-DESCRIPTION' && ok "A4-2 the declared purpose string clears it" || bad "A4-2 the declared purpose string clears it (rc=$RC)"
+rm -rf "$D"
+mk_ga_flutter() {  # $1 the dependency, $2 the Dart body
+  local d; d="$(mktemp -d)"; mkdir -p "$d/ios/Runner.xcodeproj" "$d/ios/Runner" "$d/lib"
+  printf 'X=1;\n' > "$d/ios/Runner.xcodeproj/project.pbxproj"
+  printf '<plist version="1.0"><dict>%s</dict></plist>' "$GA_ENC" > "$d/ios/Runner/Info.plist"; printf '%s' "$PLIST_EMPTY" > "$d/ios/Runner/PrivacyInfo.xcprivacy"
+  printf 'name: f\ndependencies:\n  flutter:\n    sdk: flutter\n  %s: ^1.0.0\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n' "$1" > "$d/pubspec.yaml"
+  printf "const privacyPolicy = 'https://example.com/privacy';\n%s\n" "$2" > "$d/lib/main.dart"
+  echo "$d"
+}
+D="$(mk_ga_flutter geolocator "Future<void> here() async {}")"; ga_run "$D"
+ga_has 'CRITICAL.*geolocator needs a location purpose string' && ok "A4-3 Flutter: a location package with no purpose string" || bad "A4-3 Flutter: a location package with no purpose string (rc=$RC)"
+rm -rf "$D"
+D="$(mk_ga_flutter image_picker "Future<void> pick() async { await ImagePicker().pickImage(source: ImageSource.gallery); }")"; ga_run "$D"
+ga_has 'HIGH.*image_picker needs a photo library purpose string' && ! ga_has 'Camera' && ok "A4-4 Flutter: image_picker needs the photo library string, and the camera one only when the code uses the camera" || bad "A4-4 Flutter: image_picker needs the photo library string, and the camera one only when the code uses the camera (rc=$RC)"
+rm -rf "$D"
+D="$(mk_ga_flutter permission_handler "void ask() {}")"; ga_run "$D"
+! ga_has 'MISSING-USAGE-DESCRIPTION' && ok "A4-5 permission_handler alone asks for nothing until the code requests a permission" || bad "A4-5 permission_handler alone asks for nothing until the code requests a permission (rc=$RC)"
+rm -rf "$D"
+D="$(mktemp -d)"
+printf '{"name":"a","dependencies":{"expo":"~52.0.0","expo-image-picker":"~16.0.0"}}' > "$D/package.json"
+printf '{"expo":{"name":"a","ios":{"bundleIdentifier":"com.example.a","infoPlist":{"NSCameraUsageDescription":"Scan receipts"}}}}' > "$D/app.json"
+ga_run "$D"
+ga_has 'photo library purpose string in the app config \(expo-image-picker\)' && ok "A4-6 managed Expo: expo-image-picker also needs the photo library string" || bad "A4-6 managed Expo: expo-image-picker also needs the photo library string (rc=$RC)"
+printf '{"expo":{"name":"a","ios":{"bundleIdentifier":"com.example.a","infoPlist":{"NSCameraUsageDescription":""}}},"plugins":[]}' > "$D/app.json"
+ga_run "$D"
+ga_has 'Camera module in the Expo app' && ok "A4-7 managed Expo: an empty purpose string in app.json is not a declaration" || bad "A4-7 managed Expo: an empty purpose string in app.json is not a declaration (rc=$RC)"
+printf '{"expo":{"name":"a","ios":{"bundleIdentifier":"com.example.a"},"plugins":[["expo-image-picker",{"photosPermission":"Pick a receipt","cameraPermissionText":"Scan receipts"}]]}}' > "$D/app.json"
+ga_run "$D"
+! ga_has 'MISSING-USAGE-DESCRIPTION' && ok "A4-8 managed Expo: plugin options still count, a renamed one included" || bad "A4-8 managed Expo: plugin options still count, a renamed one included (rc=$RC)"
+rm -rf "$D"
+# without the table beside the guard the package check says it did not run
+T="$(mktemp -d)"; mkdir -p "$T/agent-os/hooks"; cp "$HERE/storegate-guard.sh" "$T/agent-os/hooks/"; cp -R "$HERE/../../scripts" "$T/scripts"
+D="$(mk_ga_flutter geolocator "void f() {}")"
+OUT="$(bash "$T/agent-os/hooks/storegate-guard.sh" "$D" 2>&1)"; RC=$?
+ga_has '^Coverage\. incomplete.*guard-purpose-strings\.json' && ok "A4-9 a missing package table makes the run incomplete" || bad "A4-9 a missing package table makes the run incomplete (rc=$RC)"
+rm -rf "$D" "$T"
+# validate.py checks the table
+GA_VT="$(mktemp -d)"
+ga_validate() {  # $1 a Python expression that changes t, the table. Prints the validate output
+  python3 - "$HERE/../../data/guard-purpose-strings.json" "$GA_VT/t.json" "$1" <<'PY'
+import json, sys
+t = json.load(open(sys.argv[1], encoding="utf-8"))
+exec(sys.argv[3])
+json.dump(t, open(sys.argv[2], "w", encoding="utf-8"))
+PY
+  GUARD_PURPOSE_STRINGS_FILE="$GA_VT/t.json" python3 "$HERE/../../scripts/validate.py" 2>&1
+}
+for c in 't["packages"][0]["source_url"]="http://example.com"|https source_url' \
+         't["packages"][0]["verified_on"]="2999-01-01"|in the future' \
+         't["packages"][0]["requires"][0]["page_says"]="maybe"|must be required or conditional' \
+         't["packages"][0]["requires"][0]["keys"]=["CameraUsage"]|NS...UsageDescription' \
+         't["packages"].append(dict(t["packages"][0]))|listed twice' \
+         't["packages"][0]["status"]="unverified"|unverified and must state no requires' \
+         't["packages"][-1]["requires"][0]["trigger"]="("|does not compile' \
+         't["checked_capabilities"]=["fingerprint"]|checked_capabilities'; do
+  V="$(ga_validate "${c%%|*}")"
+  printf '%s\n' "$V" | grep -F -e "${c##*|}" >/dev/null && printf '%s\n' "$V" | grep -q 'FAILED' && ok "A4-10 validate refuses a table with: ${c##*|}" || bad "A4-10 validate refuses a table with: ${c##*|}"
+done
+V="$(ga_validate 'pass')"; printf '%s\n' "$V" | grep -q '^validate\. OK' && ok "A4-10 validate accepts the shipped table" || bad "A4-10 validate accepts the shipped table"
+rm -rf "$GA_VT"
+
+# A5 a permission removed by tools:node="remove" or left in a comment is not requested
+mk_ga_android() {  # $1 manifest body
+  local d; d="$(mktemp -d)"; mkdir -p "$d/app/src/main/java/com/ex"
+  printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk = 36 }\n  buildTypes { release { isMinifyEnabled = true } } }\n' > "$d/app/build.gradle.kts"
+  printf 'include(":app")\n' > "$d/settings.gradle.kts"
+  printf '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n%s\n<application android:label="x"></application>\n</manifest>\n' "$1" > "$d/app/src/main/AndroidManifest.xml"
+  printf 'package com.ex\nconst val PRIVACY_POLICY = "https://example.com/privacy"\n' > "$d/app/src/main/java/com/ex/A.kt"
+  echo "$d"
+}
+D="$(mk_ga_android '<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove"/>
+<uses-permission android:name="android.permission.READ_SMS" tools:node="remove"/>')"; ga_run "$D"
+! ga_has 'GOOGLE-PERM-BACKGROUND-LOCATION' && ! ga_has 'GOOGLE-PERM-SMS-CALLLOG' && ok "A5-1 permissions removed with tools:node=remove are not requested" || bad "A5-1 permissions removed with tools:node=remove are not requested (rc=$RC)"
+rm -rf "$D"
+D="$(mk_ga_android '<!-- <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/> -->')"; ga_run "$D"
+! ga_has 'GOOGLE-PERM-BACKGROUND-LOCATION' && ok "A5-2 a permission in a comment is not requested" || bad "A5-2 a permission in a comment is not requested (rc=$RC)"
+rm -rf "$D"
+D="$(mk_ga_android '<uses-permission android:name="android.permission.READ_CALL_LOG"/>')"; ga_run "$D"
+ga_has 'CRITICAL.*GOOGLE-PERM-SMS-CALLLOG' && ok "A5-3 a requested call log permission still blocks" || bad "A5-3 a requested call log permission still blocks (rc=$RC)"
+rm -rf "$D"
+
+# A6 a localhost in CI or editor settings is not shipped
+D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"; mkdir -p "$D/.github/workflows" "$D/.vscode"
+printf 'jobs:\n  t:\n    steps:\n      - run: curl -f "http://localhost:8080/health"\n' > "$D/.github/workflows/ci.yml"
+printf '{"configurations":[{"url":"http://localhost:3000"}]}\n' > "$D/.vscode/launch.json"
+ga_run "$D"
+! ga_has 'APPLE-2.1-STAGING-BACKEND' && ok "A6-1 a localhost in .github/workflows or .vscode is not a shipped backend" || bad "A6-1 a localhost in .github/workflows or .vscode is not a shipped backend (rc=$RC)"
+printf 'let policy = "privacyPolicy"\nlet api = "http://localhost:8080"\n' > "$D/App/Main.swift"
+ga_run "$D"
+ga_has 'APPLE-2.1-STAGING-BACKEND' && ok "A6-2 the same localhost in app source still fires" || bad "A6-2 the same localhost in app source still fires (rc=$RC)"
+rm -rf "$D"
+
+# A7 without Python the iOS deployment target is not read, and the run says so
+D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"; sed -i.bak 's/16\.0/12.0/' "$D/App.xcodeproj/project.pbxproj"; rm -f "$D/App.xcodeproj/project.pbxproj.bak"
+NOPY="$(ga_nopy)"; OUT="$(PATH="$NOPY" bash "$GUARD" "$D" 2>&1)"; RC=$?
+ga_has '^Coverage\. incomplete.*deployment target' && ok "A7-1 without Python the deployment target check is incomplete, not skipped" || bad "A7-1 without Python the deployment target check is incomplete, not skipped (rc=$RC)"
+rm -rf "$D" "$NOPY"
+
+# A8 the Apple privacy policy check reads the same wording as the Google one
+D="$(ga_app "$GA_ENC" 'import SwiftUI
+struct S: View { var body: some View { Link("Privacy Policy", destination: URL(string: "https://example.com/privacy")!) } }')"; ga_run "$D"
+! ga_has 'APPLE-5.1.1-MISSING-PRIVACY-POLICY' && ok "A8-1 a Privacy Policy link clears the Apple policy check" || bad "A8-1 a Privacy Policy link clears the Apple policy check (rc=$RC)"
+printf 'let x = 1\n' > "$D/App/Main.swift"; ga_run "$D"
+ga_has 'APPLE-5.1.1-MISSING-PRIVACY-POLICY' && ok "A8-2 no policy at all still fires" || bad "A8-2 no policy at all still fires (rc=$RC)"
+rm -rf "$D"
+
+# A9 arguments are read by name and an unknown one stops the run, and no temp name is predictable
+D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"
+ga_run "$D" --bogus
+[ "$RC" -eq 1 ] && ga_has "unknown argument '--bogus'" && ! ga_has '^Coverage' && ok "A9-1 an unknown argument stops the run" || bad "A9-1 an unknown argument stops the run (rc=$RC)"
+ga_run "$D" --platform ios extra
+[ "$RC" -eq 1 ] && ga_has "unknown argument 'extra'" && ok "A9-2 a stray word after the options stops the run" || bad "A9-2 a stray word after the options stops the run (rc=$RC)"
+ga_run "$D" --platform ios --platform android
+[ "$RC" -eq 1 ] && ga_has 'given twice' && ok "A9-3 --platform given twice stops the run" || bad "A9-3 --platform given twice stops the run (rc=$RC)"
+rm -rf "$D"; D="$(mk_ga_android '')"
+ga_run "$D" --android-artifact-sdk 35 --platform android
+[ "$RC" -ne 1 ] && ga_has '^Coverage' && ok "A9-4 the options are read in any order" || bad "A9-4 the options are read in any order (rc=$RC)"
+rm -rf "$D"
+# A link planted at the old fixed names /tmp/ascg.<pid> and /tmp/ascg-report.<pid> is never written through
+D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"; SH="$(mktemp -d)"; TRAP="$(mktemp -d)"
+printf '#!/bin/sh\nexit 1\n' > "$SH/mktemp"; chmod +x "$SH/mktemp"
+PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/storegate-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid"; exec bash "$GA_GUARD" "$GA_D"' > /dev/null 2>&1
+GA_PID="$(cat "$TRAP/pid")"
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}' > "$TRAP/payload"
+PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/storegate-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files2" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report2" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid2"; CLAUDE_PROJECT_DIR="$GA_D" exec bash "$GA_GUARD" < "$GA_TRAP/payload"' > /dev/null 2>&1
+GA_PID2="$(cat "$TRAP/pid2")"
+[ ! -e "$TRAP/files" ] && [ ! -e "$TRAP/files2" ] && [ ! -e "$TRAP/report2" ] && ok "A9-5 a link planted at the old fixed temp names is never written through" || bad "A9-5 a link planted at the old fixed temp names is never written through ($(ls "$TRAP" | tr '\n' ' '))"
+rm -f "/tmp/ascg.$GA_PID" "/tmp/ascg-report.$GA_PID" "/tmp/ascg.$GA_PID2" "/tmp/ascg-report.$GA_PID2"
+rm -rf "$D" "$SH" "$TRAP"
+
 echo ""
 rm -rf "$GUARD_TEST_WORKSPACE"
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
