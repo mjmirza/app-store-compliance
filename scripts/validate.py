@@ -254,6 +254,7 @@ def main():
     validate_store_contacts()
     validate_play_account_data()
     validate_dependency_declarations()
+    validate_guard_purpose_strings()
     validate_listing_vocabulary()
     validate_submission_facts()
     validate_distribution_regions()
@@ -508,6 +509,86 @@ def validate_dependency_declarations():
                 warnings.append(f"dependency rule '{did}' source was last read {(today - day).days} days ago on {day}. Re-read {src['url']}")
     if not isinstance(data.get("foreground_service_types"), dict) or not data["foreground_service_types"]:
         errors.append("dependency-declarations.json needs foreground_service_types")
+
+
+GUARD_PURPOSE_FILE = os.environ.get("GUARD_PURPOSE_STRINGS_FILE", os.path.join(ROOT, "data", "guard-purpose-strings.json"))
+GUARD_PURPOSE_CAPABILITIES = ("camera", "location", "photos", "contacts", "microphone")
+GUARD_PURPOSE_KEY = re.compile(r"^NS[A-Za-z]+UsageDescription$")
+GUARD_EXPO_OPTION = re.compile(r"^[a-z][A-Za-z]*Permission$")
+
+
+def validate_guard_purpose_strings():
+    """The package table the guard reads (issue A4). A verified entry names the package page it was read from and the
+    day, and every purpose string it asks for. A conditional one names what in the app's code makes it apply. An
+    unverified entry states nothing."""
+    try:
+        with open(GUARD_PURPOSE_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        entries = data["packages"]
+        checked = data["checked_capabilities"]
+    except Exception as e:
+        errors.append(f"Failed to parse guard-purpose-strings.json: {e}")
+        return
+    if not isinstance(checked, list) or not checked or any(c not in GUARD_PURPOSE_CAPABILITIES for c in checked):
+        errors.append(f"guard-purpose-strings.json checked_capabilities must be a non-empty list from {', '.join(GUARD_PURPOSE_CAPABILITIES)}")
+    today = datetime.datetime.now(datetime.timezone.utc).date()
+    seen = set()
+    for d in entries:
+        did = d.get("id") or d.get("package") or "?"
+        key = (d.get("ecosystem"), d.get("package"))
+        if key in seen:
+            errors.append(f"guard package '{did}' is listed twice")
+        seen.add(key)
+        if d.get("ecosystem") not in ("npm", "pub"):
+            errors.append(f"guard package '{did}' has ecosystem '{d.get('ecosystem')}', must be npm or pub")
+        if not str(d.get("package") or "").strip():
+            errors.append(f"guard package '{did}' is missing package")
+        status = d.get("status")
+        if status == "unverified":
+            if d.get("requires") or d.get("verified_on"):
+                errors.append(f"guard package '{did}' is unverified and must state no requires and no verified_on")
+            continue
+        if status != "verified":
+            errors.append(f"guard package '{did}' has status '{status}', must be verified or unverified")
+            continue
+        if not str(d.get("source_url") or "").startswith("https://"):
+            errors.append(f"guard package '{did}' needs an https source_url")
+        if not str(d.get("source_note") or "").strip():
+            errors.append(f"guard package '{did}' needs a source_note saying what was read")
+        day = parse_day(d.get("verified_on"))
+        if not day:
+            errors.append(f"guard package '{did}' needs verified_on as YYYY-MM-DD")
+        elif day > today:
+            errors.append(f"guard package '{did}' has verified_on {day} in the future")
+        elif (today - day).days > SOURCE_STALE_DAYS:
+            warnings.append(f"guard package '{did}' was last read {(today - day).days} days ago on {day}. Re-read {d.get('source_url')}")
+        needs = d.get("requires")
+        if not isinstance(needs, list) or not needs:
+            errors.append(f"guard package '{did}' is verified and needs requires")
+            continue
+        for n in needs:
+            cap = n.get("capability")
+            if cap not in GUARD_PURPOSE_CAPABILITIES:
+                errors.append(f"guard package '{did}' has capability '{cap}', must be one of {', '.join(GUARD_PURPOSE_CAPABILITIES)}")
+            keys = n.get("keys")
+            if not isinstance(keys, list) or not keys or any(not GUARD_PURPOSE_KEY.match(str(k)) for k in keys):
+                errors.append(f"guard package '{did}' needs keys as NS...UsageDescription names for {cap}")
+            says = n.get("page_says")
+            if says not in ("required", "conditional"):
+                errors.append(f"guard package '{did}' has page_says '{says}' for {cap}, must be required or conditional")
+            if says == "conditional" and not str(n.get("condition") or "").strip():
+                errors.append(f"guard package '{did}' needs the page's condition for its conditional {cap} entry")
+            if n.get("trigger") is not None:
+                try:
+                    re.compile(n["trigger"])
+                except (re.error, TypeError) as e:
+                    errors.append(f"guard package '{did}' has a {cap} trigger that does not compile: {e}")
+            opts = n.get("expo_options")
+            if opts is not None:
+                if d.get("ecosystem") != "npm":
+                    errors.append(f"guard package '{did}' has expo_options but is not an npm package")
+                elif not isinstance(opts, list) or any(not GUARD_EXPO_OPTION.match(str(o)) for o in opts):
+                    errors.append(f"guard package '{did}' has expo_options that are not plugin option names ending in Permission")
 
 
 LISTING_VOCABULARY = os.environ.get("LISTING_VOCABULARY_FILE", os.path.join(ROOT, "data", "listing-vocabulary.json"))
@@ -1280,7 +1361,7 @@ def check_versions():
     except OSError:
         errors.append(f"VERSION file not found at {vfile}")
         return
-    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-screenshot-composition.json", "listing-vocabulary.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json"):
+    for name in ("rejection-patterns.json", "regulatory-deadlines.json", "store-lead-times.json", "store-id-rules.json", "pages-hosting.json", "store-contacts.json", "store-submission-facts.json", "store-distribution-regions.json", "store-screenshot-sizes.json", "store-play-screenshot-rules.json", "store-creative-assets.json", "store-screenshot-composition.json", "listing-vocabulary.json", "store-app-preview-specs.json", "store-lookup-facts.json", "policy-sentences.json", "store-locales.json", "play-account-restrictions.json", "health-declaration-terms.json", "dependency-declarations.json", "guard-purpose-strings.json"):
         try:
             with open(os.path.join(ROOT, "data", name), encoding="utf-8") as f:
                 got = json.load(f).get("version")

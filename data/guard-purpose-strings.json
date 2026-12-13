@@ -1,0 +1,221 @@
+{
+  "version": "2.4.0",
+  "updated": "2026-12-13",
+  "description": "Which cross-platform package needs which iOS purpose string (NS...UsageDescription), read from each package's own page: its README on GitHub or npm, pub.dev, docs.expo.dev or capacitorjs.com. The guard reads this table for Flutter, React Native, Expo and Capacitor apps and reports a package whose required purpose string is not declared with a non-empty value. page_says is what the page asks: required (no condition), or conditional (the condition is quoted in our own words). A conditional key is checked only when its trigger, a call the condition names, appears in the app's own code; one with no trigger is listed and never checked. keys is a group: the guard reports only when none of the group's keys is declared, so a partial set is still for the person to check. Expo plugin options (expo_options) count as declared only in a managed Expo app. The guard checks only the capabilities named in checked_capabilities; other keys are recorded and not checked yet. A package that is not listed is not checked, and this list is not complete: finding nothing proves nothing.",
+  "checked_capabilities": ["camera", "location", "photos", "contacts"],
+  "packages": [
+    {
+      "id": "npm:react-native-vision-camera",
+      "ecosystem": "npm",
+      "package": "react-native-vision-camera",
+      "status": "verified",
+      "source_url": "https://visioncamera.margelo.com/docs/guides",
+      "verified_on": "2026-12-13",
+      "source_note": "VisionCamera's own Getting Started guide, reached through a redirect from react-native-vision-camera.com/docs/guides. It tells the developer to add the camera usage permission, and the microphone one only optionally.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "conditional", "condition": "optional, for recording audio"}
+      ]
+    },
+    {
+      "id": "npm:@react-native-community/geolocation",
+      "ecosystem": "npm",
+      "package": "@react-native-community/geolocation",
+      "status": "verified",
+      "source_url": "https://github.com/michalchudziak/react-native-geolocation",
+      "verified_on": "2026-12-13",
+      "source_note": "The package README on GitHub. It asks for NSLocationWhenInUseUsageDescription and NSLocationAlwaysAndWhenInUseUsageDescription, and NSLocationAlwaysUsageDescription too when iOS 10 or earlier is supported.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "required"},
+        {"capability": "location", "keys": ["NSLocationAlwaysUsageDescription"], "page_says": "conditional", "condition": "when iOS 10 or earlier is supported"}
+      ]
+    },
+    {
+      "id": "npm:react-native-geolocation-service",
+      "ecosystem": "npm",
+      "package": "react-native-geolocation-service",
+      "status": "verified",
+      "source_url": "https://github.com/Agontuk/react-native-geolocation-service/blob/master/docs/setup.md",
+      "verified_on": "2026-12-13",
+      "source_note": "The setup guide the package README links to. NSLocationWhenInUseUsageDescription alone is enough without background updates; the Always keys are added only to enable background location updates.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription"], "page_says": "required"},
+        {"capability": "location", "keys": ["NSLocationAlwaysUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "conditional", "condition": "to enable background location updates"}
+      ]
+    },
+    {
+      "id": "npm:react-native-image-picker",
+      "ecosystem": "npm",
+      "package": "react-native-image-picker",
+      "status": "verified",
+      "source_url": "https://github.com/react-native-image-picker/react-native-image-picker",
+      "verified_on": "2026-12-13",
+      "source_note": "The README's iOS table, which matches each requirement to a key: picking from the library needs the photo library key, taking a photo the camera key, recording video the camera and microphone keys.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "conditional", "condition": "when the app takes photos or videos (launchCamera)", "trigger": "launchCamera"},
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "conditional", "condition": "when the app picks from the photo library (launchImageLibrary)", "trigger": "launchImageLibrary"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "conditional", "condition": "when the app records video"}
+      ]
+    },
+    {
+      "id": "npm:expo-camera",
+      "ecosystem": "npm",
+      "package": "expo-camera",
+      "status": "verified",
+      "source_url": "https://docs.expo.dev/versions/latest/sdk/camera/",
+      "verified_on": "2026-12-13",
+      "source_note": "Expo SDK reference (latest, SDK 58). Without the config plugin the camera and microphone keys are added by hand. The plugin options cameraPermission and microphonePermission default to a generic sentence naming the app.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required", "expo_options": ["cameraPermission"]},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "required", "expo_options": ["microphonePermission"]}
+      ]
+    },
+    {
+      "id": "npm:expo-image-picker",
+      "ecosystem": "npm",
+      "package": "expo-image-picker",
+      "status": "verified",
+      "source_url": "https://docs.expo.dev/versions/latest/sdk/imagepicker/",
+      "verified_on": "2026-12-13",
+      "source_note": "Expo SDK reference (latest, SDK 58). Without the config plugin the photo library, camera and microphone keys are added by hand. The plugin options photosPermission, cameraPermission and microphonePermission default to a generic sentence naming the app.",
+      "requires": [
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "required", "expo_options": ["photosPermission"]},
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required", "expo_options": ["cameraPermission"]},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "required", "expo_options": ["microphonePermission"]}
+      ]
+    },
+    {
+      "id": "npm:expo-location",
+      "ecosystem": "npm",
+      "package": "expo-location",
+      "status": "verified",
+      "source_url": "https://docs.expo.dev/versions/latest/sdk/location/",
+      "verified_on": "2026-12-13",
+      "source_note": "Expo SDK reference (latest, SDK 58). Without the config plugin the three location keys are added by hand. The plugin options locationAlwaysAndWhenInUsePermission, locationAlwaysPermission (deprecated) and locationWhenInUsePermission default to a generic sentence naming the app.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription"], "page_says": "required", "expo_options": ["locationWhenInUsePermission", "locationAlwaysAndWhenInUsePermission", "locationAlwaysPermission"]}
+      ]
+    },
+    {
+      "id": "npm:expo-barcode-scanner",
+      "ecosystem": "npm",
+      "package": "expo-barcode-scanner",
+      "status": "verified",
+      "source_url": "https://raw.githubusercontent.com/expo/expo/sdk-51/packages/expo-barcode-scanner/README.md",
+      "verified_on": "2026-12-13",
+      "source_note": "The package README in the Expo repository at the sdk-51 branch (the docs.expo.dev page for this version served the camera page instead). It asks for the camera and microphone keys and names no config plugin option.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "required"}
+      ]
+    },
+    {
+      "id": "npm:@capacitor/camera",
+      "ecosystem": "npm",
+      "package": "@capacitor/camera",
+      "status": "verified",
+      "source_url": "https://capacitorjs.com/docs/apis/camera",
+      "verified_on": "2026-12-13",
+      "source_note": "Capacitor plugin reference (v9). Its iOS notes say three usage descriptions must be added and filled out: the camera, photo library add and photo library keys.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required"},
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "required"},
+        {"capability": "photos", "keys": ["NSPhotoLibraryAddUsageDescription"], "page_says": "required"}
+      ]
+    },
+    {
+      "id": "npm:@capacitor/geolocation",
+      "ecosystem": "npm",
+      "package": "@capacitor/geolocation",
+      "status": "verified",
+      "source_url": "https://capacitorjs.com/docs/apis/geolocation",
+      "verified_on": "2026-12-13",
+      "source_note": "Capacitor plugin reference (v9). It lists NSLocationAlwaysAndWhenInUseUsageDescription and NSLocationWhenInUseUsageDescription for location information, and says the same sentence may be used for both.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "required"}
+      ]
+    },
+    {
+      "id": "pub:camera",
+      "ecosystem": "pub",
+      "package": "camera",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/camera",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (0.12.2). It asks for two Info.plist rows, the camera and the microphone usage descriptions, with no condition.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "required"}
+      ]
+    },
+    {
+      "id": "pub:image_picker",
+      "ecosystem": "pub",
+      "package": "image_picker",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/image_picker",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (1.2.4). The photo library key is needed even when the permission is never requested, because App Store policy requires the entry. The camera key describes camera access, and the microphone key is for recording video.",
+      "requires": [
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "required"},
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "conditional", "condition": "when the app takes photos with the camera (ImageSource.camera)", "trigger": "ImageSource[.]camera"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "conditional", "condition": "when the app records video"}
+      ]
+    },
+    {
+      "id": "pub:geolocator",
+      "ecosystem": "pub",
+      "package": "geolocator",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/geolocator",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (14.2.0). NSLocationWhenInUseUsageDescription is needed on iOS. NSLocationAlwaysAndWhenInUseUsageDescription is for background updates, and NSLocationAlwaysUsageDescription only for targets below iOS 11.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription"], "page_says": "required"},
+        {"capability": "location", "keys": ["NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "conditional", "condition": "when the app receives location updates in the background"}
+      ]
+    },
+    {
+      "id": "pub:location",
+      "ecosystem": "pub",
+      "package": "location",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/location",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (10.2.0). NSLocationWhenInUseUsageDescription is the key most apps need. NSLocationAlwaysAndWhenInUseUsageDescription is needed only when the app uses the always-on location APIs.",
+      "requires": [
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription"], "page_says": "required"},
+        {"capability": "location", "keys": ["NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "conditional", "condition": "when the app uses the always-on location APIs"}
+      ]
+    },
+    {
+      "id": "pub:mobile_scanner",
+      "ecosystem": "pub",
+      "package": "mobile_scanner",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/mobile_scanner",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (7.5.1). The scanner uses the camera, so the camera key is added. The photo library key is only for reading images from the gallery through image_picker.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "required"},
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "conditional", "condition": "when the gallery is read through image_picker"}
+      ]
+    },
+    {
+      "id": "pub:permission_handler",
+      "ecosystem": "pub",
+      "package": "permission_handler",
+      "status": "verified",
+      "source_url": "https://pub.dev/packages/permission_handler",
+      "verified_on": "2026-12-13",
+      "source_note": "The package page on pub.dev (13.1.1). Each permission the app uses needs its own usage description, and iOS ends the app when one is missing at the request. A permission the app does not use has its key removed.",
+      "requires": [
+        {"capability": "camera", "keys": ["NSCameraUsageDescription"], "page_says": "conditional", "condition": "when the app requests Permission.camera", "trigger": "Permission[.]camera([^A-Za-z0-9_]|$)"},
+        {"capability": "location", "keys": ["NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription"], "page_says": "conditional", "condition": "when the app requests a location permission", "trigger": "Permission[.]location(WhenInUse|Always)?([^A-Za-z0-9_]|$)"},
+        {"capability": "photos", "keys": ["NSPhotoLibraryUsageDescription"], "page_says": "conditional", "condition": "when the app requests Permission.photos", "trigger": "Permission[.]photos([^A-Za-z0-9_]|$)"},
+        {"capability": "contacts", "keys": ["NSContactsUsageDescription"], "page_says": "conditional", "condition": "when the app requests Permission.contacts", "trigger": "Permission[.]contacts([^A-Za-z0-9_]|$)"},
+        {"capability": "microphone", "keys": ["NSMicrophoneUsageDescription"], "page_says": "conditional", "condition": "when the app requests Permission.microphone", "trigger": "Permission[.]microphone([^A-Za-z0-9_]|$)"}
+      ]
+    }
+  ]
+}

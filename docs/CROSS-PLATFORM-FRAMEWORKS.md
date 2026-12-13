@@ -62,6 +62,23 @@ exists only in a localized `InfoPlist.strings` file was also copied into the
 real `Info.plist` shipped in the archive (ITMS-90683). Check this by hand
 before submitting.
 
+## Purpose strings the packages ask for
+
+A purpose string is a value, not a word. The guard reads each config file by its format: an `Info.plist` through Python's `plistlib` (XML or binary), build settings and `.xcconfig` with their comments removed, `app.json` and `project.json` as JSON, and YAML, Tuist Swift, `app.config.js` and Cordova `config.xml` with their comments removed. A key counts only when it is there with a value, so a key in a comment, `INFOPLIST_KEY_NSCameraUsageDescription = "";`, `<string></string>` or `NSCameraUsageDescription: ""` is reported as missing, and the empty one also as `APPLE-5.1.1-VAGUE-PURPOSE-STRING`. `ITSAppUsesNonExemptEncryption` is read the same way, so the word in a Swift string no longer counts. A localized `InfoPlist.strings` still never declares a key. Without Python 3 the keys are matched as text as before, and the report says the run is incomplete.
+
+`data/guard-purpose-strings.json` lists Flutter, React Native, Expo and Capacitor packages whose own page asks for a purpose string: the package, the keys (any one of a group satisfies it), whether the page says it is always needed or only for one use, and the page with the day it was read. Only pages that were read are listed (pub.dev, the package README on npm or GitHub, docs.expo.dev, capacitorjs.com), so the list is not complete and a package that is not in it is not checked. Camera, location, photo library and contacts are checked. A package needed only for one use, such as `image_picker`'s camera or anything through `permission_handler`, is reported only when the app's code makes that call (`ImageSource.camera`, `Permission.camera`). The check runs for every framework: a React Native, Flutter or Capacitor app with an `ios` folder is read against its `Info.plist` and build settings, and a managed Expo app against its app config, where the package's plugin option (`cameraPermission`, `photosPermission`) counts too. A capability the native checks already reported is not reported twice. When the table cannot be read, the report says the run is incomplete. `scripts/validate.py` checks the file.
+
+## Files the guard reads and leaves
+
+- Linked sources. A source file or folder linked into the project with a symbolic link is read through the link, each real folder once, so a link back into itself ends. A link back into the tree is read where it points, a link named like a folder the scan skips (`vendor`, `node_modules`, a test folder) stays out like that folder, and a linked app is scanned as its own app (issue #657). A linked `ios` or `android` folder is not followed, and a broken link to a source file or folder, or one that cannot be opened, makes the run incomplete instead of passing in silence.
+- Test copies. A `PrivacyInfo.xcprivacy` under a test folder (`*Tests`, `test`, `tests`, `__tests__`, `androidTest`, `integration_test`) is a fixture and does not stand for the app's own manifest.
+- Files that are not shipped. A localhost or staging address in CI files (`.github/workflows`, `.gitlab-ci.yml`, `bitrise.yml`, `codemagic.yaml` and similar), editor settings (`.vscode`, `.idea`), dev server configs (`metro.config.js`, `proxy.conf.json` and similar), end-to-end tests and `*.test.ts` or `*.spec.ts` files is not a shipped backend. Source under `.github` that is not one of these is still read.
+- Android permissions. `ACCESS_BACKGROUND_LOCATION`, SMS and call log permissions are read as the manifest's own entries: one in a comment or removed with `tools:node="remove"` is not requested. A Cordova or Ionic `config.xml` that adds the permission through `<config-file>` or `<edit-config>` still counts.
+- Privacy policy. The Apple check reads the same wording as the Google one (`Privacy Policy`, `privacy_policy`, `PRIVACY_POLICY`, a URL with `privacy`, `プライバシーポリシー`).
+- The iOS deployment target. Without Python 3 the below-iOS-13 check cannot read `project.pbxproj`, and the report says the run is incomplete.
+
+Run by hand, the guard takes `<project dir> [--platform ios|android|macos] [--android-artifact-sdk N]` in any order. An unknown argument, or an option given twice, stops it before anything is scanned. Its scan buffers live in one private folder; when `mktemp` cannot make one, a folder under `/tmp` is made with `mkdir`, which fails on a name someone else planted, so no fixed temp name is written through.
+
 ## Plugin code and each platform's files
 
 A Flutter app often keeps plugin sources in the repository (a `patches/` folder, for example), each with `ios`, `darwin`, `macos` and `android` folders. The guard reads them as app code, because Apple holds the app responsible for what its libraries use ([QA1937](https://developer.apple.com/library/archive/qa/qa1937/_index.html), read 2026-12-10). Three rules keep that reading accurate.
@@ -143,8 +160,10 @@ These are limits, not bugs waiting for a fix. Plan around them.
 - **A Tauri app beside a native app.** In a monorepo a Tauri folder with no `gen/apple` or `gen/android` is treated as a desktop app, so it does not stop a `CLEAR` for the native app next to it.
 - **Rust naming.** The sign-in and account-deletion patterns look for camelCase names such as `signIn`. A Rust function named `sign_in` does not trigger them.
 - **Frameworks not detected.** NativeScript and legacy Xamarin.Forms projects.
+- **A linked `ios` or `android` folder.** It is not followed, and the report says the run is incomplete. Scan the folder the link points at on its own.
+- **Packages the purpose string table does not list.** Only packages whose own page was read are in `data/guard-purpose-strings.json`, and microphone strings are recorded there but not checked. Finding nothing proves nothing for a package that is not listed.
 - **More than one Xcode target.** Targets are read as one body of source, so an app extension can satisfy, or trigger, a finding for the main app. A watchOS-only or visionOS-only workspace is treated as iOS.
-- **Pooled or split layouts that remain coarse (inherited from 1.0).** A single nested managed Expo app is read through the root's config only, shared packages and a brownfield host's source outside the scanned root are not followed, every native target in one root is pooled, and two .NET MAUI or Unity apps in one repo are scanned as one.
+- **Pooled or split layouts that remain coarse (inherited from 1.0).** A single nested managed Expo app is read through the root's config only, shared packages and a brownfield host's source outside the scanned root are not followed unless they are linked into it, every native target in one root is pooled, and two .NET MAUI or Unity apps in one repo are scanned as one.
 - **Workspace runners.** A package script is followed one level deep, so a root script that runs `turbo run build`, which in turn runs a mobile package's submit, is not seen. A pnpm graph selector (`web...`, `...web`, `{apps/web}`) is reduced to its package name, without following that package's dependencies or dependents, and a change-set selector such as `"[origin/main]"` cannot be resolved, so it reads every package, which can block a web-only build in a repo that also holds a mobile app. Run the web build without the wrapper, or set `APP_STORE_GUARD_OK=1` once.
 - **Cross-platform purchase plugins.** 1.0.0 checked the restore flow only for native StoreKit apps. 2.0.0 also checks a react-native-iap, RevenueCat or Flutter purchase plugin app, where a purchase list query (`getAvailablePurchases`, `queryPastPurchases`) or the plugin's restore call counts as the restore flow. Check by hand that a visible Restore Purchases control calls it.
 - **Monitor source verification.** The regulatory and privacy monitors mark a claim as corroborated when an official source shares its keywords, not when that source states the same claim. Read the official source before acting on a monitor item.
@@ -173,7 +192,8 @@ These are limits, not bugs waiting for a fix. Plan around them.
   generates the native project at build time.
 - **Expo Continuous Native Generation (CNG) is modeled for config only.** A
   managed Expo project with no committed `ios/` or `android/` folder has its
-  `app.json` or `app.config` read for camera and location purpose strings,
+  `app.json` or `app.config` read for the purpose strings its packages ask for
+  (`data/guard-purpose-strings.json`),
   `ios.privacyManifests` and the sensitive `android.permissions` entries. Its
   native code is still NOT CHECKED until `npx expo prebuild` runs.
 - **Two frameworks have no coverage.** NativeScript and legacy Xamarin.Forms
