@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Validates patterns/recipes/deadlines data files for CI. Exit 0 on
-pass, 1 on error; see README.md and AGENTS.md for the check list."""
+pass, 1 on error; see README.md and AGENTS.md for the check list.
+
+--user-audit  run as part of someone's own audit (release-audit.py --self-check). Maintenance checks that
+              depend on today's date, a passed deadline with no absorbed_into, are warnings there, so the
+              calendar alone never stops an app audit. CI runs this file without the flag and still fails."""
 
 import json
 import os
@@ -49,6 +53,8 @@ REQUIRED_DEADLINE = [
 
 errors = []
 warnings = []
+# Set by --user-audit. A date-dependent maintenance finding is a warning instead of an error.
+USER_AUDIT = "--user-audit" in sys.argv[1:]
 
 
 def validate_date(date_str, field_name, item_id):
@@ -138,10 +144,10 @@ def validate_deadline_dates(d, did, today):
             f"deadline '{did}' passed {days} day(s) ago on {mand} with no absorbed_into. "
             "Name the doc section that now carries the rule."
         )
-        if days > PASSED_GRACE_DAYS:
+        if days > PASSED_GRACE_DAYS and not USER_AUDIT:
             errors.append(msg)
         else:
-            warnings.append(msg)
+            warnings.append(msg + (" (maintenance check, a warning in a user audit)" if USER_AUDIT else ""))
 
 
 def main():

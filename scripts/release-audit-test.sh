@@ -38,9 +38,10 @@ IDS="$(grep -oE '^\| [A-Z]+(-[A-Z0-9.]+)+ \| (CRITICAL|HIGH|MEDIUM|LOW) \|' "$RE
 OUT="$(python3 scripts/release-audit.py "$FX/no-such-app" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "not a directory" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing target path is rejected before any scan" || bad "a missing target path is rejected before any scan (rc=$RC)"
 
-# The audit runs the playbook's own tests first, which is slow. The reader is told how long before the wait.
-FIRST="$(python3 scripts/release-audit.py "$FX/no-such-app" 2>&1; sed -n '/Starting Release Readiness/,/Scanning your app/p' scripts/release-audit.py)"
-echo "$FIRST" | grep -q "about two minutes" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
+# The playbook's own tests run only with --self-check, and the reader is told how long before the wait.
+echo "$RUN_OUT" | grep -q "pass --self-check" && ! echo "$RUN_OUT" | grep -q "Checking the playbook itself" && ok "an app audit does not run the playbook's own tests" || bad "an app audit does not run the playbook's own tests"
+FIRST="$(sed -n '/^def self_check_playbook/,/^def main/p' scripts/release-audit.py)"
+echo "$FIRST" | grep -q "about ten in a full checkout" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
 
 # A finding whose title contains "(mandatory " is a finding. Only deadline lines, which carry a date there, are skipped.
 python3 - <<'PYT' && ok "only deadline lines are dropped from the finding list" || bad "only deadline lines are dropped from the finding list"
@@ -98,6 +99,51 @@ OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" 
 
 OUT="$(APP_STORE_GUARD_PATH="$W/no-such-guard.sh" python3 scripts/release-audit.py "$CL" 2>&1)"; RC=$?
 [ "$RC" -ne 0 ] && echo "$OUT" | grep -q "guard not found" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing guard is reported before any scan" || bad "a missing guard is reported before any scan (rc=$RC)"
+# The calendar never stops an app audit. A clock set to 2027-01-10 and a deadline that passed with no
+# absorbed_into fail validate.py in CI, but an app audit, with or without --self-check, still scans the app.
+FAKE="$W/clock"; mkdir -p "$FAKE"
+cat > "$FAKE/sitecustomize.py" <<'PYC'
+import datetime as _dt
+
+
+class _Date(_dt.date):
+    @classmethod
+    def today(cls):
+        return cls(2027, 1, 10)
+
+
+class _DateTime(_dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2027, 1, 10, 12, 0, tzinfo=tz)
+
+    @classmethod
+    def utcnow(cls):
+        return cls(2027, 1, 10, 12, 0)
+
+    @classmethod
+    def today(cls):
+        return cls(2027, 1, 10, 12, 0)
+
+
+_dt.date, _dt.datetime = _Date, _DateTime
+PYC
+python3 - "$W/passed.json" <<'PYD'
+import json, sys
+entry = {"id": "TEST-PASSED", "jurisdiction": "Test", "law": "Test Act", "requirement": "Fixture",
+         "effective_date": "2026-12-01", "grace_period": "none", "mandatory_date": "2026-12-01",
+         "enforcement_date": "2026-12-01", "affected_repository_sections": "docs/APPLE.md", "priority": "high",
+         "source_url": "https://example.org/act", "verified_on": "2026-11-30"}
+json.dump({"deadlines": [entry]}, open(sys.argv[1], "w"))
+PYD
+DATED="env PYTHONPATH=$FAKE DEADLINES_FILE=$W/passed.json"
+OUT="$($DATED python3 "$SK/scripts/validate.py" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "2027\|passed 40 day" && ok "CI's validate.py still fails on a passed deadline with no absorbed_into" || bad "CI's validate.py still fails on a passed deadline with no absorbed_into (rc=$RC)"
+OUT="$($DATED APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
+[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && ok "on 2027-01-10 an app audit is not stopped by the playbook's dated checks" || bad "on 2027-01-10 an app audit is not stopped by the playbook's dated checks (rc=$RC)"
+OUT="$($DATED APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" --self-check 2>&1)"; RC=$?
+[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && echo "$OUT" | grep -q "maintenance warning" && echo "$OUT" | grep -q "TEST-PASSED" && ok "on 2027-01-10 a self-check shows the dated check as a warning and goes on" || bad "on 2027-01-10 a self-check shows the dated check as a warning and goes on (rc=$RC)"
+
 # --metadata points the listing audit at a pulled metadata folder instead of the app folder.
 MD="$W/pulled"; mkdir -p "$MD/en-US"
 printf 'Lumina Studio' > "$MD/en-US/name.txt"
