@@ -324,6 +324,22 @@ class StartTests(unittest.TestCase):
                 self.start(answers)
         self.assertEqual({"repo": str(self.repo.resolve())}, self.start()["answers"])
 
+    def test_disguised_addresses_phones_urls_and_secrets_are_refused_in_every_answer_without_repeating_them(self):
+        disguised = ("me＠example.org", "me%40example.org", "me (at) example (dot) org", "me at example dot org",
+                     "HTTPS://example.org", "www.example.org", "090-1234-5678", "+81 90 1234 5678", "pw=abc")
+        for key in ("name", "copyright_holder", "bundle", "package_name", "sku", "version", "build", "products",
+                    "contact_public", "tester_count"):
+            for value in disguised:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError) as caught:
+                    self.start({key: value})
+                self.assertNotIn(value, str(caught.exception))
+                for part in ("example", "1234", "abc"):
+                    self.assertNotIn(part, str(caught.exception).replace("com.example.app", ""))
+        self.assertEqual({"repo": str(self.repo.resolve())}, self.start()["answers"])
+        for name in ("Timer No.1", "@Home", "タイマー 2026"):
+            with self.subTest(name=name):
+                self.assertEqual(name, self.start({"name": name})["answers"]["name"])
+
     def test_the_id_comes_second_with_its_rules_shown_from_the_first_round(self):
         first = self.start()
         self.assertEqual(["android", "apple"], sorted({row["family"] for row in first["id_rules"]}))

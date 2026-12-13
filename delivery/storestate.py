@@ -4,7 +4,8 @@ The ledger cannot see Play Console or App Store Connect. Without this, work fini
 in `resume`. Each item names one thing read back from a screen, with the console URL it was read from. It is evidence
 of a reading, never an approval. Secrets and contact addresses are refused here and never stored."""
 import json
-import re
+
+import privacy_text
 
 # 画面で読み戻せる申告・設定の状態。
 STATUS = ("complete", "draft", "pending", "not_applicable", "unknown")
@@ -41,7 +42,6 @@ RELEASE_STATES = {
             "published": "READY_FOR_SALE", "rejected": "REJECTED"},
 }
 RELEASE_STATES["macos"] = RELEASE_STATES["ios"]
-PRIVATE = re.compile(r"[@]|\+\d|https?://|(?i:password|passwd|secret|token|api[_ -]?key)")
 
 
 def canonical(item):
@@ -55,7 +55,7 @@ def known():
 
 def check_note(note):
     note = (note or "").strip()
-    if len(note) > 500 or PRIVATE.search(note):
+    if len(note) > 500 or privacy_text.kinds(note):
         raise ValueError("メモは500文字以内で、連絡先・URL・認証情報を含めないでください。")
     return note
 

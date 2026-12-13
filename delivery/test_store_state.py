@@ -162,7 +162,14 @@ class StoreStateTests(unittest.TestCase):
                        {"item": "ads", "value": "done"},
                        {"item": "ads", "value": "complete", "source": "https://example.com/console"},
                        {"item": "ads", "value": "complete", "note": "連絡先 person@example.com"},
-                       {"item": "ads", "value": "complete", "note": "https://example.com/x"}):
+                       {"item": "ads", "value": "complete", "note": "https://example.com/x"},
+                       {"item": "ads", "value": "complete", "note": "連絡先 person＠example.com"},
+                       {"item": "ads", "value": "complete", "note": "person%40example.com"},
+                       {"item": "ads", "value": "complete", "note": "taro at example dot com"},
+                       {"item": "ads", "value": "complete", "note": "HTTPS://example.com/x"},
+                       {"item": "ads", "value": "complete", "note": "www.example.com を確認"},
+                       {"item": "ads", "value": "complete", "note": "担当 090-1234-5678"},
+                       {"item": "ads", "value": "complete", "note": "pw=abc"}):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 self.state(release, **{"item": None, "value": None, **kwargs})
         self.assertEqual(self.state(release)["store_states"], [])

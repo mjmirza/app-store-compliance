@@ -35,6 +35,15 @@ class IdRulesTests(unittest.TestCase):
         for char in "aZ9.-":
             self.assertTrue(idrules.APPLE_CHARACTER.fullmatch(char))
 
+    def test_an_id_that_looks_like_an_address_is_refused_without_repeating_it_or_suggesting_a_fix(self):
+        for value in ("me@example.com", "me＠example.com", "me%40example.com", "https://example.com"):
+            for platforms in (["ios"], ["android"], ["ios", "android"]):
+                with self.subTest(value=value, platforms=platforms):
+                    problem = idrules.bundle_problem(value, platforms)
+                    self.assertTrue(problem)
+                    self.assertNotIn("me", problem.replace("メール", ""))
+                    self.assertNotIn("例　", problem)
+
     def test_underscore_is_apple_only_trouble_and_hyphen_is_android_only_trouble(self):
         self.assertIsNotNone(idrules.bundle_problem("dev.example.simple_timer", ["ios"]))
         self.assertIsNone(idrules.bundle_problem("dev.example.simple_timer", ["android"]))

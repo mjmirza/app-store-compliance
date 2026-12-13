@@ -27,6 +27,7 @@ from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS
 from preflight import (TOOL_NEXT, auth_checks, build_inputs, build_outputs, build_readiness, build_tool_problems,
                        capacity_checks, device_choices, device_inventory, local_checks, probe_store, signing_inputs,
                        tool_checks)
+import privacy_text
 import storestate
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
@@ -825,6 +826,7 @@ def record_qa_gap(db, target, release, args):
     artifact = artifact_status(target, release)
     if artifact["state"] != "pass" or not args.note.strip():
         raise ValueError("署名済み成果物を照合し、本人判断と残るリスクを記録してください。")
+    privacy_text.refuse(args.note, "本人判断のメモ")
     conflicts = saved_readbacks(db, target, release, include_history=False)["identity_conflicts"]
     current = test_progress(db, release, scope, conflicts)
     if any(item["device"] == args.device and item["operation"] == args.operation and item["outcome"] == "blocked"
@@ -1182,6 +1184,7 @@ def record_identity(db, target, release, args):
     else:
         if not args.device or not args.device.strip() or not args.note or not args.note.strip() or not args.build:
             raise ValueError("端末名、表示された版・ビルドと確認方法を指定してください。")
+        privacy_text.refuse(args.note, "確認方法")
         version, build = token(args.version), token(args.build)
         matches = (version, build) == (release["version"], release["build"])
         result = {"source": "app_settings" if args.surface == "running_app" else "device_manual",
@@ -1657,6 +1660,7 @@ def review_finding(db, profile, release, args):
     note, evidence = args.note.strip(), args.evidence.strip()
     if not note or not evidence:
         raise ValueError("指摘ごとの判断理由と、照合した根拠の参照先を入力してください。")
+    privacy_text.refuse(note, "判断理由")
     record(db, release, "finding-" + args.finding, keys["finding_review"], "reviewed", {"message": note, "decision": {
         "outcome": args.outcome, "note": note, "evidence": evidence, "artifact_sha256": checks["artifact"]["sha256"],
     }})
@@ -2192,6 +2196,7 @@ def record_rejection(db, release, guideline, note=""):
     note = (note or "").strip()
     if len(note) > 2000:
         raise ValueError("メモは2000文字以内にしてください。")
+    privacy_text.refuse(note)
     patterns = json.loads((ROOT / "data/rejection-patterns.json").read_text())["patterns"]
     found = [{"id": item["id"], "title": item["title"], "severity": item["severity"], "fix": item["fix"]}
              for item in patterns if item.get("platform") in ("apple", "both") and (
@@ -2320,6 +2325,7 @@ def attest(db, profile, release, args):
     state, keys = snapshot(db, profile, release)
     if not args.note.strip():
         raise ValueError("確認結果・根拠を記録してください。")
+    privacy_text.refuse(args.note, "確認結果")
     if args.check in {"device", "declarations", "storefront"} and any(
         item["name"] == "artifact" and item["state"] != "pass" for item in state["checks"]
     ):
@@ -3429,7 +3435,7 @@ def execute(folder, db, args, *, already_locked=False):
             marks = {item["screen"]: fingerprint([readback_scope(target), item["enter"]]) for item in screens}
             if command == "record-screen":
                 note = args.note.strip()
-                if args.screen not in marks or not note or re.search(r"[@]|\+\d", note):
+                if args.screen not in marks or not note or privacy_text.kinds(note):
                     raise ValueError("台本にある画面名と、連絡先を含まない確認内容を指定してください。")
                 record(db, release, "screen-" + args.screen, "", "recorded",
                        {"note": note, "mark": marks[args.screen]})
