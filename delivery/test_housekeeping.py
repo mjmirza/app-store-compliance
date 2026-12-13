@@ -52,6 +52,39 @@ class HousekeepingTests(StartTests):
         self.assertEqual("others", targets["ios"]["tester_plan"])
         self.assertEqual("ja", targets["ios"]["default_language"])
 
+    def test_missing_adds_the_listing_languages_in_each_stores_codes(self):
+        app = self.registered()
+        with database(self.folder) as db:
+            profile = fetch(db, "profiles", app)
+            for target in profile["targets"].values():
+                target.pop("locales", None)
+            save_config(db, "profiles", profile)
+        done = self.run_command("start", app=app, missing=True, finish=False, register=False,
+                                answers_json=json.dumps({"locales": "ja,en"}))["start_missing"]
+        self.assertEqual({"android.locales", "ios.locales"}, {item for item in done["added"] if item.endswith(".locales")})
+        with database(self.folder) as db:
+            targets = fetch(db, "profiles", app)["targets"]
+        self.assertEqual(["ja", "en-US"], targets["ios"]["locales"])
+        self.assertEqual(["ja-JP", "en-US"], targets["android"]["locales"])
+
+    def test_one_missing_answer_is_taken_while_others_are_still_unanswered(self):
+        app = self.registered()
+        with database(self.folder) as db:
+            profile = fetch(db, "profiles", app)
+            for target in profile["targets"].values():
+                for key in ("app_type", "price_type", "tester_plan", "tester_emails"):
+                    target.pop(key, None)
+            save_config(db, "profiles", profile)
+        done = self.run_command("start", app=app, missing=True, finish=False, register=False,
+                                answers_json=json.dumps({"tester_plan": "self"}))["start_missing"]
+        self.assertTrue(any(item.endswith(".tester_plan") for item in done["added"]))
+        self.assertFalse(any(item.endswith((".app_type", ".price_type")) for item in done["added"]))
+        with database(self.folder) as db:
+            android = fetch(db, "profiles", app)["targets"]["android"]
+        self.assertEqual("self", android["tester_plan"])
+        self.assertNotIn("app_type", android)
+        self.assertIn("app_type", {item["key"] for item in done["missing"]})
+
     def test_missing_needs_an_app_and_a_registered_release(self):
         with self.assertRaises(ValueError):
             self.run_command("start", app=None, missing=True, answers_json=None, finish=False, register=False)

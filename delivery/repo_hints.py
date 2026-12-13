@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ElementTree
 
+import suggest
 from suggest import suggestions
 
 # 名前は小文字で照合する（Tests や Example も読まない）。
-SKIP = {".git", ".claude", ".dart_tool", ".toolchains", ".fvm", ".gradle", ".build", ".symlinks", "build", "node_modules", "pods", "deriveddata",
-        "vendor", "third_party", "example", "examples", "test", "tests", "androidtest", "ephemeral"}
+SKIP = suggest.SKIP
 LIMIT = 1024 * 1024
 DEPTH = 8
 NAMES = {"pubspec.yaml", "AndroidManifest.xml", "build.gradle", "build.gradle.kts", "Info.plist", "project.pbxproj",
@@ -51,8 +51,7 @@ class Folder:
             here = Path(folder)
             if folder.count(os.sep) - str(self.base).count(os.sep) >= DEPTH:
                 folders[:] = []
-            folders[:] = sorted(name for name in folders
-                                if name.lower() not in SKIP and not name.endswith(("Tests", "UITests")))
+            folders[:] = sorted(name for name in folders if not suggest.skipped(name))
             self.folders += [here / name for name in folders]
             self.files += [here / name for name in sorted(names)
                            if (name in NAMES or name.endswith((".xcstrings", ".arb"))) and not (here / name).is_symlink()]
@@ -124,19 +123,26 @@ def framework(tree, chosen):
     return None
 
 
+def unresolved(value):
+    """A value that still names a build variable ($(PRODUCT_NAME), ${appLabel}, $FLUTTER_BUILD_NAME) is not the value."""
+    return "$" in value
+
+
 def app_name(tree):
     for path in tree.named("Info.plist"):
         value = plist_value(read(path), "CFBundleDisplayName")
-        if value:
+        if value and not unresolved(value):
             return value, [tree.at(path)]
     found = one(matches(tree, DISPLAY_NAME, "project.pbxproj"))
-    if found:
+    if found and not unresolved(found[0]):
         return found
     for path in android_manifests(tree):
         match = re.search(r'<application\b[^>]*?android:label="([^"]+)"', read(path), flags=re.S)
         if not match:
             continue
         label = match.group(1)
+        if unresolved(label):
+            continue
         if not label.startswith("@"):
             return label, [tree.at(path)]
         key = label.removeprefix("@string/")
@@ -227,7 +233,7 @@ def find(repo):
     result = {}
 
     def put(key, value, evidence, partial=False):
-        if value:
+        if value and not (isinstance(value, str) and unresolved(value)):
             result[key] = {"value": value, "evidence": evidence, "partial": partial}
 
     stores = platforms(tree)

@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import health_terms
 import play_account
@@ -61,6 +62,22 @@ class HealthTermsTests(unittest.TestCase):
         self.assertEqual(3, rows["sleep"]["hits"][0]["line"])
         self.assertTrue(rows["medication_treatment"]["org_only"])
         self.assertFalse(rows["sleep"]["org_only"])
+
+    def test_the_flutter_engine_folder_is_skipped_by_its_path_and_a_cut_search_is_marked(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "ios" / "Flutter").mkdir(parents=True)
+            (repo / "ios" / "Flutter" / "notes.md").write_text("服薬\n")
+            (repo / "lib" / "Flutter").mkdir(parents=True)
+            (repo / "lib" / "Flutter" / "notes.md").write_text("服薬\n")
+            rows = health_terms.candidates(repo)
+            self.assertEqual(["lib/Flutter/notes.md"], [hit["file"] for row in rows for hit in row["hits"]])
+            self.assertNotIn("truncated", health_terms.report(repo))
+            (repo / "lib" / "more.md").write_text("ok\n")
+            with unittest.mock.patch.object(health_terms, "FILES", 1):
+                report = health_terms.report(repo)
+        self.assertTrue(report["truncated"])
+        self.assertIn("根拠にはなりません", report["truncated_note"])
 
     def test_the_report_says_candidates_are_not_a_verdict(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -127,6 +144,28 @@ class CliTests(unittest.TestCase):
             self.assertNotIn("play_account_restriction", again)
             self.assertNotIn("stop", run("play-script", identifier))
             self.assertNotIn("play_account", {item["name"]: item for item in run("resume", identifier)["resume"]["checks"]})
+
+    def test_a_vpn_found_in_the_source_is_named_against_a_personal_account(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def run(*argv):
+                result = subprocess.run([sys.executable, CLI, "--workspace", str(root / "ws"), *argv],
+                                        capture_output=True, text=True, check=True)
+                return json.loads(result.stdout)
+
+            (root / "AndroidManifest.xml").write_text(
+                '<manifest><uses-permission android:name="android.permission.BIND_VPN_SERVICE"/></manifest>')
+            (root / "p.json").write_text(json.dumps({"id": "v", "name": "V", "repo": folder, "targets": {
+                "android": {"bundle": "com.example.v", "build_method": "ci", "play_account": "personal"}}}))
+            (root / "r.json").write_text(json.dumps({"app": "v", "platform": "android", "version": "1.0", "build": "1",
+                                                     "track": "production"}))
+            run("register", str(root / "p.json"))
+            identifier = run("release", str(root / "r.json"))["id"]
+            suggested = run("suggest-answers", identifier)
+            self.assertEqual("blocked", suggested["play_account_restriction"]["state"])
+            self.assertEqual(["vpn"], [row["code"] for row in suggested["play_account_restriction"]["restricted"]])
+            self.assertIn("候補に基づく参考", suggested["play_account_restriction"]["message"])
 
     def test_a_registered_app_without_a_kind_gets_a_warning_and_can_set_it_later(self):
         with tempfile.TemporaryDirectory() as folder:
