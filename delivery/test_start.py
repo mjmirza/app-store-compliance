@@ -282,6 +282,26 @@ class StartTests(unittest.TestCase):
         self.assertEqual(["platforms", "app_source", "name"], [q["key"] for q in report["round"]["questions"]])
         self.assertEqual(2, report["round"]["number"])
 
+    def test_coming_soon_stores_are_listed_with_the_choices_but_cannot_be_chosen(self):
+        asked = self.start()["round"]["questions"][0]
+        soon = {row["value"]: row for row in asked["coming_soon"]}
+        self.assertLessEqual({"chrome_web_store", "edge_addons", "firefox_addons", "safari_extension", "microsoft_store", "steam",
+                              "galaxy_store", "japan_alternative", "watchos", "wear_os"}, set(soon))
+        self.assertEqual(len(soon), len(asked["coming_soon"]))
+        self.assertFalse(set(soon) & set(guide.PLATFORMS))
+        self.assertTrue(all(row["label"] and row["group"] for row in soon.values()))
+        self.assertEqual("拡張機能", soon["safari_extension"]["group"])
+        self.assertIn("準備中", asked["hint"])
+        for answer, store in (("chrome_web_store", "Chrome ウェブストア"), ("ios,microsoft_store", "Microsoft Store"),
+                              ("steam", "Steam"), ("android,safari_extension", "Safari 拡張（App Store）")):
+            with self.subTest(answer=answer):
+                with self.assertRaises(ValueError) as caught:
+                    self.start({"platforms": answer})
+                self.assertIn(f"{store}は準備中", str(caught.exception))
+                self.assertIn("ios, android, macos", str(caught.exception))
+        self.assertNotIn("platforms", self.start()["answers"])
+        self.assertEqual("ios", self.start({"platforms": "ios"})["answers"]["platforms"])
+
     def test_rounds_advance_and_stay_resumable_across_calls(self):
         self.start({"platforms": "ios, android", "app_source": "new", "name": "Simple Timer"})
         report = self.start()

@@ -28,6 +28,19 @@ import dependencies
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
+# ストア選択に「準備中」として種類ごとに並べるだけのストアと端末。まだ選べず、規則・手続き・登録用ファイルは何も持たない。
+COMING_SOON = (
+    ("拡張機能", (("chrome_web_store", "Chrome ウェブストア"), ("edge_addons", "Microsoft Edge アドオン"),
+                 ("firefox_addons", "Firefox アドオン"), ("safari_extension", "Safari 拡張（App Store）"))),
+    ("パソコン", (("microsoft_store", "Microsoft Store"), ("steam", "Steam"))),
+    ("Android・iPhone の別のストア", (("galaxy_store", "Samsung Galaxy Store"), ("amazon_appstore", "Amazon Appstore"),
+                                    ("huawei_appgallery", "Huawei AppGallery"), ("china_android", "中国の Android ストア"),
+                                    ("rustore", "RuStore"), ("japan_alternative", "日本の代替アプリストア"))),
+    ("App Store・Google Play の別の端末", (("watchos", "Apple Watch"), ("tvos", "Apple TV"), ("visionos", "Apple Vision Pro"),
+                                        ("wear_os", "Wear OS"), ("google_tv", "Google TV"), ("chromebook", "Chromebook"))),
+)
+WAITING = {code: label for _, stores in COMING_SOON for code, label in stores}
+PLATFORM_CHOICE = "対象ストアは ios, android, macos から選んでください。"
 SECRET_LIKE = re.compile(r"[@]|https?:|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
 YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
@@ -72,7 +85,9 @@ REPO_HINT = ("最初に、この端末にあるアプリのソースのフォル
 ROUNDS = (
     ("repo", "アプリのフォルダ", (question("repo", "アプリのフォルダ", REPO_HINT, group="start"),)),
     ("platforms", "対象とアプリ", (
-        question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで", group="start"),
+        {**question("platforms", "対象ストア（複数可）", "ios, android, macos をカンマ区切りで。"
+                    "ほかのストアと端末（Chrome ウェブストア、Steam など）は準備中で、まだ選べません", group="start"),
+         "coming_soon": [{"value": code, "label": label, "group": group} for group, stores in COMING_SOON for code, label in stores]},
         question("app_source", "使うアプリ", "既存のアプリか、テスト用の新規か",
                  (("existing", "既存のアプリ"), ("new", "テスト用に新規"))),
         question("name", "アプリ名", "ストアに出す名前です。日本語でも構いません（2〜30文字。連絡先やURLは入力しない）。例　Simple Timer", group="start"))),
@@ -267,8 +282,11 @@ def clean(key, value, values=None):
         value = code_list(key, value)
     elif key == "platforms":
         chosen = sorted({part for part in re.split(r"[\s,、]+", value.lower()) if part})
+        waiting = [label for code, label in WAITING.items() if code in chosen]
+        if waiting:
+            raise ValueError(f"{'・'.join(waiting)}は準備中のため、まだ選べません。{PLATFORM_CHOICE}")
         if not chosen or set(chosen) - set(PLATFORMS):
-            raise ValueError("対象ストアは ios, android, macos から選んでください。")
+            raise ValueError(PLATFORM_CHOICE)
         value = ",".join(chosen)
     elif key == "name":
         least = 2 if set(APPLE) & set(platforms_of(values)) else 1
