@@ -638,7 +638,7 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
 # The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's.
 own_privacy_manifest() {
   find "$DIR" -mindepth 1 \( -type d \( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
-    -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
+    -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name DerivedData \
     -o -name build -o -name .git -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
     | grep . >/dev/null
 }
@@ -860,7 +860,7 @@ find_app() {  # find_app <maxdepth> <find name expression...>
   local depth="$1"; shift
   find "$DIR" -mindepth 1 -maxdepth "$depth" \
     \( -type d \( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name .git -o -name .build -o -name .local -o -name build -o \( -name dist -not -path '*/src/dist' \) \
-      -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage -o -name .pub-cache \
+      -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name Carthage -o -name .pub-cache \
       -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
     -o \( "$@" \) -print 2>/dev/null
 }
@@ -936,7 +936,7 @@ fi
 # reads as app source. .xcprivacy is scanned because NSPrivacyCollectedDataTypes lives there.
 find "$DIR" -mindepth 1 \
   \( -type d \( -path '*/.github/hooks/storegate' -o -name node_modules -o -name Pods -o -name .git -o -name .build -o -name .local -o -name build -o \( -name dist -not -path '*/src/dist' \) \
-    -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
+    -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name .toolchains -o -name .fvm -o -name Carthage \
     -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
     -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
     -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
@@ -1911,7 +1911,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
   # One level only. the target is read with plain find, which never follows a further link, so a cycle cannot loop.
   local t f
   case "${1##*/}" in ios|android) return 1 ;; esac   # a linked platform folder is not followed, see the documented limits
-  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|Carthage|.pub-cache) return 1 ;; esac   # same names find_app prunes
+  case "${1##*/}" in node_modules|Pods|.git|build|dist|DerivedData|vendor|.dart_tool|.toolchains|.fvm|Carthage|.pub-cache) return 1 ;; esac   # same names find_app prunes
   [ -d "$1" ] || return 1
   t="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
   case "$t/" in "$ROOT_REAL"/*) return 1 ;; esac   # back into the tree, or the tree itself

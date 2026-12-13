@@ -5,7 +5,7 @@
 import re
 from pathlib import Path
 
-SKIP = {".git", "node_modules", "build", ".gradle", "Pods", ".dart_tool", ".idea", "DerivedData", ".claude"}
+SKIP = {".git", "node_modules", "build", ".gradle", "Pods", ".dart_tool", ".toolchains", ".fvm", ".idea", "DerivedData", ".claude"}
 GRADLE = re.compile(r"""(?m)\bversionName\s*(?:=\s*)?["']([^"'$\r\n]+)["']""")
 PLIST = re.compile(r"<key>CFBundleShortVersionString</key>\s*<string>([^<]+)</string>")
 MARKETING = re.compile(r"(?m)^\s*MARKETING_VERSION\s*=\s*([^;\s]+)\s*;")

@@ -8,7 +8,7 @@ import argparse
 # List of directory names to ignore during scan
 IGNORE_DIRS = {
     "node_modules", "Pods", ".git", "build", "DerivedData", "vendor",
-    ".dart_tool", "Carthage", "androidTest", "__tests__"
+    ".dart_tool", ".toolchains", ".fvm", "Carthage", "androidTest", "__tests__"
 }
 
 # Mapping of rule IDs to their detail

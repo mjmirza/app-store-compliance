@@ -571,6 +571,18 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(APPLE-GAMBLING-BRAZIL-LICENSE|APPLE-2\.1-STAGING-BACKEND|GOOGLE-PERM-BACKGROUND-LOCATION) ' && bad "Virtualenv contents are not scanned as app source" || ok "Virtualenv contents are not scanned as app source"
 rm -rf "$D"
 
+# 47b A pinned Flutter SDK kept in the project (.toolchains/flutter-<version>, or FVM's .fvm/flutter_sdk)
+# is tooling, not app source. Scanning it walked a whole SDK and ran past the audit's time limit.
+for SDKDIR in .toolchains/flutter-3.50.3 .fvm/flutter_sdk; do
+  D="$(mktemp -d)"; mkdir -p "$D/App" "$D/app/src/main" "$D/$SDKDIR/packages/flutter/lib"
+  printf '<plist/>' > "$D/App/Info.plist"
+  printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
+  printf '{"a": "fixed-odds betting", "b": "ACCESS_BACKGROUND_LOCATION", "c": "http://localhost:8080"}\n' > "$D/$SDKDIR/packages/flutter/lib/discovery.json"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"
+  echo "$OUT" | grep -Eq '^  \[(CRITICAL|HIGH|MEDIUM)\] +(APPLE-GAMBLING-BRAZIL-LICENSE|APPLE-2\.1-STAGING-BACKEND|GOOGLE-PERM-BACKGROUND-LOCATION) ' && bad "A Flutter SDK under $SDKDIR is not scanned as app source" || ok "A Flutter SDK under $SDKDIR is not scanned as app source"
+  rm -rf "$D"
+done
+
 # 48 Many privacy manifests, as every CocoaPods or SPM project has. `find | grep -q .` exited 141
 # under pipefail once grep stopped reading, and reported the app's own manifest missing.
 D="$(mktemp -d)"; mkdir -p "$D/ios/Runner" "$D/lib"
