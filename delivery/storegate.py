@@ -504,7 +504,14 @@ def observe(db, release, name, digest, missing):
 
 
 def rule_digests():
-    return {name: digest(ROOT / name) for name in (*GUARD_RULES, *LISTING_RULES)}
+    labels = {**GUARD_RULES, **LISTING_RULES}
+    missing = [name for name in labels if not (ROOT / name).is_file()]
+    if missing:
+        # 欠けた規則では監査も記録の照合もできない。生の OSError ではなく、何が欠けて何をすればよいかを示す。
+        names = "、".join(f"{labels[name]}（{name}）" for name in missing)
+        raise ValueError(f"StoreGateの検査ルールが見つかりません: {names}。インストールが不完全です。"
+                         "アプリを入れ直すか、リポジトリから実行してください。")
+    return {name: digest(ROOT / name) for name in labels}
 
 
 def contexts(profile, target, release, source, images, artifact, *, declared=None, rules=None):

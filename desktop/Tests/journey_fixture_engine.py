@@ -3,6 +3,8 @@
 
 保存先に journey-fixture.json がある間だけ差し替え、なければ本物の出力をそのまま返す。
 ui-delay がある間は応答を遅らせ、実行中の表示を確認できるようにする。
+アプリは `worker` で常駐させて使うので、同じ約束（最初の1行が合図、1要求に1行の応答）で答える。
+要求ごとに本物のエンジンを単発で動かすので、常駐側の状態は持ち越さない。
 """
 import json
 from pathlib import Path
@@ -13,26 +15,64 @@ import time
 argv = sys.argv[1:]
 workspace = Path(argv[argv.index("--workspace") + 1])
 real = Path(__file__).with_name("storegate_engine.py")
-if (workspace / "ui-delay").exists():
-    time.sleep(3)
-run = subprocess.run([sys.executable, str(real), *argv], capture_output=True)
-output = run.stdout
 fixture = workspace / "journey-fixture.json"
-try:
-    document = json.loads(output)
-    releases = document.get("releases", []) + ([document["resume"]] if document.get("resume") else [])
-    for release in releases:
-        workflow = release.get("workflow")
-        if not workflow:
+
+
+def overlay(output):
+    try:
+        document = json.loads(output)
+        releases = document.get("releases", []) + ([document["resume"]] if document.get("resume") else [])
+        for release in releases:
+            workflow = release.get("workflow")
+            if not workflow:
+                continue
+            if fixture.exists():
+                journey = json.loads(fixture.read_text())
+                workflow["journey"] = {phase: journey for phase in workflow["phases"]}
+                # 表示する工程を指定できる（その工程を持つ版だけ）。
+                if journey.get("phase") in workflow["phases"]:
+                    workflow["default_phase"] = journey["phase"]
+            else:
+                workflow.pop("journey", None)
+        return json.dumps(document, ensure_ascii=False).encode()
+    except (ValueError, AttributeError):
+        return output
+
+
+def run(arguments, stdin=None):
+    if (workspace / "ui-delay").exists():
+        time.sleep(3)
+    result = subprocess.run([sys.executable, str(real), "--workspace", str(workspace), *arguments],
+                            capture_output=True, stdin=stdin)
+    sys.stderr.buffer.write(result.stderr)
+    return overlay(result.stdout), result.returncode
+
+
+def one_line(output):
+    try:
+        return json.dumps(json.loads(output), ensure_ascii=False).encode()
+    except ValueError:
+        return json.dumps({"error": "UIチェック用エンジンの応答を読めません。"}, ensure_ascii=False).encode()
+
+
+if argv[argv.index("--workspace") + 2:] == ["worker"]:
+    answers = sys.stdout.buffer
+    answers.write(b'{"worker": "storegate", "protocol": 1}\n')
+    answers.flush()
+    for raw in sys.stdin.buffer:
+        if not raw.endswith(b"\n"):
+            break
+        if not raw.strip():
             continue
-        if fixture.exists():
-            journey = json.loads(fixture.read_text())
-            workflow["journey"] = {phase: journey for phase in workflow["phases"]}
-        else:
-            workflow.pop("journey", None)
-    output = json.dumps(document, ensure_ascii=False).encode()
-except (ValueError, AttributeError):
-    pass
+        try:
+            arguments = json.loads(raw)["args"]
+            output, _ = run([str(item) for item in arguments], stdin=subprocess.DEVNULL)
+        except (ValueError, KeyError, TypeError):
+            output = json.dumps({"error": "要求を読めません。"}).encode()
+        answers.write(one_line(output) + b"\n")
+        answers.flush()
+    sys.exit(0)
+
+output, code = run(argv[argv.index("--workspace") + 2:])
 sys.stdout.buffer.write(output)
-sys.stderr.buffer.write(run.stderr)
-sys.exit(run.returncode)
+sys.exit(code)

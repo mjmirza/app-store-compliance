@@ -5,14 +5,17 @@ module. These tests keep the literals equal to the constants they stand for, kee
 the modules a plain call does not need out of it."""
 import argparse
 import json
+import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 import storegate
 
 ROOT = Path(__file__).resolve().parent
+REPO = ROOT.parent
 
 
 def subcommand(parser, path):
@@ -111,6 +114,58 @@ class DeferredImportTests(unittest.TestCase):
         )
         result = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True, timeout=60, check=True)
         self.assertEqual(json.loads(result.stdout), [])
+
+
+class BundleContentsTests(unittest.TestCase):
+    """Launch Tower runs the engine from the files desktop/build.sh copies into the app. A file the engine or the guard
+    reads that is not copied makes every release in the app unreadable, and only a built app shows it."""
+
+    def setUp(self):
+        script = (REPO / "desktop" / "build.sh").read_text(encoding="utf-8")
+        listed = re.search(r'"\$repo/delivery/"\{([^}]*)\}\.py', script)
+        self.assertIsNotNone(listed, "desktop/build.sh no longer lists the delivery modules in one brace list")
+        self.modules = set(listed.group(1).split(","))
+        self.bundled = set(re.findall(r'\$repo/((?:scripts|data|agent-os/hooks)/[\w./-]+)', script))
+
+    def test_every_engine_module_is_copied(self):
+        engine = {path.stem for path in ROOT.glob("*.py") if not path.stem.startswith("test_")}
+        self.assertEqual(sorted(engine - self.modules), [], "delivery modules missing from desktop/build.sh")
+        self.assertEqual(sorted(self.modules - engine), [], "desktop/build.sh copies delivery modules that do not exist")
+
+    def test_every_rule_file_and_guard_helper_is_copied(self):
+        guard = (REPO / "agent-os" / "hooks" / "storegate-guard.sh").read_text(encoding="utf-8")
+        helpers = {f"scripts/{name}" for name in re.findall(r"resolve_helper ([\w.-]+\.py)", guard)}
+        needed = {*storegate.GUARD_RULES, *storegate.LISTING_RULES, *helpers}
+        self.assertTrue(helpers, "the guard no longer resolves helpers by name")
+        self.assertEqual(sorted(needed - self.bundled), [], "files the engine or the guard reads, missing from the app")
+
+    def test_every_data_file_the_engine_reads_is_copied(self):
+        needed = set()
+        for path in ROOT.glob("*.py"):
+            if path.stem.startswith("test_"):
+                continue
+            text = path.read_text(encoding="utf-8")
+            needed |= {f"data/{name}" for name in re.findall(r'"data"\s*/\s*"([\w.-]+\.json)"', text)}
+            needed |= set(re.findall(r'["\'/](data/[\w.-]+\.json)', text))
+        self.assertTrue(needed)
+        self.assertEqual(sorted(needed - self.bundled), [], "data files the engine reads, missing from the app")
+        self.assertEqual(sorted(name for name in self.bundled if not (REPO / name).is_file()), [],
+                         "desktop/build.sh copies files that do not exist")
+
+    def test_a_missing_rule_file_is_named_instead_of_a_raw_error(self):
+        original = storegate.ROOT
+        with tempfile.TemporaryDirectory() as folder:
+            storegate.ROOT = Path(folder)
+            try:
+                with self.assertRaises(ValueError) as raised:
+                    storegate.rule_digests()
+            finally:
+                storegate.ROOT = original
+        message = str(raised.exception)
+        self.assertIn("scripts/guard-context.py", message)
+        self.assertIn("インストールが不完全", message)
+        self.assertNotIn("Errno", message)
+        self.assertEqual(set(storegate.rule_digests()), {*storegate.GUARD_RULES, *storegate.LISTING_RULES})
 
 
 if __name__ == "__main__":

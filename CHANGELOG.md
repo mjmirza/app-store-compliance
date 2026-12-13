@@ -25,6 +25,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Changed
 
 - `record-store-conditions` names the missing profile field (`store_id`, `provider`) and what to give for it.
+- Launch Tower keeps `delivery/storegate.py worker` running per workspace instead of starting Python for every call (one handshake line, then one answer line per request). A request that reached a worker whose answer was cut off is never run again: the app says it is unknown whether it ran. Only a request that could not be delivered goes to another worker or a one-shot run, and a worker that sends no handshake leaves the app on one-shot runs for 60 seconds. `list` and `status` reuse a signed artifact's inspection for up to 24 hours while the files, the target, the JDK and the inspecting code are unchanged; every gate still inspects the artifact again. The update readiness check reads the published files in one `git cat-file --batch` call, and the CLI imports its larger modules only when a command needs them.
 
 ### Changed
 
@@ -46,6 +47,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- Launch Tower now bundles `scripts/guard-context.py`. The engine reads it as one of StoreGate's rules and the guard uses it as a helper, so in a built app every release showed "[Errno 2] No such file or directory" instead of its state. A rule file that is missing is now named with what to do. A test keeps `desktop/build.sh` copying every module, rule, guard helper and data file the engine reads.
 - The Product Liability Directive deadline, passed on 9 December 2026, now names the doc section that carries the rule (`absorbed_into`, `docs/EU-REGULATORY-2026.md` section 5). Its text now says "after 9 December 2026", as Article 2(1) does, not "on or after", and `verified_on` and `source_note` record what was read in the Directive on 10 December 2026.
 - A whole-line `//` comment no longer triggers a finding. Empty usage descriptions, `@AppStorage` without a privacy manifest, and a Flutter camera without a purpose string are now reported.
 - Android plugin aliases and `libs.versions...get().toInt()` are read from `gradle/libs.versions.toml`.

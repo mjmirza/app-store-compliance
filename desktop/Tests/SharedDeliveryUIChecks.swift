@@ -22,6 +22,9 @@ struct SharedDeliveryUIChecks {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
+        // 検査のウィンドウが裏に回っても、待ち（Task.sleep）がApp Napで引き延ばされないようにする。
+        let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical],
+                                                          reason: "Launch Tower delivery UI check")
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Launch Tower Delivery UI Check"
@@ -46,6 +49,7 @@ struct SharedDeliveryUIChecks {
                 saveScreenshot(window, to: workspace.appendingPathComponent("ui-failure.png"))
                 try? String(describing: error).write(to: result, atomically: true, encoding: .utf8)
             }
+            ProcessInfo.processInfo.endActivity(awake)
             app.terminate(nil)
         }
         app.run()
@@ -117,20 +121,45 @@ struct SharedDeliveryUIChecks {
 
         // 次の一手の正本は journey.next で、中央の「次にすること」がその作業を出す。
         let listed = try cli(workspace, ["list"])["releases"] as? [[String: Any]]
-        let workflow = listed?.first { $0["id"] as? String == android }?["workflow"] as? [String: Any]
-        guard let phase = workflow?["default_phase"] as? String,
-              let steps = (workflow?["phases"] as? [String: [[String: Any]]])?[phase],
-              let code = steps.last?["code"] as? String else { throw Failure(description: "作業一覧を読めません") }
+        func steps(_ id: String, _ phase: String?) -> [[String: Any]] {
+            let workflow = listed?.first { $0["id"] as? String == id }?["workflow"] as? [String: Any]
+            let name = phase ?? workflow?["default_phase"] as? String ?? ""
+            return (workflow?["phases"] as? [String: [[String: Any]]])?[name] ?? []
+        }
+        // 前半でテストを記録し終えた Android は、完了した作業だけが残る。それを指すときは「完了」を出し、作業名は出さない。
+        guard let done = steps(android, nil).last, done["state"] as? String == "complete",
+              let doneCode = done["code"] as? String else { throw Failure(description: "Androidのテスト完了を読めません") }
         var document = try JSONSerialization.jsonObject(with: Data(contentsOf: live)) as? [String: Any] ?? [:]
+        let finished = document.merging(["next": ["code": doneCode, "title": "完了した作業"]]) { $1 }
+        try JSONSerialization.data(withJSONObject: finished).write(to: live)
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        _ = try await anchor("next-finished")
+        guard DeliveryCheckAnchor.views["next-title-\(doneCode)/\(done["device"] as? String ?? "")"] == nil else {
+            throw Failure(description: "完了した作業が次にすることに出ています")
+        }
+
+        // 先頭ではない作業を指すときも、その作業を出す。未完了の作業が並ぶ iOS の本番工程で確かめる。
+        let production = steps(ios, "production")
+        guard production.count > 1,
+              let target = production.last(where: { $0["state"] as? String != "complete" }),
+              let code = target["code"] as? String, production.first?["code"] as? String != code else {
+            throw Failure(description: "iOSの本番の作業一覧を読めません")
+        }
         document["next"] = ["code": code, "title": "最後の作業へ移動"]
+        document["phase"] = "production"
         try JSONSerialization.data(withJSONObject: document).write(to: live)
         show(window, workspace: workspace)
         _ = try await anchor("release-detail-\(android)")
-        let device = steps.last?["device"] as? String ?? ""
+        try await click("release-\(ios)", in: window)
+        _ = try await anchor("release-detail-\(ios)")
+        let device = target["device"] as? String ?? ""
         _ = try await anchor("next-title-\(code)/\(device)")
         try await visible("section-next")
         guard DeliveryCheckAnchor.views["journey-next"] == nil else { throw Failure(description: "次の一手が現在地パネルに出ています") }
         try await capture(window, workspace: workspace, name: "next")
+        // 以降は、テストを終えた Android の状態で続ける。
+        try JSONSerialization.data(withJSONObject: finished).write(to: live)
 
         // 実行中の表示と、終了後の1行。
         let delay = workspace.appendingPathComponent("ui-delay")

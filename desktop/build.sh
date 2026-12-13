@@ -55,7 +55,7 @@ build_app() {
   if [[ "${1:-}" == "--release" ]]; then
     swift_flags=(-O -whole-module-optimization)
   fi
-  swift_build "${swift_flags[@]}" "$here/Sources/"*.swift -o "$build/StoreGate"
+  swift_build ${swift_flags[@]+"${swift_flags[@]}"} "$here/Sources/"*.swift -o "$build/StoreGate"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   resources="$bundle/Contents/Resources/StoreGateTools"
   mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
@@ -77,7 +77,7 @@ build_app() {
     "$repo/scripts/metadata-audit.py" "$repo/scripts/ruling-register.py" \
     "$repo/scripts/macos-source-audit.py" "$repo/scripts/validate-privacy-manifest.py" \
     "$repo/scripts/android-target-sdk.py" "$repo/scripts/fleet-sweep.py" \
-    "$repo/scripts/deadline-checker.py"
+    "$repo/scripts/deadline-checker.py" "$repo/scripts/guard-context.py"
   local strings_dst="$bundle/Contents/Resources/ja.lproj/Audit.strings"
   if [[ ! -f "$strings_dst" || "$here/Resources/Audit.xcstrings" -nt "$strings_dst" ]]; then
     xcrun xcstringstool compile "$here/Resources/Audit.xcstrings" --output-directory "$bundle/Contents/Resources"

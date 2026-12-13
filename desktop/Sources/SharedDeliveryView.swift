@@ -268,7 +268,10 @@ struct SharedDeliveryView: View {
     @State private var showDetails = false
     @State private var showFullReason = false
     @State private var testEntry: TestEntryTarget?
-    @State private var releases: [SharedRelease] = []
+    /// 変わるたびに版を上げ、一覧の並べ替え・絞り込みをやり直させる（変更の経路ごとに上げ忘れないように）。
+    @State private var releases: [SharedRelease] = [] {
+        didSet { releasesRevision &+= 1 }
+    }
     @State private var selectedID: String?
     @State private var busy = false
     @State private var listed = false
@@ -1426,7 +1429,6 @@ struct SharedDeliveryView: View {
                         releases[index].testing = result.testing ?? releases[index].testing
                         // Refresh reconciled request states without initiating a second store call.
                         releases[index].operations = result.operations ?? releases[index].operations
-                        releasesRevision += 1
                     }
                     return
                 }
@@ -1450,7 +1452,6 @@ struct SharedDeliveryView: View {
                             releases[index].workflow?.journey = updated.workflow?.journey
                             if let phase = updated.workflow?.default_phase { releases[index].workflow?.default_phase = phase }
                         }
-                        releasesRevision += 1
                         onFinish(nil)
                     } else {
                         outcome = .failed
@@ -1486,27 +1487,34 @@ struct SharedDeliveryView: View {
                     "intake", "submit", "publish", "store-status", "review-draft", "draft",
                     "upload-build", "verify-publication", "record-readback"
                 ]
+                let oneRelease = arguments.count >= 2 && releases.contains(where: { $0.id == arguments[1] })
                 if arguments[0] == "list" {
-                    releases = decoded.releases ?? []
-                } else if arguments.count >= 2,
+                    // 応答が途切れたなどで一覧がないときは、いまの表示を消さない（エラーは message に出ている）。
+                    if let listed = decoded.releases { releases = listed }
+                } else if oneRelease,
                           let index = releases.firstIndex(where: { $0.id == arguments[1] }),
                           directReleaseCommands.contains(arguments[0]),
                           decoded.error == nil,
                           var updated = try? JSONDecoder().decode(SharedRelease.self, from: first) {
                     updated.start_checks = updated.start_checks ?? releases[index].start_checks
                     releases[index] = updated
-                } else if arguments.count >= 2,
-                          let index = releases.firstIndex(where: { $0.id == arguments[1] }),
-                          directReleaseCommands.contains(arguments[0]) || singleReleaseCommands.contains(arguments[0]) {
-                    let result = try await Task.detached { try Self.call(script, folder, ["status", arguments[1]]) }.value
-                    if var updated = try? JSONDecoder().decode(SharedRelease.self, from: result) {
-                        updated.start_checks = decoded.resume?.environment ?? updated.start_checks ?? releases[index].start_checks
-                        releases[index] = updated
-                    }
+                } else if oneRelease,
+                          directReleaseCommands.contains(arguments[0]) || singleReleaseCommands.contains(arguments[0]),
+                          let result = try? await Task.detached(operation: { try Self.call(script, folder, ["status", arguments[1]]) }).value,
+                          var updated = try? JSONDecoder().decode(SharedRelease.self, from: result),
+                          updated.id == arguments[1],
+                          let index = releases.firstIndex(where: { $0.id == arguments[1] }) {
+                    updated.start_checks = decoded.resume?.environment ?? updated.start_checks ?? releases[index].start_checks
+                    releases[index] = updated
+                } else if let listed = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
+                          let list = try? JSONDecoder().decode(SharedResponse.self, from: listed),
+                          list.error == nil, let fresh = list.releases {
+                    // 1件の読み直しができなかったときも、全件の読み直しで表示を実際の状態に合わせる。
+                    releases = fresh
                 } else {
-                    let result = try await Task.detached { try Self.call(script, folder, ["list"]) }.value
-                    let list = try JSONDecoder().decode(SharedResponse.self, from: result)
-                    releases = list.releases ?? []
+                    // 操作そのものは終わっている。一覧だけ古いままかもしれないことを、操作の結果に添えて伝える。
+                    let stale = "操作は終わりましたが、一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
+                    message = [message, stale].compactMap { $0 }.joined(separator: "\n")
                 }
                 if arguments[0] == "release", let intake = decoded.intake {
                     selectedID = intake.id
@@ -1520,7 +1528,6 @@ struct SharedDeliveryView: View {
                 } else if selectedID == nil || !releases.contains(where: { $0.id == selectedID }) {
                     selectedID = releases.first?.id
                 }
-                releasesRevision += 1
                 if savingIntake {
                     message = decoded.resume?.local_issue ?? decoded.resume?.progress?.compactMap(\.message).first
                     editingIntake = nil
@@ -1587,9 +1594,17 @@ private struct AsyncThumbnail: View {
                     .accessibilityHidden(true)
             }
         }
-        .task(id: path) {
+        .task(id: fileIdentity) {
             image = await ThumbnailCache.shared.load(path: path, maxPixelSize: maxPixelSize)
         }
+    }
+
+    /// 同じパスのまま撮り直した画像も読み直すよう、更新時刻と大きさを含める。
+    private var fileIdentity: String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+        return "\(path)|\(modified)|\(size)"
     }
 }
 

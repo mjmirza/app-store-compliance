@@ -555,7 +555,7 @@ class EvidenceScopeTests(unittest.TestCase):
                         "version": "1.0.12", "build": "108", "track": "production", "regions": ["JP"]}
         save_config(self.db, "releases", self.release)
         self.artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
-        artifact = patch("storegate.artifact_status", side_effect=lambda target, release, db=None: dict(self.artifact))
+        artifact = patch("storegate.artifact_status", side_effect=lambda target, release, db=None, memo=None: dict(self.artifact))
         artifact.start()
         self.addCleanup(artifact.stop)
 
