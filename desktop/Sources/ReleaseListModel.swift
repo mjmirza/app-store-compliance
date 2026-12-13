@@ -133,11 +133,55 @@ struct ReleaseOrder {
 
 /// プロジェクトのフォルダからアプリアイコンの画像を探す。読み取りだけで、見つからなければ nil。
 enum AppIconFinder {
-    private static let skipped: Set<String> = ["node_modules", "build", "Pods", "DerivedData", "vendor", "Carthage"]
+    private static let skipped: Set<String> = [
+        "node_modules", "build", "Pods", "DerivedData", "vendor", "Carthage",
+        "target", "dist", "out", "xcuserdata", "SourcePackages", "__pycache__", "venv",
+    ]
+
+    private struct CacheKey: Hashable {
+        let folder: String
+        let platform: String
+    }
+
+    /// 見つからなかった結果も覚える。フォルダ直下の更新時刻が変わったとき、覚えた画像が消えたとき、
+    /// 覚えてから `lifetime` 秒たったときは探し直すので、あとから置いたよりよいアイコンもその時間内に拾う。
+    private struct CacheEntry {
+        let url: URL?
+        let rootModified: Date?
+        let stored: Date
+    }
+
+    private static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var cache: [CacheKey: CacheEntry] = [:]
+    nonisolated(unsafe) static var lifetime: TimeInterval = 60
+
+    static func clearCache() {
+        cacheLock.lock()
+        cache.removeAll()
+        cacheLock.unlock()
+    }
 
     static func find(folder: String, platform: String) -> URL? {
         guard !folder.isEmpty else { return nil }
         let root = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
+        let key = CacheKey(folder: root.path, platform: platform)
+        let rootModified = (try? root.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+
+        cacheLock.lock()
+        let cached = cache[key]
+        cacheLock.unlock()
+        if let cached, cached.rootModified == rootModified, Date().timeIntervalSince(cached.stored) < lifetime,
+           cached.url.map({ FileManager.default.fileExists(atPath: $0.path) }) ?? true {
+            return cached.url
+        }
+        let found = search(root: root, platform: platform)
+        cacheLock.lock()
+        cache[key] = CacheEntry(url: found, rootModified: rootModified, stored: Date())
+        cacheLock.unlock()
+        return found
+    }
+
+    private static func search(root: URL, platform: String) -> URL? {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
                                                           options: [.skipsHiddenFiles]) else { return nil }
         // 小さいほど優先する。同順位なら大きい画像を使う。

@@ -53,12 +53,31 @@ def run(argv, cwd=None, timeout=120, env=None, merge=False):
         return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
-def digest(path):
+_DIGEST_CACHE = {}
+_DIGEST_CACHE_LIMIT = 2048
+
+
+def digest(path, *, cached=True):
+    key = None
+    if cached:
+        try:
+            info = path.stat()
+            key = (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            hit = _DIGEST_CACHE.get(key)
+            if hit is not None:
+                return hit
+        except OSError:
+            key = None
     result = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             result.update(chunk)
-    return result.hexdigest()
+    value = result.hexdigest()
+    if key is not None:
+        if len(_DIGEST_CACHE) >= _DIGEST_CACHE_LIMIT:
+            _DIGEST_CACHE.clear()
+        _DIGEST_CACHE[key] = value
+    return value
 
 
 def tree_digest(path):
@@ -355,7 +374,7 @@ def packaged_privacy_manifests(app):
 
 
 def verified_digest(path, before):
-    after = digest(path)
+    after = digest(path, cached=False)
     if after != before:
         raise ValueError("検査中に成果物が変更されました。対象版を照合し直してください。")
     return after

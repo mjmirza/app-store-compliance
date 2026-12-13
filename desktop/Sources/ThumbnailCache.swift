@@ -12,6 +12,7 @@ final class ThumbnailCache: @unchecked Sendable {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = countLimit
         cache.totalCostLimit = totalCostLimit
+        cache.evictsObjectsWithDiscardedContent = false
         self.cache = cache
     }
 
