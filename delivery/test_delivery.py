@@ -529,6 +529,10 @@ class DeliveryTests(unittest.TestCase):
                     record_rejection(db, release, bad)
             with self.assertRaisesRegex(ValueError, "2000"):
                 record_rejection(db, release, "2.1", "x" * 2001)
+            for note in ["連絡先 person＠example.com", "taro (at) example (dot) jp", "HTTPS://example.com/x", "090-1234-5678", "pw=abc"]:
+                with self.subTest(note=note), self.assertRaises(ValueError) as caught:
+                    record_rejection(db, release, "2.1", note)
+                self.assertNotIn(note, str(caught.exception))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM operations WHERE action='rejection-note'").fetchone()[0], 0)
             broad = {item["id"] for item in record_rejection(db, release, " 5.1 ")["patterns"]}
             self.assertTrue(any(name.startswith("APPLE-5.1.1") for name in broad), broad)
