@@ -197,7 +197,8 @@ struct StartGuidePane: View {
             ForEach(rows) { row in
                 VStack(alignment: .leading, spacing: 4) {
                     if editing.contains(row.key) {
-                        entry(row.question)
+                        // 推奨値の採用では空欄を送っても推奨値が採られるので、「未記入」は出さない。
+                        entry(row.question, allowsBlank: false)
                     } else {
                         HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -218,6 +219,10 @@ struct StartGuidePane: View {
             if !later.isEmpty {
                 Text("このあと質問する項目（\(later.count)件）: " + later.joined(separator: "、"))
                     .font(.caption).foregroundStyle(Color.subtle)
+            }
+            if !StartGuideAnswers.blanked(answers, keys: rows.map(\.key)).isEmpty {
+                Text("空欄にした項目があります。値を入れてから進めてください（空欄のままでは推奨値が使われます）。")
+                    .font(.caption).foregroundStyle(Color.danger)
             }
         }
     }
@@ -300,7 +305,8 @@ struct StartGuidePane: View {
                 let changed = encodedAnswers()
                 run(["--adopt-proposal"] + (changed == "{}" ? [] : ["--answers-json", changed]))
             }
-            .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+            .buttonStyle(.borderedProminent).tint(.storeGateFill)
+            .disabled(busy || !StartGuideAnswers.blanked(answers, keys: (report.proposal ?? []).map(\.key)).isEmpty)
         case "ready":
             Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
         case "files_ready":
@@ -310,7 +316,7 @@ struct StartGuidePane: View {
         }
     }
 
-    private func entry(_ question: StartGuideReport.Question) -> some View {
+    private func entry(_ question: StartGuideReport.Question, allowsBlank: Bool = true) -> some View {
         let answer = Binding(get: { answers[question.key] ?? question.defaultValue ?? "" }, set: { answers[question.key] = $0 })
         return VStack(alignment: .leading, spacing: 4) {
             Text(question.title)
@@ -332,7 +338,7 @@ struct StartGuidePane: View {
                     .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
             } else {
                 Picker(question.title, selection: answer) {
-                    Text("未記入").tag("")
+                    if allowsBlank { Text("未記入").tag("") }
                     ForEach(question.options, id: \.value) { option in Text(option.label).tag(option.value) }
                 }
                 .labelsHidden()
@@ -358,11 +364,9 @@ struct StartGuidePane: View {
     }
 
     private func encodedAnswers() -> String {
-        // A question with a default is saved with it when the person goes on without touching it, as `start --accept-defaults` does.
-        var given = answers.filter { !$0.value.isEmpty }
-        for question in report?.round?.questions ?? [] where given[question.key] == nil {
-            if let fallback = question.defaultValue { given[question.key] = fallback }
-        }
+        // 触っていない問いは既定値で答える（`start --accept-defaults` と同じ）。「未記入」を選んだ問いは送らない。
+        let defaults = (report?.round?.questions ?? []).map { (key: $0.key, value: $0.defaultValue) }
+        let given = StartGuideAnswers.encode(answers, defaults: defaults)
         guard let data = try? JSONEncoder().encode(given) else { return "{}" }
         return String(decoding: data, as: UTF8.self)
     }
@@ -376,8 +380,15 @@ struct StartGuidePane: View {
         let folder = workspace.path
         Task {
             defer { busy = false }
+            let command = ["start", "--screen"] + arguments
+            let data: Data
             do {
-                let data = try await Task.detached { try Self.call(script, folder, ["start", "--screen"] + arguments) }.value
+                data = try await Task.detached { try Self.call(script, folder, command) }.value
+            } catch {
+                self.error = StoreGateBridge.launchFailureMessage
+                return
+            }
+            do {
                 let decoded = try JSONDecoder().decode(StartGuideResponse.self, from: data)
                 if let message = decoded.error {
                     error = message
@@ -392,7 +403,7 @@ struct StartGuidePane: View {
                 editing = []
                 if value.state == "registered" { finished() }
             } catch {
-                self.error = "配信エンジンを読み込めませんでした。Python 3と保存先を確認してください。"
+                self.error = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: command)
             }
         }
     }

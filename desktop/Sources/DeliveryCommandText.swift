@@ -1,0 +1,100 @@
+import Foundation
+
+/// 配信画面の言葉と小さな決まりごと。画面（SwiftUI）から切り離し、`build.sh --test` の確認で確かめる。
+enum DeliveryCommandText {
+    /// ストア操作の履歴に出す名前。配信エンジンの内部の操作名を、そのまま画面に出さない。
+    static func operationTitle(_ action: String) -> String {
+        if action.hasPrefix("resume-") { return "自動でできる作業" }
+        return [
+            "store-status": "ストアの状況取得", "submit": "審査送信", "publish": "本番公開",
+            "upload-build": "ビルドのアップロード", "play-edit": "Google Playのテスト配信の編集", "build": "ビルド",
+            "authorization-submit": "審査送信の承認", "authorization-publish": "本番公開の承認",
+            "listing-draft": "紹介文と画像の下書き", "review-draft": "審査の下書き",
+            "review-watch": "審査状況の読み取り", "rejection-note": "リジェクト理由の記録",
+        ][action] ?? action
+    }
+
+    /// 履歴の状態の言葉。
+    static func operationStatus(_ state: String) -> String {
+        [
+            "running": "実行中", "unknown": "結果未確定", "unconfirmed": "結果未確定",
+            "requested": "依頼済み", "received": "ストアで受け付けを確認",
+            "verified": "保存内容を確認済み", "rejected": "拒否", "validated": "内容をチェック済み", "failed": "失敗",
+            "approved": "承認を保存済み", "opening": "編集を開始中", "open": "編集中",
+            "observed": "読み取り済み", "recorded": "記録済み", "checked": "確認済み",
+        ][state] ?? state
+    }
+}
+
+/// 保存した承認で審査に送る・公開する前に、1回だけ出す確認。アプリ名・版・送信先を示す。
+struct StoredApprovalConfirmation: Identifiable, Equatable, Sendable {
+    let releaseID: String
+    /// `submit` か `publish`。
+    let action: String
+    let app: String
+    let version: String
+    let build: String
+    let platform: String
+    /// 一覧に出す配信先の名前（「iPhone・iPad」「Google Play · 本番」など）。
+    let platformTitle: String
+
+    var id: String { "\(releaseID)#\(action)" }
+
+    /// 確認した後に実行するコマンド。
+    var arguments: [String] { [action, releaseID, "--use-approval"] }
+
+    var isSubmission: Bool { action == "submit" }
+
+    var store: String { platform == "android" ? "Google Play" : "App Store" }
+
+    var destination: String {
+        if isSubmission {
+            return platform == "android" ? "Google Playの審査（Play Console）" : "App Storeの審査（App Store Connect）"
+        }
+        return "\(store)での本番公開（ストアの利用者に公開されます）"
+    }
+
+    var title: String { isSubmission ? "保存した承認で審査に送りますか？" : "保存した承認で公開しますか？" }
+
+    var confirmLabel: String { isSubmission ? "審査に送る" : "公開する" }
+
+    var message: String {
+        "\(app) \(version)（ビルド \(build)）· \(platformTitle)\n送信先: \(destination)\n押すと、保存した承認を使ってすぐにストアへ送ります。"
+    }
+}
+
+/// 開始ガイドで送る回答。
+enum StartGuideAnswers {
+    /// 触っていない問い（値がない）は、既定値があればそれで答える（`start --accept-defaults` と同じ）。
+    /// 本人が「未記入」を選んだ問い（空文字）は送らない。既定値でも埋めない。
+    static func encode(_ answers: [String: String], defaults: [(key: String, value: String?)]) -> [String: String] {
+        var given = answers.filter { !$0.value.isEmpty }
+        for item in defaults where answers[item.key] == nil {
+            if let value = item.value, !value.isEmpty { given[item.key] = value }
+        }
+        return given
+    }
+
+    /// 推奨値の採用では、空欄を送っても推奨値が採られる。空欄にした行のキーを返す（採用の前に埋めてもらう）。
+    static func blanked(_ answers: [String: String], keys: [String]) -> [String] {
+        keys.filter { answers[$0] == "" }
+    }
+}
+
+/// 実行中に来た一覧の読み直しを捨てず、終わった後に1回だけ行うための予約。
+struct ListReloadQueue: Equatable, Sendable {
+    private(set) var queued = false
+
+    /// 実行中なら予約して false を返す。そうでなければ、今すぐ読んでよいので true を返す。
+    mutating func request(whileBusy busy: Bool) -> Bool {
+        guard busy else { return true }
+        queued = true
+        return false
+    }
+
+    /// 予約があれば取り出す。何度要求されても、読み直しは1回にまとめる。
+    mutating func take() -> Bool {
+        defer { queued = false }
+        return queued
+    }
+}
