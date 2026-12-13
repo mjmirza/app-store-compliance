@@ -2745,7 +2745,7 @@ def build_parser():
     looked.add_argument("--published-version", help="手入力した公開中の版。指定すると照合する")
     looked.add_argument("--bundle", help="手入力したBundle ID。指定すると照合する")
     previewed = commands.add_parser("preview-check", help="App Preview動画のヘッダーを読み、Appleの仕様（拡張子・容量・長さ・解像度・コーデック）と照合する（読み取りだけ。何も保存しない）")
-    previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ")
+    previewed.add_argument("path", help="動画ファイル、または動画の入ったフォルダ（フォルダでは、名前が「.」で始まるファイルとフォルダ、たとえば ._clip.mov は読まない）")
     previewed.add_argument("--kind", choices=("iphone", "ipad", "mac", "tv", "vision"), help="動画の対象。指定すると、その種類の解像度だけを受け付ける")
     creative = commands.add_parser("creative-check", help="素材パックの02_images/creative/{header,search,universal}にある、App Storeのヘッダー・検索アート・共通の1枚を、Appleの規格（寸法・形式・アルファチャンネル）と照合する（任意の画像なので、無いことは問題にしない。読み取りだけで、何も保存しない）")
     creative.add_argument("pack", help="素材パックのフォルダ")

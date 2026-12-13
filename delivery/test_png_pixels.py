@@ -214,6 +214,13 @@ class UncheckedTests(unittest.TestCase):
             self.assertEqual("too_large", self.reason(data))
         self.assertEqual(16_000_000, png_pixels.PIXEL_LIMIT)
 
+    def test_a_picture_with_too_many_rows_is_refused_before_anything_is_unpacked(self):
+        # Within the pixel limit, but each row costs a Python step: one pixel wide and 20,000 rows tall is refused.
+        data = encode(flat(8, 8, 3, (1, 2, 3)), 3, width=1, height=20_000)
+        with patch("png_pixels.zlib.decompressobj", side_effect=AssertionError("unpacked")):
+            self.assertEqual("too_large", self.reason(data))
+        self.assertEqual("ok", read(encode(flat(1, 16_384, 3, (1, 2, 3)), 3))["state"])
+
     def test_the_pixel_limit_is_exact(self):
         rows = flat(10, 10, 3, (1, 2, 3))
         with patch.object(png_pixels, "PIXEL_LIMIT", 100):
