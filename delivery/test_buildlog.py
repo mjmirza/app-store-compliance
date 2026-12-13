@@ -195,6 +195,30 @@ class BuildFlowTests(unittest.TestCase):
         self.assertEqual(1, message.count("前回のビルド"))
         self.assertIn(str(log), message)
 
+    def test_a_1password_sign_in_failure_is_named_and_says_waiting_does_not_help(self):
+        (self.repo / "android_signing_1password.py").write_text("")
+        (self.repo / "build.sh").write_text(
+            "echo 'AUTH_CHECK_FAILED: 認証を確認できません。' >&2\nexit 2\n")
+        self.target["build_command"] = ["bash", "build.sh", "android_signing_1password.py"]
+        self.save()
+        with self.assertRaises(builds.BuildStopped) as caught:
+            self.call("build")
+        stopped = caught.exception
+        self.assertEqual(("build_failed", "decision"), (stopped.info["code"], stopped.info["wait"]))
+        self.assertIn("1Password の認証を確認できず", stopped.info["cause"])
+        self.assertIn("ロックを解除（サインイン）", stopped.info["next"])
+        self.assertNotIn("不明", str(stopped))
+        later = self.resume()
+        self.assertIn("1Password", self.artifact_message(later["checks"]))
+
+    def test_the_same_message_without_1password_stays_unknown(self):
+        (self.repo / "build.sh").write_text("echo 'AUTH_CHECK_FAILED' >&2\nexit 2\n")
+        self.save()
+        with self.assertRaises(builds.BuildStopped) as caught:
+            self.call("build")
+        self.assertEqual("unknown", caught.exception.info["wait"])
+        self.assertNotIn("1Password", str(caught.exception))
+
     def test_resume_build_reports_the_failure_and_its_log(self):
         result = self.resume(run=True, build_missing=True)
         entry = next(item for item in result["progress"] if item["check"] == "build")
