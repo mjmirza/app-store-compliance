@@ -29,6 +29,9 @@ struct ReleaseListChecks {
         check(found("ios") == "Assets.xcassets/AppIcon.appiconset/large.png", "iOS のアイコン \(found("ios") ?? "-")")
         check(found("macos") == "Assets.xcassets/AppIcon.appiconset/mac.png", "Mac のアイコン")
         check(found("android") == "res/mipmap-xxxhdpi/ic_launcher.png", "Android のアイコン \(found("android") ?? "-")")
+        // キャッシュヒット後に対象アイコンを削除したら自動で再探索して別の候補に切り替わる。
+        try manager.removeItem(at: root.appendingPathComponent("ios/Runner/Assets.xcassets/AppIcon.appiconset/large.png"))
+        check(found("ios") == "Assets.xcassets/AppIcon.appiconset/small.png", "削除後の再探索 \(found("ios") ?? "-")")
 
         let file = root.appendingPathComponent("list-aliases.json")
         var aliases = ReleaseAliases(url: file)

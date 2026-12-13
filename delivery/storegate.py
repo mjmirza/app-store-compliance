@@ -365,55 +365,72 @@ def release_from(source, profile, value):
     return value
 
 
+_INITIALIZED_DBS = set()
+
+
 @contextmanager
 def database(folder):
     folder.mkdir(parents=True, mode=0o700, exist_ok=True)
     path = folder / "delivery.sqlite3"
     with closing(sqlite3.connect(path, timeout=10)) as db:
         db.row_factory = sqlite3.Row
-        db.executescript("""
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-            CREATE TABLE IF NOT EXISTS evidence (
-                release TEXT NOT NULL REFERENCES releases(id), name TEXT NOT NULL,
-                digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
-                PRIMARY KEY(release, name, digest)
-            );
-            CREATE TABLE IF NOT EXISTS operations (
-                release TEXT NOT NULL REFERENCES releases(id), action TEXT NOT NULL,
-                digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
-                PRIMARY KEY(release, action, digest)
-            );
-            CREATE TABLE IF NOT EXISTS legacy_mac (
-                id TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS test_observations (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id),
-                scope TEXT NOT NULL, stage TEXT NOT NULL, device TEXT NOT NULL,
-                operation TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS test_observations_scope
-                ON test_observations(release, scope, stage, device, operation, id);
-            CREATE TABLE IF NOT EXISTS readbacks (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id), scope TEXT NOT NULL,
-                kind TEXT NOT NULL, subject TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS store_conditions (
-                id INTEGER PRIMARY KEY, scope TEXT NOT NULL, field TEXT NOT NULL,
-                value TEXT NOT NULL, source TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS store_conditions_scope ON store_conditions(scope, field, id);
-            CREATE TABLE IF NOT EXISTS store_states (
-                id INTEGER PRIMARY KEY, release TEXT NOT NULL, scope TEXT NOT NULL, item TEXT NOT NULL,
-                value TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, local TEXT NOT NULL, time TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
-            CREATE INDEX IF NOT EXISTS readbacks_release_scope
-                ON readbacks(release, scope, kind, subject, id);
-            CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
-        """)
+        db.execute("PRAGMA foreign_keys = ON")
+        try:
+            st = path.stat()
+            db_key = (str(path), st.st_dev, st.st_ino) if st.st_size > 0 else None
+        except OSError:
+            db_key = None
+        if db_key is None or db_key not in _INITIALIZED_DBS:
+            db.execute("PRAGMA journal_mode = WAL")
+            db.execute("PRAGMA synchronous = NORMAL")
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS settings (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS evidence (
+                    release TEXT NOT NULL REFERENCES releases(id), name TEXT NOT NULL,
+                    digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
+                    PRIMARY KEY(release, name, digest)
+                );
+                CREATE TABLE IF NOT EXISTS operations (
+                    release TEXT NOT NULL REFERENCES releases(id), action TEXT NOT NULL,
+                    digest TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL,
+                    PRIMARY KEY(release, action, digest)
+                );
+                CREATE TABLE IF NOT EXISTS legacy_mac (
+                    id TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS test_observations (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id),
+                    scope TEXT NOT NULL, stage TEXT NOT NULL, device TEXT NOT NULL,
+                    operation TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS test_observations_scope
+                    ON test_observations(release, scope, stage, device, operation, id);
+                CREATE TABLE IF NOT EXISTS readbacks (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL REFERENCES releases(id), scope TEXT NOT NULL,
+                    kind TEXT NOT NULL, subject TEXT NOT NULL, data TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS store_conditions (
+                    id INTEGER PRIMARY KEY, scope TEXT NOT NULL, field TEXT NOT NULL,
+                    value TEXT NOT NULL, source TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS store_conditions_scope ON store_conditions(scope, field, id);
+                CREATE TABLE IF NOT EXISTS store_states (
+                    id INTEGER PRIMARY KEY, release TEXT NOT NULL, scope TEXT NOT NULL, item TEXT NOT NULL,
+                    value TEXT NOT NULL, source TEXT NOT NULL, note TEXT NOT NULL, local TEXT NOT NULL, time TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS store_states_scope ON store_states(scope, item, id);
+                CREATE INDEX IF NOT EXISTS readbacks_release_scope
+                    ON readbacks(release, scope, kind, subject, id);
+                CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
+            """)
+            try:
+                st = path.stat()
+                if st.st_size > 0:
+                    _INITIALIZED_DBS.add((str(path), st.st_dev, st.st_ino))
+            except OSError:
+                pass
         yield db
 
 

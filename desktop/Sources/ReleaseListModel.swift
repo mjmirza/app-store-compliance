@@ -133,11 +133,37 @@ struct ReleaseOrder {
 
 /// プロジェクトのフォルダからアプリアイコンの画像を探す。読み取りだけで、見つからなければ nil。
 enum AppIconFinder {
-    private static let skipped: Set<String> = ["node_modules", "build", "Pods", "DerivedData", "vendor", "Carthage"]
+    private static let skipped: Set<String> = [
+        "node_modules", "build", "Pods", "DerivedData", "vendor", "Carthage",
+        "target", "dist", "out", "xcuserdata", "SourcePackages", "__pycache__", "venv",
+    ]
+
+    private struct CacheKey: Hashable {
+        let folder: String
+        let platform: String
+    }
+
+    private static let cacheLock = NSLock()
+    private nonisolated(unsafe) static var cache: [CacheKey: URL] = [:]
+
+    static func clearCache() {
+        cacheLock.lock()
+        cache.removeAll()
+        cacheLock.unlock()
+    }
 
     static func find(folder: String, platform: String) -> URL? {
         guard !folder.isEmpty else { return nil }
         let root = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
+        let key = CacheKey(folder: root.path, platform: platform)
+
+        cacheLock.lock()
+        let cached = cache[key]
+        cacheLock.unlock()
+        if let cached, FileManager.default.fileExists(atPath: cached.path) {
+            return cached
+        }
+
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
                                                           options: [.skipsHiddenFiles]) else { return nil }
         // 小さいほど優先する。同順位なら大きい画像を使う。
@@ -154,7 +180,13 @@ enum AppIconFinder {
             let rank = kind + [walker.level, -size]
             if best.map({ rank.lexicographicallyPrecedes($0.rank) }) ?? true { best = (url, rank) }
         }
-        return best?.url
+        if let resolved = best?.url {
+            cacheLock.lock()
+            cache[key] = resolved
+            cacheLock.unlock()
+            return resolved
+        }
+        return nil
     }
 
     private static func priority(of url: URL, platform: String) -> [Int]? {
