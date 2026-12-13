@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import re
 
-SKIP = {".git", ".claude", ".dart_tool", ".gradle", ".build", "build", "node_modules", "Pods", "DerivedData", "vendor", "test", "tests"}
+SKIP = {".git", ".claude", ".dart_tool", ".toolchains", ".fvm", ".gradle", ".build", "build", "node_modules", "Pods", "DerivedData", "vendor", "test", "tests"}
 NAMES = {"AndroidManifest.xml", "Info.plist", "pubspec.yaml", "package.json", "build.gradle", "build.gradle.kts",
          "libs.versions.toml", "Podfile", "Package.swift"}
 LIMIT = 1024 * 1024

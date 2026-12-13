@@ -404,7 +404,7 @@ def scan_codebase_for_security_signals(start_dir="."):
         "build",
         "DerivedData",
         "vendor",
-        ".dart_tool",
+        ".dart_tool", ".toolchains", ".fvm",
         "Carthage",
         "androidTest",
         "__tests__",

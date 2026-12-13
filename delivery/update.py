@@ -14,7 +14,7 @@ OUTCOMES = ("ok", "needs_change", "not_applicable", "waiting_person")
 RESOLVED = {"ok", "not_applicable"}
 COMPARED = ("subtitle", "short_description", "description", "keywords", "promotional_text", "release_notes")
 PRIVATE_TEXT = re.compile(r"[\w.+-]+@[\w-]+\.\w|https?://|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
-SKIPPED_DIRS = {"Pods", "build", "node_modules", ".dart_tool", ".symlinks", "DerivedData", "Carthage", "vendor"}
+SKIPPED_DIRS = {"Pods", "build", "node_modules", ".dart_tool", ".toolchains", ".fvm", ".symlinks", "DerivedData", "Carthage", "vendor"}
 SCHEMA = re.compile(r"schemaVersion\b[^\n0-9]{0,20}?([0-9]+)")
 SCHEMA_SUFFIXES = {".dart", ".swift", ".kt", ".java", ".ts", ".js", ".m", ".mm"}
 

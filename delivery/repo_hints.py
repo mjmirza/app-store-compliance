@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ElementTree
 from suggest import suggestions
 
 # 名前は小文字で照合する（Tests や Example も読まない）。
-SKIP = {".git", ".claude", ".dart_tool", ".gradle", ".build", ".symlinks", "build", "node_modules", "pods", "deriveddata",
+SKIP = {".git", ".claude", ".dart_tool", ".toolchains", ".fvm", ".gradle", ".build", ".symlinks", "build", "node_modules", "pods", "deriveddata",
         "vendor", "third_party", "example", "examples", "test", "tests", "androidtest", "ephemeral"}
 LIMIT = 1024 * 1024
 DEPTH = 8

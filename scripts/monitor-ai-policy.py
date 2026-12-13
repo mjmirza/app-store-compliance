@@ -188,7 +188,7 @@ def scan_codebase(start_dir="."):
         "build",
         "DerivedData",
         "vendor",
-        ".dart_tool",
+        ".dart_tool", ".toolchains", ".fvm",
         "Carthage",
         "androidTest",
         "__tests__",

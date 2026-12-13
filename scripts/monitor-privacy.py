@@ -394,7 +394,7 @@ def scan_codebase_for_privacy_signals(start_dir="."):
     matches = {cat: [] for cat in CATEGORIES}
     exclude_dirs = {
         "node_modules", "Pods", ".git", "build", "DerivedData", "vendor",
-        ".dart_tool", "Carthage", "androidTest", "__tests__", "dist"
+        ".dart_tool", ".toolchains", ".fvm", "Carthage", "androidTest", "__tests__", "dist"
     }
 
     # Compile the signal patterns

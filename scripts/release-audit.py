@@ -292,7 +292,7 @@ def find_affected_files(target_dir, patterns_dict):
         "build",
         "DerivedData",
         "vendor",
-        ".dart_tool",
+        ".dart_tool", ".toolchains", ".fvm",
         "Carthage",
         "androidTest",
         "__tests__",
