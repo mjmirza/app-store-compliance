@@ -32,6 +32,17 @@ struct ReleaseListChecks {
         // キャッシュヒット後に対象アイコンを削除したら自動で再探索して別の候補に切り替わる。
         try manager.removeItem(at: root.appendingPathComponent("ios/Runner/Assets.xcassets/AppIcon.appiconset/large.png"))
         check(found("ios") == "Assets.xcassets/AppIcon.appiconset/small.png", "削除後の再探索 \(found("ios") ?? "-")")
+        // 覚えた結果は、フォルダ直下が変わらず期限内なら探し直さない。消去か期限切れで、あとから置いた画像を拾う。
+        try put("ios/Runner/Assets.xcassets/AppIcon.appiconset/later.png", bytes: 50)
+        check(found("ios") == "Assets.xcassets/AppIcon.appiconset/small.png", "期限内は覚えた結果を使う")
+        AppIconFinder.lifetime = 0
+        check(found("ios") == "Assets.xcassets/AppIcon.appiconset/later.png", "期限切れで探し直す \(found("ios") ?? "-")")
+        AppIconFinder.lifetime = 60
+        let bare = root.appendingPathComponent("bare")
+        try manager.createDirectory(at: bare, withIntermediateDirectories: true)
+        check(AppIconFinder.find(folder: bare.path, platform: "ios") == nil, "画像がないフォルダ")
+        try put("bare/AppIcon.appiconset/icon.png", bytes: 3)
+        check(AppIconFinder.find(folder: bare.path, platform: "ios") != nil, "見つからなかった結果もフォルダが変われば探し直す")
 
         let file = root.appendingPathComponent("list-aliases.json")
         var aliases = ReleaseAliases(url: file)

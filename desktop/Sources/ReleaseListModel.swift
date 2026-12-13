@@ -143,8 +143,17 @@ enum AppIconFinder {
         let platform: String
     }
 
+    /// 見つからなかった結果も覚える。フォルダ直下の更新時刻が変わったとき、覚えた画像が消えたとき、
+    /// 覚えてから `lifetime` 秒たったときは探し直すので、あとから置いたよりよいアイコンもその時間内に拾う。
+    private struct CacheEntry {
+        let url: URL?
+        let rootModified: Date?
+        let stored: Date
+    }
+
     private static let cacheLock = NSLock()
-    private nonisolated(unsafe) static var cache: [CacheKey: URL] = [:]
+    private nonisolated(unsafe) static var cache: [CacheKey: CacheEntry] = [:]
+    nonisolated(unsafe) static var lifetime: TimeInterval = 60
 
     static func clearCache() {
         cacheLock.lock()
@@ -156,14 +165,23 @@ enum AppIconFinder {
         guard !folder.isEmpty else { return nil }
         let root = URL(fileURLWithPath: folder, isDirectory: true).resolvingSymlinksInPath()
         let key = CacheKey(folder: root.path, platform: platform)
+        let rootModified = (try? root.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
 
         cacheLock.lock()
         let cached = cache[key]
         cacheLock.unlock()
-        if let cached, FileManager.default.fileExists(atPath: cached.path) {
-            return cached
+        if let cached, cached.rootModified == rootModified, Date().timeIntervalSince(cached.stored) < lifetime,
+           cached.url.map({ FileManager.default.fileExists(atPath: $0.path) }) ?? true {
+            return cached.url
         }
+        let found = search(root: root, platform: platform)
+        cacheLock.lock()
+        cache[key] = CacheEntry(url: found, rootModified: rootModified, stored: Date())
+        cacheLock.unlock()
+        return found
+    }
 
+    private static func search(root: URL, platform: String) -> URL? {
         guard let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey],
                                                           options: [.skipsHiddenFiles]) else { return nil }
         // 小さいほど優先する。同順位なら大きい画像を使う。
@@ -180,13 +198,7 @@ enum AppIconFinder {
             let rank = kind + [walker.level, -size]
             if best.map({ rank.lexicographicallyPrecedes($0.rank) }) ?? true { best = (url, rank) }
         }
-        if let resolved = best?.url {
-            cacheLock.lock()
-            cache[key] = resolved
-            cacheLock.unlock()
-            return resolved
-        }
-        return nil
+        return best?.url
     }
 
     private static func priority(of url: URL, platform: String) -> [Int]? {

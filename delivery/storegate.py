@@ -368,6 +368,20 @@ def release_from(source, profile, value):
 _INITIALIZED_DBS = set()
 
 
+def schema_key(db, path):
+    """Which ledger file, and which version of its schema, this process already created the tables in.
+
+    The file's identity tells a replaced ledger (a restore, another workspace) from the one seen before, and
+    schema_version changes whenever a table is created or dropped, so a file overwritten in place with an older
+    ledger, or one whose tables were dropped, is set up again instead of failing with "no such table"."""
+    try:
+        info = path.stat()
+        identity = (str(path), info.st_dev, info.st_ino)
+    except OSError:
+        return None
+    return (*identity, db.execute("PRAGMA schema_version").fetchone()[0])
+
+
 @contextmanager
 def database(folder):
     folder.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -375,14 +389,16 @@ def database(folder):
     with closing(sqlite3.connect(path, timeout=10)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
-        try:
-            st = path.stat()
-            db_key = (str(path), st.st_dev, st.st_ino) if st.st_size > 0 else None
-        except OSError:
-            db_key = None
-        if db_key is None or db_key not in _INITIALIZED_DBS:
-            db.execute("PRAGMA journal_mode = WAL")
-            db.execute("PRAGMA synchronous = NORMAL")
+        # synchronous is a setting of the connection, not of the file, so every connection sets it. With WAL,
+        # NORMAL keeps the ledger consistent after a crash; only the last commits before a power loss can be lost.
+        db.execute("PRAGMA synchronous = NORMAL")
+        known = schema_key(db, path)
+        if known is None or known not in _INITIALIZED_DBS:
+            try:
+                # Kept in the file. A file system without shared memory keeps the rollback journal instead.
+                db.execute("PRAGMA journal_mode = WAL")
+            except sqlite3.OperationalError:
+                pass
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS releases (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -425,12 +441,9 @@ def database(folder):
                     ON readbacks(release, scope, kind, subject, id);
                 CREATE TABLE IF NOT EXISTS artifact_checks (key TEXT PRIMARY KEY, data TEXT NOT NULL, time TEXT NOT NULL);
             """)
-            try:
-                st = path.stat()
-                if st.st_size > 0:
-                    _INITIALIZED_DBS.add((str(path), st.st_dev, st.st_ino))
-            except OSError:
-                pass
+            known = schema_key(db, path)
+            if known is not None:
+                _INITIALIZED_DBS.add(known)
         yield db
 
 
