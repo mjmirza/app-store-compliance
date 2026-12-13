@@ -8,11 +8,12 @@ import os
 import re
 import signal
 import sqlite3
+import stat
 import subprocess
 import sys
 import time
 from contextlib import closing, contextmanager, nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
@@ -556,7 +557,8 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
         "source": source_rules,
         "build_preflight": [identity, source, target.get("preflight")] +
                            ([target["java_home"]] if target.get("java_home") else []),
-        "metadata": [identity, listing, target["locales"], listing_rules],
+        "metadata": [identity, listing, target["locales"], listing_rules,
+                     *(["review_notes"] if review_notes_required(target, release) else [])],
         "account": store,
         "declaration_plan": [store, declared, terms],
         "device": [identity, artifact_digest],
@@ -650,11 +652,20 @@ def artifact_signature(path):
     file, or of every entry of an archive folder. The change time cannot be set back by a program."""
     def one(item):
         info = item.lstat()
-        return [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns]
-    if path.is_dir() and not path.is_symlink():
-        return [str(path.resolve()), one(path),
-                *([item.relative_to(path).as_posix(), one(item)] for item in sorted(path.rglob("*")))]
-    return [str(path.resolve()), one(path)]
+        row = [info.st_dev, info.st_ino, info.st_size, info.st_mode, info.st_mtime_ns, info.st_ctime_ns]
+        if stat.S_ISLNK(info.st_mode):
+            # A link keeps its own times when the file it points to is rebuilt, so the target is read as well.
+            try:
+                real = item.stat()
+                row += [real.st_dev, real.st_ino, real.st_size, real.st_mode, real.st_mtime_ns, real.st_ctime_ns]
+            except OSError:
+                row.append(None)
+        return row
+    real = path.resolve()
+    if real.is_dir():
+        return [str(real), one(path),
+                *([item.relative_to(real).as_posix(), one(item)] for item in sorted(real.rglob("*")))]
+    return [str(real), one(path)]
 
 
 def artifact_check_key(path, target, jdk, memo):
@@ -662,7 +673,7 @@ def artifact_check_key(path, target, jdk, memo):
     own verification code. Any change gives another key."""
     if "verifier" not in memo:
         memo["verifier"] = [digest(ROOT / name) for name in ARTIFACT_VERIFIER_FILES]
-    return fingerprint([1, artifact_signature(path), target, jdk, memo["verifier"]])
+    return fingerprint([2, artifact_signature(path), target, jdk, memo["verifier"]])
 
 
 def saved_artifact_check(db, key):
@@ -1046,6 +1057,25 @@ def start_missing(folder, db, args):
                                   "kept_unchanged": kept, "releases_updated": carried}}
 
 
+VERSION_STATE_ITEMS = (*storestate.DECLARATION_ITEMS,
+                       *(item for item, (_, level) in storestate.OWN_ITEMS.items() if level == "release"))
+
+
+def version_scopes(db, release):
+    """The scopes a release's own store readings sit under: the current target's version scope, and the one each saved
+    version-level reading was written with (setting a store ID later changes the app scope)."""
+    marks = ",".join("?" * len(VERSION_STATE_ITEMS))
+    scopes = {row["scope"] for row in db.execute(
+        f"SELECT DISTINCT scope FROM store_states WHERE release=? AND item IN ({marks}) AND item NOT IN ({','.join('?' * len(storestate.DECLARATION_ITEMS))})",
+        (release["id"], *VERSION_STATE_ITEMS, *storestate.DECLARATION_ITEMS))}
+    try:
+        target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+        scopes.add(fingerprint([readback_scope(target), release["id"]]))
+    except (KeyError, ValueError, TypeError):
+        pass
+    return sorted(scopes)
+
+
 def archive_releases(folder, db, args):
     """版を一覧から外す（既定）、戻す、または確認つきで台帳から消す。台帳は書き換えるが、ストアには何も送らない。"""
     if args.app:
@@ -1060,19 +1090,30 @@ def archive_releases(folder, db, args):
             raise ValueError("--restore と --delete は同時に指定できません。")
         if not args.confirm_delete:
             return {"archive": {"state": "confirm_required", "releases": ids,
-                                "message": "完全な削除です。版の記録・証跡・読み戻し・テスト結果を台帳から消し、元に戻せません（プロファイルとファイルは残ります）。"
+                                "message": "完全な削除です。版の記録・証跡・読み戻し・テスト結果と、この版について画面から読み戻した申告・条件を台帳から消し、元に戻せません"
+                                           "（プロファイル、ファイル、アカウント・契約などアプリ単位の読み戻しは残ります）。"
                                            "一覧から外すだけなら `archive` だけで足ります。消すなら同じIDを --confirm-delete に渡してください。"}}
         if args.confirm_delete != args.id:
             raise ValueError("--confirm-delete には、対象と同じIDを渡してください。")
         with lock(folder / (rows[0]["app"] + ".lock")), db:
-            for identifier in ids:
+            for release in rows:
+                identifier = release["id"]
                 for table in ("evidence", "operations", "test_observations", "readbacks"):
                     db.execute(f"DELETE FROM {table} WHERE release=?", (identifier,))
+                # Readings kept for this version (declarations, listing text, pricing, the version's store conditions)
+                # go with it, so registering the same ID again starts clean. Readings about the app itself (account,
+                # agreements, the health or finance declarations) stay: the app and its profile are not removed.
+                for scope in version_scopes(db, release):
+                    db.execute("DELETE FROM store_conditions WHERE scope=?", (scope,))
+                db.execute(f"DELETE FROM store_states WHERE release=? AND item IN ({','.join('?' * len(VERSION_STATE_ITEMS))})",
+                           (identifier, *VERSION_STATE_ITEMS))
                 db.execute("DELETE FROM releases WHERE id=?", (identifier,))
         return {"archive": {"state": "deleted", "releases": ids}}
     changed = []
     with lock(folder / (rows[0]["app"] + ".lock")):
-        for release in rows:
+        for identifier in ids:
+            # Read again under the lock: another command may have saved the release since it was listed above.
+            release = fetch(db, "releases", identifier)
             if bool(release.get("archived")) == (not args.restore):
                 continue
             if args.restore:
@@ -1162,16 +1203,44 @@ def record_store_state(db, target, release, args):
     elif item in storestate.DECLARATION_ITEMS:
         save_conditions(db, target, release, argparse.Namespace(
             values_json=json.dumps({"declarations": {item: value}}), source=args.source))
-        app_scope, _ = store_state_scopes(target, release)
-        storestate.save(db, release, app_scope, item, value, console_source(args.source, target), note, "", now())
+        _, release_scope = store_state_scopes(target, release)
+        storestate.save(db, release, release_scope, item, value, console_source(args.source, target), note, "", now())
     else:
         source = console_source(args.source, target, app_required=True)
+        if item == "listing_text" and not store_state_inputs(release, None)["listing_text"]:
+            raise ValueError("掲載文の読み戻しは、版に掲載文のフォルダ（metadata）を登録してから記録してください。"
+                             "照合した手元の掲載文がないと、あとで掲載文を変えても記録が古くなったと分かりません。")
         app_scope, release_scope = store_state_scopes(target, release)
         scope = app_scope if storestate.OWN_ITEMS[item][1] == "app" else release_scope
         storestate.save(db, release, scope, item, value, source, note,
                         store_state_inputs(release, None).get(item, ""), now())
     return {"recorded": {"item": item, "value": value}, "store_states": store_state_report(db, target, release),
             "rule": "画面から読み戻した記録です。承認・送信・公開の代わりにはなりません。"}
+
+
+# How long a reading of the account and the agreements stands in for the person's own confirmation of a version.
+# StoreGate's own choice, not a store rule: an agreement can lapse or need renewal, so an old reading is asked again.
+ACCOUNT_READING_DAYS = 30
+
+
+def account_reading_current(entry, target, release, *, app_page=False):
+    """True when a saved account or agreements reading was taken after this version was registered, within
+    ACCOUNT_READING_DAYS, and, for the account, on the target app's own console page."""
+    try:
+        observed = datetime.fromisoformat(entry["observed_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    if entry.get("unavailable_since") or datetime.now(timezone.utc) - observed > timedelta(days=ACCOUNT_READING_DAYS):
+        return False
+    registered = release.get("registered_at")
+    if registered and observed < datetime.fromisoformat(registered):
+        return False
+    if app_page:
+        try:
+            console_source(entry.get("source") or "", target, app_required=True)
+        except ValueError:
+            return False
+    return True
 
 
 def observed_intake(release, target, conditions):
@@ -1211,8 +1280,11 @@ def attach_workflow(db, target, release, state, keys=None):
     account_condition = conditions.get("account", {}).get("value")
     agreement_condition = conditions.get("agreements", {}).get("value")
     account_check = next((item for item in state["checks"] if item["name"] == "account"), None)
-    if account_check and account_check["state"] in {"pending", "stale"} and account_condition == "ready" and agreement_condition == "active":
-        account_check.update(state="pass", message="対象アプリに紐づくアカウントと契約を管理画面で確認済みです。")
+    if (account_check and account_check["state"] == "pending" and account_condition == "ready" and agreement_condition == "active"
+            and account_reading_current(conditions["account"], target, release, app_page=True)
+            and account_reading_current(conditions["agreements"], target, release)):
+        account_check.update(state="pass", message="対象アプリに紐づくアカウントと契約を、この版の登録後に管理画面で確認済みです。",
+                             observed_at=min(conditions["account"]["observed_at"], conditions["agreements"]["observed_at"]))
     if account_condition in {"sign_in", "identity", "restricted"} or agreement_condition == "action_required":
         state["checks"].append(finding("account_setup", "blocked", "管理画面で認証、本人確認または規約・契約への対応が必要です。"))
     declarations = conditions.get("declarations", {}).get("fields", {})
@@ -1617,10 +1689,15 @@ def audit_source(db, profile, release, target, artifact, key):
            {"message": text or "ガードの実行結果を確認してください。", "findings": findings, "audit_complete": complete, **sdk_evidence})
 
 
+def review_notes_required(target, release):
+    """A first Apple production submission is audited with its App Review notes; changing `first` changes the audit."""
+    return target["platform"] != "android" and release["track"] == "production" and release.get("first") is True
+
+
 def audit_metadata(db, release, target, key):
     cmd = [sys.executable, str(ROOT / "scripts/metadata-audit.py"), release["metadata"],
            "--platform", "google" if target["platform"] == "android" else "apple", "--check-urls", "--release-check"]
-    if target["platform"] != "android" and release["track"] == "production" and release.get("first") is True:
+    if review_notes_required(target, release):
         cmd.append("--require-review-notes")
     meta = run(cmd, timeout=240)
     state = {0: "pass", 2: "blocked"}.get(meta.returncode, "not_checked")
@@ -2113,6 +2190,16 @@ def submit_with_saved_approval(folder, db, release):
     return row
 
 
+def rejected_since(action, details, remote, release):
+    """True when the store shows this same version rejected, so an earlier submit request of it has ended."""
+    before = details.get("before") or {}
+    if action != "submit" or remote.get("state") not in REVIEW_REJECTED:
+        return False
+    if before.get("version_id") and remote.get("version_id") and before["version_id"] != remote["version_id"]:
+        return False
+    return not remote.get("build") or str(remote["build"]) == str(release["build"])
+
+
 def dispatch_store(db, release, action, adapter, state=None, keys=None, approval=None, target=None, *,
                    save_approval=False, use_approval=False):
     from stores import StoreError
@@ -2126,6 +2213,12 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         return {"remote": remote, "console": state["console"]}
     for previous in history(db, release, action):
         details = json.loads(previous["data"])
+        if previous["state"] in {"running", "unknown", "requested", "received"} and rejected_since(action, details, remote, release):
+            # The store rejected this version after the request: that request is over. A new submission of the same
+            # build needs its own approval, because the state it is compared with (`before`) is the rejection now.
+            save_operation(db, release, action, previous["digest"], "closed_by_rejection",
+                           {**details, "closed_by": remote.get("state"), "closed_at": now()})
+            continue
         if previous["state"] in {"running", "unknown", "requested"}:
             if adapter.reconciled(action, details["before"], remote, release, details):
                 save_operation(db, release, action, previous["digest"], "received", details)
@@ -3160,6 +3253,8 @@ def execute(folder, db, args, *, already_locked=False):
             elif not supplied & {"regions", "region_scope"} and release["track"] == "production" and release_defaults(db) == WORLDWIDE:
                 release["region_scope"] = WORLDWIDE
             release["registration_identity"] = identity
+            # When the version was first registered: a store reading taken before it says nothing about this version.
+            release["registered_at"] = (previous or {}).get("registered_at") or now()
             save_config(db, "releases", release)
         target = profile["targets"][release["platform"]]
         return {"id": release["id"], "intake": checklist(release, target),
@@ -3617,6 +3712,9 @@ def restore_process_state(state):
                 pass
 
 
+STDIN_COMMANDS = {"tester-check"}
+
+
 def worker_request(raw, default_workspace, parser=None):
     """Run one request line. Returns the answer (None for an empty line) and whether the worker has to stop."""
     import contextlib
@@ -3646,6 +3744,9 @@ def worker_request(raw, default_workspace, parser=None):
         return {"error": lines[-1] if lines else "コマンドの引数を確認してください。"}, False
     if parsed.command == "worker":
         return {"error": "worker の中で worker は起動できません。"}, False
+    if parsed.command in STDIN_COMMANDS:
+        # The worker's standard input carries the requests: a command that reads its own input there would count nothing.
+        return {"error": f"{parsed.command} は標準入力を読むため、単発の実行（storegate.py {parsed.command}）で使ってください。"}, False
     # The parser is reused, so a list default (action="append") must not be shared with the next request.
     for name, value in vars(parsed).items():
         if isinstance(value, list):

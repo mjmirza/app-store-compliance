@@ -647,6 +647,21 @@ class EvidenceScopeTests(unittest.TestCase):
         self.artifact["privacy_manifests"] = {"Frameworks/Analytics.framework/PrivacyInfo.xcprivacy": "c" * 64}
         self.assertEqual(self.states()[0]["declarations"], "stale")
 
+    def test_turning_a_first_submission_on_or_off_reruns_the_listing_audit(self):
+        target = self.profile["targets"]["ios"]
+
+        def metadata_key(**fields):
+            return context_keys(self.profile, target, {**self.release, **fields}, git_source(self.app), [],
+                                dict(self.artifact))[0]["metadata"]
+
+        self.assertNotEqual(metadata_key(first=True), metadata_key(first=False))
+        self.assertEqual(metadata_key(first=False), metadata_key())
+        android = {**target, "platform": "android"}
+        self.assertEqual(context_keys(self.profile, android, {**self.release, "first": True}, git_source(self.app), [],
+                                      dict(self.artifact))[0]["metadata"],
+                         context_keys(self.profile, android, {**self.release, "first": False}, git_source(self.app), [],
+                                      dict(self.artifact))[0]["metadata"])
+
     def test_confirmations_under_the_inputs_used_before_are_carried_while_still_true(self):
         target = self.profile["targets"]["ios"]
 

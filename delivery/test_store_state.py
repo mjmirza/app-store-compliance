@@ -57,6 +57,78 @@ class StoreStateTests(unittest.TestCase):
         self.assertEqual({item["item"] for item in self.state(release)["store_states"]},
                          {"data_safety", "age_rating", "advertising"})
 
+    def account(self, release):
+        return next(item for item in self.call("status", release)["checks"] if item["name"] == "account")
+
+    def conditions(self, release, source=CONSOLE, **values):
+        self.call("record-store-conditions", release, values_json=json.dumps(values), source=source)
+
+    def test_account_and_agreements_read_on_the_app_page_after_registration_stand_in_for_the_confirmation(self):
+        release = self.release("closed")
+        self.conditions(release, account="ready", agreements="active")
+        self.assertEqual(self.account(release)["state"], "pass")
+
+    def test_an_account_reading_on_a_page_that_is_not_the_apps_does_not_pass_the_version(self):
+        release = self.release("closed")
+        self.conditions(release, source="https://play.google.com/console/u/0/developers/111/users-and-permissions",
+                        account="ready", agreements="active")
+        self.assertEqual(self.account(release)["state"], "pending")
+
+    def test_an_account_reading_from_before_the_version_or_too_old_does_not_pass_it(self):
+        later = self.release("closed", build="6", registered_at="2999-01-01T00:00:00+00:00")
+        self.conditions(later, account="ready", agreements="active")
+        self.assertEqual(self.account(later)["state"], "pending")
+        release = self.release("closed")
+        old = "2020-01-01T00:00:00+00:00"
+        self.db.execute("UPDATE store_conditions SET time=?", (old,))
+        self.db.commit()
+        self.assertEqual(self.account(release)["state"], "pending")
+
+    def test_registering_a_version_records_when_and_keeps_it_on_re_registration(self):
+        release = self.release("closed")
+        self.assertNotIn("registered_at", release)
+        folder = self.folder / "release.json"
+        folder.write_text(json.dumps({key: release[key] for key in ("app", "platform", "version", "build", "track")}))
+        first = execute(self.folder, self.db, argparse.Namespace(command="release", file=folder))
+        stamp = json.loads(self.db.execute("SELECT data FROM releases WHERE id=?", (first["id"],)).fetchone()["data"])["registered_at"]
+        execute(self.folder, self.db, argparse.Namespace(command="release", file=folder))
+        again = json.loads(self.db.execute("SELECT data FROM releases WHERE id=?", (first["id"],)).fetchone()["data"])
+        self.assertEqual(again["registered_at"], stamp)
+
+    def test_a_declaration_read_for_one_version_is_not_shown_for_another(self):
+        first = self.release("production")
+        self.state(first, "data_safety", "complete")
+        second = self.release("production", build="6", version="1.0.0")
+        self.assertNotIn("data_safety", {item["item"] for item in self.state(second)["store_states"]})
+        self.assertIn("data_safety", {item["item"] for item in self.state(first)["store_states"]})
+
+    def test_listing_text_needs_the_local_listing_folder_it_was_compared_with(self):
+        release = self.release("production")
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            self.state(release, "listing_text", "complete")
+        listing = self.folder / "listing"
+        (listing / "android" / "ja-JP").mkdir(parents=True)
+        (listing / "android" / "ja-JP" / "title.txt").write_text("Fixture")
+        release = self.release("production", metadata=str(listing))
+        self.state(release, "listing_text", "complete")
+        (listing / "android" / "ja-JP" / "title.txt").write_text("Fixture 2")
+        row = next(item for item in self.state(release)["store_states"] if item["item"] == "listing_text")
+        self.assertEqual(row["state"], "stale")
+
+    def test_deleting_a_version_removes_its_store_readings_and_registering_it_again_starts_clean(self):
+        release = self.release("production")
+        self.state(release, "data_safety", "complete")
+        self.state(release, "pricing", "complete")
+        self.state(release, "health_apps", "not_applicable")
+        self.conditions(release, account="ready", agreements="active", declarations={"data_safety": "complete"})
+        execute(self.folder, self.db, argparse.Namespace(command="archive", id=release["id"], app=False, restore=False,
+                                                         delete=True, confirm_delete=release["id"]))
+        release = self.release("production")
+        items = {item["item"] for item in self.state(release)["store_states"]}
+        self.assertEqual(items, {"health_apps"})
+        fields = {row["field"] for row in self.db.execute("SELECT field FROM store_conditions")}
+        self.assertEqual(fields, {"account", "agreements"})
+
     def test_pending_declaration_still_blocks_and_complete_one_does_not(self):
         release = self.release("closed")
         self.state(release, "data_safety", "pending")

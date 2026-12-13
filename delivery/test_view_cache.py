@@ -204,6 +204,33 @@ def steady(payload):
     return json.loads(re.sub(r"空き [0-9.]+ ?[KMGT]i?B", "空き N", storegate.encoded(payload)))
 
 
+class ArtifactSignatureTests(unittest.TestCase):
+    def test_a_link_to_an_artifact_changes_its_signature_when_the_file_it_points_to_is_rebuilt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "out").mkdir()
+            built = root / "out" / "app-release.aab"
+            built.write_bytes(b"first build")
+            link = root / "app-release.aab"
+            link.symlink_to(built)
+            before = storegate.artifact_signature(link)
+            built.unlink()
+            built.write_bytes(b"second, longer build")
+            self.assertNotEqual(before, storegate.artifact_signature(link))
+
+    def test_a_link_to_an_app_folder_follows_the_files_inside_it(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            bundle = root / "build" / "Runner.app"
+            bundle.mkdir(parents=True)
+            (bundle / "Info.plist").write_bytes(b"one")
+            link = root / "Runner.app"
+            link.symlink_to(bundle, target_is_directory=True)
+            before = storegate.artifact_signature(link)
+            (bundle / "Info.plist").write_bytes(b"two, changed")
+            self.assertNotEqual(before, storegate.artifact_signature(link))
+
+
 class ViewReuseTests(unittest.TestCase):
     """list and status reuse within one view; nothing else changes."""
 

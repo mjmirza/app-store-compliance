@@ -24,6 +24,13 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Changed
 
+- `archive --confirm-delete` also removes the store readings kept for the deleted version (declarations, listing text, pricing and the version's store conditions), so registering the same ID again starts clean. Readings about the app itself (account, agreements, the health or finance declarations) stay with the app.
+- A saved account and agreements reading stands in for the person's account confirmation only when the account was read on the target app's own console page, after the version was registered and within 30 days (StoreGate's own window, not a store rule); a stale confirmation is never passed this way. `release` now records `registered_at` and keeps it when the same version is registered again.
+- A declaration read back with `record-store-state` belongs to the version, like the store condition it feeds, and is no longer shown for the app's other versions. `listing_text` is refused when the release has no local listing folder to compare it with.
+- Turning a first Apple production submission on or off makes the listing audit run again, since only a first submission is audited with its App Review notes.
+- A signed artifact reached through a symbolic link is checked again when the file or folder it points to changes, instead of reusing the view record for up to 24 hours.
+- When the store shows the version rejected after a submission, that request is recorded as `closed_by_rejection`, and the same build can be submitted again with a new approval instead of being held as a request to reconcile.
+- `archive` reads each release again under the app lock before writing it back. `tester-check` is refused in the resident worker, whose standard input carries the requests, instead of counting nothing.
 - `record-store-conditions` names the missing profile field (`store_id`, `provider`) and what to give for it.
 - Launch Tower keeps `delivery/storegate.py worker` running per workspace instead of starting Python for every call (one handshake line, then one answer line per request). A request that reached a worker whose answer was cut off is never run again: the app says it is unknown whether it ran. Only a request that could not be delivered goes to another worker or a one-shot run, and a worker that sends no handshake leaves the app on one-shot runs for 60 seconds. `list` and `status` reuse a signed artifact's inspection for up to 24 hours while the files, the target, the JDK and the inspecting code are unchanged; every gate still inspects the artifact again. The update readiness check reads the published files in one `git cat-file --batch` call, and the CLI imports its larger modules only when a command needs them.
 
