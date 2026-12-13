@@ -51,17 +51,21 @@ class DoctorTests(unittest.TestCase):
         self.assertEqual("pass", states["tool_apple_key"]["state"])
         self.assertEqual("pass", states["tool_play_credential"]["state"])
 
-    def test_gh_status_keeps_only_the_exit_status(self):
-        completed = patch("preflight.run_quiet", return_value=1)
-        with patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None), completed:
+    def test_gh_is_read_offline_from_whether_a_sign_in_file_or_token_exists(self):
+        gh = patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None)
+        with tempfile.TemporaryDirectory() as folder, gh, patch("preflight.run_quiet") as network, \
+             patch.dict(os.environ, {"GH_CONFIG_DIR": folder}, clear=False):
+            for name in ("GH_TOKEN", "GITHUB_TOKEN"):
+                os.environ.pop(name, None)
             row = by_name(tool_checks(["ios"]))["tool_gh"]
-        self.assertEqual("pending", row["state"])
-        self.assertIn("gh auth login", row["next"])
-        with patch("preflight.shutil.which", side_effect=lambda name: "/usr/bin/gh" if name == "gh" else None), \
-             patch("preflight.run_quiet", return_value=0):
+            self.assertEqual("pending", row["state"])
+            self.assertIn("gh auth login", row["next"])
+            (Path(folder) / "hosts.yml").write_text("github.com:\n    user: example\n")
             row = by_name(tool_checks(["ios"]))["tool_gh"]
-        self.assertEqual("pass", row["state"])
-        self.assertIn("実行するまで分かりません", row["message"])
+            self.assertEqual("pass", row["state"])
+            self.assertIn("pages-connect --check", row["message"])
+            self.assertNotIn("example", repr(row))
+        network.assert_not_called()
 
     def test_cli_requires_a_target_and_reports_platforms(self):
         with tempfile.TemporaryDirectory() as folder, database(Path(folder)) as db:

@@ -6,6 +6,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import stat
@@ -16,6 +17,7 @@ from contextlib import closing, contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import appleauth
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import changes_since, comparable_sections, packet_sections, section
 from buildlog import BuildLog, secret_values
@@ -79,6 +81,7 @@ creative_assets = _LazyModule("creative_assets")
 android_capture = _LazyModule("android_capture")
 device_capture = _LazyModule("device_capture")
 device_import = _LazyModule("device_import")
+composer = _LazyModule("compose")
 policy_pages = _LazyModule("policy_pages")
 store_lookup = _LazyModule("store_lookup")
 fixplan = _LazyModule("fixplan")
@@ -1696,6 +1699,16 @@ def audit_build_preflight(db, profile, release, target, key, folder=None):
                 message = "\n".join([message, "出力の末尾:", *("  " + row for row in log.excerpt), f"ログ: {log.path}"])
     except ValueError as exc:
         outcome, message = "blocked", str(exc)
+    except subprocess.TimeoutExpired as exc:
+        outcome, message = "blocked", "登録された事前検査が時間内に終わりませんでした。コマンドと実行環境を確認してください。"
+        if folder is not None:
+            log = build_log(folder, release, profile["repo"], [exc.cmd if isinstance(exc.cmd, list) else []], None)
+            log.add("ビルド前検査", exc.cmd if isinstance(exc.cmd, list) else [], None, exc.output)
+            message += f"\nログ: {log.path}"
+    except OSError as exc:
+        # The command could not be started (permission, a broken interpreter line...): recorded, never a crash.
+        outcome = "blocked"
+        message = f"登録された事前検査を実行できません（{exc.strerror or type(exc).__name__}）。コマンドと実行権限を確認してください。"
     record(db, release, "build_preflight", key, outcome, {"message": message})
 
 def audit_source(db, profile, release, target, artifact, key):
@@ -1786,6 +1799,17 @@ def build(db, profile, release, folder):
         record_build(db, release, "verified", {"log": str(log.path)} if log.path else {})
     state, _ = snapshot(db, profile, release)
     return state
+
+
+def transporter_problem(target):
+    """What stops iTMSTransporter before it sends anything, found before the attempt is recorded."""
+    if not shutil.which("xcrun"):
+        return "xcrun が見つかりません。Xcodeのコマンドラインツールを入れてから upload-build を実行してください。"
+    if not appleauth.transporter_key(target.get("transporter_key_id")):
+        return (f"Transporterは AuthKey_{target.get('transporter_key_id')}.p8 を private_keys、~/private_keys、~/.private_keys、"
+                "~/.appstoreconnect/private_keys のどれかからしか読みません（環境変数や STOREGATE_ASC_KEY_PATH は読みません）。"
+                "鍵の置き場所を本人が決めてから実行してください。鍵の中身はチャットやリポジトリに貼らないでください。")
+    return None
 
 
 def build_log(folder, release, repo, argvs, environment):
@@ -1910,6 +1934,21 @@ def operation_statuses(db, release):
             entry["remoteState"] = json.loads(row["data"]).get("state")
         operations.append(entry)
     return operations
+
+
+def discard_play_edits(db, release, adapter, keep=None):
+    """Throw away every uncommitted Play edit the ledger holds for the release except `keep` (a digest).
+    StoreGate never commits an edit, so this never touches what is published. Returns how many were thrown away."""
+    gone = 0
+    for row in history(db, release, "play-edit"):
+        if row["digest"] == keep or row["state"] == "discarded":
+            continue
+        edit = json.loads(row["data"]).get("edit")
+        if edit:
+            adapter.discard_edit(edit)
+        save_operation(db, release, "play-edit", row["digest"], "discarded", {"edit": edit} if edit else {})
+        gone += 1
+    return gone
 
 
 def save_operation(db, release, action, digest, state, data):
@@ -2071,7 +2110,11 @@ def sync_apple_review(adapter, release, target):
         except StoreError as error:
             left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
         else:
-            done["review_signin"] = adapter.sync_review_signin(release, True, signin)["state"]
+            saved = adapter.sync_review_signin(release, True, signin)
+            done["review_signin"] = saved["state"]
+            if "password" in saved:
+                # The password is sent and never read back: say so instead of letting it look verified.
+                done["review_signin_password"] = saved["password"]
     return {**done, **({"skipped": left} if left else {})}
 
 
@@ -2468,7 +2511,8 @@ UPLOAD_DESTINATION = {"android": "Play Consoleの対象トラックのリリー�
 
 
 def upload_plan(release, files=None, readable_roots=None, stage_dir=None):
-    """Read-only: size and place of what must go through a store screen, and the planned manual step if a browser tool cannot carry it."""
+    """Size and place of what must go through a store screen, and the planned manual step if a browser tool cannot carry it.
+    Read-only, except that `stage_dir` copies the non-secret files into that folder."""
     paths = list(files or ([release["artifact"]] if release.get("artifact") else []))
     if not paths:
         return {"route": "none", "summary": "アップロードする成果物が未登録です。署名済み成果物を登録してください。"}
@@ -2476,7 +2520,8 @@ def upload_plan(release, files=None, readable_roots=None, stage_dir=None):
     result = uploads.plan(paths, destination, readable_roots or None)
     if stage_dir:
         result["staged"] = uploads.stage(paths, stage_dir)
-        result["staged"]["note"] = "コピーで解決するのは読める範囲の問題だけです。10MB以上は手動のドラッグ＆ドロップが必要です。鍵・認証情報はコピーしません。"
+        result["staged"]["note"] = ("コピーで解決するのは読める範囲の問題だけです。10MB以上は手動のドラッグ＆ドロップが必要です。鍵・認証情報とリンクはコピーせず、"
+                                    "同じ名前のファイルは元の場所の構造のまま置き、既にあるファイルには上書きしません（collided）。")
     return result
 
 
@@ -2870,6 +2915,18 @@ def build_parser():
     device_put.add_argument("--slot", choices=("ipad", "iphone", "iphone-medium", "phone", "tablet-7", "tablet-10"), help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
     device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
     device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
+    compose_cmd = commands.add_parser("screenshot-compose", help="撮った画像に背景・端末の枠・キャプションを付けたストア用の画像を、指定したフォルダへ書き出す（元の画像と素材パックは変えない。何も送信しない。macOSでだけ描ける）")
+    compose_actions = compose_cmd.add_subparsers(dest="compose_action", required=True)
+    compose_render = compose_actions.add_parser("render", help="テンプレートと掲載原稿のキャプション（listing/<platform>/<言語>/screenshot_captions.json）から画像を作る。文面・コントラスト・文字の大きさ・寸法を確かめ、1つでも止まる理由があれば何も書かない")
+    compose_render.add_argument("id", help="対象版のID（登録済みの言語・掲載原稿のフォルダ・ストアを使う。iOSとAndroid（Google Play）の対象版）")
+    compose_render.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    compose_render.add_argument("--template", required=True, help="加工のテンプレート（JSON。例 templates/screenshot-compose.example.json）")
+    compose_render.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。<幅>x<高さ>/<言語>/NN.png として書く")
+    compose_render.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード）")
+    compose_render.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。複数回指定可")
+    compose_render.add_argument("--pick", nargs="+", metavar="NN", help="加工する画像の番号（01 03 のように）。省略すると、すべて")
+    compose_render.add_argument("--size", metavar="幅x高さ", help="出力の寸法（例 1290x2796）。省略すると元の画像と同じ寸法。Appleは公式の寸法表にある同じ種類の端末の寸法、Google Playは範囲内の寸法だけ")
+    compose_render.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント（日本語はヒラギノ）")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -2896,7 +2953,7 @@ def build_parser():
     precheck = commands.add_parser("preflight", help="配布設定を診断し、初回に必要な確認を表示する")
     precheck.add_argument("id")
     precheck.add_argument("--store", action="store_true", help="対象ストアを読み取り照会する")
-    plan_upload = commands.add_parser("upload-plan", help="ストア画面へ渡すファイルの大きさと場所を点検し、ブラウザで渡せないときの手動手順を表示する（読み取りだけ）")
+    plan_upload = commands.add_parser("upload-plan", help="ストア画面へ渡すファイルの大きさと場所を点検し、ブラウザで渡せないときの手動手順を表示する（--stage-dir を付けたときだけコピーし、それ以外は読み取りだけ）")
     plan_upload.add_argument("id")
     plan_upload.add_argument("--file", action="append", help="点検するファイル（複数可）。省略すると登録済みの成果物")
     plan_upload.add_argument("--readable-root", action="append", help="ブラウザ操作が読める作業フォルダ（複数可）。省略すると未確認として扱う")
@@ -3007,6 +3064,9 @@ def build_parser():
             permission.add_argument("--approve")
             permission.add_argument("--save-approval", help="確認済みの操作を保存する。ストアには送信しない")
             permission.add_argument("--use-approval", action="store_true", help="同じ影響範囲の保存済み承認で実行する")
+        if name == "draft":
+            command.add_argument("--discard-edit", action="store_true",
+                                 help="Google Playの未確定の編集を捨てるだけ（commitしていないので公開中の内容は変わらない）")
         if name == "attest":
             command.add_argument("check", choices=[*MANUAL, "publication", "declaration_plan"])
             command.add_argument("--outcome", default="pass", choices=("pass", "blocked"))
@@ -3130,6 +3190,12 @@ def execute(folder, db, args, *, already_locked=False):
             raise ValueError("--drop-alpha は、--platform android のときだけ指定できます。iOSの画像は、`device-capture import` が"
                              "素材パックへ入れるときにアルファチャンネルを外します（全画素が不透明なときだけ）。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False), open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))}
+    if command == "screenshot-compose":
+        release = fetch(db, "releases", args.id)
+        target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+        return {"screenshot_compose": composer.run(args.id, target["platform"], target["locales"], release.get("metadata"),
+                                                   args.source, args.template, args.out, folder, locale=args.locale,
+                                                   locale_map=args.locale_map, pick=args.pick, size=args.size, font=args.font)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
@@ -3541,9 +3607,15 @@ def execute(folder, db, args, *, already_locked=False):
             elif result.returncode:
                 raise ValueError(f"再撮影の終了コードは {result.returncode} です。")
             return snapshot(db, profile, release)[0]
-        from stores import Apple, Google, play_listing, play_release_notes
+        from stores import Apple, Google, StoreError, play_listing, play_release_notes
         state, keys = snapshot(db, profile, release)
         android = release["platform"] == "android"
+        if command == "draft" and getattr(args, "discard_edit", False):
+            if not android:
+                raise ValueError("--discard-edit はGoogle Playの版で使います。")
+            gone = discard_play_edits(db, release, Google(target))
+            return {"state": "edits_discarded", "discarded": gone,
+                    "note": "未確定の編集だけを捨てました。StoreGateは編集をcommitしないため、公開中の内容は変わりません。"}
         if command == "draft" and android and (not target.get("play_staging") or release["track"] == "production"):
             require_ready(state, {item["name"] for item in state["checks"]} - {"screenshots", "metadata"})
             return {"state": "console_required", "console": state["console"], "images": state["images"],
@@ -3586,16 +3658,29 @@ def execute(folder, db, args, *, already_locked=False):
                     raise ValueError("ストアのビルド紐づけを読み戻せません。")
                 save_operation(db, release, "upload-build", sha, "verified", {})
                 return {"state": "build_verified", "build": release["build"], "remote": readback}
-            if known:
+            # A Transporter run that ended with an error code and left no build in the store may be sent again; a run
+            # whose end is not known (still running, cut off) is reconciled with the store first.
+            if known and known[0]["state"] != "failed":
                 raise ValueError("Transporterの送信結果が未確定です。App Store Connectのビルド処理を照会してください。")
             argv = adapter.transporter(path)
+            if problem := transporter_problem(target):
+                raise ValueError(problem)
             if digest(path) != sha:
                 raise ValueError("投入前に成果物が変更されました。")
+            log = build_log(folder, release, profile.get("repo") or folder, [argv], None)
             save_operation(db, release, "upload-build", sha, "running", {})
-            result = run(argv, timeout=3600)
+            try:
+                result = run(argv, timeout=3600, merge=True)
+            except subprocess.TimeoutExpired as exc:
+                log.add("Transporter", argv, None, exc.output)
+                save_operation(db, release, "upload-build", sha, "unknown", {"log": str(log.path)})
+                raise ValueError(f"Transporterが時間内に終わりませんでした。App Store Connectのビルド処理を照会してください。ログ: {log.path}") from None
             if result.returncode:
-                save_operation(db, release, "upload-build", sha, "unknown", {})
-                raise ValueError("Transporterの送信結果を確認できません。対象版のストア状態を照会してください。")
+                log.add("Transporter", argv, result.returncode, result.stdout)
+                save_operation(db, release, "upload-build", sha, "failed", {"log": str(log.path), "returncode": result.returncode})
+                tail = "\n".join(log.excerpt)
+                raise ValueError(f"Transporterが終了コード {result.returncode} で止まりました。出力は伏せ字にしてログに残しました: {log.path}\n"
+                                 f"{tail}\nApp Store Connectにこのビルドが届いていなければ、原因を直して upload-build をもう一度実行できます。")
             save_operation(db, release, "upload-build", sha, "requested", {})
             return {"state": "processing", "build": release["build"]}
         if command == "draft":
@@ -3605,28 +3690,40 @@ def execute(folder, db, args, *, already_locked=False):
                 require_ready(state, {"device", "declarations", "checklist", "storefront", "qa", "publication", "conditions", "build_preflight"})
                 artifact = next(item["sha256"] for item in state["checks"] if item["name"] == "artifact")
                 edit_key = fingerprint([target, keys, artifact])
-                prior = history(db, release, "play-edit")
-                if prior and (prior[0]["state"] == "opening" or prior[0]["digest"] != edit_key):
-                    raise ValueError("既存の編集中のPlay変更を、公式画面と照合してください。")
-                if prior:
-                    edit = json.loads(prior[0]["data"])["edit"]
-                else:
+                mine = next((row for row in history(db, release, "play-edit")
+                             if row["digest"] == edit_key and row["state"] in ("open", "validated")), None)
+                # An edit built from other inputs, or one whose opening never finished, is thrown away (it was never
+                # committed) instead of stopping every later draft.
+                discard_play_edits(db, release, adapter, keep=mine["digest"] if mine else None)
+
+                def opened():
                     adapter.status(release)
                     save_operation(db, release, "play-edit", edit_key, "opening", {})
-                    edit = adapter.new_edit()
-                    if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
+                    created = adapter.new_edit()
+                    if not isinstance(created, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", created):
                         raise ValueError("Playが返した編集IDを確認できません。")
-                    save_operation(db, release, "play-edit", edit_key, "open", {"edit": edit})
+                    save_operation(db, release, "play-edit", edit_key, "open", {"edit": created})
+                    return created
+
+                edit = json.loads(mine["data"])["edit"] if mine else opened()
                 contact, left = play_contact()
-                result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
+                try:
+                    result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
+                except StoreError as error:
+                    # An edit Play has dropped (it expires, or another edit replaced it) answers 404 or 400: open a
+                    # new one once. A second refusal is reported as it is.
+                    if not mine or error.status not in (400, 404):
+                        raise
+                    discard_play_edits(db, release, adapter)
+                    edit = opened()
+                    result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
                 save_operation(db, release, "play-edit", edit_key, "validated", {"edit": edit})
                 if not result.get("release_notes"):
                     left.append(skipped("release_notes", "各言語フォルダに release_notes.txt（500文字以内）がないため、"
                                         "リリースノートは送っていません。"))
                 return {**result, **({"skipped": left} if left else {})}
             result = adapter.sync_draft(release, state["images"])
-            save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
-                           "verified", {})
+            left = []
             if release["track"] == "production":
                 parts = [sync_apple_info(adapter, release, target), sync_apple_terms(adapter, release, target),
                          sync_apple_pack(adapter, release, target), sync_apple_review(adapter, release, target)]
@@ -3635,6 +3732,9 @@ def execute(folder, db, args, *, already_locked=False):
                     result.update(part)
                 if left:
                     result["skipped"] = left
+            # Recorded only once every part was saved and read back; what was not sent is kept beside it.
+            save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
+                           "verified", {"skipped": [item["item"] for item in left]} if left else {})
             return result
         if command == "review-draft":
             if release["platform"] == "android":

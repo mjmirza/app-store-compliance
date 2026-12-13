@@ -87,6 +87,8 @@ On a production release the Apple `draft` step also saves what belongs to the ap
 
 The Play `draft` step on a test track with `play_staging` also puts on the uncommitted edit the release notes (`release_notes.txt` in each locale folder, 500 characters at most), the contact details and the tablet screenshots (`screenshots/google-play/tablet-7` and `tablet-10`, only when the target's `slots` names a count), and reads each back. The edit is validated and never committed. A production draft stays a browser step.
 
+The Play API key is a service account JSON that the person's authentication runner puts in the variable `auth_env` names (the JSON itself, for example from 1Password through `op run`, or its path). StoreGate makes the access tokens in memory and never writes, prints or stores the key; `doctor` and `preflight` read only its shape. An edit built from other inputs, or one Play dropped, is thrown away (StoreGate never commits one) and opened again; `draft <ID> --discard-edit` only throws them away.
+
 The contact email, phone and website are read only from `STOREGATE_PLAY_CONTACT_EMAIL`, `_PHONE` and `_WEBSITE`, handed over by the person's authentication runner. They are never stored or printed; the result names the fields only, and a variable that is not set leaves the store's value as it is.
 
 `python3 delivery/storegate.py data-safety <ID>` checks the shape of `data_safety.csv` in the listing folder (the format Play Console exports). Only `--send` writes it to Play. That replaces the Data safety answers, it cannot be read back through the API, and it needs the person's approval each time. Confirm the result under App content > Data safety. StoreGate does not write the answers: the person fills in Play Console's own CSV.
@@ -148,6 +150,15 @@ Google rejects, as a Play Console requirements violation, an app whose declarati
 Updating an app that is already on a store starts with `python3 delivery/storegate.py update`, before any build, screenshot or store edit, even when the app has never been registered. `start` is for a new app. `update --name <name> --repo <folder> --bundle <id> --method <method> --platform <platform> --version <new> --build <number> --published-version <live> --published-ref <commit or tag> --metadata <folder>` registers the app and the version on this machine, runs the source guard and the listing audit and records the results, and compares permissions, purpose strings, entitlements and the storage schema with the published commit. For an app already registered, give `--app <id>` instead of the name, folder, bundle and method.
 
 Then work from `update-status <ID>`: read every `browser` item in one pass over the store screens, check the `source` items, and ask the person for everything in `person_requests` at once instead of stopping at each one. Record each result with `update-record <ID> <item> --outcome ok|needs_change|not_applicable|waiting_person --note <what was seen>`. Compare the listing with `update-record <ID> store.listing_text --values-json`. The items are in `data/update-checks.json`. Until all are `ok` or `not_applicable` the release is not ready for review. Never put a contact address, phone number or URL in a note.
+
+## Compose screenshots, never fill in a caption
+
+`python3 delivery/storegate.py screenshot-compose render <ID> --from <capture folder> --template <json> --out <new folder>` adds a background, a device frame and captions to the pictures `device-capture shot` took (`docs/SCREENSHOT-COMPOSE.md`). It writes only into a new or empty folder outside the workspace, the repository and any store pack, changes no capture, and sends nothing.
+
+- Captions: the person writes them in `listing/<platform>/<locale>/screenshot_captions.json`. A missing language or headline stops the run and is named. Never fill one in, copy it from another language or picture, or machine-translate it; ask the person for the text.
+- Stops: wording the listing audit marks high, a price, contrast below WCAG 2.1, text under StoreGate's size floor, text that does not fit (it is never cut), a character the font cannot draw, Google Play's 20% text share, and a size the store does not take. Fix the copy or the template, not the check. Warnings (emoji, ALL CAPS, words Google asks to avoid, a frame on Google Play pictures, an enlarged capture) and counts go to the person as they are.
+- Look: open every written picture before calling it done. The command cannot tell whether the framed screen is the one the person meant.
+- Drawing needs macOS; the first run compiles a helper into the workspace after the memory and running-build checks. Never stop another process to make room.
 
 ## Do store procedures through browser use
 

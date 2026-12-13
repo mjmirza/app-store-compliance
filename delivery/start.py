@@ -1002,6 +1002,10 @@ LISTING_DIR = "listing"
 PACK_DIR = "pack"
 DEFAULT_LOCALES = ("ja",)
 REVIEW_NOTES = "review_information/notes.txt"
+# The caption copy `screenshot-compose` draws (delivery/compose.py CAPTIONS_FILE; a test keeps the two equal). Optional:
+# a release that composes no screenshots leaves it empty.
+CAPTIONS_FILE = "screenshot_captions.json"
+CAPTIONS_SCAFFOLD = '{\n  "version": 1,\n  "captions": {}\n}\n'
 # One file per value the store draft takes. The names are the ones `stores.py` reads and `scripts/metadata-audit.py` audits.
 LISTING_FIELDS = {
     "apple": (("name", "アプリ名（2〜30文字）"), ("subtitle", "サブタイトル（30文字まで）"),
@@ -1027,6 +1031,7 @@ def listing_files(values):
         for locale in locales_of(values, platform):
             for name, _ in LISTING_FIELDS[family(platform)]:
                 result[f"{root}/{locale}/{name}.txt"] = ""
+            result[f"{root}/{locale}/{CAPTIONS_FILE}"] = CAPTIONS_SCAFFOLD
         if platform != "android":
             result[f"{root}/{REVIEW_NOTES}"] = ""
         if paid_answer(values, "products"):
@@ -1044,6 +1049,8 @@ def listing_readme(values):
     for platform in platforms_of(values):
         lines += [f"## {platform}（`{platform}/<言語>/`）", ""]
         lines += [f"- `{name}.txt` {title}" for name, title in LISTING_FIELDS[family(platform)]]
+        lines.append(f"- `{CAPTIONS_FILE}` スクリーンショットのキャプション（任意。`screenshot-compose` が使う。"
+                     "画像番号ごとに headline と subtitle。書いていない言語は加工できず、機械翻訳では埋めない）")
         if platform != "android":
             lines.append(f"- `{platform}/{REVIEW_NOTES}` 審査メモ（4000文字まで。初回の提出では必須）")
         lines.append("")
@@ -1077,7 +1084,7 @@ STORE_IDS = {
         "bundletool": (None, "bundletool の JAR の場所（絶対パス）", "本人が取得したJARのパス。ファイルの中身は読み込みません。"),
         "provider": (TOKEN, "Play Consoleのアカウント名の識別子", "プロファイル内で使う半角の識別子（例 my-play-account）。"),
         "auth_env": (re.compile(r"[A-Z_][A-Z0-9_]{0,63}\Z"), "認証情報を渡す環境変数の名前",
-                     "サービスアカウントJSONの場所を入れる環境変数の「名前」だけを登録します。値やJSONは入力しません。"),
+                     "サービスアカウント鍵のJSON（1Passwordから `op run` で中身を渡すか、ファイルの場所）を入れる環境変数の「名前」だけを登録します。値やJSONは入力しません。"),
     },
 }
 

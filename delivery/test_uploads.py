@@ -57,6 +57,32 @@ class UploadPlanTests(unittest.TestCase):
         self.assertEqual(["app.aab"], [Path(item).name for item in staged["copied"]])
         self.assertEqual(sorted(names), sorted(staged["refused"]))
 
+    def test_files_of_one_name_keep_their_folders_and_nothing_is_overwritten(self):
+        for folder in ("phone", "tablet-7"):
+            (self.folder / "shots" / folder).mkdir(parents=True)
+        first, second = self.make("shots/phone/01.png", 10), self.make("shots/tablet-7/01.png", 20)
+        stage = self.folder / "stage"
+        staged = uploads.stage([first, second], stage)
+        self.assertEqual({"phone/01.png": 10, "tablet-7/01.png": 20},
+                         {str(Path(item).relative_to(stage)): Path(item).stat().st_size for item in staged["copied"]})
+        again = uploads.stage([second, first], stage)
+        self.assertEqual([], again["copied"])
+        self.assertEqual(["tablet-7/01.png", "phone/01.png"], again["collided"])
+        self.assertEqual(10, (stage / "phone/01.png").stat().st_size)
+        twice = uploads.stage([first, first], self.folder / "other")
+        self.assertEqual((1, ["01.png"]), (len(twice["copied"]), twice["collided"]))
+
+    def test_a_link_to_a_key_is_neither_planned_nor_copied(self):
+        key = Path(self.make("upload.jks", 10))
+        link = self.folder / "app-release.aab"
+        link.symlink_to(key)
+        self.assertEqual("secret", uploads.inspect([str(link)], [self.folder])["files"][0]["state"])
+        harmless = self.folder / "copy.aab"
+        harmless.symlink_to(Path(self.make("real.aab", 10)))
+        staged = uploads.stage([str(link), str(harmless)], self.folder / "stage")
+        self.assertEqual([], staged["copied"])
+        self.assertEqual(["app-release.aab", "copy.aab"], staged["refused"])
+
     def test_missing_file_blocks_without_raising(self):
         self.assertEqual("blocked", uploads.plan([str(self.folder / "none.aab")], "x")["route"])
 

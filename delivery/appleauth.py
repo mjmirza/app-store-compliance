@@ -34,6 +34,21 @@ def key_candidates(key_id):
         yield folder / name
 
 
+def transporter_key(key_id):
+    """The AuthKey_<id>.p8 iTMSTransporter itself will read for -apiKey: it looks only in these folders (relative to the
+    folder it runs in, then the home folder), never at STOREGATE_ASC_KEY_PATH or an environment variable."""
+    if not key_id:
+        return None
+    home = Path.home()
+    for folder in (Path("private_keys"), home / "private_keys", home / ".private_keys", home / ".appstoreconnect" / "private_keys"):
+        try:
+            if (folder / f"AuthKey_{key_id}.p8").is_file():
+                return folder / f"AuthKey_{key_id}.p8"
+        except OSError:
+            continue
+    return None
+
+
 def find_key(key_id):
     if not key_id:
         return None
