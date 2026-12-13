@@ -1683,7 +1683,8 @@ def build_log(folder, release, repo, argvs, environment):
 
 def run_logged(log, title, argv, repo, timeout, environment, code, cause):
     """Run one registered command, keep its output in the log, and stop with what is known. The reason a command
-    failed is not guessed: the end of its output and the log are what the person reads."""
+    failed is not guessed: the end of its output and the log are what the person reads. A 1Password sign-in failure
+    with a known message is the one cause that is named."""
     look = "出力の末尾とログを確認してください。原因は自動では特定できません（不明）。"
     try:
         result = run(argv, repo, timeout=timeout, env=environment, merge=True)
@@ -1697,7 +1698,27 @@ def run_logged(log, title, argv, repo, timeout, environment, code, cause):
                            excerpt=log.excerpt, log=log.path) from None
     log.add(title, argv, result.returncode, result.stdout)
     if result.returncode:
+        known = password_manager_signin(argv, result.stdout)
+        if known:
+            raise BuildStopped(code, f"{cause.format(code=result.returncode)}{known}", PASSWORD_MANAGER_NEXT,
+                               wait="decision", excerpt=log.excerpt, log=log.path)
         raise BuildStopped(code, cause.format(code=result.returncode), look, excerpt=log.excerpt, log=log.path)
+
+
+# Messages a 1Password step prints when it could not read the vault: the signing wrapper's own code and the
+# 1Password CLI's "not signed in" wording. Only these are recognized; anything else stays "unknown".
+PASSWORD_MANAGER_FAILURES = re.compile(rb"AUTH_CHECK_FAILED|account is not signed in|not currently signed in", re.I)
+PASSWORD_MANAGER_NEXT = ("1Password アプリを開いてロックを解除（サインイン）してから、もう一度ビルドしてください。"
+                         "続くときは `op whoami` でサインインの状態を確かめてください。")
+
+
+def password_manager_signin(argv, output):
+    """A cause to add when a command that goes through 1Password failed with a known sign-in message, or ""."""
+    through = any(os.path.basename(str(part)) == "op" or "1password" in str(part).lower() for part in argv)
+    output = output or b""
+    if not PASSWORD_MANAGER_FAILURES.search(output) or not (through or b"1password" in output.lower()):
+        return ""
+    return "1Password の認証を確認できず、署名に使う値を読めませんでした。1Password のロック中かサインイン切れが考えられます。"
 
 
 def record_build(db, release, state, data):
