@@ -39,13 +39,13 @@ def entry(**over):
     return base
 
 
-def run(*entries):
+def run(*entries, flags=()):
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "deadlines.json")
         with open(path, "w") as f:
             json.dump({"deadlines": list(entries)}, f)
         env = dict(os.environ, DEADLINES_FILE=path)
-        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py"), *flags]
         result = subprocess.run(cmd, capture_output=True, text=True, env=env)
     return result.returncode, result.stdout + result.stderr
 
@@ -87,6 +87,19 @@ class TestPassedDeadlineNeedsOwner(unittest.TestCase):
         rc, out = run(entry(effective_date=d, mandatory_date=d, enforcement_date=d))
         self.assertEqual(rc, 0, out)
         self.assertIn("warning", out)
+
+    def test_a_user_audit_only_warns_about_a_passed_deadline(self):
+        # The calendar alone must not stop someone's app audit (release-audit.py --self-check). CI still fails.
+        d = day(-30)
+        rc, out = run(entry(effective_date=d, mandatory_date=d, enforcement_date=d), flags=("--user-audit",))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("warn.", out)
+        self.assertIn("absorbed_into", out)
+        self.assertIn("a warning in a user audit", out)
+
+    def test_a_user_audit_still_fails_on_broken_data(self):
+        rc, out = run(entry(effective_date=day(10), mandatory_date=day(5)), flags=("--user-audit",))
+        self.assertEqual(rc, 1, out)
 
 
 class TestDateOrder(unittest.TestCase):
