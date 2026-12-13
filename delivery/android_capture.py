@@ -36,7 +36,7 @@ import time
 from pathlib import Path
 
 from assets import inspect_png
-from device_capture import (FILE_LIMIT, LANGUAGE_LIST_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language,
+from device_capture import (catch_signals, release_signals, terminate, FILE_LIMIT, LANGUAGE_LIST_LIMIT, LANGUAGES_MAX, NEARLY_ONE_COLOR, UNCHECKED, WAIT_MAX, canonical_language,
                             check_content, check_language_folders, check_out, identical_languages, next_name)
 import no_alpha
 import play_sizes
@@ -53,7 +53,7 @@ EMULATOR = re.compile(r"emulator-([0-9]{4})")
 EMULATOR_PORTS = range(5554, 5683, 2)
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+")
 PACKAGE_MAX = 255
-PROPERTIES = ("ro.build.version.sdk", "sys.boot_completed")
+PROPERTIES = ("ro.build.version.sdk", "sys.boot_completed", "ro.kernel.qemu", "ro.boot.qemu")
 PIDS = re.compile(r"[0-9]+(?:\s+[0-9]+)*")
 # The app's own languages (stage A2). Android 13 (API 33) added them (developer.android.com/guide/topics/resources/app-languages);
 # `cmd locale get-app-locales` and `set-app-locales` are read from the platform's source and were run on a real emulator on
@@ -356,6 +356,12 @@ def read_property(adb_path, serial, name):
     if code:
         raise ValueError("端末の状態を読めませんでした。端末がつながっているか確認してください。")
     return out.strip()
+
+
+def runs_in_emulator(adb_path, serial):
+    """What the device says about itself: an emulator sets ro.kernel.qemu (older images) or ro.boot.qemu (newer ones) to 1.
+    A serial of the emulator's shape alone is no proof, since a forwarded port can carry a phone."""
+    return any(read_property(adb_path, serial, name) == "1" for name in ("ro.kernel.qemu", "ro.boot.qemu"))
 
 
 def app_running(adb_path, serial, package):
@@ -677,28 +683,6 @@ def restore_command(adb_path, serial, package, tags):
     """The command that puts the app's languages back by hand."""
     words = [quoted(str(adb_path)), "-s", serial, "shell", "cmd", "locale", "set-app-locales", package]
     return " ".join(words + (["--locales", ",".join(tags)] if tags else []))
-
-
-def terminate(number, frame):
-    raise SystemExit(128 + number)
-
-
-def catch_signals():
-    """Make a terminate or hang-up signal unwind like an interrupt, so the language is put back when the command is stopped.
-    The earlier handlers are returned; nothing is changed away from the main thread, where handlers cannot be set."""
-    saved = {}
-    for number in (signal.SIGTERM, signal.SIGHUP):
-        try:
-            saved[number] = signal.signal(number, terminate)
-        except ValueError:
-            pass
-    return saved
-
-
-def release_signals(saved):
-    for number, handler in saved.items():
-        if handler is not None:
-            signal.signal(number, handler)
 
 
 def put_back(adb_path, serial, package, original, state):
@@ -1080,6 +1064,9 @@ def shot(serial, out, app, workspace, root, allow_physical=False, language=None,
     if device["state"] != "device":
         raise ValueError(f"その端末の状態は「{device['state']}」で、撮れる状態ではありません。"
                          "起動が終わるのを待つか、実機は端末側でデバッグを許可してください。")
+    if device["kind"] == "emulator" and not runs_in_emulator(adb_path, serial):
+        # Read before anything is changed: a device that does not say it is an emulator is treated as a phone.
+        device = {**device, "kind": "physical", "needs_allow_physical": True}
     if plan is not None and device["kind"] != "emulator":
         raise ValueError("言語を変えて撮れるのは、エミュレータだけです。実機のアプリ別言語は、--allow-physical を付けても変えません。"
                          "言語を変えずに撮るときは --language と --recreate を外してください。")

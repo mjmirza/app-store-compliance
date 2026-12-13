@@ -13,6 +13,17 @@ CLI = str(Path(__file__).with_name("storegate.py"))
 
 
 class SuggestTests(unittest.TestCase):
+    def test_a_sample_app_or_a_test_folder_never_makes_a_suggestion_whatever_its_case(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            for place in ("Example", "examples", "third_party", "ios/RunnerTests", "android/app/src/androidTest"):
+                (repo / place).mkdir(parents=True)
+                (repo / place / "pubspec.yaml").write_text("dependencies:\n  google_mobile_ads: ^5\n")
+            self.assertEqual([], suggestions(repo))
+            (repo / "pubspec.yaml").write_text("dependencies:\n  google_mobile_ads: ^5\n")
+            self.assertEqual(["pubspec.yaml"], [item.split(":")[0] for item in
+                                                next(row for row in suggestions(repo) if row["key"] == "ads")["evidence"]])
+
     def test_hits_carry_evidence_and_nothing_found_suggests_nothing(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)

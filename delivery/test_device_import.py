@@ -264,6 +264,16 @@ class StripAlphaTests(unittest.TestCase):
             with self.subTest(name), self.assertRaisesRegex(ValueError, text):
                 device_import.strip_alpha(data)
 
+    def test_a_header_with_too_many_pixels_is_refused_before_anything_is_inflated(self):
+        # A small file can name a size whose pixels would take gigabytes: the size is read from the header first.
+        body = zlib.compress(b"\0" + bytes(4))
+        for width, height in ((5000, 4000), (1, 20_000), (65535, 65535)):
+            data = (PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + chunk(b"IDAT", body)
+                    + chunk(b"IEND", b""))
+            with self.subTest((width, height)), patch("device_import.zlib.decompressobj", side_effect=AssertionError("inflated")), \
+                    self.assertRaisesRegex(ValueError, "画素が多すぎる"):
+                device_import.strip_alpha(data)
+
     def test_pixel_data_that_does_not_match_the_header_is_refused(self):
         body = zlib.compress((b"\0" + bytes(4 * 5)) * 4)  # five pixels wide, four rows
         for width, height in ((6, 3), (5, 5)):
@@ -1057,6 +1067,16 @@ class AndroidTests(Folders):
 
     def picture(self, name="01.png", size=PIXEL_8, rgb=(10, 20, 30), **kwargs):
         return self.put(name, solid(*size, rgb=rgb, **kwargs))
+
+    def test_a_play_slot_takes_no_more_than_google_plays_count(self):
+        for number in range(1, 11):
+            self.picture(f"{number:02d}.png", PIXEL_8, rgb=(number, 20, 30))
+        shown = self.plan(locale="ja-JP", slot="phone")
+        self.assertEqual(8, len(shown["items"]))
+        self.assertEqual(2, len(shown["refused"]))
+        for entry in shown["refused"]:
+            self.assertIn("8枚", entry["reason"])
+            self.assertIn("Google Play", entry["reason"])
 
     def test_without_a_slot_nothing_is_taken_and_the_folders_the_size_fits_are_named(self):
         self.picture("01.png", PIXEL_8)

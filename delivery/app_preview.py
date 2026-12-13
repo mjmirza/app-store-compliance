@@ -158,7 +158,10 @@ def check(target, kind=None, spec=None):
     spec = specs() if spec is None else spec
     if target.is_dir():
         wanted = set(spec["extensions"]) if spec else {".mov", ".m4v", ".mp4"}
-        files = sorted(path for path in target.rglob("*") if path.is_file() and path.suffix.lower() in wanted)
+        # A name or folder starting with "." is skipped: macOS writes `._<name>` beside a file on a non-Mac disk (its
+        # resource fork, not a video), and hidden folders are not part of what the person meant to check.
+        files = sorted(path for path in target.rglob("*") if path.is_file() and path.suffix.lower() in wanted
+                       and not any(part.startswith(".") for part in path.relative_to(target).parts))
         if not files:
             raise ValueError("このフォルダに動画ファイル（.mov、.m4v、.mp4）がありません。")
     elif target.is_file():

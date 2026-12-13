@@ -67,6 +67,19 @@ class FindTests(unittest.TestCase):
                          tuple(found[key] for key in ("platforms", "framework", "bundle", "name", "version", "build", "locales")))
         self.assertFalse({"ads", "data", "purchases", "package_name", "app_type", "price_type"} & set(found))
 
+    def test_a_build_variable_is_never_recommended_as_the_name(self):
+        write(self.repo, "ios/Runner.xcodeproj/project.pbxproj",
+              "SDKROOT = iphoneos;\nPRODUCT_BUNDLE_IDENTIFIER = com.example.timer;\n")
+        write(self.repo, "ios/Runner/Info.plist", "<key>CFBundleDisplayName</key><string>$(PRODUCT_NAME)</string>")
+        write(self.repo, "android/app/build.gradle", 'applicationId "com.example.timer"\n')
+        write(self.repo, "android/app/src/main/AndroidManifest.xml",
+              '<manifest><application android:label="${appLabel}"></application></manifest>')
+        self.assertNotIn("name", self.values())
+        # A literal name found further on is still taken.
+        write(self.repo, "ios/Runner.xcodeproj/project.pbxproj",
+              "SDKROOT = iphoneos;\nPRODUCT_BUNDLE_IDENTIFIER = com.example.timer;\nINFOPLIST_KEY_CFBundleDisplayName = \"Timer\";\n")
+        self.assertEqual("Timer", self.values()["name"])
+
     def test_values_that_disagree_are_not_recommended(self):
         write(self.repo, "a/build.gradle", 'applicationId "com.example.one"\n')
         write(self.repo, "b/build.gradle", 'applicationId "com.example.two"\n')
@@ -148,6 +161,10 @@ class ProposalTests(unittest.TestCase):
         question = {q["key"]: q for q in report["round"]["questions"]}["data_types"]
         self.assertEqual("identifiers,usage", question["default"])
         self.assertIn(repo_hints.PARTIAL_NOTE, question["hint"])
+        # Accepting the defaults never saves what was found as the whole list: the person still answers it.
+        saved = self.start(accept_defaults=True)
+        self.assertNotIn("data_types", saved["answers"])
+        self.assertIn("data_types", [q["key"] for q in saved["round"]["questions"]])
 
     def test_another_folder_drops_what_was_taken_from_the_first(self):
         self.start({"repo": str(self.repo)})

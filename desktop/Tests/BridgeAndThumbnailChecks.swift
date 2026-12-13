@@ -424,9 +424,11 @@ struct BridgeAndThumbnailChecks {
         expect(defaults["error"] == nil, "real: defaults")
         let unknown = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["no-such-command"]))
         expect(unknown["error"] != nil, "real: an unknown command is an error answer")
-        // 標準入力を読むコマンドが、次の要求を読んでしまわないこと。
+        // 標準入力を読むコマンドが、次の要求を読んでしまわないこと。worker では標準入力が要求の通り道なので、
+        // tester-check は理由を添えて断られ（0件の答えに見せない）、次の要求には答える（delivery/test_worker.py と同じ）。
         let checked = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["tester-check"]))
-        expect(checked["error"] == nil, "real: tester-check (\(checked))")
+        expect((checked["error"] as? String)?.contains("単発の実行") == true && checked["testers"] == nil,
+               "real: tester-check is refused in the worker with the reason (\(checked))")
         let after = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["list"]))
         expect((after["releases"] as? [Any])?.isEmpty == true, "real: the next request is answered")
         expect(bridge.snapshot().spawned == 1, "real: one worker for every call (\(bridge.snapshot()))")

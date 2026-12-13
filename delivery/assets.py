@@ -4,7 +4,10 @@ import json
 import re
 import struct
 import zlib
+from fractions import Fraction
 from pathlib import Path
+
+import play_sizes
 
 PNG = b"\x89PNG\r\n\x1a\n"
 SLOTS = {
@@ -52,9 +55,17 @@ def inspect_png(data):
     raise ValueError("incomplete PNG")
 
 
+# Which Google Play range a slot is checked against, and the numbers used when the rules file cannot be read
+# (the values data/store-play-screenshot-rules.json held when this was written).
+PLAY_KINDS = {"phone": "phone", "tablet-7": "tablet", "tablet-10": "tablet"}
+PLAY_FALLBACK = {"phone": {"extra": {"min_side": 320, "max_side": 3840, "ratio": Fraction(23, 10), "max_ratio": 2.3}},
+                 "tablet": {"extra": {"min_side": 1080, "max_side": 7680, "ratio": Fraction(23, 10), "max_ratio": 2.3}}}
+
+
 def inspect_images(pack, platform, locales, default_locale, expected_slots):
     if not pack:
         return [], ["素材パックを登録してください。"]
+    play_rules = {**PLAY_FALLBACK, **play_sizes.load_rules()[0]}
     if platform == "android":
         expected_slots = {**{slot: limits[0] for slot, limits in PLAY_COUNTS.items()}, **expected_slots}
     root = Path(pack).resolve()
@@ -109,11 +120,8 @@ def inspect_images(pack, platform, locales, default_locale, expected_slots):
                 raise ValueError()
             if slot == "feature" and (width, height) != (1024, 500):
                 raise ValueError()
-            if slot == "phone":
-                short, long = sorted((width, height))
-                if short < 320 or long > 3840 or long * 10 > short * 23:
-                    raise ValueError()
-            if slot in {"tablet-7", "tablet-10"} and not 1080 <= min(width, height) <= max(width, height) <= 7680:
+            # The same ranges the import and capture steps use, the aspect ratio included for tablets too.
+            if slot in PLAY_KINDS and play_sizes.shortfalls(width, height, play_rules[PLAY_KINDS[slot]]):
                 raise ValueError()
         except (OSError, TypeError, ValueError):
             problems.append(f"画像の形式・寸法・順序・ハッシュを確認できません。{relative.name}")

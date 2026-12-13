@@ -235,6 +235,20 @@ class ReportTests(Files):
         self.assertTrue(any("端末の枠" in note for note in report["notes"]))
         self.assertTrue(report["source_url"].startswith("https://") and report["verified_on"])
 
+    def test_apple_double_files_and_hidden_folders_are_not_taken_for_videos(self):
+        # macOS writes `._<name>` beside a file copied to a non-Mac disk: its resource fork, which no reader takes for a video.
+        self.write("ja/one.mp4")
+        self.write("ja/._one.mp4", data=b"\0\5\x16\7 resource fork")
+        self.write(".hidden/two.mov", data=b"")
+        report = check(self.root)
+        self.assertEqual("accepted", report["state"])
+        self.assertEqual(["one.mp4"], [item["file"] for item in report["files"]])
+        only = self.root / "only"
+        only.mkdir()
+        (only / "._clip.mov").write_bytes(b"\0\5\x16\7")
+        with self.assertRaisesRegex(ValueError, "動画ファイル"):
+            check(only)
+
     def test_unreadable_outranks_accepted_and_all_accepted_is_accepted(self):
         self.write("one.mp4")
         self.assertEqual("accepted", check(self.root)["state"])
