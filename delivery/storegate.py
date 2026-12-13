@@ -79,6 +79,7 @@ creative_assets = _LazyModule("creative_assets")
 android_capture = _LazyModule("android_capture")
 device_capture = _LazyModule("device_capture")
 device_import = _LazyModule("device_import")
+composer = _LazyModule("compose")
 policy_pages = _LazyModule("policy_pages")
 store_lookup = _LazyModule("store_lookup")
 fixplan = _LazyModule("fixplan")
@@ -2870,6 +2871,18 @@ def build_parser():
     device_put.add_argument("--slot", choices=("ipad", "iphone", "iphone-medium", "phone", "tablet-7", "tablet-10"), help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
     device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
     device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
+    compose_cmd = commands.add_parser("screenshot-compose", help="撮った画像に背景・端末の枠・キャプションを付けたストア用の画像を、指定したフォルダへ書き出す（元の画像と素材パックは変えない。何も送信しない。macOSでだけ描ける）")
+    compose_actions = compose_cmd.add_subparsers(dest="compose_action", required=True)
+    compose_render = compose_actions.add_parser("render", help="テンプレートと掲載原稿のキャプション（listing/<platform>/<言語>/screenshot_captions.json）から画像を作る。文面・コントラスト・文字の大きさ・寸法を確かめ、1つでも止まる理由があれば何も書かない")
+    compose_render.add_argument("id", help="対象版のID（登録済みの言語・掲載原稿のフォルダ・ストアを使う。iOSとAndroid（Google Play）の対象版）")
+    compose_render.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    compose_render.add_argument("--template", required=True, help="加工のテンプレート（JSON。例 templates/screenshot-compose.example.json）")
+    compose_render.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。<幅>x<高さ>/<言語>/NN.png として書く")
+    compose_render.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード）")
+    compose_render.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。複数回指定可")
+    compose_render.add_argument("--pick", nargs="+", metavar="NN", help="加工する画像の番号（01 03 のように）。省略すると、すべて")
+    compose_render.add_argument("--size", metavar="幅x高さ", help="出力の寸法（例 1290x2796）。省略すると元の画像と同じ寸法。Appleは公式の寸法表にある同じ種類の端末の寸法、Google Playは範囲内の寸法だけ")
+    compose_render.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント（日本語はヒラギノ）")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -3130,6 +3143,12 @@ def execute(folder, db, args, *, already_locked=False):
             raise ValueError("--drop-alpha は、--platform android のときだけ指定できます。iOSの画像は、`device-capture import` が"
                              "素材パックへ入れるときにアルファチャンネルを外します（全画素が不透明なときだけ）。")
         return {"device_capture": device_capture.shot(args.device, args.out, args.app, args.clean_status_bar, folder, ROOT, language=args.language, relaunch=args.relaunch, locale=args.locale, wait=args.wait, require_system_language=getattr(args, "require_system_language", False), open_url=getattr(args, "open_url", None), open_wait=getattr(args, "open_wait", None))}
+    if command == "screenshot-compose":
+        release = fetch(db, "releases", args.id)
+        target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+        return {"screenshot_compose": composer.run(args.id, target["platform"], target["locales"], release.get("metadata"),
+                                                   args.source, args.template, args.out, folder, locale=args.locale,
+                                                   locale_map=args.locale_map, pick=args.pick, size=args.size, font=args.font)}
     if command == "pages-check":
         if not args.repo and not args.url:
             raise ValueError("--repo か --url を指定してください。")
