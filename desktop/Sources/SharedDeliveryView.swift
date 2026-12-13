@@ -122,18 +122,9 @@ private struct SharedOperation: Decodable, Identifiable, Sendable {
     let time: String
     let remoteState: String?
 
-    var title: String {
-        ["store-status": "ストアの状況取得", "submit": "審査送信", "publish": "本番公開",
-         "upload-build": "ビルドのアップロード", "play-edit": "Google Playのテスト配信の編集",
-         "build": "ビルド"][action] ?? action
-    }
+    var title: String { DeliveryCommandText.operationTitle(action) }
 
-    var status: String {
-        remoteState ?? ["running": "実行中", "unknown": "結果未確定",
-                        "requested": "依頼済み", "received": "ストアで受け付けを確認",
-                        "verified": "保存内容を確認済み", "rejected": "拒否",
-                        "validated": "内容をチェック済み", "failed": "失敗"][state] ?? state
-    }
+    var status: String { remoteState ?? DeliveryCommandText.operationStatus(state) }
 }
 
 private struct SharedRelease: Decodable, Identifiable, Sendable {
@@ -323,6 +314,13 @@ struct SharedDeliveryView: View {
     @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
+    /// 保存した承認で送る前の確認。
+    @State private var storedApproval: StoredApprovalConfirmation?
+    /// 実行中の呼び出しを「中止」で止めるための手がかり。
+    @State private var runningControl: StoreGateCallControl?
+    @State private var cancelling = false
+    /// 実行中に来た一覧の読み直しの予約。
+    @State private var listQueue = ListReloadQueue()
     @State private var jump = Jump()
     /// 現在地から移動した直後だけ強調する見出しの ID。
     @State private var highlighted: String?
@@ -624,7 +622,21 @@ struct SharedDeliveryView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     // 実行中の表示は現在地パネルが正本。閉じている間だけここに出す。
-                    if busy && !(showJourney && hasRail) { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
+                    if busy {
+                        HStack(spacing: 10) {
+                            if !(showJourney && hasRail) { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
+                            if runningControl != nil {
+                                // 止めた処理は、どこまで実行されたか分からない「結果不明」として扱う。
+                                Button(cancelling ? "中止しています…" : "中止") {
+                                    cancelling = true
+                                    runningControl?.cancel()
+                                }
+                                .disabled(cancelling)
+                                .help("実行中の処理を止めます。止めた処理の結果は不明として扱います。")
+                                .storeGateCheckID("operation-cancel")
+                            }
+                        }
+                    }
                     if let message { Text(message).font(.callout).textSelection(.enabled) }
                     if let buildLog, message != nil {
                         Button("ビルドのログをFinderで表示") {
@@ -688,6 +700,14 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $storeIdsApp) { target in
             StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
+        }
+        .alert(storedApproval?.title ?? "", isPresented: Binding(get: { storedApproval != nil },
+                                                                 set: { if !$0 { storedApproval = nil } }),
+               presenting: storedApproval) { item in
+            Button(item.confirmLabel) { perform(item.arguments) }
+            Button("やめる", role: .cancel) {}
+        } message: { item in
+            Text(item.message)
         }
         .onChange(of: selectedID) { _, _ in selectedPhase = nil; showDetails = false; showFullReason = false; jump = Jump() }
         .sheet(item: $testEntry) { target in
@@ -1200,7 +1220,7 @@ struct SharedDeliveryView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
                     ForEach(images) { item in
                         VStack {
-                            AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220,
+                            AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220, revision: releasesRevision,
                                            accessibilityLabel: "\(item.locale) \(item.slot) \(item.order)枚目")
                             Text("\(item.locale) · \(item.slot) · \(item.order)").font(.caption)
                         }
@@ -1238,11 +1258,12 @@ struct SharedDeliveryView: View {
             Section("審査と公開") {
                 Button("審査に送る内容を表示…") { perform(["submit", release.id]) }
                 Button("公開する内容を表示…") { perform(["publish", release.id]) }
+                // ストアへすぐ送るので、メニュー1回では実行しない。アプリ名・版・送信先を示す確認を挟む。
                 if (release.operations ?? []).contains(where: { $0.action == "authorization-submit" && $0.state == "approved" }) {
-                    Button("保存した承認で審査に送る") { perform(["submit", release.id, "--use-approval"]) }
+                    Button("保存した承認で審査に送る…") { storedApproval = confirmation(release, action: "submit") }
                 }
                 if (release.operations ?? []).contains(where: { $0.action == "authorization-publish" && $0.state == "approved" }) {
-                    Button("保存した承認で公開する") { perform(["publish", release.id, "--use-approval"]) }
+                    Button("保存した承認で公開する…") { storedApproval = confirmation(release, action: "publish") }
                 }
                 Button("審査と公開の状況を取得") { perform(["store-status", release.id]) }
                 if release.platform != "android" {
@@ -1252,6 +1273,12 @@ struct SharedDeliveryView: View {
             }
         }
         .fixedSize()
+    }
+
+    private func confirmation(_ release: SharedRelease, action: String) -> StoredApprovalConfirmation {
+        StoredApprovalConfirmation(releaseID: release.id, action: action, app: aliases[release.id] ?? release.app,
+                                   version: release.version, build: release.build, platform: release.platform,
+                                   platformTitle: release.platformTitle)
     }
 
     @ViewBuilder private func checkResults(_ release: SharedRelease) -> some View {
@@ -1371,6 +1398,10 @@ struct SharedDeliveryView: View {
     }
 
     private func perform(_ arguments: [String], onFinish: ((String?) -> Void)? = nil) {
+        if arguments == ["list"], !listQueue.request(whileBusy: busy) {
+            // 実行中に来た読み直し（追加したアプリの反映など）は捨てずに、終わった後に行う。
+            return
+        }
         guard !busy else {
             onFinish?("実行中の処理が終わってから保存してください。")
             return
@@ -1378,6 +1409,9 @@ struct SharedDeliveryView: View {
         busy = true
         message = nil
         buildLog = nil
+        let control = StoreGateCallControl()
+        runningControl = control
+        cancelling = false
         var running = JourneyActivity(arguments: arguments)
         activity = running
         let checkingPreflight = arguments[0] == "preflight"
@@ -1395,12 +1429,22 @@ struct SharedDeliveryView: View {
             defer {
                 running.state = outcome
                 activity = arguments == ["list"] && outcome == .finished ? nil : running
+                runningControl = nil
+                cancelling = false
                 busy = false
                 if arguments == ["list"] { listed = true }
+                if listQueue.take() { reloadQueuedList() }
             }
             do {
-                let first = try await Task.detached { try Self.call(script, folder, arguments) }.value
-                let decoded = try JSONDecoder().decode(SharedResponse.self, from: first)
+                let first: Data
+                do {
+                    first = try await Task.detached { try Self.call(script, folder, arguments, control: control) }.value
+                } catch {
+                    throw EngineFailure.launch
+                }
+                guard let decoded = try? JSONDecoder().decode(SharedResponse.self, from: first) else {
+                    throw EngineFailure.unreadable
+                }
                 outcome = decoded.error != nil ? .failed : decoded.state == "approval_changed" ? .notRun : .finished
                 if savingIntake, let error = decoded.error {
                     intakeError = error
@@ -1534,7 +1578,10 @@ struct SharedDeliveryView: View {
                 }
             } catch {
                 outcome = .failed
-                let error = "配信エンジンを読み込めませんでした。Python 3と保存先を確認してください。"
+                // 起動できなかった（実行していない）のか、動いたが応答を読めなかった（結果が分からない）のかを分けて伝える。
+                let error = (error as? EngineFailure) == .launch
+                    ? StoreGateBridge.launchFailureMessage
+                    : StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: arguments)
                 if savingIntake {
                     intakeError = error
                 } else if checkingPreflight {
@@ -1546,6 +1593,40 @@ struct SharedDeliveryView: View {
                 } else {
                     message = error
                 }
+            }
+        }
+    }
+
+    private enum EngineFailure: Error {
+        case launch, unreadable
+    }
+
+    /// 実行中に予約された一覧の読み直し。直前の操作の結果（メッセージと直前の操作の1行）は消さない。
+    private func reloadQueuedList() {
+        guard !busy else {
+            _ = listQueue.request(whileBusy: true)
+            return
+        }
+        busy = true
+        let script = Bundle.main.resourceURL?
+            .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
+        let folder = workspace.path
+        Task {
+            defer {
+                busy = false
+                listed = true
+                if listQueue.take() { reloadQueuedList() }
+            }
+            if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
+               let list = try? JSONDecoder().decode(SharedResponse.self, from: data), list.error == nil,
+               let fresh = list.releases {
+                releases = fresh
+                if selectedID == nil || !releases.contains(where: { $0.id == selectedID }) {
+                    selectedID = releases.first?.id
+                }
+            } else {
+                let stale = "一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
+                message = [message, stale].compactMap { $0 }.joined(separator: "\n")
             }
         }
     }
@@ -1566,8 +1647,9 @@ struct SharedDeliveryView: View {
         perform(["approval-packet", packetID, "--action", packetAction] + suffix)
     }
 
-    private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String]) throws -> Data {
-        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments)
+    private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String],
+                                         control: StoreGateCallControl? = nil) throws -> Data {
+        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control)
     }
 }
 
@@ -1576,6 +1658,8 @@ private struct AsyncThumbnail: View {
     let path: String
     let height: CGFloat
     let maxPixelSize: Int
+    /// 一覧を読み直すたびに変わる番号。撮り直しで同じパスの画像が変わっても読み直す。
+    let revision: Int
     let accessibilityLabel: String
     @State private var image: NSImage?
 
@@ -1594,17 +1678,12 @@ private struct AsyncThumbnail: View {
                     .accessibilityHidden(true)
             }
         }
-        .task(id: fileIdentity) {
-            image = await ThumbnailCache.shared.load(path: path, maxPixelSize: maxPixelSize)
+        // ファイルの更新時刻と大きさは、描画の中ではなく、バックグラウンドの読み込みの中で調べる
+        // （ThumbnailCache はそれをキャッシュのキーに含める。変わっていなければキャッシュを返す）。
+        .task(id: "\(revision)|\(path)") {
+            let loaded = await ThumbnailCache.shared.load(path: path, maxPixelSize: maxPixelSize)
+            if loaded !== image { image = loaded }
         }
-    }
-
-    /// 同じパスのまま撮り直した画像も読み直すよう、更新時刻と大きさを含める。
-    private var fileIdentity: String {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
-        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
-        return "\(path)|\(modified)|\(size)"
     }
 }
 
