@@ -75,7 +75,11 @@ OUTPUT_NAME = re.compile(r"([1-9]\d{1,4})x([1-9]\d{1,4})/([A-Za-z0-9][A-Za-z0-9_
 # StoreGate's own guide for Apple 2.3.3 (screenshots show the app in use): below this share of the picture the app's screen
 # is small next to the background and the caption. A warning only; neither store states a number.
 APP_IN_USE_SHARE = 0.35
-INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント"}
+# Pack folders a sheet may name that `device-capture import --slot` does not offer for a capture: the feature graphic is
+# made only by `screenshot-compose feature`.
+SHEET_ONLY_SLOTS = {"ios": [], "android": ["feature"]}
+INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント",
+               "icon": "アイコン", "name": "アプリ名", "catchphrase": "キャッチコピー"}
 
 # StoreGate's own readability criteria, not store rules. Sizes are shares of the picture's shorter side: on a phone
 # picture the shorter side is the screen's width, so 0.042 of it is about 18 pt on a 430 pt wide screen, WCAG 2.1's "large
@@ -198,7 +202,20 @@ def load_template(path):
     template = merged(base, {key: value for key, value in given.items()
                              if key != "background" and not (key == "caption" and value is None)})
     # A background is taken whole: a gradient given over the solid default must not keep the default's colour.
-    background = only(given.get("background", base["background"]), {"type", "color", "colors", "angle"}, "background")
+    background = parse_background(given.get("background", base["background"]))
+    result = {"version": FORMAT_VERSION, "background": background,
+              "margin": share(template["margin"], "margin", 0, 0.25),
+              "spacing": share(template["spacing"], "spacing", 0, 0.25),
+              "frame": load_frame(template["frame"], path.parent), "caption": None,
+              "file": {"path": str(path.resolve()), "sha256": digest}}
+    if template.get("caption") is not None:
+        result["caption"] = load_caption_style(template["caption"])
+    return result
+
+
+def parse_background(background):
+    """A template's background, checked: one colour, or two colours and an angle."""
+    background = only(background, {"type", "color", "colors", "angle"}, "background")
     if background.get("type") == "solid":
         only(background, {"type", "color"}, "background")
         background = {"type": "solid", "color": parse_color(background.get("color"), "background.color")}
@@ -211,14 +228,7 @@ def load_template(path):
                       "angle": share(background.get("angle", 180), "background.angle", 0, 360)}
     else:
         raise ValueError("テンプレートの background の type は solid か gradient にしてください。")
-    result = {"version": FORMAT_VERSION, "background": background,
-              "margin": share(template["margin"], "margin", 0, 0.25),
-              "spacing": share(template["spacing"], "spacing", 0, 0.25),
-              "frame": load_frame(template["frame"], path.parent), "caption": None,
-              "file": {"path": str(path.resolve()), "sha256": digest}}
-    if template.get("caption") is not None:
-        result["caption"] = load_caption_style(template["caption"])
-    return result
+    return background
 
 
 def load_caption_style(caption):
@@ -320,6 +330,31 @@ def read_captions_file(path, what="キャプションの原稿"):
             raise ValueError(f"キャプションの原稿の「{number}」が長すぎます（見出し{HEADLINE_LIMIT}文字・補足{SUBTITLE_LIMIT}文字まで）: {path}")
         captions[number] = {"headline": headline, "subtitle": subtitle}
     return captions
+
+
+def read_feature_entry(path):
+    """The catchphrase of the feature graphic in one caption file: a string, None when the person wrote `null` (no
+    catchphrase), or ValueError when the `feature` entry or its `catchphrase` is missing or empty."""
+    data = read_json(path, "キャプションの原稿")
+    entry = data.get("feature") if isinstance(data, dict) else None
+    if not isinstance(entry, dict) or "catchphrase" not in entry:
+        raise ValueError(f"キャプションの原稿に、フィーチャーグラフィックのキャッチコピーがありません: {path}\n"
+                         "\"feature\": {\"catchphrase\": \"…\"} を本人が書いてください（入れない場合は null）。他の言語の文面を流用したり、機械翻訳で埋めたりはしません。")
+    if set(entry) - {"catchphrase"}:
+        raise ValueError(f"キャプションの原稿の feature には catchphrase だけを書いてください: {path}")
+    value = entry["catchphrase"]
+    if value is None:
+        return None
+    if not isinstance(value, str) or not clean(value):
+        raise ValueError(f"キャプションの原稿の feature.catchphrase が空です: {path}\n本人が文面を書くか、入れない場合は null にしてください。")
+    value = clean(value)
+    if len(value) > SUBTITLE_LIMIT:
+        raise ValueError(f"キャプションの原稿の feature.catchphrase が長すぎます（{SUBTITLE_LIMIT}文字まで）: {path}")
+    return value
+
+
+def text_digest(text):
+    return hashlib.sha256(json.dumps(text, ensure_ascii=False).encode()).hexdigest()
 
 
 def caption_digest(entry):
@@ -636,13 +671,15 @@ def metrics_of(item, answer):
             "fonts": answer["fonts"], "missing": missing, "fallback": fallback}
 
 
-def fit_caption(caption, style, canvas, metrics, label):
+def fit_caption(caption, style, canvas, metrics, label, room=None):
     """(chosen sizes and lines, height) at the largest sizes that fit, or ValueError saying why nothing fits. The headline
-    and the subtitle shrink together, each never below its own smallest size."""
+    and the subtitle shrink together, each never below its own smallest size. `room` is the (width, height) in pixels
+    the text may take, for a layout other than a screenshot's."""
     width, height = canvas
     short = min(canvas)
     margin = style["margin"] * short
-    limit = (width - 2 * margin) * FIT_SAFETY
+    limit = (room[0] if room else width - 2 * margin) * FIT_SAFETY
+    tallest = room[1] if room else style["max_height"] * height
     kinds = [kind for kind in ("headline", "subtitle") if caption[kind]]
     sizes = {kind: layout.candidate_sizes(round(style[kind]["size"] * short), math.ceil(style[kind]["min_size"] * short))
              for kind in kinds}
@@ -666,9 +703,10 @@ def fit_caption(caption, style, canvas, metrics, label):
             total += box * len(lines) + (style["gap"] * short if kind == "subtitle" else 0)
             chosen[kind] = {"size": size, "lines": lines, "box": box, "metrics": found}
         else:
-            if total <= style["max_height"] * height:
+            if total <= tallest:
                 return chosen, total
-            reason = f"文字の高さ（{round(total)}px）が、テンプレートの上限（画像の高さの{style['max_height']}）を超えます"
+            reason = (f"文字の高さ（{round(total)}px）が、余白の内側の高さ（{round(tallest)}px）を超えます" if room else
+                      f"文字の高さ（{round(total)}px）が、テンプレートの上限（画像の高さの{style['max_height']}）を超えます")
     raise ValueError(f"{label}のキャプションが、テンプレートのいちばん小さい文字でも収まりません。{reason}。"
                      "文面を短くするか、改行（\\n）の位置を変えるか、テンプレートの大きさを見直してください。省略や切り捨てはしません。")
 
@@ -1231,7 +1269,7 @@ def read_sheet(folder, release_id, platform):
         if (match is None or entry.get("sidecar") != sidecar or (int(match[1]), int(match[2])) != (entry.get("width"), entry.get("height"))
                 or match[3] != entry.get("locale") or match[4] != entry.get("number") or entry["file"] in listed):
             raise ValueError(f"{SHEET_FILE} の項目 {entry['file']} が、出力の名前の決まりと合いません。")
-        if entry.get("slot") is not None and entry["slot"] not in device_import.SLOT_CHOICES[platform]:
+        if entry.get("slot") is not None and entry["slot"] not in [*device_import.SLOT_CHOICES[platform], *SHEET_ONLY_SLOTS[platform]]:
             raise ValueError(f"{SHEET_FILE} の項目 {entry['file']} の枠が不正です。")
         listed[entry["file"]] = entry
         listed[sidecar] = None
@@ -1278,7 +1316,7 @@ def input_changes(inputs):
     The capture, the template, the frame picture and the font are compared by hash; the caption by the hash of that
     picture's own entry, so editing another picture's caption leaves this one current."""
     changed, missing = [], []
-    for key in ("source", "template", "frame", "font"):
+    for key in ("source", "template", "frame", "font", "icon"):
         given = inputs.get(key)
         if not isinstance(given, dict):
             continue
@@ -1299,6 +1337,20 @@ def input_changes(inputs):
                 entry = None
             if entry is None or caption_digest(entry) != given.get("sha256"):
                 changed.append("captions")
+    for key, read in (("name", lambda path: clean(path.read_text(encoding="utf-8"))), ("catchphrase", read_feature_entry)):
+        given = inputs.get(key)
+        if not isinstance(given, dict):
+            continue
+        path = Path(str(given.get("path", "")))
+        if not path.is_file():
+            missing.append(key)
+            continue
+        try:
+            value = read(path)
+        except (OSError, UnicodeDecodeError, ValueError):
+            value = object()
+        if not isinstance(value, (str, type(None))) or text_digest(value) != given.get("sha256"):
+            changed.append(key)
     return changed, missing
 
 

@@ -92,6 +92,43 @@ Every value is optional except `version`; what is left out takes the default sho
 
 The PNG is written by `compose.py`, not by the helper: 8-bit RGB (colour type 2, no alpha), an sRGB chunk, and nothing that changes from run to run (no time, no text chunk). The capture and the frame picture are copied into a private temporary folder before drawing, so the helper draws exactly the bytes whose SHA-256 the result reports. Two runs with the same inputs on the same Mac give byte-identical files.
 
+## The Google Play feature graphic
+
+```bash
+python3 delivery/storegate.py screenshot-compose feature <release ID> --template templates/feature-graphic.example.json --out <new folder> [--icon <square PNG>]
+```
+
+For a Google Play release, `feature` draws the 1024×500 feature graphic for each listing language (or the ones named with `--locale`, more than once) from:
+
+- the app name in the listing, `listing/android/<locale>/name.txt`;
+- the catchphrase the person writes in the same caption file, beside the screenshot captions:
+
+  ```json
+  {
+    "version": 1,
+    "captions": {"01": {"headline": "..."}},
+    "feature": {"catchphrase": "..."}
+  }
+  ```
+
+  `"catchphrase": null` draws the name alone. A missing `feature` entry or an empty catchphrase stops the run and names the file; it is never filled in from another language;
+- the app icon with `--icon`, optional: a square PNG, drawn with rounded corners beside the text (on the right for a right-to-left language). Google's page advises against prominent branding like the icon, because the icon is shown beside the graphic, so the result repeats that advice when an icon is used.
+
+The size and the format (1024×500, JPEG or 24-bit PNG without alpha) are read from `PLAY-FEATURE-GRAPHIC` in [`data/store-screenshot-composition.json`](../data/store-screenshot-composition.json), taken from Play Console Help; the graphic is not drawn without that entry. The name and the catchphrase go through the same checks as a caption: the listing audit's wording rules, the price pattern (a stop), Google's words to avoid for a feature graphic, Free among them (`PLAY-FEATURE-AVOID-TERMS`, a warning), font coverage, and fitting without cutting.
+
+These values are StoreGate's own, because a phone shows the graphic about a third of its width and Google's page gives no figures for them:
+
+| | StoreGate's value |
+|---|---|
+| Smallest text | 9% of the height for the name and 6% (30 px) for the catchphrase in the example template; a template under 8% and 6% is refused |
+| Contrast | 4.5:1 for every line. At the size a phone shows it, no line is WCAG's large text |
+| Margin | 12% of the height around the text in the example template (the page names cutoff zones but gives no figures) |
+| Background colour warned | Each colour with all channels at 240 or more (near white), or all at 72 or less within 16 of each other (black or dark grey), after Google's advice to avoid colours that blend into the store |
+
+The template ([`templates/feature-graphic.example.json`](../templates/feature-graphic.example.json)) has `"kind": "feature"` and its own keys: `background`, `color`, `align` (`center`, or `start` beside the icon), `margin`, `line_spacing`, `gap`, `icon` (`size`, `radius`, `gap`), `name` and `catchphrase` (`weight`, `size`, `min_size`, `max_lines`). Sizes are shares of the height.
+
+The output is `<out>/1024x500/<locale>/01.png` with its record, `compose-sheet.json` and `contact-sheet.html`, as for `render`. `device-capture import <ID> --from <that folder>` puts each language's graphic into the pack's `02_images/screenshots/google-play/feature/<locale>/shot-01.png`. A language that already has one is refused: take the old one out of the pack and the manifest first. The record keeps the hashes of the template, the icon, the font, the name and the catchphrase, so `resume` turns the screenshots check `stale` when one of them changes.
+
 ## Checks only a real Mac can answer
 
 The unit tests ([`delivery/test_compose.py`](../delivery/test_compose.py)) replace the helper with a fake one, so the following were checked on a real Mac.
@@ -104,6 +141,7 @@ The unit tests ([`delivery/test_compose.py`](../delivery/test_compose.py)) repla
 | The output is what the store takes, and the same input gives the same bytes | `inspect_png` on the six pictures, then a second run into another folder | Checked on 2026-12-13: 1290×2796, colour type 2, no alpha, 198 to 265 KB each; all six byte-identical between the two runs; the capture unchanged. |
 | The stops hold on real fonts | One picture each with U+0378, a pale caption colour, `--font /System/Library/Fonts/Supplemental/Arial.ttf` with Japanese text, and a 45-letter word | Checked on 2026-12-13: U+0378 stopped and was named; the pale colour stopped at 1.55:1 against the 3:1 needed; Arial drew, with the Japanese characters reported as drawn by another font; the long word stopped. Nothing was written for the three stops. |
 | Several folders and sizes in one run, the contact sheet, the import and `stale` | `render` with `--from iphone=<the captures in ja, en-US and ar-SA>`, `--from ipad=<a synthetic 2064×2752 picture>` and `--size 1290x2796 --size 1206x2622 --size 2064x2752`, then `device-capture import` into an empty pack, then one subtitle changed | Checked on 2026-12-14: 13 pictures in about 8 seconds, each at its size, colour type 2, no alpha, at most 343 KB, its hash as the sheet says. The iPhone captures went to both iPhone sizes and the iPad picture only to the iPad size; 1290×2796 went to `iphone`, 1206×2622 to `iphone-medium` and 2064×2752 to `ipad`. `contact-sheet.html` listed all 13 and loaded nothing from elsewhere. One `--reviewed` value took all 13; changing the `ja` subtitle of picture 02 turned exactly its two pictures `stale` (captions) and left 11 current. A Japanese subtitle broke inside a word (`小` / `さな`): line-breaking follows the kinsoku rules but does not know word boundaries, so put a `\n` where the break should go. |
+| The feature graphic | `feature` for `ja-JP`, `en-US` and `ar` with a synthetic 512×512 icon with transparent corners and the example template, then `device-capture import` into an empty pack, then one name changed; then one run each with U+0378 and with 無料 in the catchphrase | Checked on 2026-12-14 by looking at the pictures: 1024×500, colour type 2, no alpha, 259 to 276 KB; the icon on the left and the text beside it for Japanese and English, the icon on the right and the text right-aligned for Arabic; contrast 5.72 to 6.37:1. The import put one graphic per language into `feature/<locale>/shot-01.png`, and changing the English name turned only that one `stale` (name). U+0378 and 無料 each stopped the run and nothing was written. The Japanese catchphrase broke inside a word (`まとめ` / `て`), as captions do. |
 
 Not checked on a real Mac: a frame picture of your own, a Google Play run on a real emulator capture, an iPad capture from the simulator (a synthetic picture of the iPad size was used), Thai or other scripts without spaces, and how a picture looks once uploaded to a store.
 
@@ -111,5 +149,4 @@ Not checked on a real Mac: a frame picture of your own, a Google Play run on a r
 
 - Replacing a composed picture that went stale. The import never replaces a file in the pack: take the old picture out of the pack and the manifest by hand, then import the new run.
 - Telling whether the framed screen is the one meant. The checks see only the size of the screen in the picture and a capture that is nearly one colour.
-- The Google Play feature graphic.
 - Reading the text inside a capture (an address, "test", "lorem ipsum") before it is framed.

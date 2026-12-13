@@ -16,12 +16,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compose
+import compose_feature
 import compose_helper
 import device_import
 import compose_layout as layout
 from assets import PNG, inspect_png
 from assets import MANIFEST
-from storegate import database, execute, fetch, snapshot
+from storegate import build_parser, database, execute, fetch, snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
 PHONE = (300, 600)     # a small stand-in for an iPhone size of Apple's page
@@ -754,6 +755,160 @@ class ComposedImportTests(SheetWorkspace):
         self.assertIn("加工したときの枠「phone」", refused["refused"][0]["reason"])
 
 
+FEATURE_RELEASE = "demo/android/1.0.0/1/production"
+
+
+class FeatureTests(SheetWorkspace):
+    """Stage 3: the Google Play feature graphic."""
+    def setUp(self):
+        super().setUp()
+        self.play = self.root / "listing" / "android"
+        self.feature_template = self.root / "feature.json"
+        self.write_feature_template()
+        self.icon = self.root / "icon.png"
+        self.icon.write_bytes(picture(512, 512, rgb=(200, 40, 40), alpha=True, varied=True))
+        self.texts("ja-JP", "写真整理", "アルバムをすっきり片づける")
+
+    def write_feature_template(self, **changes):
+        base = json.loads((ROOT / "templates/feature-graphic.example.json").read_text())
+        base.update(changes)
+        self.feature_template.write_text(json.dumps(base), encoding="utf-8")
+
+    def texts(self, locale, name, catchphrase, captions=None):
+        folder = self.play / locale
+        folder.mkdir(parents=True, exist_ok=True)
+        if name is None:
+            (folder / "name.txt").unlink(missing_ok=True)
+        else:
+            (folder / "name.txt").write_text(name + "\n", encoding="utf-8")
+        body = {"version": 1, "captions": captions or {}}
+        if catchphrase is not ...:
+            body["feature"] = {"catchphrase": catchphrase}
+        (folder / compose.CAPTIONS_FILE).write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+
+    def feature(self, locales=("ja-JP",), out=None, icon=True, **kwargs):
+        self.helper = FakeHelper()
+        return compose_feature.run(FEATURE_RELEASE, "android", list(locales), str(self.play), str(self.feature_template),
+                                   str(out or self.out), self.workspace, icon=str(self.icon) if icon is True else icon,
+                                   helper=self.helper, **kwargs)
+
+    def test_the_graphic_is_1024_by_500_without_alpha_and_records_what_it_was_drawn_from(self):
+        result = self.feature()
+        picture_path = self.out / "1024x500" / "ja-JP" / "01.png"
+        self.assertEqual((1024, 500, 2, False), inspect_png(picture_path.read_bytes()))
+        layers = self.helper.scenes[0]["layers"]
+        self.assertEqual("image", layers[0]["type"])
+        texts = [layer["text"] for layer in layers if layer["type"] == "text"]
+        self.assertEqual("写真整理", texts[0])
+        self.assertEqual("アルバムをすっきり片づける", "".join(texts[1:]))
+        icon_x = layers[0]["rect"][0]
+        self.assertTrue(all(layer["x"] > icon_x + layers[0]["rect"][2] for layer in layers[1:]))
+        self.assertEqual(4.5, result["written"][0]["contrast"]["required"])
+        record = json.loads((self.out / "1024x500" / "ja-JP" / "01.compose.json").read_text(encoding="utf-8"))
+        self.assertEqual("feature", record["slot"])
+        self.assertEqual({"template", "helper", "name", "catchphrase", "icon"}, set(record["inputs"]))
+        self.assertEqual(hashlib.sha256(self.icon.read_bytes()).hexdigest(), record["inputs"]["icon"]["sha256"])
+        self.assertTrue(any("アイコンに似た" in line for line in result["warnings"]), result["warnings"])
+        self.assertIn("1024×500", result["notes"][0])
+        page = (self.out / compose.CONTACT_SHEET).read_text(encoding="utf-8")
+        self.assertIn("アルバムをすっきり片づける", page)
+        again = self.root / "again"
+        self.feature(out=again)
+        self.assertEqual(picture_path.read_bytes(), (again / "1024x500" / "ja-JP" / "01.png").read_bytes())
+
+    def test_without_an_icon_or_a_catchphrase_the_name_is_centred(self):
+        self.texts("ja-JP", "写真整理", None)
+        result = self.feature(icon=None)
+        layers = self.helper.scenes[0]["layers"]
+        self.assertEqual(["text"], [layer["type"] for layer in layers])
+        width = advance("写", layers[0]["size"]) * 4
+        self.assertAlmostEqual((1024 - width) / 2, layers[0]["x"], places=2)
+        self.assertEqual({"template", "helper", "name", "catchphrase"}, set(json.loads(
+            (self.out / "1024x500" / "ja-JP" / "01.compose.json").read_text(encoding="utf-8"))["inputs"]))
+        self.assertFalse(any("アイコンに似た" in line for line in result["warnings"]))
+
+    def test_a_right_to_left_language_puts_the_icon_on_the_right(self):
+        self.texts("ar", "منظم الصور", "ألبومات مرتبة")
+        self.feature(locales=("ja-JP", "ar"), locale=["ar"])
+        layers = self.helper.scenes[0]["layers"]
+        icon_x = layers[0]["rect"][0]
+        self.assertGreater(icon_x, 512)
+        self.assertTrue(all(layer["x"] + 1 < icon_x for layer in layers[1:]))
+        self.assertTrue(all(layer["rtl"] for layer in layers[1:]))
+
+    def test_what_is_missing_or_wrong_stops_and_nothing_is_written(self):
+        cases = [
+            (lambda: self.texts("ja-JP", None, "x"), "アプリ名の原稿がありません"),
+            (lambda: self.texts("ja-JP", "", "x"), "アプリ名.*が空です"),
+            (lambda: self.texts("ja-JP", "写真整理", ...), "キャッチコピーがありません"),
+            (lambda: self.texts("ja-JP", "写真整理", "  "), "catchphrase が空です"),
+            (lambda: self.texts("ja-JP", "写真整理", "今なら無料"), "価格または価格の宣伝"),
+            (lambda: self.texts("ja-JP", "写真整理", "アルバムを" * 40), "収まりません"),
+            (lambda: self.icon.write_bytes(picture(512, 300)), "正方形"),
+            (lambda: self.write_feature_template(color="#FFFFFF", background={"type": "solid", "color": "#3B82F6"}),
+             "コントラストが 3.68:1"),
+            (lambda: self.write_feature_template(catchphrase={"weight": "regular", "size": 0.05, "min_size": 0.04, "max_lines": 2}),
+             "下限 0.06"),
+            (lambda: self.write_feature_template(kind="screenshot"), "kind"),
+        ]
+        for change, message in cases:
+            with self.subTest(message):
+                self.texts("ja-JP", "写真整理", "アルバムをすっきり片づける")
+                self.icon.write_bytes(picture(512, 512, varied=True))
+                self.write_feature_template()
+                change()
+                with self.assertRaisesRegex(ValueError, message):
+                    self.feature()
+                self.assertFalse(self.out.exists())
+        self.write_feature_template()
+        with self.assertRaisesRegex(ValueError, "Google Play（Android）の対象版だけ"):
+            compose_feature.run(RELEASE, "ios", ["ja"], str(self.listing), str(self.feature_template), str(self.out),
+                                self.workspace, helper=FakeHelper())
+        with self.assertRaisesRegex(ValueError, "この対象版の言語ではありません"):
+            self.feature(locale=["en-US"])
+
+    def test_words_and_colours_google_asks_to_avoid_are_warned(self):
+        self.texts("ja-JP", "写真整理", "Best photo sorter")
+        self.write_feature_template(background={"type": "solid", "color": "#FAFAFA"}, color="#1C1C1E")
+        result = self.feature()
+        self.assertTrue(any("PLAY-FEATURE-AVOID-TERMS" in line and "Best" in line for line in result["warnings"]), result["warnings"])
+        self.assertTrue(any("#FAFAFA（白に近い）" in line for line in result["warnings"]), result["warnings"])
+
+    def test_the_import_takes_one_graphic_per_language_and_resume_follows_its_texts(self):
+        self.feature()
+        pack = self.root / "pack"
+        pack.mkdir()
+        plan = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(self.out))
+        self.assertEqual(["02_images/screenshots/google-play/feature/ja-JP/shot-01.png"], [item["file"] for item in plan["items"]])
+        done = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(self.out),
+                                 reviewed=plan["review"]["value"])
+        self.assertEqual("imported", done["state"])
+        manifest = json.loads((pack / MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual({"sheet_sha256", "template", "helper", "name", "catchphrase", "icon"},
+                         set(manifest["images"][0]["composed"]))
+        self.assertEqual({"current": 1, "stale": [], "unknown": []}, compose.composed_report(pack))
+        (self.play / "ja-JP" / "name.txt").write_text("写真整理\n\n", encoding="utf-8")
+        self.assertEqual(1, compose.composed_report(pack)["current"])
+        self.texts("ja-JP", "写真せいり", "アルバムをすっきり片づける")
+        self.assertEqual([["name"]], [item["changed"] for item in compose.composed_report(pack)["stale"]])
+        self.texts("ja-JP", "写真整理", "アルバムを片づける")
+        self.assertEqual([["catchphrase"]], [item["changed"] for item in compose.composed_report(pack)["stale"]])
+        self.icon.write_bytes(picture(512, 512, rgb=(1, 1, 1), varied=True))
+        self.assertEqual([["catchphrase", "icon"]], [sorted(item["changed"]) for item in compose.composed_report(pack)["stale"]])
+        self.assertIn("アイコン", compose.composed_lines(compose.composed_report(pack))[0])
+        second = self.root / "second"
+        self.feature(out=second)
+        refused = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(second))
+        self.assertIn("言語ごとに1枚", refused["refused"][0]["reason"])
+
+    def test_a_feature_sheet_is_not_taken_for_another_kind_of_folder(self):
+        self.feature()
+        pack = self.root / "pack"
+        pack.mkdir()
+        refused = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(self.out), slot="phone")
+        self.assertIn("加工したときの枠「feature」", refused["refused"][0]["reason"])
+
+
 class ScaffoldTests(unittest.TestCase):
     def test_start_writes_an_empty_caption_file_compose_reads(self):
         import start
@@ -959,6 +1114,11 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([["captions"]], [item["changed"] for item in check["composed"]["stale"]])
         self.assertIn("元が取り込んだ後に変わったもの", check["message"])
         self.assertIn(check["state"], ("stale", "blocked"))
+
+    def test_the_parser_takes_the_feature_options(self):
+        args = build_parser().parse_args(["screenshot-compose", "feature", "demo/android/1.0.0/1/production", "--template", "t.json",
+                                          "--out", "o", "--icon", "i.png", "--locale", "ja-JP", "--locale", "en-US"])
+        self.assertEqual(("feature", "i.png", ["ja-JP", "en-US"]), (args.compose_action, args.icon, args.locale))
 
     def test_the_parser_takes_the_options(self):
         done = subprocess.run([sys.executable, str(ROOT / "delivery/storegate.py"), "screenshot-compose", "render", "--help"],
