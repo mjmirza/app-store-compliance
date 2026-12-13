@@ -217,6 +217,11 @@ def local_checks(target, release, repo):
     return checks
 
 
+PLAY_KEY_ADVICE = (" Play Developer APIを使う場合は、Play Consoleで本人がサービスアカウントを招待し、権限を対象アプリと必要な操作に絞ってください。"
+                   "鍵のJSONは1Passwordに置き、auth_env に登録した名前の環境変数へ `op run` で中身を渡します（ファイルの場所でも受け付けます）。"
+                   "鍵は定期的に入れ替え、JSONの中身はチャットやリポジトリに貼らないでください。")
+
+
 def auth_checks(target, release):
     reference = target.get("auth_env")
     supplied = os.environ.get(reference, "").strip() if reference else ""
@@ -229,6 +234,17 @@ def auth_checks(target, release):
         if supplied and not supplied.startswith("op://"):
             authentication.update(outcome="credential_present", message=
                                   "実行環境に認証情報があります。対象アプリを照会して読み取り権限を確認してください。")
+            if release["platform"] == "android":
+                from stores import play_credential_kind  # read only here: a plain call never loads the store clients
+                kind, problem = play_credential_kind(supplied)
+                if kind == "invalid":
+                    authentication.update(state="blocked", outcome="unreadable", message=problem + PLAY_KEY_ADVICE)
+                elif kind == "service_account":
+                    authentication["message"] = (
+                        "サービスアカウントJSONの形を確かめました（中身は表示しません）。StoreGateが実行のたびにアクセストークンを作り、"
+                        "メモリだけで使います（鍵はディスクに書かず、記録もしません）。対象アプリを照会して権限を確認してください。")
+    elif release["platform"] == "android":
+        authentication["message"] += PLAY_KEY_ADVICE
     if release["platform"] != "android" and authentication["outcome"] != "credential_present":
         if appleauth.env_credentials():
             authentication.update(outcome="credential_present", message=
@@ -470,13 +486,16 @@ def tool_checks(platforms, target=None, targets=None, repo=None):
                                "見つかりました。" if found else "bundletoolが見つかりません。", found=found,
                                next_step="" if found else "bundletoolのJARを取得し、プロファイルの bundletool に指定してください。"))
         reference = target.get("auth_env")
-        supplied = bool(reference and os.environ.get(reference, "").strip()
-                        and not os.environ[reference].strip().startswith("op://"))
+        value = os.environ.get(reference, "").strip() if reference else ""
+        supplied = bool(value and not value.startswith("op://"))
+        from stores import play_credential_kind
+        kind, problem = play_credential_kind(value) if supplied else ("", "")
         checks.append(tool_row(
-            "play_credential", "Google Playの認証参照", "pass" if supplied else "pending",
+            "play_credential", "Google Playの認証参照", "blocked" if kind == "invalid" else "pass" if supplied else "pending",
+            problem if kind == "invalid" else
+            "サービスアカウントJSONの形を確かめました（中身は表示しません）。" if kind == "service_account" else
             "認証参照の環境変数があります（中身は読みません）。" if supplied else "認証参照がありません。管理画面だけで進める場合は不要です。",
-            found=supplied, next_step="" if supplied else
-            "Play Consoleの権限で本人がサービスアカウントを用意し、JSONはリポジトリ外に置いて、場所だけを auth_env の環境変数で渡してください。JSONの中身は貼らないでください。"))
+            found=supplied and kind != "invalid", next_step="" if supplied and kind != "invalid" else PLAY_KEY_ADVICE.strip()))
     if repo and target.get("build_method") not in (None, "ci"):
         problems = build_tool_problems(target, repo)
         checks.append(tool_row(
@@ -488,11 +507,14 @@ def tool_checks(platforms, target=None, targets=None, repo=None):
         checks.append(tool_row("gh", "GitHub CLI（gh）", "pending", "ghが見つかりません。ソースの受け渡しやサポートページ公開に使います。",
                                found=False, next_step="GitHub CLIを入れて gh auth login を本人が実行してください。"))
     else:
-        code = run_quiet([github, "auth", "status"])
-        state = "pass" if code == 0 else "not_checked" if code is None else "pending"
+        # `gh auth status` asks GitHub, so doctor reads only whether a sign-in file or a token variable exists (never
+        # its contents). The network check is `pages-connect --check`.
+        config = Path(os.environ.get("GH_CONFIG_DIR") or Path.home() / ".config" / "gh")
+        hint = (config / "hosts.yml").is_file() or bool(os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
         checks.append(tool_row(
-            "gh", "GitHub CLI（gh）", state,
-            "ログイン済みです。リポジトリ作成の権限は、実行するまで分かりません。" if code == 0 else
-            "ghにログインしていません。" if code is not None else "ログイン状態を確認できませんでした。",
-            found=True, next_step="" if code == 0 else "本人が gh auth login を実行してください。クラウド環境でリポジトリ作成が拒否される場合は、Macを接続して実行します。"))
+            "gh", "GitHub CLI（gh）", "pass" if hint else "pending",
+            ("サインインの手がかり（設定ファイルかトークンの環境変数）があります。ネットワークには出ていないので、実際の状態は "
+             "`pages-connect --check` で確かめます。" if hint else
+             "サインインの手がかりが見つかりません（キーチェーンに保存されている場合もあります）。"),
+            found=True, next_step="" if hint else "本人が gh auth login を実行してください。状態は `pages-connect --check` で確かめられます。"))
     return checks

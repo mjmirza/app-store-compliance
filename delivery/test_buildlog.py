@@ -38,6 +38,42 @@ class RedactionTests(unittest.TestCase):
         text = redact(f"got {SIGNING_VALUE} and {ENV_VALUE} from /keys/upload.jks in /Users/someone", values)
         self.assertEqual("got *** and *** from /keys/upload.jks in /Users/someone", text)
 
+    def test_a_long_line_is_masked_in_time_proportional_to_its_length(self):
+        import time
+        # Before the patterns started at their anchor, 200 KB of word characters took minutes. The aim is under a
+        # second per megabyte on an idle machine; the bound leaves room for a loaded one.
+        for text in ("a" * 1_000_000, "a@" * 500_000, "a+" * 500_000, "password" * 125_000, "password_x" * 100_000,
+                     'password "' * 100_000, "eyJ" * 333_000, "ya29." * 200_000, "http://a:" * 110_000):
+            with self.subTest(text=text[:12]):
+                started = time.monotonic()
+                redact(text)
+                self.assertLess(time.monotonic() - started, 5)
+
+    def test_groovy_calls_and_more_variable_names_are_masked(self):
+        text = redact("storePassword 'groovy-value'\nkeyPassword \"other-value\"\nstorePassword System.getenv('X')\n"
+                      "the password is required\napi_key = 'k-value'")
+        for value in ("groovy-value", "other-value", "k-value"):
+            self.assertNotIn(value, text)
+        self.assertIn("System.getenv('X')", text)
+        self.assertIn("the password is required", text)
+        env = {"UPLOAD_PW": "pw-value-1", "KEY_PASSPHRASE": "phrase-value", "KEYSTORE_B64": "QUJDREVGR0g=",
+               "SIGNING_BASE64": "SUpLTE1OT1A=", "PATH": "/usr/bin"}
+        with tempfile.TemporaryDirectory() as folder:
+            values = secret_values(folder, [], env)
+        for name in ("UPLOAD_PW", "KEY_PASSPHRASE", "KEYSTORE_B64", "SIGNING_BASE64"):
+            self.assertIn(env[name], values)
+        self.assertNotIn("/usr/bin", values)
+
+    def test_gradle_and_local_properties_give_only_their_secret_looking_values(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "android").mkdir()
+            (repo / "android/gradle.properties").write_text(
+                "org.gradle.jvmargs=-Xmx4g\nandroid.useAndroidX=true\nMYAPP_UPLOAD_STORE_PASSWORD=gradle-secret\n")
+            (repo / "android/local.properties").write_text("sdk.dir=/Users/someone/sdk\nMAPS_API_KEY=maps-secret\n")
+            values = secret_values(repo, [], {})
+        self.assertEqual({"gradle-secret", "maps-secret"}, set(values))
+
     def test_excerpt_prefers_what_went_wrong(self):
         text = "a\n* What went wrong:\nExecution failed\n> reason\n\n* Try:\n> --stacktrace\nBUILD FAILED\n"
         self.assertEqual(["* What went wrong:", "Execution failed", "> reason"], excerpt(text))
@@ -93,6 +129,37 @@ class HostTests(unittest.TestCase):
         self.assertIn("Gradle", str(stopped))
         self.assertNotIn("secret", str(stopped))
         self.assertEqual("wait", stopped.info["wait"])
+
+
+class PreflightFailureTests(unittest.TestCase):
+    """A pre-build check that cannot start or does not finish is recorded as blocked, never a crash."""
+
+    def test_a_command_that_cannot_start_or_does_not_finish_is_recorded(self):
+        import json
+        from storegate import audit_build_preflight
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            profile = {"id": "a", "repo": str(root), "targets": {"ios": {"bundle": "com.example.a", "platform": "ios",
+                                                                        "build_method": "ci", "preflight": ["./check.sh"]}}}
+            release = {"id": "a/ios/1.0/1/production", "app": "a", "platform": "ios", "version": "1.0", "build": "1",
+                       "track": "production"}
+            target = profile["targets"]["ios"]
+            with database(root / "ws") as db:
+                save_config(db, "profiles", profile)
+                save_config(db, "releases", release)
+                for error, words in ((PermissionError(13, "Permission denied"), "Permission denied"),
+                                     (subprocess.TimeoutExpired(["./check.sh"], 120, output=f"half {SIGNING_VALUE}".encode()),
+                                      "時間内")):
+                    with self.subTest(error=type(error).__name__), \
+                         patch("storegate.build_tool_problems", return_value=[]), patch("storegate.run", side_effect=error), \
+                         patch.dict(os.environ, {"MY_SIGNING_PASSWORD": SIGNING_VALUE}):
+                        audit_build_preflight(db, profile, release, target, "k-" + words, root / "ws")
+                        row = db.execute("SELECT state, data FROM evidence WHERE release=? AND name='build_preflight' AND digest=?",
+                                         (release["id"], "k-" + words)).fetchone()
+                        self.assertEqual("blocked", row["state"])
+                        self.assertIn(words, json.loads(row["data"])["message"])
+            for log in (root / "ws" / "logs").rglob("*.log"):
+                self.assertNotIn(SIGNING_VALUE, log.read_text())
 
 
 class ToolPathTests(unittest.TestCase):
