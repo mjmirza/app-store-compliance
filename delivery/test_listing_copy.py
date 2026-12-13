@@ -87,6 +87,20 @@ class ListingCopyTests(unittest.TestCase):
         spec.loader.exec_module(module)
         self.assertEqual(module.FIELD_LIMITS, listing_copy.LIMITS["apple"])
         self.assertEqual(module.GOOGLE_FIELD_LIMITS, listing_copy.LIMITS["google"])
+        # Apple counts keywords in bytes, and both sides say so
+        self.assertEqual(set(module.BYTE_LIMITED), {f for f, u in listing_copy.UNITS["apple"].items() if u == "bytes"})
+        self.assertEqual("100バイト", listing_copy.limit_label("apple", "keywords"))
+        self.assertEqual("30文字", listing_copy.limit_label("apple", "name"))
+        self.assertEqual("80文字", listing_copy.limit_label("google", "short_description"))
+        for store, reads in listing_copy.LIMIT_SOURCES.items():
+            self.assertEqual(set(listing_copy.LIMITS[store]), {f for read in reads for f in read["fields"]})
+            for read in reads:
+                self.assertTrue(read["source_url"].startswith("https://"))
+
+    def test_a_draft_says_that_apple_keywords_are_counted_in_bytes(self):
+        summary = listing_copy.summary({"listing_copy": "draft", "platforms": "ios,android"})
+        self.assertEqual({"apple": {"keywords": "bytes"}}, summary["limit_units"])
+        self.assertEqual({}, listing_copy.summary({"listing_copy": "draft", "platforms": "android"})["limit_units"])
 
     def test_only_the_chosen_stores_limits_are_shown(self):
         report = self.answers(platforms="android", listing_copy="draft")

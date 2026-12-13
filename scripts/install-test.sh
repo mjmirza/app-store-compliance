@@ -119,6 +119,13 @@ run >/dev/null
 run uninstall >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$C/hooks/storegate-guard.sh" ] && [ ! -e "$C/skills/app-store-compliance" ] && [ "$(hooks)" = "0" ] && grep -q "other.sh" "$C/settings.json" && ok "uninstall removes the guard, skill and entry, and keeps other hooks" || bad "uninstall removes the guard, skill and entry, and keeps other hooks (rc=$RC)"
 
+# 10b a settings.json that cannot be edited keeps every file, so the registered hook never points at a missing guard
+fresh
+run >/dev/null
+printf '{"hooks": broken' > "$C/settings.json"
+OUT="$(run uninstall)"; RC=$?
+[ "$RC" -eq 1 ] && [ -x "$C/hooks/storegate-guard.sh" ] && [ -e "$C/skills/app-store-compliance" ] && [ -f "$C/commands/storegate-audit.md" ] && echo "$OUT" | grep -q "nothing was removed" && ok "an uneditable settings.json stops uninstall before any file is removed" || bad "an uneditable settings.json stops uninstall before any file is removed (rc=$RC)"
+
 # 11 an unknown subcommand is refused
 fresh
 run frobnicate >/dev/null; RC=$?

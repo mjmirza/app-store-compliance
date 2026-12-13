@@ -15,6 +15,14 @@ EXCLUDED = {".git", ".build", ".local", "build", "DerivedData", "node_modules", 
             "vendor", "Carthage", ".venv", "venv", "Tests", "tests", "test", "__tests__"}
 EXTENSIONS = {".swift", ".m", ".mm", ".h", ".plist", ".pbxproj", ".entitlements", ".xcprivacy", ".xcconfig", ".strings", ".xcstrings", ".stringsdict"}
 PLATFORM_FILES = {"AndroidManifest.xml", "build.gradle", "build.gradle.kts", "pubspec.yaml", "package.json", "config.xml"}
+# Required-reason API categories this scan can see in Swift and Objective-C source. @AppStorage and UserDefaults(suiteName:)
+# read and write UserDefaults as UserDefaults.standard does.
+REASON_APIS = (
+    ("NSPrivacyAccessedAPICategoryUserDefaults", "UserDefaults",
+     re.compile(r"UserDefaults\s*\.\s*standard|UserDefaults\s*\(|@AppStorage\b|NSUserDefaults")),
+    ("NSPrivacyAccessedAPICategoryFileTimestamp", "ファイルの日時（attributesOfItem）", re.compile(r"attributesOfItem")),
+    ("NSPrivacyAccessedAPICategoryDiskSpace", "空き容量（volumeAvailableCapacity）", re.compile(r"volumeAvailableCapacity")),
+)
 MAX_FILE = 2 * 1024 * 1024
 MAX_TOTAL = 32 * 1024 * 1024
 MAX_FILES = 5000
@@ -150,10 +158,28 @@ def audit(root):
             except Exception:
                 failures.append("Info.plistを読み取れません。形式を確認してください。")
     manifests = [(name, data) for name, data in files if name.endswith(".xcprivacy")]
-    if not manifests and re.search(r"UserDefaults\s*\.\s*standard|attributesOfItem|volumeAvailableCapacity", joined):
+    used = [(category, label) for category, label, pattern in REASON_APIS if pattern.search(joined)]
+    if not manifests and used:
         add("high", "APPLE-PRIVACY-MANIFEST-MISSING", "", "理由の申告が必要なAPIの参照がありますが、Privacy Manifestが見つかりません。",
             "対象ターゲットとSDKが使うAPIを調べ、必要な理由をPrivacyInfo.xcprivacyに申告してください。")
     if manifests:
+        # A manifest that exists still has to name every category the source uses.
+        declared, readable = set(), False
+        for _, data in manifests:
+            try:
+                value = plistlib.loads(data)
+            except Exception:
+                continue
+            if isinstance(value, dict):
+                readable = True
+                for item in value.get("NSPrivacyAccessedAPITypes") or []:
+                    if isinstance(item, dict) and isinstance(item.get("NSPrivacyAccessedAPIType"), str):
+                        declared.add(item["NSPrivacyAccessedAPIType"])
+        for category, label in used if readable else ():
+            if category not in declared:
+                add("high", "APPLE-PRIVACY-MANIFEST-MISSING", manifests[0][0],
+                    f"{label}を使うコードがありますが、Privacy Manifestに{category}の申告がありません。",
+                    "NSPrivacyAccessedAPITypesにこの種類と、使い方に合う理由コードを加えてください。")
         spec = importlib.util.spec_from_file_location("mac_manifest_validator", Path(__file__).with_name("validate-privacy-manifest.py"))
         validator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(validator)

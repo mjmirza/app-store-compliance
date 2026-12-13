@@ -42,6 +42,9 @@ jobs:
       - name: Metadata audit test suite
         run: bash scripts/metadata-audit-test.sh
 
+      - name: Commit attribution script test (the check itself is not run on pull requests)
+        run: bash scripts/no-ai-attribution-test.sh
+
       - name: Accessibility audit test suite
         run: bash scripts/accessibility-audit-test.sh
 
@@ -90,3 +93,54 @@ jobs:
       - name: JSON well formed
         run: |
           python3 -c "import json; json.load(open('data/rejection-patterns.json')); json.load(open('data/detection-recipes.json')); print('json ok')"
+
+  # The same scripts on macOS, where people run them: /bin/bash is 3.2 there, so every bash, the ones the tests start
+  # included, is that one. The desktop app is built and its checks run; its source is not audited here yet.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Use macOS /bin/bash 3.2 for every bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -sf /bin/bash "$RUNNER_TEMP/bash32/bash"
+          echo "$RUNNER_TEMP/bash32" >> "$GITHUB_PATH"
+
+      - name: bash is 3.2
+        shell: /bin/bash -e {0}
+        run: |
+          bash --version | head -1
+          bash -c '[ "${BASH_VERSINFO[0]}" -eq 3 ]'
+
+      - name: Guard test suite
+        shell: /bin/bash -e {0}
+        run: bash agent-os/hooks/storegate-guard-test.sh && bash agent-os/hooks/storegate-verdicts-test.sh
+
+      - name: Ruling Register
+        shell: /bin/bash -e {0}
+        run: |
+          python3 scripts/ruling-register.py validate
+          bash scripts/ruling-register-test.sh
+
+      - name: Installer test suite
+        shell: /bin/bash -e {0}
+        run: |
+          bash scripts/install-test.sh
+          bash scripts/install-harness-test.sh
+
+      - name: Shared delivery workflow
+        shell: /bin/bash -e {0}
+        run: python3 -m unittest discover -s delivery
+
+      - name: Desktop app build and checks
+        shell: /bin/bash -e {0}
+        run: |
+          xcodebuild -version
+          bash desktop/build.sh
+          bash desktop/build.sh --test
