@@ -135,8 +135,15 @@ struct StoreIdsPane: View {
         let app = app
         Task {
             defer { busy = false }
+            let command = ["store-ids", app] + arguments
+            let data: Data
             do {
-                let data = try await Task.detached { try Self.call(script, folder, ["store-ids", app] + arguments) }.value
+                data = try await Task.detached { try Self.call(script, folder, command) }.value
+            } catch {
+                self.error = StoreGateBridge.launchFailureMessage
+                return
+            }
+            do {
                 let decoded = try JSONDecoder().decode(StoreIdsResponse.self, from: data)
                 if let message = decoded.error {
                     error = message
@@ -153,7 +160,7 @@ struct StoreIdsPane: View {
                     finished()
                 }
             } catch {
-                self.error = "配信エンジンを読み込めませんでした。Python 3と保存先を確認してください。"
+                self.error = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: command)
             }
         }
     }

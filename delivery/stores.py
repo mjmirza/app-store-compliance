@@ -4,6 +4,7 @@ import binascii
 import json
 import os
 import re
+import time
 from pathlib import Path
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
@@ -25,14 +26,130 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_SCOPE = "https://www.googleapis.com/auth/androidpublisher"
+GOOGLE_TOKEN_LIFETIME = 3600
+SERVICE_ACCOUNT_LIMIT = 64 * 1024
+
+
+def service_account_problem(data):
+    """What is wrong with a parsed service account JSON, in words that never repeat a value; None when it can be used."""
+    if not isinstance(data, dict) or data.get("type") != "service_account":
+        return "サービスアカウントの鍵（type が service_account のJSON）ではありません。"
+    if not isinstance(data.get("client_email"), str) or "@" not in data["client_email"]:
+        return "サービスアカウントJSONに client_email がありません。"
+    key = data.get("private_key")
+    if not isinstance(key, str) or not key.lstrip().startswith(("-----BEGIN PRIVATE KEY-----", "-----BEGIN RSA PRIVATE KEY-----")):
+        return "サービスアカウントJSONに private_key（PEM）がありません。"
+    if data.get("token_uri", GOOGLE_TOKEN_URL) != GOOGLE_TOKEN_URL:
+        # The signed assertion only ever goes to Google's own token endpoint.
+        return "サービスアカウントJSONの token_uri が Google のトークン取得先ではありません。"
+    return None
+
+
+def service_account(supplied):
+    """The service account from the auth_env value: the JSON itself (as `op run` hands it over) or the path of the
+    JSON file. None when the value is neither, which is an access token a runner minted. Contents are never shown."""
+    text = supplied.strip()
+    if not text.startswith("{"):
+        try:
+            path = Path(text).expanduser()
+            if not path.is_file():
+                return None
+            if path.stat().st_size > SERVICE_ACCOUNT_LIMIT:
+                raise StoreError("サービスアカウントJSONが大きすぎます。鍵のファイルを指定しているか確認してください。")
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, StoreError):
+                raise
+            return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise StoreError("サービスアカウントJSONとして読めません（中身は表示しません）。") from None
+    if problem := service_account_problem(data):
+        raise StoreError(problem)
+    return data
+
+
+def play_credential_kind(supplied):
+    """What an auth_env value for Play is, read offline and never shown: ("service_account", ""), ("token", "") or
+    ("invalid", the problem in words)."""
+    try:
+        return ("service_account", "") if service_account(supplied) else ("token", "")
+    except StoreError as exc:
+        return "invalid", str(exc)
+
+
+class GoogleMinter:
+    """Access tokens for the Play Developer API, made from a service account key in this process: an RS256 assertion
+    signed by openssl through a pipe (the key never touches the disk), exchanged at Google's token endpoint only, kept
+    in memory and made again shortly before it expires or after a 401."""
+
+    def __init__(self, account, opener, clock=time.time):
+        self.account, self.opener, self.clock = account, opener, clock
+        self.value, self.expires = "", 0.0
+
+    def assertion(self, issued):
+        header = {"alg": "RS256", "typ": "JWT"}
+        if isinstance(self.account.get("private_key_id"), str):
+            header["kid"] = self.account["private_key_id"]
+        claims = {"iss": self.account["client_email"], "scope": GOOGLE_SCOPE, "aud": GOOGLE_TOKEN_URL,
+                  "iat": issued, "exp": issued + GOOGLE_TOKEN_LIFETIME}
+        signing_input = ".".join(appleauth.b64url(json.dumps(part, separators=(",", ":")).encode()) for part in (header, claims))
+        pem = self.account["private_key"].replace("\\n", "\n")
+        try:
+            result = appleauth.sign(signing_input.encode(), key_pem=pem if pem.endswith("\n") else pem + "\n")
+        except (OSError, ValueError):
+            raise StoreError("opensslを実行できません。opensslを入れるか、認証ランナーでアクセストークンを渡してください。") from None
+        if result.returncode != 0 or not result.stdout:
+            raise StoreError("サービスアカウントの鍵で署名できません。鍵が正しいか確認してください（中身は表示しません）。")
+        return signing_input + "." + appleauth.b64url(result.stdout)
+
+    def token(self):
+        now = self.clock()
+        if self.value and now < self.expires - 120:
+            return self.value
+        issued = int(now)
+        body = urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                          "assertion": self.assertion(issued)}).encode()
+        request = Request(GOOGLE_TOKEN_URL, body, {"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+        try:
+            with self.opener.open(request, timeout=30) as response:
+                payload = json.loads(response.read(64 * 1024) or b"{}")
+        except HTTPError as exc:
+            raise StoreError(f"サービスアカウントでアクセストークンを取得できません（HTTP {exc.code}）。鍵が無効になっていないか、"
+                             "Google Cloud で鍵とサービスアカウントの状態を確認してください。", status=exc.code) from None
+        except (URLError, OSError, ValueError, HTTPException):
+            raise StoreError("Googleのトークン取得先と通信できません。ネットワークを確認して再実行してください。") from None
+        value = payload.get("access_token") if isinstance(payload, dict) else None
+        if not isinstance(value, str) or not value or not value.isprintable() or " " in value:
+            raise StoreError("Googleのトークン取得先の応答にアクセストークンがありません。")
+        try:
+            lifetime = max(60, min(int(payload.get("expires_in", GOOGLE_TOKEN_LIFETIME)), GOOGLE_TOKEN_LIFETIME))
+        except (TypeError, ValueError):
+            lifetime = GOOGLE_TOKEN_LIFETIME
+        self.value, self.expires = value, now + lifetime
+        return value
+
+    def invalidate(self):
+        self.value, self.expires = "", 0.0
+
+
 class Client:
     def __init__(self, base, target):
         self.base = base
         name = target.get("auth_env")
         supplied = os.environ.get(name, "").strip() if name else ""
         self.minter = None
+        self.opener = build_opener(NoRedirect())
         apple = urlparse(base).netloc == "api.appstoreconnect.apple.com"
-        if supplied and not supplied.startswith("op://"):
+        google = urlparse(base).netloc == "androidpublisher.googleapis.com"
+        account = service_account(supplied) if google and supplied and not supplied.startswith("op://") else None
+        if account:
+            self.minter = GoogleMinter(account, self.opener)
+            self._token = ""
+        elif supplied and not supplied.startswith("op://"):
             self._token = supplied
         elif apple and (shared := appleauth.env_credentials()):
             # The shared key arrives as environment variables (for example through `op run`). It is used from memory only.
@@ -47,7 +164,6 @@ class Client:
             raise StoreError("案件に紐づくストア認証を既存の認証ランナーから渡すか、"
                              f"{appleauth.KEY_ID_ENV}・{appleauth.ISSUER_ENV}・{appleauth.KEY_CONTENT_ENV} を環境変数で渡すか、"
                              f"APIキー(AuthKey_<キーID>.p8)を {appleauth.KEY_PATH_ENV} で指定してください。")
-        self.opener = build_opener(NoRedirect())
 
     @property
     def token(self):
@@ -59,6 +175,16 @@ class Client:
         return self._token
 
     def request(self, path, method="GET", data=None, params=None, *, media=None):
+        try:
+            return self._request(path, method, data, params, media=media)
+        except StoreError as exc:
+            # A 401 was refused before anything ran: a token made here is made again once and the call repeated.
+            if exc.status != 401 or not hasattr(self.minter, "invalidate"):
+                raise
+            self.minter.invalidate()
+            return self._request(path, method, data, params, media=media)
+
+    def _request(self, path, method="GET", data=None, params=None, *, media=None):
         url = path if path.startswith("https://") else self.base + path
         parsed = urlparse(url)
         if (parsed.scheme != "https" or parsed.netloc != urlparse(self.base).netloc
@@ -68,13 +194,16 @@ class Client:
             url += "?" + urlencode(params)
         body = json.dumps(data).encode() if data is not None else None
         content_type = "application/json"
+        timeout = 30
         if media:
             source, content_type = media
             body = source.read_bytes()
+            # 120 seconds plus one second per 256 KiB (a slow line), at most an hour.
+            timeout = min(3600, 120 + len(body) // (256 * 1024))
         request = Request(url, body, {"Authorization": "Bearer " + self.token, "Content-Type": content_type},
                           method=method)
         try:
-            with self.opener.open(request, timeout=120 if media else 30) as response:
+            with self.opener.open(request, timeout=timeout) as response:
                 payload = response.read(8 * 1024 * 1024)
                 return json.loads(payload) if payload else {}
         except HTTPError as exc:
@@ -143,7 +272,7 @@ REVIEW_SIGNIN_LIMIT = 500
 def review_signin_from_env():
     """The review sign-in for App Review, read from the environment only. The values never reach an error message."""
     signin = {field: os.environ.get(variable, "") for field, variable in REVIEW_SIGNIN_ENV.items()}
-    if any(not value.strip() or not value.isprintable() or value.startswith("op://") or len(value) > REVIEW_SIGNIN_LIMIT
+    if any(not value.strip() or not value.isprintable() or value.strip().startswith("op://") or len(value) > REVIEW_SIGNIN_LIMIT
            for value in signin.values()):
         raise StoreError("審査用アカウントのユーザー名とパスワードを認証ランナー経由で環境変数に渡してください。")
     return signin
@@ -924,6 +1053,17 @@ class Google:
     @property
     def edits(self):
         return f"/androidpublisher/v3/applications/{self.app}/edits"
+
+    def discard_edit(self, edit):
+        """Throw an uncommitted edit away. StoreGate never commits an edit, so nothing it held was published.
+        An edit Play no longer has (expired, or replaced) is already gone."""
+        if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
+            raise StoreError("台帳の編集IDを確認できません。")
+        try:
+            self.client.request(f"{self.edits}/{edit}", "DELETE")
+        except StoreError as exc:
+            if exc.status not in (400, 404):
+                raise
 
     def new_edit(self):
         return self.client.request(self.edits, "POST", {})["id"]

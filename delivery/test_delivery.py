@@ -16,7 +16,7 @@ import zlib
 import zipfile
 
 from assets import inspect_images
-from builds import android_identity, build_host, file_identity, lock, packaged_privacy_manifests
+from builds import android_identity, build_host, digest, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
 from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
@@ -146,6 +146,14 @@ class DeliveryTests(unittest.TestCase):
             self.assertTrue(any("frame-01" in issue for issue in
                                 inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1]))
             entries.pop()
+            # Inside the tablet sides but longer than Google Play's 2.3:1: refused like the import step refuses it.
+            add("screenshots/google-play/tablet-7/frame-01.png", 1080, 2560, 2)
+            self.assertTrue(any("frame-01" in issue for issue in
+                                inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1]))
+            entries.pop()
+            add("screenshots/google-play/tablet-7/frame-01.png", 1200, 1920, 2)
+            self.assertEqual([], inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1, "tablet-7": 1})[1])
+            entries.pop()
             manifest.write_text(json.dumps({"images": entries}))
             shot.write_bytes(shot.read_bytes()[:-1] + b"\x00")
             self.assertTrue(inspect_images(root, "android", ["ja"], "ja", {})[1])
@@ -199,6 +207,121 @@ class DeliveryTests(unittest.TestCase):
             stored = "".join(str(row) for table in ("releases", "profiles", "operations")
                              for row in db.execute(f"select * from {table}").fetchall())
             self.assertNotIn("support@example.com", stored + json.dumps(result))
+
+    def test_a_failed_transporter_run_is_logged_masked_and_can_be_sent_again(self):
+        import subprocess as sp
+        with self.workspace() as (folder, db):
+            ipa = folder / "app.ipa"
+            ipa.write_bytes(b"ipa")
+            profile = {"id": "fixture", "repo": str(folder), "targets": {"ios": {
+                "bundle": "org.example.app", "platform": "ios", "locales": ["ja"], "transporter_key_id": "KEY01"}}}
+            release = {"id": "release", "app": "fixture", "platform": "ios", "track": "production",
+                       "version": "1.0.0", "build": "1", "artifact": str(ipa)}
+            save_config(db, "profiles", profile)
+            save_config(db, "releases", release)
+            state = {"checks": [{"name": "artifact", "state": "pass", "sha256": digest(ipa)}], "images": []}
+
+            def uploads():
+                return [row["state"] for row in db.execute(
+                    "SELECT state FROM operations WHERE release='release' AND action='upload-build'")]
+
+            def upload():
+                return execute(folder, db, argparse.Namespace(command="upload-build", id="release"))
+
+            with patch("storegate.snapshot", return_value=(state, {})), patch("storegate.require_ready"), \
+                 patch("stores.Apple") as store:
+                store.return_value.status.return_value = {"state": "PREPARE_FOR_SUBMISSION", "build": None, "platform": "IOS"}
+                store.return_value.available_build.return_value = None
+                store.return_value.transporter.return_value = ["xcrun", "iTMSTransporter", "-m", "upload"]
+                with patch("storegate.shutil.which", return_value=None):
+                    with self.assertRaisesRegex(ValueError, "xcrun"):
+                        upload()
+                with patch("storegate.shutil.which", return_value="/usr/bin/xcrun"), \
+                     patch("storegate.appleauth.transporter_key", return_value=None):
+                    with self.assertRaisesRegex(ValueError, "private_keys"):
+                        upload()
+                self.assertEqual([], uploads())
+                failed = sp.CompletedProcess([], 1, b"ERROR ITMS-90000 password=example-secret-value\n", None)
+                with patch("storegate.shutil.which", return_value="/usr/bin/xcrun"), \
+                     patch("storegate.appleauth.transporter_key", return_value=Path("key")), \
+                     patch("storegate.run", side_effect=[failed, sp.CompletedProcess([], 0, b"", None)]):
+                    with self.assertRaisesRegex(ValueError, "終了コード 1") as caught:
+                        upload()
+                    self.assertEqual(["failed"], uploads())
+                    (log,) = (folder / "logs").rglob("*.log")
+                    self.assertIn("ITMS-90000", log.read_text())
+                    self.assertNotIn("example-secret-value", log.read_text() + str(caught.exception))
+                    self.assertEqual("processing", upload()["state"])
+                self.assertEqual(["requested"], uploads())
+
+    def test_a_play_edit_from_other_inputs_or_one_play_dropped_is_thrown_away_and_opened_again(self):
+        from stores import StoreError
+        with self.workspace() as (folder, db):
+            profile = {"id": "fixture", "targets": {"android": {"bundle": "org.example.app", "platform": "android",
+                                                             "locales": ["ja-JP"], "play_staging": True}}}
+            release = {"id": "release", "app": "fixture", "platform": "android", "track": "internal",
+                       "metadata": str(folder), "version": "1.0.0", "build": "1"}
+            save_config(db, "profiles", profile)
+            save_config(db, "releases", release)
+            state = {"checks": [{"name": "artifact", "state": "pass", "sha256": "a" * 64}], "images": []}
+            staged = {"state": "uncommitted_edit_verified", "release_notes": ["ja-JP"]}
+
+            def edits():
+                return {row["state"]: json.loads(row["data"]).get("edit") for row in
+                        db.execute("SELECT state, data FROM operations WHERE release='release' AND action='play-edit'")}
+
+            with patch("storegate.require_ready"), patch("stores.Google") as store, patch.dict(os.environ, {}, clear=False):
+                store.return_value.new_edit.side_effect = ["e1", "e2", "e3"]
+                store.return_value.stage_edit.return_value = dict(staged)
+                with patch("storegate.snapshot", return_value=(state, {"metadata": "first"})):
+                    execute(folder, db, argparse.Namespace(command="draft", id="release"))
+                self.assertEqual({"validated": "e1"}, edits())
+                # The listing changed: the old edit is thrown away, never committed, and a new one is opened.
+                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                    execute(folder, db, argparse.Namespace(command="draft", id="release"))
+                store.return_value.discard_edit.assert_called_once_with("e1")
+                self.assertEqual({"discarded": "e1", "validated": "e2"}, edits())
+                # Play dropped the edit: one new edit, then the call is repeated.
+                dropped = StoreError("gone", status=404)
+                store.return_value.stage_edit.side_effect = [dropped, dict(staged)]
+                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                    execute(folder, db, argparse.Namespace(command="draft", id="release"))
+                self.assertEqual("e3", store.return_value.stage_edit.call_args.args[0])
+                store.return_value.discard_edit.reset_mock()
+                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                    result = execute(folder, db, argparse.Namespace(command="draft", id="release", discard_edit=True))
+            self.assertEqual(("edits_discarded", 1), (result["state"], result["discarded"]))
+            store.return_value.discard_edit.assert_called_once_with("e3")
+            store.return_value.commit.assert_not_called()
+
+    def test_an_apple_production_draft_is_recorded_only_after_every_part_and_keeps_what_was_not_sent(self):
+        with self.workspace() as (folder, db):
+            profile = {"id": "fixture", "targets": {"ios": {"bundle": "org.example.app", "platform": "ios", "locales": ["ja"]}}}
+            release = {"id": "release", "app": "fixture", "platform": "ios", "track": "production",
+                       "metadata": str(folder), "version": "1.0.0", "build": "1"}
+            save_config(db, "profiles", profile)
+            save_config(db, "releases", release)
+            state = {"checks": [], "images": []}
+            keys = {"metadata": "m"}
+
+            def drafts():
+                return db.execute("SELECT state, data FROM operations WHERE release='release' AND action='listing-draft'").fetchall()
+
+            with patch("storegate.snapshot", return_value=(state, keys)), patch("storegate.require_ready"), \
+                 patch("stores.Apple") as store, patch("storegate.sync_apple_info", return_value={}), \
+                 patch("storegate.sync_apple_terms", return_value={}), \
+                 patch("storegate.sync_apple_pack", side_effect=ValueError("pack failed")), \
+                 patch("storegate.sync_apple_review", return_value={"skipped": [{"item": "review_contact", "reason": "x"}]}):
+                store.return_value.sync_draft.return_value = {"state": "draft_verified"}
+                with self.assertRaisesRegex(ValueError, "pack failed"):
+                    execute(folder, db, argparse.Namespace(command="draft", id="release"))
+                self.assertEqual([], drafts())
+                with patch("storegate.sync_apple_pack", return_value={}):
+                    result = execute(folder, db, argparse.Namespace(command="draft", id="release"))
+            self.assertEqual(["review_contact"], [item["item"] for item in result["skipped"]])
+            (recorded,) = drafts()
+            self.assertEqual("verified", recorded["state"])
+            self.assertEqual({"skipped": ["review_contact"]}, json.loads(recorded["data"]))
 
     def test_test_rollout_preserves_availability_and_device_qa_history(self):
         with self.workspace() as (folder, db):
@@ -421,6 +544,31 @@ class DeliveryTests(unittest.TestCase):
             dispatch_store(db, release, "store-status", adapter, state)
             self.assertEqual(db.execute("SELECT state FROM operations").fetchone()["state"], "received")
             self.assertEqual(adapter.calls, 1)
+
+    def test_a_rejected_submission_is_closed_and_the_same_build_can_be_sent_again_with_a_new_approval(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "1", "regions": ["JP"]}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track", "console")}
+            state.update(checks=[], images=[])
+            adapter = MockStore()
+            plan = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, plan["confirmation"])
+            self.assertEqual(adapter.calls, 1)
+            adapter.remote["state"] = "REJECTED"
+            again = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            self.assertEqual(again["state"], "confirmation_required")
+            self.assertNotEqual(again["confirmation"], plan["confirmation"])
+            closed = db.execute("SELECT state, data FROM operations WHERE action='submit'").fetchall()
+            self.assertEqual([row["state"] for row in closed], ["closed_by_rejection"])
+            self.assertEqual(json.loads(closed[0]["data"])["closed_by"], "REJECTED")
+            dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, again["confirmation"])
+            self.assertEqual(adapter.calls, 2)
+            # Another build in the rejected state does not close the request for this one.
+            adapter.remote.update(state="REJECTED", build="2")
+            other = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            self.assertEqual(other["state"], "reconciliation_required")
+            self.assertEqual(adapter.calls, 2)
 
     def test_saved_authorization_only_applies_to_current_operation(self):
         with self.workspace() as (_, db):
@@ -1337,8 +1485,9 @@ class DeliveryTests(unittest.TestCase):
     def test_draft_saves_review_contact_and_signin_from_the_environment_or_names_what_is_missing(self):
         release, adapter = {"build": "108"}, Mock()
         adapter.sync_review_contact.return_value = {"state": "review_contact_verified"}
-        adapter.sync_review_signin.side_effect = lambda release, required, signin=None: {
-            "state": "review_signin_saved" if required else "review_signin_not_required"}
+        adapter.sync_review_signin.side_effect = lambda release, required, signin=None: (
+            {"state": "review_signin_saved", "password": "sent_not_read_back"} if required
+            else {"state": "review_signin_not_required"})
         contact = {"STOREGATE_REVIEW_CONTACT_FIRST_NAME": "Test", "STOREGATE_REVIEW_CONTACT_LAST_NAME": "Person",
                    "STOREGATE_REVIEW_CONTACT_PHONE": "+15005550006", "STOREGATE_REVIEW_CONTACT_EMAIL": "tester@example.com"}
         signin = {"STOREGATE_REVIEW_SIGNIN_NAME": "reviewer@example.com", "STOREGATE_REVIEW_SIGNIN_PASSWORD": "dummy-pass"}
@@ -1356,7 +1505,8 @@ class DeliveryTests(unittest.TestCase):
             adapter.sync_review_signin.assert_called_once_with(release, False)
         with patch.dict(os.environ, {**contact, **signin}, clear=True), patch("storegate.review_access", return_value=True):
             result = sync_apple_review(adapter, release, {})
-            self.assertEqual(result, {"review_contact": "review_contact_verified", "review_signin": "review_signin_saved"})
+            self.assertEqual(result, {"review_contact": "review_contact_verified", "review_signin": "review_signin_saved",
+                                      "review_signin_password": "sent_not_read_back"})
             for value in (*contact.values(), *signin.values()):
                 self.assertNotIn(value, json.dumps(result))
 

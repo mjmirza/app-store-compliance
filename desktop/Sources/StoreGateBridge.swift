@@ -1,6 +1,26 @@
 import Darwin
 import Foundation
 
+/// 実行中の1つの呼び出しを止める手がかり。画面の「中止」が使う。止めた呼び出しは「結果不明」として返る。
+final class StoreGateCallControl: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    init() {}
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 /// 配信エンジン（delivery/storegate.py）を呼ぶ窓口。
 ///
 /// 呼ぶたびに Python を起動する待ち時間を省くため、`storegate.py worker` を常駐させて使い回す。守ること:
@@ -8,12 +28,15 @@ import Foundation
 /// - 要求が届かなかったと確かなとき（書き込めなかった、起動の合図が来なかった）だけ、別のワーカーか単発の起動で実行する。
 /// - 長い処理（ビルドなど）の間も、ほかの呼び出しは別のワーカーで並行して進む。
 /// - 終わるときに実行中の処理を止めない。待機中のワーカーの入力を閉じ、ワーカーは自分で終わる。
+/// - 応答はコマンドごとの上限時間まで待つ。過ぎたときと「中止」のときは処理を止め、結果不明として返す。
 final class StoreGateBridge: @unchecked Sendable {
     static let shared = StoreGateBridge()
 
     struct Settings: Sendable {
-        /// Python を起動するコマンド。末尾に storegate.py と引数が続く。
-        var launcher = ["/usr/bin/env", "python3"]
+        /// Python を起動するコマンド。末尾に storegate.py と引数が続く。PATH で別の Python が選ばれないよう、
+        /// システムの Python を決め打ちし、Python の環境変数（-E）と利用者の site-packages（-s）を読まない。
+        /// -I は使わない。-I はスクリプトのフォルダも sys.path から外し、storegate.py が隣のモジュールを読めなくなる。
+        var launcher = ["/usr/bin/python3", "-E", "-s", "-B", "-u"]
         /// 起動の合図（1行目）を待つ時間。過ぎたら単発の起動に切り替える。
         var handshakeTimeout: TimeInterval = 15
         /// 合図が来なかった後、常駐を試さずに単発で起動する期間。
@@ -28,6 +51,10 @@ final class StoreGateBridge: @unchecked Sendable {
         var maxAnswerBytes = 256 * 1024 * 1024
         /// 入力を閉じた後、自分で終わるのを待つ時間。過ぎたら終了を求める。
         var exitGrace: TimeInterval = 30
+        /// 応答の上限時間を、コマンドから決める代わりに一律にする（確認用）。
+        var timeLimitOverride: TimeInterval?
+        /// 応答を待つ間に「中止」を確かめる間隔。
+        var cancelPollInterval: TimeInterval = 0.2
     }
 
     struct Snapshot: Equatable, Sendable {
@@ -36,7 +63,73 @@ final class StoreGateBridge: @unchecked Sendable {
         var oneShots = 0
     }
 
-    static let interruptedMessage = "配信エンジンの応答が途中で途切れました。処理が実行されたかどうか分からないため、自動ではやり直していません。一覧を読み直して状態を確かめてから、必要なら実行し直してください。"
+    /// 結果が分からなくなった理由。
+    enum UnknownReason: Sendable {
+        case interrupted, timedOut, cancelled, unreadable
+    }
+
+    static let interruptedMessage = unknownOutcomeMessage(.interrupted, arguments: [])
+
+    /// 配信エンジンを起動できなかったとき。起動していないので、処理は実行されていない。
+    static let launchFailureMessage = "配信エンジンを起動できませんでした。処理は実行していません。Xcodeのコマンドラインツール（/usr/bin/python3）とアプリの同梱ファイルを確認してください。"
+
+    /// 応答の上限時間。配信エンジン側の上限（ビルド・登録したテスト・撮影は7200秒、Transporterの送信は3600秒）が
+    /// 先に切れて結果を記録できるよう、後始末の5分を足す。`resume --run` は、ビルド・テスト・送信を続けて行うことがある。
+    /// 全アプリの `prepare` は、1アプリにつき最大で約9分（ガード180秒・掲載文の点検240秒・ビルド前検査120秒）かかる。
+    static func timeLimit(for arguments: [String]) -> TimeInterval {
+        let cleanup: TimeInterval = 300
+        switch arguments.first ?? "" {
+        case "build", "qa", "capture":
+            return 7200 + cleanup
+        case "resume" where arguments.contains("--run"):
+            return 7200 + 7200 + 3600 + cleanup
+        case "upload-build":
+            return 3600 + cleanup
+        case "prepare" where arguments.count < 2:
+            return 4 * 3600
+        case "preflight" where arguments.contains("--store"):
+            return 600
+        case "prepare", "check", "draft", "resume":
+            return 1800
+        case "submit", "publish", "review-draft", "review-signin", "review-contact", "data-safety", "store-status",
+             "verify-publication", "import-qa":
+            return 600
+        default:
+            return 300
+        }
+    }
+
+    /// ストアに書き込むことがあるコマンド（delivery/storegate.py でストアの状態を変えるもの）。応答を受け取れなかったときは、
+    /// 送られたかどうか分からないので、やり直しを勧めずにストアの照会を勧める。`submit`・`publish` は承認がないと内容の
+    /// 表示だけだが、承認の有無を取り違えないよう、どちらも書き込みとして扱う。
+    static func writesToStore(_ arguments: [String]) -> Bool {
+        let command = arguments.first ?? ""
+        if ["submit", "publish", "upload-build", "draft", "review-draft", "review-signin", "review-contact"].contains(command) {
+            return true
+        }
+        if command == "data-safety" { return arguments.contains("--send") }
+        if command == "resume" { return arguments.contains("--run") }
+        return false
+    }
+
+    /// 結果が分からないときの言葉。ストアに書くコマンドでは「結果不明」とし、やり直しではなく照会を勧める。
+    static func unknownOutcomeMessage(_ reason: UnknownReason, arguments: [String], limit: TimeInterval = 0) -> String {
+        let lead: String
+        switch reason {
+        case .interrupted: lead = "配信エンジンの応答が途中で途切れました。"
+        case .timedOut: lead = "配信エンジンが上限時間（\(Int((limit / 60).rounded(.up)))分）を過ぎても応答しなかったため、処理を止めました。"
+        case .cancelled: lead = "処理を中止しました。"
+        case .unreadable: lead = "配信エンジンの応答を読み取れませんでした。"
+        }
+        if writesToStore(arguments) {
+            return lead + "結果不明です。ストアに送られたかどうか分かりません。同じ操作をやり直さず、先に状況を照会してください（「審査と公開の状況を取得」か、ストアの管理画面）。"
+        }
+        return lead + "処理が実行されたかどうか分からないため、自動ではやり直していません。一覧を読み直して状態を確かめてから、必要なら実行し直してください。"
+    }
+
+    private static func unknownAnswer(_ reason: UnknownReason, _ arguments: [String], _ limit: TimeInterval) -> Data {
+        errorAnswer(unknownOutcomeMessage(reason, arguments: arguments, limit: limit), outcome: "unknown")
+    }
 
     private struct Key: Hashable {
         let script: String
@@ -48,6 +141,7 @@ final class StoreGateBridge: @unchecked Sendable {
         case ended
         case timedOut
         case tooLarge
+        case cancelled
     }
 
     private let settings: Settings
@@ -72,13 +166,20 @@ final class StoreGateBridge: @unchecked Sendable {
     }
 
     /// `storegate.py --workspace <workspace> <arguments>` の応答（JSON 1つ）を返す。
-    /// 応答が途切れたときや単発の起動が何も返さなかったときは、`error` を持つ JSON を返す。
-    func call(script: String, workspace: String, arguments: [String]) throws -> Data {
+    /// 応答が途切れたとき、上限時間を過ぎたとき、`control` で中止したときは、`error` と `"outcome": "unknown"` を持つ
+    /// JSON を返す。単発の起動が何も返さなかったときは `error` を持つ JSON を返す。
+    /// 例外を投げるのは、配信エンジンを起動できなかったとき（処理は実行されていない）だけ。
+    func call(script: String, workspace: String, arguments: [String], control: StoreGateCallControl? = nil) throws -> Data {
         let key = Key(script: script, workspace: workspace)
         var request = try JSONSerialization.data(withJSONObject: ["args": arguments])
         request.append(0x0A)
+        let limit = settings.timeLimitOverride ?? Self.timeLimit(for: arguments)
+        let deadline = Date().addingTimeInterval(limit)
+        if control?.isCancelled == true {
+            return Self.errorAnswer("処理を中止しました。まだ何も実行していません。")
+        }
         if usesOneShot(key) {
-            return try runOneShot(key, arguments)
+            return try runOneShot(key, arguments, deadline: deadline, limit: limit, control: control)
         }
         // 書き込めなかった要求は、どのワーカーにも届いていない。別のワーカーで1回だけ試す。
         for _ in 0..<2 {
@@ -87,23 +188,28 @@ final class StoreGateBridge: @unchecked Sendable {
                 worker = try checkout(key)
             } catch {
                 startOneShotPeriod(key)
-                return try runOneShot(key, arguments)
+                return try runOneShot(key, arguments, deadline: deadline, limit: limit, control: control)
             }
             guard worker.send(request) else {
                 worker.retire(grace: settings.exitGrace)
                 continue
             }
             do {
-                let answer = try worker.readLine(deadline: nil, maxBytes: settings.maxAnswerBytes)
+                let answer = try worker.readLine(deadline: deadline, maxBytes: settings.maxAnswerBytes, control: control,
+                                                 pollInterval: settings.cancelPollInterval)
                 checkin(worker, key)
                 return answer
+            } catch let failure as Failure where failure == .timedOut || failure == .cancelled {
+                // 上限を過ぎた・中止した処理は止める。どこまで実行されたか分からないので、やり直さない。
+                worker.stop()
+                return Self.unknownAnswer(failure == .timedOut ? .timedOut : .cancelled, arguments, limit)
             } catch {
                 // 要求は届いている。実行されたかどうか分からないので、二重に実行しないよう、やり直さない。
                 worker.retire(grace: settings.exitGrace)
-                return Self.errorAnswer(Self.interruptedMessage)
+                return Self.unknownAnswer(.interrupted, arguments, limit)
             }
         }
-        return try runOneShot(key, arguments)
+        return try runOneShot(key, arguments, deadline: deadline, limit: limit, control: control)
     }
 
     /// 待機中のワーカーの入力を閉じる。実行中のワーカーは、応答を返した後に閉じる。以後の呼び出しは新しいワーカーを起こす。
@@ -209,8 +315,14 @@ final class StoreGateBridge: @unchecked Sendable {
 
     // MARK: - 単発の起動
 
+    private final class OutputBox: @unchecked Sendable {
+        var data = Data()
+    }
+
     /// 1回だけ起動して応答を読む。標準入力は空にする（入力を読むコマンドがアプリの入力を待たないように）。
-    private func runOneShot(_ key: Key, _ arguments: [String]) throws -> Data {
+    /// 上限時間を過ぎたときと中止したときは、処理を止めて結果不明を返す。
+    private func runOneShot(_ key: Key, _ arguments: [String], deadline: Date, limit: TimeInterval,
+                            control: StoreGateCallControl?) throws -> Data {
         lock.lock()
         counts.oneShots += 1
         lock.unlock()
@@ -222,25 +334,65 @@ final class StoreGateBridge: @unchecked Sendable {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
-        let result = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        try? output.fileHandleForReading.close()
+        // 出力は別のスレッドで最後まで読み、その間に中止と上限時間を確かめる。
+        let reader = output.fileHandleForReading
+        let box = OutputBox()
+        let read = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .userInitiated).async {
+            box.data = reader.readDataToEndOfFile()
+            read.signal()
+        }
+        var stopped: UnknownReason?
+        while read.wait(timeout: .now() + settings.cancelPollInterval) == .timedOut {
+            if control?.isCancelled == true {
+                stopped = .cancelled
+            } else if Date() >= deadline {
+                stopped = .timedOut
+            }
+            if stopped != nil { break }
+        }
+        if let stopped {
+            process.terminate()
+            if exited.wait(timeout: .now() + 5) == .timedOut, process.isRunning {
+                _ = kill(process.processIdentifier, SIGKILL)
+                _ = exited.wait(timeout: .now() + 5)
+            }
+            return Self.unknownAnswer(stopped, arguments, limit)
+        }
+        _ = exited.wait(timeout: .now() + 30)
+        try? reader.close()
+        let result = box.data
         if result.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) {
-            return Self.errorAnswer("配信エンジンから応答がありませんでした（終了コード \(process.terminationStatus)）。Python 3と保存先を確認してください。")
+            let status = process.isRunning ? "不明" : String(process.terminationStatus)
+            return Self.errorAnswer("配信エンジンから応答がありませんでした（終了コード \(status)）。Python 3と保存先を確認してください。")
         }
         return result
     }
 
-    private static func environment() -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+    /// 起動時に読まれ、別のコードを読み込ませる変数。Python の変数（PYTHON*）と動的リンカの差し込み（DYLD_*）は前方一致で外す。
+    static let removedVariables: Set<String> = ["BASH_ENV", "ENV", "__PYVENV_LAUNCHER__", "VIRTUAL_ENV"]
+
+    /// 配信エンジンに渡す環境。PATH・道具の場所（JAVA_HOME、ANDROID_HOME など）・STOREGATE_*・認証ランナーが渡す変数
+    /// （プロファイルの auth_env など、名前は利用者が決める）は残す。外すのは、Python や子のシェルに別のコードを
+    /// 読み込ませる変数だけ: PYTHON*（PYTHONPATH、PYTHONHOME、PYTHONSTARTUP、PYTHONINSPECT など）、仮想環境の指定、
+    /// DYLD_*、bash・sh が起動時に読むファイル（BASH_ENV、ENV）。
+    static func environment(from inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        var environment = inherited.filter { key, _ in
+            !key.hasPrefix("PYTHON") && !key.hasPrefix("DYLD_") && !removedVariables.contains(key)
+        }
+        // 子の Python（scripts/*.py）も、署名したアプリの中に __pycache__ を作らない。
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["PYTHONUNBUFFERED"] = "1"
         return environment
     }
 
-    static func errorAnswer(_ message: String) -> Data {
-        (try? JSONSerialization.data(withJSONObject: ["error": message])) ?? Data(#"{"error":"配信エンジンの応答を作れませんでした。"}"#.utf8)
+    static func errorAnswer(_ message: String, outcome: String? = nil) -> Data {
+        var object = ["error": message]
+        if let outcome { object["outcome"] = outcome }
+        return (try? JSONSerialization.data(withJSONObject: object)) ?? Data(#"{"error":"配信エンジンの応答を作れませんでした。"}"#.utf8)
     }
 
     // MARK: - 常駐ワーカー
@@ -313,8 +465,10 @@ final class StoreGateBridge: @unchecked Sendable {
             }
         }
 
-        /// 改行までの1行。`deadline` がなければ、処理が終わるまで待つ（ビルドは何十分もかかる）。
-        func readLine(deadline: Date?, maxBytes: Int) throws -> Data {
+        /// 改行までの1行。`deadline` を過ぎたら `timedOut`、`control` で中止したら `cancelled` を投げる。
+        /// `deadline` がなければ、処理が終わるまで待つ。
+        func readLine(deadline: Date?, maxBytes: Int, control: StoreGateCallControl? = nil,
+                      pollInterval: TimeInterval = 0.2) throws -> Data {
             let descriptor = output.fileDescriptor
             var chunk = [UInt8](repeating: 0, count: 64 * 1024)
             while true {
@@ -326,11 +480,13 @@ final class StoreGateBridge: @unchecked Sendable {
                 }
                 scanned = buffer.count
                 if buffer.count > maxBytes { throw Failure.tooLarge }
-                if let deadline {
-                    let remaining = deadline.timeIntervalSinceNow
+                if control?.isCancelled == true { throw Failure.cancelled }
+                if deadline != nil || control != nil {
+                    let remaining = deadline?.timeIntervalSinceNow ?? .infinity
                     if remaining <= 0 { throw Failure.timedOut }
+                    let slice = control == nil ? min(remaining, 60) : min(remaining, pollInterval)
                     var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-                    let ready = poll(&poller, 1, Int32(min(remaining * 1000, 60_000)) + 1)
+                    let ready = poll(&poller, 1, Int32(slice * 1000) + 1)
                     if ready < 0 && errno != EINTR { throw Failure.ended }
                     if ready <= 0 { continue }
                 }

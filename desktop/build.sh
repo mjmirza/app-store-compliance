@@ -66,8 +66,12 @@ build_app() {
   sync_file "$repo/delivery/compose_render.swift" "$resources/delivery/compose_render.swift"
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
+    # 検証してからコピーする。通らなければコピー先を消し、次の実行で検証が飛ばされないようにする。
+    if ! python3 "$repo/scripts/validate-privacy-manifest.py" "$here/Resources/PrivacyInfo.xcprivacy"; then
+      rm -f "$privacy_dst"
+      return 1
+    fi
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$privacy_dst"
-    python3 "$repo/scripts/validate-privacy-manifest.py" "$privacy_dst"
   fi
   mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
   sync_file "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/SKILL.md"
@@ -116,6 +120,9 @@ case "${1:-}" in
     swift_build "$here/Sources/StoreGateBridge.swift" "$here/Sources/ThumbnailCache.swift" \
       "$here/Tests/BridgeAndThumbnailChecks.swift" -o "$build/BridgeAndThumbnailChecks"
     "$build/BridgeAndThumbnailChecks"
+    swift_build "$here/Sources/DeliveryCommandText.swift" \
+      "$here/Tests/DeliveryCommandTextChecks.swift" -o "$build/DeliveryCommandTextChecks"
+    "$build/DeliveryCommandTextChecks"
     ;;
   "")
     build_app
