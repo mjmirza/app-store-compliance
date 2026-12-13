@@ -155,7 +155,8 @@ Then work from `update-status <ID>`: read every `browser` item in one pass over 
 
 - Captions: the person writes them in `listing/<platform>/<locale>/screenshot_captions.json`. A missing language or headline stops the run and is named. Never fill one in, copy it from another language or picture, or machine-translate it; ask the person for the text.
 - Stops: wording the listing audit marks high, a price, contrast below WCAG 2.1, text under StoreGate's size floor, text that does not fit (it is never cut), a character the font cannot draw, Google Play's 20% text share, and a size the store does not take. Fix the copy or the template, not the check. Warnings (emoji, ALL CAPS, words Google asks to avoid, a frame on Google Play pictures, an enlarged capture) and counts go to the person as they are.
-- Look: open every written picture before calling it done. The command cannot tell whether the framed screen is the one the person meant.
+- Look: open every written picture before calling it done, or show the person `contact-sheet.html`. The command cannot tell whether the framed screen is the one the person meant. A small app screen (under StoreGate's 35% guide) and a capture that is nearly one colour are warned, not stopped.
+- Import: `device-capture import <ID> --from <render folder>` takes the folder only as `compose-sheet.json` and each `NN.compose.json` say. Pass `--reviewed` only after the person has looked at the contact sheet; one value takes the whole sheet. Never add, edit or rename a picture in that folder: the import refuses it. `resume` turns the screenshots check `stale` when a capture, a caption or the template changed after the import; compose again and replace the picture.
 - Drawing needs macOS; the first run compiles a helper into the workspace after the memory and running-build checks. Never stop another process to make room.
 
 ## Do store procedures through browser use
