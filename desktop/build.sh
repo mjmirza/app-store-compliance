@@ -62,7 +62,7 @@ build_app() {
   build_icon
   sync_file "$here/Resources/audit_bridge.py" "$resources/audit_bridge.py"
   sync_files_to_dir "$resources/delivery" \
-    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog}.py
+    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text}.py
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
     # 検証してからコピーする。通らなければコピー先を消し、次の実行で検証が飛ばされないようにする。

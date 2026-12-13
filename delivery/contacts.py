@@ -7,7 +7,8 @@ store screen. Facts about each screen come from data/store-contacts.json, each t
 was read; an entry that was not read states nothing."""
 import json
 from pathlib import Path
-import re
+
+import privacy_text
 
 DATA = Path(__file__).resolve().parent.parent / "data" / "store-contacts.json"
 
@@ -157,5 +158,6 @@ def notes(values, app=None):
 
 
 def check_text(text):
-    """True when the text holds something that looks like an email address. Used to refuse answers, never to store them."""
-    return bool(re.search(r"[^\s@]+@[^\s@]+", text or ""))
+    """True when the text holds something that looks like an email address, also disguised (＠, %40, "at … dot").
+    Used to refuse answers, never to store them."""
+    return "email" in privacy_text.kinds(text)

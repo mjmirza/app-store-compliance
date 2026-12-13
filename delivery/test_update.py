@@ -174,7 +174,10 @@ class UpdateTests(unittest.TestCase):
 
     def test_notes_with_contacts_and_unsigned_device_results_are_refused(self):
         self.adopt()
-        for item, note in (("store.review_info", "someone@example.org に変更"), ("device.overwrite_update", "引き継げた")):
+        for item, note in (("store.review_info", "someone@example.org に変更"), ("store.review_info", "someone＠example.org"),
+                           ("store.review_info", "someone (at) example (dot) org"), ("store.review_info", "HTTPS://example.org"),
+                           ("store.review_info", "電話 03-1234-5678"), ("store.review_info", "pw=abc"),
+                           ("device.overwrite_update", "引き継げた")):
             with self.assertRaises(ValueError):
                 self.record(item, note=note)
         with self.assertRaises(ValueError):
