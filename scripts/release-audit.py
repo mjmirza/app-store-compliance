@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""Release readiness audit. Usage. release-audit.py <app-dir> [--metadata <pulled-listing-dir>]
+"""Release readiness audit. Usage. release-audit.py <app-dir> [--metadata <pulled-listing-dir>] [--self-check]
 Exit 2 blocked on a critical or high finding, 3 incomplete (including manual review), 1 bad input.
+--self-check first runs the playbook's own data validation and test suites, which takes minutes. Without it the
+audit scans the app only; CI runs those suites itself. In a self-check a maintenance check that depends on today's
+date is a warning (validate.py --user-audit), so the calendar alone never stops an app audit.
 This report does not import manual evidence and cannot certify a release as ready."""
 
 import os
@@ -382,8 +385,54 @@ def find_affected_files(target_dir, patterns_dict):
     return affected
 
 
+def self_check_playbook():
+    """The playbook's own validation and tests, run only with --self-check. Returns 0 or 1."""
+    print("Step 1 of 2. Checking the playbook itself first. This takes several minutes, about ten in a full checkout "
+          "where the guard's own tests run too.", flush=True)
+
+    # --user-audit keeps a maintenance check that depends on today's date (a passed deadline with no
+    # absorbed_into) a warning, so an app audit is never stopped by the calendar. CI runs validate.py without it.
+    val_code, val_out, val_err = run_command(["python3", "scripts/validate.py", "--user-audit"])
+    if val_code != 0:
+        print("  ERROR: validate.py failed")
+        print(val_out)
+        print(val_err)
+        return 1
+    dated = [ln.strip() for ln in val_out.splitlines() if "a warning in a user audit" in ln]
+    if dated:
+        print(f"  The playbook's data has {len(dated)} maintenance warning(s) for its maintainers. The audit continues.")
+        for ln in dated:
+            print(f"    {ln}")
+
+    guard_test = os.path.join(ROOT, "agent-os", "hooks", "storegate-guard-test.sh")
+    if os.path.isfile(guard_test):
+        guard_test_code, guard_test_out, guard_test_err = run_command(["bash", guard_test])
+        if guard_test_code != 0:
+            print("  ERROR: compliance guard tests failed")
+            print(guard_test_out)
+            print(guard_test_err)
+            return 1
+    else:
+        print("  The guard's own tests ship only with the repository, skipped in this installed copy.")
+
+    meta_test_code, meta_test_out, meta_test_err = run_command(
+        ["bash", "scripts/metadata-audit-test.sh"]
+    )
+    if meta_test_code != 0:
+        print("  ERROR: metadata audit tests failed")
+        print(meta_test_out)
+        print(meta_test_err)
+        return 1
+
+    print("Internal validation and test engines passed successfully.")
+    print("")
+    return 0
+
+
 def main():
     args = sys.argv[1:]
+    self_check = "--self-check" in args
+    args = [a for a in args if a != "--self-check"]
     meta_dir = None
     if "--metadata" in args:
         i = args.index("--metadata")
@@ -412,41 +461,13 @@ def main():
     print(f"Store listing. {meta_dir or target_dir + ' (pass --metadata to audit a pulled listing)'}")
     print("")
 
-    # --- Step 1. Run Internal Validation and Test Engines ---
-    print("Step 1 of 2. Checking the playbook itself first. This takes about two minutes.", flush=True)
-
-    val_code, val_out, val_err = run_command(["python3", "scripts/validate.py"])
-    if val_code != 0:
-        print("  ERROR: validate.py failed")
-        print(val_out)
-        print(val_err)
-        return 1
-
-    guard_test = os.path.join(ROOT, "agent-os", "hooks", "storegate-guard-test.sh")
-    if os.path.isfile(guard_test):
-        guard_test_code, guard_test_out, guard_test_err = run_command(["bash", guard_test])
-        if guard_test_code != 0:
-            print("  ERROR: compliance guard tests failed")
-            print(guard_test_out)
-            print(guard_test_err)
-            return 1
+    if self_check:
+        code = self_check_playbook()
+        if code:
+            return code
+        print("Step 2 of 2. Scanning your app...", flush=True)
     else:
-        print("  The guard's own tests ship only with the repository, skipped in this installed copy.")
-
-    meta_test_code, meta_test_out, meta_test_err = run_command(
-        ["bash", "scripts/metadata-audit-test.sh"]
-    )
-    if meta_test_code != 0:
-        print("  ERROR: metadata audit tests failed")
-        print(meta_test_out)
-        print(meta_test_err)
-        return 1
-
-    print("Internal validation and test engines passed successfully.")
-    print("")
-
-    # --- Step 2. Execute Compliance Scanners ---
-    print("Step 2 of 2. Scanning your app...", flush=True)
+        print("Scanning your app. The playbook's own tests are not run here; pass --self-check to run them first.", flush=True)
 
     # Run the compliance guard
     guard_code, guard_out, guard_err = run_command(["bash", guard_path, target_dir])

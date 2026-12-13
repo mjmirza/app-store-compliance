@@ -25,6 +25,7 @@ import testers
 from preflight import tool_checks
 from suggest import suggestions
 import dependencies
+import privacy_text
 
 DRAFT_ID = "start:draft"
 PLATFORMS = ("ios", "android", "macos")
@@ -41,7 +42,6 @@ COMING_SOON = (
 )
 WAITING = {code: label for _, stores in COMING_SOON for code, label in stores}
 PLATFORM_CHOICE = "対象ストアは ios, android, macos から選んでください。"
-SECRET_LIKE = re.compile(r"[@]|https?:|\+\d|\d{2,}[- ]\d{2,}[- ]\d{3,}")
 YES_NO = (("yes", "はい"), ("no", "いいえ"))
 METHODS = (("flutter", "Flutter"), ("xcode", "Xcode（ネイティブiOS/macOS）"), ("gradle", "Gradle（ネイティブAndroid）"),
            ("ci", "CIが署名済み成果物を作る"))
@@ -270,8 +270,13 @@ def clean(key, value, values=None):
     if not isinstance(value, str) or len(value) > (2000 if key == "products" else 300) or any(not c.isprintable() for c in value):
         raise ValueError("回答の形式を確認してください。")
     value = value.strip()
-    if key.startswith("contact_") and contacts.check_text(value):
-        raise ValueError(contacts.ADDRESS_ERROR)
+    # The app folder is a path the person picked, not an answer about a person; every other answer is refused
+    # when it looks like an address, a phone number, a URL or a secret, and the message never repeats it.
+    found = () if key == "repo" else privacy_text.kinds(value)
+    if found:
+        if key.startswith("contact_") and "email" in found:
+            raise ValueError(contacts.ADDRESS_ERROR)
+        raise ValueError(privacy_text.refusal(found, FIELDS[key]["title"]))
     if value in ("", PENDING):
         return PENDING
     options = {option["value"] for option in FIELDS[key]["options"]}
@@ -290,7 +295,7 @@ def clean(key, value, values=None):
         value = ",".join(chosen)
     elif key == "name":
         least = 2 if set(APPLE) & set(platforms_of(values)) else 1
-        if SECRET_LIKE.search(value) or "/" in value or not least <= len(value) <= 30:
+        if "/" in value or not least <= len(value) <= 30:
             raise ValueError("アプリ名は30文字以内（App Storeは2文字以上）で、連絡先やURLを入れないでください。")
     elif key == "bundle":
         problem = bundle_problem(value, bundle_platforms(values))
@@ -310,7 +315,7 @@ def clean(key, value, values=None):
             raise ValueError("カテゴリは PRODUCTIVITY のようなIDを、主・副の順に2つまで、カンマ区切りで入力してください。")
         value = ",".join(chosen)
     elif key == "copyright_holder":
-        if SECRET_LIKE.search(value) or len(value) > 100:
+        if len(value) > 100:
             raise ValueError("権利者名は100文字以内で、連絡先やURLを入れないでください。")
     elif key == "distribution_countries":
         value = regions.parse_countries(value)
