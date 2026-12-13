@@ -62,7 +62,8 @@ build_app() {
   build_icon
   sync_file "$here/Resources/audit_bridge.py" "$resources/audit_bridge.py"
   sync_files_to_dir "$resources/delivery" \
-    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text}.py
+    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text,compose,compose_helper,compose_layout}.py
+  sync_file "$repo/delivery/compose_render.swift" "$resources/delivery/compose_render.swift"
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
     # 検証してからコピーする。通らなければコピー先を消し、次の実行で検証が飛ばされないようにする。
@@ -88,7 +89,7 @@ build_app() {
   fi
   sync_files_to_dir "$resources/data" \
     "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
-    "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json"
+    "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json" "$repo/data/store-screenshot-composition.json"
   sync_files_to_dir "$resources" "$repo/LICENSE" "$repo/NOTICE"
   local plist_dst="$bundle/Contents/Info.plist"
   if [[ ! -f "$plist_dst" || "$here/Info.plist" -nt "$plist_dst" ]]; then
