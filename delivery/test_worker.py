@@ -1,0 +1,323 @@
+"""The resident worker the macOS app keeps open (`storegate.py worker`, read by StoreGateBridge.swift).
+
+What must hold: the first line says the worker is ready; every request line gets exactly one answer line; nothing a
+command does (print, read the input, start a child process, change the environment, set a signal handler, raise
+SystemExit) can corrupt an answer, swallow the next request or leak into the next request; a request cut off before its
+newline is never run."""
+import io
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import storegate
+
+ROOT = Path(__file__).resolve().parent
+SCRIPT = ROOT / "storegate.py"
+
+
+def lines(payloads):
+    return b"".join((item if isinstance(item, bytes) else json.dumps(item, ensure_ascii=False).encode()) + b"\n"
+                    for item in payloads)
+
+
+class InProcessWorkerTests(unittest.TestCase):
+    """serve_worker on byte streams: fast, and able to stand in for a command that misbehaves."""
+
+    def serve(self, raw, workspace):
+        answers = io.BytesIO()
+        code = storegate.serve_worker(Path(workspace), io.BytesIO(raw), answers)
+        return code, [json.loads(line) for line in answers.getvalue().splitlines()]
+
+    def test_hello_first_then_one_answer_per_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            code, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
+        self.assertEqual(code, 0)
+        self.assertEqual(answers[0], storegate.WORKER_HELLO)
+        self.assertEqual(answers[1:], [{"legacy": [], "releases": []}] * 2)
+
+    def test_bad_requests_are_answered_and_the_worker_goes_on(self):
+        bad = [b"{not json", b"\xff\xfe", b"[1, 2]", {"args": "list"}, {"args": []}, {"args": ["list", 3]},
+               {"args": ["list"], "workspace": 3}, {"args": ["list"], "workspace": "  "},
+               {"args": ["no-such-command"]}, {"args": ["list", "--help"]}, {"args": ["worker"]}]
+        with tempfile.TemporaryDirectory() as folder:
+            code, answers = self.serve(lines([*bad, {"args": ["list"]}]), folder)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(answers), 1 + len(bad) + 1)
+        for answer in answers[1:-1]:
+            self.assertIsInstance(answer.get("error"), str)
+            self.assertTrue(answer["error"])
+        self.assertIn("invalid choice", answers[9]["error"])
+        self.assertIn("--help", answers[10]["error"])
+        self.assertEqual(answers[-1], {"legacy": [], "releases": []})
+
+    def test_blank_lines_get_no_answer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            _, answers = self.serve(b"\n   \n" + lines([{"args": ["list"]}]), folder)
+        self.assertEqual(len(answers), 2)
+
+    def test_a_request_cut_off_before_its_newline_is_never_run(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed") as run:
+            _, answers = self.serve(json.dumps({"args": ["list"]}).encode(), folder)
+        run.assert_not_called()
+        self.assertEqual(answers, [storegate.WORKER_HELLO])
+
+    def test_workspace_of_a_request_overrides_the_default(self):
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            _, answers = self.serve(lines([{"args": ["list"], "workspace": second}]), first)
+            self.assertEqual(answers[1], {"legacy": [], "releases": []})
+            self.assertTrue((Path(second) / "delivery.sqlite3").is_file())
+            self.assertFalse((Path(first) / "delivery.sqlite3").exists())
+
+    def test_database_removed_between_requests_is_created_again(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "delivery.sqlite3"
+            seen = []
+
+            def run(args):
+                seen.append(database.exists())
+                result = original(args)
+                database.unlink()
+                return result
+
+            original = storegate.run_parsed
+            with patch.object(storegate, "run_parsed", side_effect=run):
+                _, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
+        self.assertEqual(answers[1:], [{"legacy": [], "releases": []}] * 2)
+        self.assertEqual(seen, [False, False])
+
+    def test_system_exit_in_a_command_is_answered_and_stops_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(storegate, "run_parsed", side_effect=SystemExit(143)) as run:
+            code, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(answers[1], {"error": storegate.WORKER_STOPPED})
+        self.assertEqual(len(answers), 2)
+
+    def test_keyboard_interrupt_in_a_command_is_answered_and_stops_the_worker(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(storegate, "run_parsed", side_effect=KeyboardInterrupt) as run:
+            _, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(answers[1:], [{"error": storegate.WORKER_STOPPED}])
+
+    def test_an_answer_that_is_not_json_is_reported_not_half_written(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(storegate, "run_parsed", return_value=(0, {"path": Path("/x"), "items": {1, 2}})):
+            _, answers = self.serve(lines([{"args": ["list"]}]), folder)
+        self.assertIn("JSON", answers[1]["error"])
+
+    def test_answers_are_one_line_even_when_text_has_line_breaks(self):
+        payload = {"message": "一行目\n二行目\r\n 三行目"}
+        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", return_value=(0, payload)):
+            answers = io.BytesIO()
+            storegate.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), answers)
+        raw = answers.getvalue().split(b"\n")
+        self.assertEqual(raw[-1], b"")
+        self.assertEqual(len(raw), 3)
+        self.assertEqual(json.loads(raw[1]), payload)
+
+    def test_environment_folder_and_signals_do_not_carry_to_the_next_request(self):
+        before_folder = os.getcwd()
+        before_handler = signal.getsignal(signal.SIGHUP)
+        observed = []
+
+        def run(args):
+            observed.append((os.environ.get("STOREGATE_WORKER_PROBE"), os.getcwd(), signal.getsignal(signal.SIGHUP)))
+            os.environ["STOREGATE_WORKER_PROBE"] = "changed"
+            os.chdir(tempfile.gettempdir())
+            signal.signal(signal.SIGHUP, lambda *_: None)
+            return 0, {"ok": True}
+
+        try:
+            with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", side_effect=run):
+                self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
+        finally:
+            os.environ.pop("STOREGATE_WORKER_PROBE", None)
+            os.chdir(before_folder)
+            signal.signal(signal.SIGHUP, before_handler)
+        self.assertEqual(observed[1], (None, before_folder, before_handler))
+        self.assertNotIn("STOREGATE_WORKER_PROBE", os.environ)
+
+    def test_a_list_default_of_the_reused_parser_is_not_shared(self):
+        seen = []
+
+        def run(args):
+            seen.append(list(args.url))
+            args.url.append("https://example.com/changed")
+            return 0, {"ok": True}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", side_effect=run):
+            self.serve(lines([{"args": ["pages-check"]}, {"args": ["pages-check"]}]), folder)
+        self.assertEqual(seen, [[], []])
+
+    def test_the_parser_is_built_once_per_worker(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(storegate, "build_parser", wraps=storegate.build_parser) as built:
+            self.serve(lines([{"args": ["list"]}] * 3), folder)
+        self.assertEqual(built.call_count, 1)
+
+    def test_a_closed_answer_pipe_ends_the_worker_quietly(self):
+        class Closed(io.BytesIO):
+            def write(self, data):
+                raise BrokenPipeError
+
+        with tempfile.TemporaryDirectory() as folder:
+            code = storegate.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), Closed())
+        self.assertEqual(code, 0)
+
+    def test_one_shot_answer_that_is_not_json_is_still_one_json_line(self):
+        with patch.object(storegate, "parse") as parse, \
+                patch.object(storegate, "run_parsed", return_value=(0, {"value": object()})), \
+                patch("sys.stdout", new_callable=io.StringIO) as out:
+            parse.return_value.command = "list"
+            self.assertEqual(storegate.main(), 0)
+        self.assertIn("JSON", json.loads(out.getvalue())["error"])
+
+
+class ResidentWorkerProcessTests(unittest.TestCase):
+    """The real process, as the macOS app starts it."""
+
+    def spawn(self, workspace, script=SCRIPT, *extra):
+        env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+        return subprocess.Popen([sys.executable, str(script), "--workspace", str(workspace), "worker", *extra],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+
+    def read_line(self, process, timeout=30):
+        """One answer line, or a failure (not a hang) when none comes."""
+        result = []
+        reader = threading.Thread(target=lambda: result.append(process.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout)
+        if reader.is_alive():
+            process.kill()
+            reader.join(5)
+            self.fail(f"the worker gave no answer within {timeout} s")
+        self.assertTrue(result[0].endswith(b"\n"), "the worker closed its answers")
+        return result[0]
+
+    def ask(self, process, payload):
+        process.stdin.write(lines([payload]))
+        process.stdin.flush()
+        return json.loads(self.read_line(process))
+
+    def finish(self, process):
+        process.stdin.close()
+        try:
+            remaining = process.stdout.read()
+            process.wait(timeout=30)
+        finally:
+            process.stdout.close()
+            process.stderr.close()
+        return remaining
+
+    def test_requests_answers_and_end_of_input(self):
+        with tempfile.TemporaryDirectory() as folder:
+            process = self.spawn(folder)
+            self.assertEqual(json.loads(self.read_line(process)), storegate.WORKER_HELLO)
+            self.assertEqual(self.ask(process, {"args": ["list"]}), {"legacy": [], "releases": []})
+            self.assertIn("error", self.ask(process, b"{not json"))
+            self.assertIn("regions", self.ask(process, {"args": ["defaults"]})["defaults"])
+            self.assertEqual(self.finish(process), b"")
+            self.assertEqual(process.returncode, 0)
+
+    def test_a_command_that_reads_standard_input_does_not_take_the_next_request(self):
+        with tempfile.TemporaryDirectory() as folder:
+            process = self.spawn(folder)
+            self.read_line(process)
+            # tester-check reads the addresses from standard input. In the worker it must read nothing, and the
+            # list request written right behind it must still be answered.
+            process.stdin.write(lines([{"args": ["tester-check"]}, {"args": ["list"]}]))
+            process.stdin.flush()
+            checked = json.loads(self.read_line(process))
+            listed = json.loads(self.read_line(process))
+            self.finish(process)
+        self.assertNotIn("error", checked)
+        self.assertEqual(listed, {"legacy": [], "releases": []})
+
+    def test_output_of_a_command_or_its_child_process_never_reaches_the_answers(self):
+        # isolate_worker_streams is what the worker runs first. A print, a write to descriptor 1 and a child process
+        # that inherits descriptor 1 all go to stderr; a child process cannot read the requests either.
+        program = (
+            "import os, subprocess, sys\n"
+            f"sys.path.insert(0, {str(ROOT)!r})\n"
+            "import storegate\n"
+            "requests, answers = storegate.isolate_worker_streams()\n"
+            "print('stray print')\n"
+            "os.write(1, b'stray write\\n')\n"
+            "subprocess.run(['/bin/sh', '-c', 'echo stray child; cat'])\n"
+            "answers.write(requests.readline().upper())\n"
+            "answers.flush()\n"
+        )
+        result = subprocess.run([sys.executable, "-c", program], input=b"request\n", capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b"REQUEST\n")
+        for stray in (b"stray print", b"stray write", b"stray child"):
+            self.assertIn(stray, result.stderr)
+
+    def test_terminate_signal_during_a_command_is_answered_then_the_worker_ends(self):
+        # android_capture turns a terminate signal into SystemExit so it can put the device back. The worker answers
+        # that request and then ends, as a one-shot run would have.
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "slow_engine.py"
+            helper.write_text(
+                "import signal, sys, time\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "import storegate\n"
+                "def slow(args):\n"
+                "    signal.signal(signal.SIGTERM, lambda number, frame: (_ for _ in ()).throw(SystemExit(143)))\n"
+                "    time.sleep(30)\n"
+                "    return 0, {'finished': True}\n"
+                "storegate.run_parsed = slow\n"
+                "sys.exit(storegate.main())\n")
+            process = self.spawn(folder, helper)
+            self.read_line(process)
+            process.stdin.write(lines([{"args": ["list"]}]))
+            process.stdin.flush()
+            time.sleep(1.5)
+            process.send_signal(signal.SIGTERM)
+            answer = json.loads(self.read_line(process))
+            remaining = self.finish(process)
+        self.assertEqual(answer, {"error": storegate.WORKER_STOPPED})
+        self.assertEqual(remaining, b"")
+        self.assertEqual(process.returncode, 0)
+
+    def test_after_a_stop_answer_a_later_request_cannot_be_written(self):
+        # The caller must be able to tell "not delivered" (safe to send elsewhere) from "delivered, never answered".
+        with tempfile.TemporaryDirectory() as folder:
+            helper = Path(folder) / "stopping_engine.py"
+            helper.write_text(
+                "import sys, time\n"
+                "from pathlib import Path\n"
+                f"sys.path.insert(0, {str(ROOT)!r})\n"
+                "import storegate\n"
+                "def stop(args):\n"
+                "    raise SystemExit(143)\n"
+                "storegate.run_parsed = stop\n"
+                "requests, answers = storegate.isolate_worker_streams()\n"
+                f"storegate.serve_worker(Path({folder!r}), requests, answers)\n"
+                "time.sleep(3)\n")  # still running, and still holding the stream, when the next request is written
+            process = self.spawn(folder, helper)
+            self.read_line(process)
+            self.assertEqual(self.ask(process, {"args": ["list"]}), {"error": storegate.WORKER_STOPPED})
+            self.assertIsNone(process.poll())
+            with self.assertRaises(BrokenPipeError):
+                process.stdin.write(lines([{"args": ["list"]}]))
+                process.stdin.flush()
+            process.stdin = None
+            process.kill()
+            process.wait(timeout=30)
+            process.stdout.close()
+            process.stderr.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,34 +2,50 @@
 import json
 import re
 import subprocess
+import sys
 
-import apple_results
 from builds import run
-from stores import Apple, Google, StoreError
+
+
+def __getattr__(name):
+    if name == "apple_results":
+        import apple_results as mod
+        globals()["apple_results"] = mod
+        return mod
+    if name in ("Apple", "Google", "StoreError"):
+        import stores
+        for attr in ("Apple", "Google", "StoreError"):
+            globals()[attr] = getattr(stores, attr)
+        return globals()[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def apple_results_readback(adapter, release, phase, remote):
     """Build processing and App Review, read in the same pass as the version status. A failure here leaves the status
     reading intact and says the results are unconfirmed."""
+    mod = sys.modules[__name__]
+    store_error = mod.StoreError
     try:
-        return apple_results.read(adapter, release, phase, remote)
-    except StoreError as exc:
+        return mod.apple_results.read(adapter, release, phase, remote)
+    except store_error as exc:
         return {"outcome": "unconfirmed", "http_status": exc.status, "message": str(exc)}
     except (KeyError, TypeError, ValueError, AttributeError):
         return {"outcome": "unconfirmed", "message": "ビルド処理と審査の結果を読み取れません。公式画面で対象版を照合してください。"}
 
 
 def store_readback(target, release, phase):
+    mod = sys.modules[__name__]
+    store_error = mod.StoreError
     source = "play_api" if target["platform"] == "android" else "app_store_connect_api"
     try:
         if target["platform"] == "android":
-            remote = Google(target).status(release)
+            remote = mod.Google(target).status(release)
             return {"source": source, "outcome": "observed", "version": release["version"], **remote}
-        adapter = Apple(target)
+        adapter = mod.Apple(target)
         remote = adapter.test_status(release) if phase == "test" else adapter.status(release)
         return {"source": source, "outcome": "observed", "version": release["version"], **remote,
                 "apple_results": apple_results_readback(adapter, release, phase, remote)}
-    except StoreError as exc:
+    except store_error as exc:
         return {"source": source, "outcome": "unconfirmed", "http_status": exc.status, "message": str(exc)}
     except (KeyError, TypeError, ValueError, AttributeError, OSError, subprocess.TimeoutExpired):
         return {"source": source, "outcome": "unconfirmed", "message": "ストアの応答を読み取れません。公式画面で対象版を照合してください。"}

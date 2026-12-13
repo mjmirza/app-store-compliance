@@ -268,7 +268,10 @@ struct SharedDeliveryView: View {
     @State private var showDetails = false
     @State private var showFullReason = false
     @State private var testEntry: TestEntryTarget?
-    @State private var releases: [SharedRelease] = []
+    /// 変わるたびに版を上げ、一覧の並べ替え・絞り込みをやり直させる（変更の経路ごとに上げ忘れないように）。
+    @State private var releases: [SharedRelease] = [] {
+        didSet { releasesRevision &+= 1 }
+    }
     @State private var selectedID: String?
     @State private var busy = false
     @State private var listed = false
@@ -315,6 +318,9 @@ struct SharedDeliveryView: View {
     @State private var query = ""
     @AppStorage("releaseSort") private var sort = ReleaseSort.manual
     @State private var icons: [String: NSImage] = [:]
+    @State private var releasesRevision = 0
+    @State private var cachedVisibleItems: [(id: String, item: ListItem)] = []
+    @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
     @State private var jump = Jump()
@@ -373,12 +379,12 @@ struct SharedDeliveryView: View {
 
     private func loadIcons() async {
         let sources = iconSources
-        let found = await Task.detached {
-            sources.compactMap { source in
-                AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0) }
+        let found = await Task.detached(priority: .utility) {
+            sources.compactMap { source -> (String, String)? in
+                AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0.path) }
             }
         }.value
-        icons = Dictionary(uniqueKeysWithValues: found.compactMap { key, url in NSImage(contentsOf: url).map { (key, $0) } })
+        icons = await ThumbnailCache.shared.loadBatch(items: found, maxPixelSize: 128)
     }
 
     private func status(_ release: SharedRelease) -> (label: String, symbol: String, tone: ReleaseTone) {
@@ -437,18 +443,37 @@ struct SharedDeliveryView: View {
         ["Mac App Store", project.scope.version].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func arranged(_ query: String) -> [(id: String, item: ListItem)] {
+    private struct ArrangeTrigger: Equatable {
+        let releasesRevision: Int
+        let projects: [DeliveryProject]
+        let aliases: [String: String]
+        let order: [String]
+        let sort: ReleaseSort
+        let query: String
+    }
+
+    private var arrangeTrigger: ArrangeTrigger {
+        ArrangeTrigger(releasesRevision: releasesRevision, projects: delivery.workspace.projects,
+                       aliases: aliases.values, order: order.ids, sort: sort, query: query)
+    }
+
+    private func recomputeArranged() {
         let items = listItems
         let byID = Dictionary(items.map { ($0.key.id, $0.item) }, uniquingKeysWith: { first, _ in first })
-        return ReleaseListArrangement.arrange(items.map(\.key), query: query, sort: sort, order: order.ids)
-            .compactMap { key in byID[key.id].map { (key.id, $0) } }
+        let keys = items.map(\.key)
+        let all = ReleaseListArrangement.arrange(keys, query: "", sort: sort, order: order.ids)
+        cachedAllIDs = all.map(\.id)
+        let visibleKeys = query.trimmingCharacters(in: .whitespaces).isEmpty
+            ? all
+            : ReleaseListArrangement.arrange(keys, query: query, sort: sort, order: order.ids)
+        cachedVisibleItems = visibleKeys.compactMap { key in byID[key.id].map { (key.id, $0) } }
     }
 
     /// 絞り込み中は一部しか見えないので、並べ替えは全件が見えるときだけ。
     private var canReorder: Bool { sort == .manual && query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     private func move(from offsets: IndexSet, to destination: Int) {
-        var ids = arranged("").map(\.id)
+        var ids = cachedAllIDs
         ids.move(fromOffsets: offsets, toOffset: destination)
         if !order.set(ids) { message = "並び順を保存できませんでした。保存先を確認してください。" }
     }
@@ -479,10 +504,12 @@ struct SharedDeliveryView: View {
 
     @ViewBuilder private func rowMenu(id: String, app: String) -> some View {
         Button("別名を付ける…") { aliasTarget = AliasTarget(id: id, name: app) }
-        if canReorder, let index = arranged("").firstIndex(where: { $0.id == id }) {
-            Divider()
-            Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
-            Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == arranged("").count - 1)
+        if canReorder {
+            if let index = cachedAllIDs.firstIndex(of: id) {
+                Divider()
+                Button("上へ移動") { move(from: [index], to: index - 1) }.disabled(index == 0)
+                Button("下へ移動") { move(from: [index], to: index + 2) }.disabled(index == cachedAllIDs.count - 1)
+            }
         }
     }
 
@@ -548,12 +575,13 @@ struct SharedDeliveryView: View {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
                 }
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty { listTools }
+                let visibleItems = cachedVisibleItems
                 List(selection: $selectedID) {
-                    ForEach(arranged(query), id: \.id) { entry in
+                    ForEach(visibleItems, id: \.id) { entry in
                         listRow(entry.id, entry.item)
                     }
                     .onMove(perform: canReorder ? { move(from: $0, to: $1) } : nil)
-                    if !query.isEmpty && arranged(query).isEmpty {
+                    if !query.isEmpty && visibleItems.isEmpty {
                         Text("一致するアプリはありません").foregroundStyle(Color.subtle)
                     }
                 }
@@ -648,6 +676,7 @@ struct SharedDeliveryView: View {
         }
         .task { perform(["list"]) }
         .task(id: iconSources) { await loadIcons() }
+        .onChange(of: arrangeTrigger, initial: true) { _, _ in recomputeArranged() }
         .sheet(item: $aliasTarget) { target in
             AliasSheet(original: target.name, save: { aliases.set($0, for: target.id) }, alias: aliases[target.id] ?? "")
         }
@@ -1171,10 +1200,8 @@ struct SharedDeliveryView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
                     ForEach(images) { item in
                         VStack {
-                            if let image = NSImage(contentsOfFile: item.path) {
-                                Image(nsImage: image).resizable().scaledToFit().frame(height: 106)
-                                    .accessibilityLabel("\(item.locale) \(item.slot) \(item.order)枚目")
-                            }
+                            AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220,
+                                           accessibilityLabel: "\(item.locale) \(item.slot) \(item.order)枚目")
                             Text("\(item.locale) · \(item.slot) · \(item.order)").font(.caption)
                         }
                     }
@@ -1418,10 +1445,9 @@ struct SharedDeliveryView: View {
                                 releases[index].workflow?.default_phase = "test"
                             }
                         }
-                        // 打ち上げ状態も保存後の内容に合わせる。
-                        if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
-                           let fresh = try? JSONDecoder().decode(SharedResponse.self, from: data),
-                           let updated = fresh.releases?.first(where: { $0.id == arguments[1] }) {
+                        // 打ち上げ状態も保存後の内容に合わせる（対象1案件のみ取得）。
+                        if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["status", arguments[1]]) }).value,
+                           let updated = try? JSONDecoder().decode(SharedRelease.self, from: data) {
                             releases[index].workflow?.flight = updated.workflow?.flight
                             releases[index].workflow?.journey = updated.workflow?.journey
                             if let phase = updated.workflow?.default_phase { releases[index].workflow?.default_phase = phase }
@@ -1454,14 +1480,42 @@ struct SharedDeliveryView: View {
                             (["submit", "publish"].contains(arguments[0]) && decoded.error == nil) {
                     message = decoded.error ?? String(decoding: first, as: UTF8.self)
                 }
-                let list: SharedResponse
+                let directReleaseCommands: Set<String> = [
+                    "attest", "check", "build", "qa", "capture", "review-finding", "import-qa", "prepare"
+                ]
+                let singleReleaseCommands: Set<String> = [
+                    "intake", "submit", "publish", "store-status", "review-draft", "draft",
+                    "upload-build", "verify-publication", "record-readback"
+                ]
+                let oneRelease = arguments.count >= 2 && releases.contains(where: { $0.id == arguments[1] })
                 if arguments[0] == "list" {
-                    list = decoded
+                    // 応答が途切れたなどで一覧がないときは、いまの表示を消さない（エラーは message に出ている）。
+                    if let listed = decoded.releases { releases = listed }
+                } else if oneRelease,
+                          let index = releases.firstIndex(where: { $0.id == arguments[1] }),
+                          directReleaseCommands.contains(arguments[0]),
+                          decoded.error == nil,
+                          var updated = try? JSONDecoder().decode(SharedRelease.self, from: first) {
+                    updated.start_checks = updated.start_checks ?? releases[index].start_checks
+                    releases[index] = updated
+                } else if oneRelease,
+                          directReleaseCommands.contains(arguments[0]) || singleReleaseCommands.contains(arguments[0]),
+                          let result = try? await Task.detached(operation: { try Self.call(script, folder, ["status", arguments[1]]) }).value,
+                          var updated = try? JSONDecoder().decode(SharedRelease.self, from: result),
+                          updated.id == arguments[1],
+                          let index = releases.firstIndex(where: { $0.id == arguments[1] }) {
+                    updated.start_checks = decoded.resume?.environment ?? updated.start_checks ?? releases[index].start_checks
+                    releases[index] = updated
+                } else if let listed = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
+                          let list = try? JSONDecoder().decode(SharedResponse.self, from: listed),
+                          list.error == nil, let fresh = list.releases {
+                    // 1件の読み直しができなかったときも、全件の読み直しで表示を実際の状態に合わせる。
+                    releases = fresh
                 } else {
-                    let result = try await Task.detached { try Self.call(script, folder, ["list"]) }.value
-                    list = try JSONDecoder().decode(SharedResponse.self, from: result)
+                    // 操作そのものは終わっている。一覧だけ古いままかもしれないことを、操作の結果に添えて伝える。
+                    let stale = "操作は終わりましたが、一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
+                    message = [message, stale].compactMap { $0 }.joined(separator: "\n")
                 }
-                releases = list.releases ?? []
                 if arguments[0] == "release", let intake = decoded.intake {
                     selectedID = intake.id
                     if let index = releases.firstIndex(where: { $0.id == intake.id }) {
@@ -1513,19 +1567,44 @@ struct SharedDeliveryView: View {
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String]) throws -> Data {
-        let process = Process()
-        var environment = ProcessInfo.processInfo.environment
-        environment["PYTHONDONTWRITEBYTECODE"] = "1"
-        process.environment = environment
-        let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["python3", script, "--workspace", folder] + arguments
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        let result = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return result
+        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments)
+    }
+}
+
+/// 掲載画像のサムネイルをバックグラウンドでダウンサンプリング・キャッシュして表示する。
+private struct AsyncThumbnail: View {
+    let path: String
+    let height: CGFloat
+    let maxPixelSize: Int
+    let accessibilityLabel: String
+    @State private var image: NSImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: height)
+                    .accessibilityLabel(accessibilityLabel)
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(0.08))
+                    .frame(height: height)
+                    .accessibilityHidden(true)
+            }
+        }
+        .task(id: fileIdentity) {
+            image = await ThumbnailCache.shared.load(path: path, maxPixelSize: maxPixelSize)
+        }
+    }
+
+    /// 同じパスのまま撮り直した画像も読み直すよう、更新時刻と大きさを含める。
+    private var fileIdentity: String {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: path)
+        let modified = (attributes?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
+        return "\(path)|\(modified)|\(size)"
     }
 }
 
