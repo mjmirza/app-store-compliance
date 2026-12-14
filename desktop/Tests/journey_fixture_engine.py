@@ -3,6 +3,7 @@
 
 保存先に journey-fixture.json がある間だけ差し替え、なければ本物の出力をそのまま返す。
 ui-delay がある間は応答を遅らせ、実行中の表示を確認できるようにする。
+list-fault.json がある間は、`list` の応答をその中身にする。一覧を読めないときの表示を確認する。
 アプリは `worker` で常駐させて使うので、同じ約束（最初の1行が合図、1要求に1行の応答）で答える。
 要求ごとに本物のエンジンを単発で動かすので、常駐側の状態は持ち越さない。
 """
@@ -16,6 +17,7 @@ argv = sys.argv[1:]
 workspace = Path(argv[argv.index("--workspace") + 1])
 real = Path(__file__).with_name("storegate_engine.py")
 fixture = workspace / "journey-fixture.json"
+list_fault = workspace / "list-fault.json"
 
 
 def overlay(output):
@@ -42,6 +44,8 @@ def overlay(output):
 def run(arguments, stdin=None):
     if (workspace / "ui-delay").exists():
         time.sleep(3)
+    if arguments == ["list"] and list_fault.exists():
+        return list_fault.read_bytes(), 0
     result = subprocess.run([sys.executable, str(real), "--workspace", str(workspace), *arguments],
                             capture_output=True, stdin=stdin)
     sys.stderr.buffer.write(result.stderr)

@@ -265,7 +265,7 @@ struct SharedDeliveryView: View {
     }
     @State private var selectedID: String?
     @State private var busy = false
-    @State private var listed = false
+    @State private var listLoad = ListLoadState()
     @State private var message: String?
     @State private var buildLog: String?
     @State private var pending: Approval?
@@ -326,7 +326,11 @@ struct SharedDeliveryView: View {
     @State private var highlighted: String?
 
     /// 読み込み中は進行表示を現在地に出すので残し、案件がないと分かったら出さない。
-    private var hasRail: Bool { !listed || !releases.isEmpty }
+    private var hasRail: Bool { !listLoad.attempted || !releases.isEmpty }
+
+    private var listPlaceholder: ListLoadState.Placeholder {
+        listLoad.placeholder(hasReleases: !releases.isEmpty, hasProjects: !delivery.workspace.projects.isEmpty)
+    }
 
     /// 現在地パネルから中央への移動先。
     private struct Jump: Equatable {
@@ -467,8 +471,11 @@ struct SharedDeliveryView: View {
         cachedVisibleItems = visibleKeys.compactMap { key in byID[key.id].map { (key.id, $0) } }
     }
 
-    /// 絞り込み中は一部しか見えないので、並べ替えは全件が見えるときだけ。
-    private var canReorder: Bool { sort == .manual && query.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// 絞り込み中や読み込めていないときは一部しか見えないので、並べ替えは全件が見えるときだけ。
+    private var canReorder: Bool {
+        sort == .manual && query.trimmingCharacters(in: .whitespaces).isEmpty
+            && !(releases.isEmpty && listLoad.failure != nil)
+    }
 
     private func move(from offsets: IndexSet, to destination: Int) {
         var ids = cachedAllIDs
@@ -645,15 +652,21 @@ struct SharedDeliveryView: View {
                     }
                     if let release = releases.first(where: { $0.id == selectedID }) {
                         details(release)
-                    } else if !listed {
-                        EmptyView()
-                    } else if releases.isEmpty && delivery.workspace.projects.isEmpty {
-                        Text("発射台は、まだ空いています").font(.title2.bold())
-                        Text("アプリを追加すると、乗組員であるあなたのアプリを乗せたロケットが発射台に立ちます。いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
-                            .foregroundStyle(Color.subtle)
-                        LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
                     } else {
-                        Text("左の一覧から、様子を見るアプリを選んでください").foregroundStyle(Color.subtle)
+                        switch listPlaceholder {
+                        case .loading:
+                            EmptyView()
+                        case .unavailable(let reason):
+                            listUnavailable(reason)
+                        case .empty:
+                            Text("発射台は、まだ空いています").font(.title2.bold())
+                                .storeGateCheckID("list-empty")
+                            Text("アプリを追加すると、乗組員であるあなたのアプリを乗せたロケットが発射台に立ちます。いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
+                                .foregroundStyle(Color.subtle)
+                            LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
+                        case .choose:
+                            Text("左の一覧から、様子を見るアプリを選んでください").foregroundStyle(Color.subtle)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1406,6 +1419,26 @@ struct SharedDeliveryView: View {
         }
     }
 
+    /// 一覧を読めなかったとき。空の案内は出さず、読めなかったことと読み直しだけを示す。
+    @ViewBuilder private func listUnavailable(_ reason: String) -> some View {
+        Label("アプリ一覧を読み込めません", systemImage: "exclamationmark.triangle")
+            .font(.title2.bold())
+            .accessibilityAddTraits(.isHeader)
+            .storeGateCheckID("list-unavailable")
+        Text(reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        Text("読み込みに失敗しても、保存したデータは消していません。").foregroundStyle(Color.subtle)
+        Button("読み込みを再試行", systemImage: "arrow.clockwise") { perform(["list"]) }
+            .buttonStyle(.borderedProminent).tint(.storeGateFill)
+            .disabled(busy)
+            .storeGateCheckID("list-retry")
+    }
+
+    /// 一覧の読み込みに失敗した。案件が手元にあれば残して知らせ、なければ理由は中央の表示だけに出す。
+    private func listFailed(_ reason: String) {
+        listLoad.failed(reason)
+        message = releases.isEmpty ? nil : reason + "\n表示しているのは、前に読み込んだ一覧です。"
+    }
+
     private func perform(_ arguments: [String], onFinish: ((String?) -> Void)? = nil) {
         if arguments == ["list"], !listQueue.request(whileBusy: busy) {
             // 実行中に来た読み直し（追加したアプリの反映など）は捨てずに、終わった後に行う。
@@ -1441,7 +1474,6 @@ struct SharedDeliveryView: View {
                 runningControl = nil
                 cancelling = false
                 busy = false
-                if arguments == ["list"] { listed = true }
                 if listQueue.take() { reloadQueuedList() }
             }
             do {
@@ -1542,8 +1574,14 @@ struct SharedDeliveryView: View {
                 ]
                 let oneRelease = arguments.count >= 2 && releases.contains(where: { $0.id == arguments[1] })
                 if arguments[0] == "list" {
-                    // 応答が途切れたなどで一覧がないときは、いまの表示を消さない（エラーは message に出ている）。
-                    if let listed = decoded.releases { releases = listed }
+                    // 応答が途切れたなどで一覧がないときは、いまの表示を消さない。
+                    if decoded.error == nil, let fresh = decoded.releases {
+                        releases = fresh
+                        listLoad.succeeded()
+                    } else {
+                        listFailed(decoded.error
+                            ?? StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: arguments))
+                    }
                 } else if oneRelease,
                           let index = releases.firstIndex(where: { $0.id == arguments[1] }),
                           directReleaseCommands.contains(arguments[0]),
@@ -1559,15 +1597,18 @@ struct SharedDeliveryView: View {
                           let index = releases.firstIndex(where: { $0.id == arguments[1] }) {
                     updated.start_checks = decoded.resume?.environment ?? updated.start_checks ?? releases[index].start_checks
                     releases[index] = updated
-                } else if let listed = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
-                          let list = try? JSONDecoder().decode(SharedResponse.self, from: listed),
-                          list.error == nil, let fresh = list.releases {
-                    // 1件の読み直しができなかったときも、全件の読み直しで表示を実際の状態に合わせる。
-                    releases = fresh
                 } else {
-                    // 操作そのものは終わっている。一覧だけ古いままかもしれないことを、操作の結果に添えて伝える。
-                    let stale = "操作は終わりましたが、一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
-                    message = [message, stale].compactMap { $0 }.joined(separator: "\n")
+                    // 1件の読み直しができなかったときも、全件の読み直しで表示を実際の状態に合わせる。
+                    switch await Self.readList(script, folder) {
+                    case .success(let fresh):
+                        releases = fresh
+                        listLoad.succeeded()
+                    case .failure(let failure):
+                        listLoad.failed(failure.reason)
+                        // 操作そのものは終わっている。一覧だけ古いままかもしれないことを、操作の結果に添えて伝える。
+                        let stale = "操作は終わりましたが、一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
+                        message = [message, stale].compactMap { $0 }.joined(separator: "\n")
+                    }
                 }
                 if arguments[0] == "release", let intake = decoded.intake {
                     selectedID = intake.id
@@ -1599,6 +1640,8 @@ struct SharedDeliveryView: View {
                     packetError = error
                 } else if let onFinish {
                     onFinish(error)
+                } else if arguments == ["list"] {
+                    listFailed(error)
                 } else {
                     message = error
                 }
@@ -1623,17 +1666,17 @@ struct SharedDeliveryView: View {
         Task {
             defer {
                 busy = false
-                listed = true
                 if listQueue.take() { reloadQueuedList() }
             }
-            if let data = try? await Task.detached(operation: { try Self.call(script, folder, ["list"]) }).value,
-               let list = try? JSONDecoder().decode(SharedResponse.self, from: data), list.error == nil,
-               let fresh = list.releases {
+            switch await Self.readList(script, folder) {
+            case .success(let fresh):
                 releases = fresh
+                listLoad.succeeded()
                 if selectedID == nil || !releases.contains(where: { $0.id == selectedID }) {
                     selectedID = releases.first?.id
                 }
-            } else {
+            case .failure(let failure):
+                listLoad.failed(failure.reason)
                 let stale = "一覧を読み直せませんでした。表示が古い可能性があります。一覧を読み直してください。"
                 message = [message, stale].compactMap { $0 }.joined(separator: "\n")
             }
@@ -1659,6 +1702,23 @@ struct SharedDeliveryView: View {
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String],
                                          control: StoreGateCallControl? = nil) throws -> Data {
         try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control)
+    }
+
+    private struct ListFailure: Error {
+        let reason: String
+    }
+
+    /// 一覧だけを読む。読めないときは、起動できなかったのか、応答を読み取れなかったのかを分けて返す。
+    private nonisolated static func readList(_ script: String, _ folder: String) async -> Result<[SharedRelease], ListFailure> {
+        await Task.detached { () -> Result<[SharedRelease], ListFailure> in
+            guard let data = try? call(script, folder, ["list"]) else {
+                return .failure(ListFailure(reason: StoreGateBridge.launchFailureMessage))
+            }
+            let response = try? JSONDecoder().decode(SharedResponse.self, from: data)
+            if let response, response.error == nil, let releases = response.releases { return .success(releases) }
+            return .failure(ListFailure(reason: response?.error
+                ?? StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])))
+        }.value
     }
 }
 

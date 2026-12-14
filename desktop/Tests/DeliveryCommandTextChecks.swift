@@ -11,6 +11,7 @@ struct DeliveryCommandTextChecks {
         checkStoredApprovalConfirmation()
         checkStartGuideAnswers()
         checkListReloadQueue()
+        checkListLoadState()
         checkScreenshotRoute()
         try checkScreenSources()
 
@@ -103,6 +104,27 @@ struct DeliveryCommandTextChecks {
         expect(!queue.take(), "reload: two requests become one reload")
     }
 
+    /// 読めていない一覧を、空の一覧と取り違えない。
+    static func checkListLoadState() {
+        let reason = "配信エンジンの応答を読み取れませんでした。"
+        var load = ListLoadState()
+        expect(load.placeholder(hasReleases: false, hasProjects: false) == .loading, "list load: nothing is claimed while reading")
+        load.failed(reason)
+        expect(load.placeholder(hasReleases: false, hasProjects: false) == .unavailable(reason),
+               "list load: a failed first read is not an empty list")
+        expect(load.placeholder(hasReleases: false, hasProjects: true) == .unavailable(reason),
+               "list load: Mac projects do not hide the failure")
+        load.succeeded()
+        expect(load.failure == nil && load.placeholder(hasReleases: false, hasProjects: false) == .empty,
+               "list load: empty only after a read")
+        expect(load.placeholder(hasReleases: false, hasProjects: true) == .choose, "list load: Mac projects to choose from")
+        load.failed(reason)
+        expect(load.placeholder(hasReleases: true, hasProjects: false) == .choose,
+               "list load: releases read before stay on screen")
+        expect(load.placeholder(hasReleases: false, hasProjects: false) == .unavailable(reason),
+               "list load: a failed reload of an empty list is not empty either")
+    }
+
     /// 画面と同梱ファイルが、直した書き方に戻っていないこと。
     static func checkScreenSources() throws {
         let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -115,6 +137,8 @@ struct DeliveryCommandTextChecks {
         expect(view.contains("StoredApprovalConfirmation(") && view.contains(".alert(storedApproval"),
                "screen: the stored approval confirmation is shown")
         expect(!view.contains("配信エンジンを読み込めませんでした"), "screen: launch and unreadable answers are told apart")
+        expect(view.contains("case .unavailable(let reason):") && view.contains("読み込みを再試行"),
+               "screen: a list that could not be read offers a retry instead of the empty pad")
         expect(view.contains("listQueue.request(whileBusy: busy)") && view.contains("listQueue.take()"),
                "screen: a list reload during work is queued")
         expect(view.contains("control: control") && view.contains("runningControl?.cancel()"), "screen: work can be cancelled")

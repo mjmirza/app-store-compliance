@@ -96,6 +96,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- Launch Tower showed the empty launch pad and "add an app" when the list could not be read, so registered apps looked deleted. It now says the list could not be read, that saved data was not removed, and offers a retry, and messages no longer name a cause nobody checked. A release the engine cannot read is returned with its identity only: its stored intake used to be passed through, which the app could not decode, so one unreadable release hid the whole list.
 - Guard purpose strings and the encryption key are read as values. A key in a comment, `INFOPLIST_KEY_NSCameraUsageDescription = "";`, an empty `<string>` or an empty YAML value no longer counts as declared, a binary `Info.plist` is read, and `ITSAppUsesNonExemptEncryption` counts only in a config file, not in a Swift string. An empty value in any config format is `APPLE-5.1.1-VAGUE-PURPOSE-STRING`. Without Python 3 the keys are matched as text as before and the run is reported incomplete.
 - The guard reads source files and folders linked into the project with a symbolic link (each real folder once), so a linked camera call is no longer missed while the run said complete. A broken link to a source, one that cannot be opened, a linked `ios` or `android` folder (not followed) and a folder `find` could not read make the run incomplete.
 - A `PrivacyInfo.xcprivacy` under a test folder no longer stands for the app's own manifest.
