@@ -118,6 +118,19 @@ struct SharedDeliveryUIChecks {
         try await visible("section-build")
         try await click("journey-stage-setup", in: window)
         try await visible("section-registration")
+        // 掲載画像の手順は、次の一手が掲載画像のときだけ積み込みの下に出る。押すと中央の手順が見える。
+        guard DeliveryCheckAnchor.views["journey-screenshot-route"] == nil else {
+            throw Failure(description: "次の一手が掲載画像でないのに、掲載画像の手順が出ています")
+        }
+        try manager.removeItem(at: live)
+        try manager.copyItem(at: workspace.appendingPathComponent("journey-screenshots.json"), to: live)
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        for key in ["shoot", "compose", "look", "import"] { _ = try await anchor("journey-screenshot-\(key)") }
+        try await click("journey-screenshot-route", in: window)
+        try await visible("section-screenshots")
+        for key in ["shoot", "compose", "look", "import"] { _ = try await anchor("screenshot-route-\(key)") }
+        try await capture(window, workspace: workspace, name: "screenshots")
 
         // 次の一手の正本は journey.next で、中央の「次にすること」がその作業を出す。
         let listed = try cli(workspace, ["list"])["releases"] as? [[String: Any]]

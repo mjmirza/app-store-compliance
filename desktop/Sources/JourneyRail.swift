@@ -115,6 +115,8 @@ struct JourneyRail: View {
     struct Subject {
         let phase: String?
         let journey: Journey?
+        /// 素材パックの照合（`screenshots` のチェック）の状態。次の一手が掲載画像のとき、手順の位置に使う。
+        var screenshots: String? = nil
     }
 
     let subject: Subject?
@@ -160,6 +162,19 @@ struct JourneyRail: View {
                     .accessibilityLabel(journey.spoken(stage))
                     .accessibilityHint("中央の該当する項目を表示します")
                     .storeGateCheckID("journey-stage-\(stage.key)")
+                // 次の一手が掲載画像のときだけ、積み込みの下に 撮影 → 加工 → 目視 → 取り込み を出す。
+                if stage.key == "prepare", journey.next?.code == "screenshots" {
+                    Button { clicked = "screenshots"; openStage("screenshots") } label: {
+                        ScreenshotRouteList(checkState: subject?.screenshots, compact: true)
+                            .padding(.leading, 28).padding(.trailing, 10).padding(.vertical, 4)
+                            .background(clicked == "screenshots" ? Color.accentColor.opacity(0.15) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("中央の掲載画像の手順を表示します")
+                    .storeGateCheckID("journey-screenshot-route")
+                }
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.25),
@@ -219,5 +234,60 @@ struct JourneyRail: View {
             .accessibilityElement(children: .combine)
             .storeGateCheckID(activity.state == .running ? "journey-activity-running" : "journey-activity-result")
         }
+    }
+}
+
+/// 掲載画像の手順（撮影 → 加工 → 目視 → 取り込み）。位置と文言は `ScreenshotRoute` が決め、ここは描くだけ。
+/// `compact` は現在地パネル用で、手順の名前と位置だけを出す。中央では説明と、表示するだけのコマンドも出す。
+struct ScreenshotRouteList: View {
+    let checkState: String?
+    var compact = false
+    var releaseID = ""
+    var platform = "ios"
+
+    var body: some View {
+        let positions = ScreenshotRoute.positions(checkState: checkState)
+        VStack(alignment: .leading, spacing: compact ? 4 : 10) {
+            Text(compact ? "掲載画像の手順" : ScreenshotRoute.summary(checkState: checkState))
+                .font(compact ? .caption.bold() : .callout)
+                .foregroundStyle(compact ? Color.subtle : Color.primary)
+            ForEach(Array(ScreenshotRoute.steps.enumerated()), id: \.element.key) { index, step in
+                let position = positions[step.key]
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: position == "done" ? "checkmark.circle" : position == "next" ? "arrow.right.circle.fill" : "circle.dotted")
+                        .foregroundStyle(position == "next" ? Color.primary : Color.subtle)
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(label(index, step, position)).font(compact ? .caption : .callout)
+                            .fontWeight(position == "next" ? .semibold : .regular)
+                        if !compact {
+                            Text(step.detail).font(.caption).foregroundStyle(Color.subtle)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(ScreenshotRoute.command(step.key, releaseID: releaseID, platform: platform, stale: checkState == "stale"))
+                                .font(.caption.monospaced()).textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .opacity(position == "done" ? 0.55 : 1)
+                .accessibilityElement(children: .combine)
+                .storeGateCheckID(compact ? "journey-screenshot-\(step.key)" : "screenshot-route-\(step.key)")
+            }
+            if !compact {
+                Text("コマンドは表示するだけです。< > の部分を自分のフォルダやファイルに置き換えて実行します。取り込みは、目視のあとで計画に出た値を --reviewed に付けたときだけ書きます。ストアには何も送りません。")
+                    .font(.caption).foregroundStyle(Color.subtle)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func label(_ index: Int, _ step: ScreenshotRoute.Step, _ position: String?) -> String {
+        let place = ScreenshotRoute.positionLabel(position)
+        let who = step.owner == "owner" ? Journey.ownerLabel(step.owner) : ""
+        // 「〜の番」は、その手順が次の一手のときだけ言う。あとの手順は、誰がするかだけを添える。
+        let turn = who.isEmpty ? "" : position == "next" ? "\(who)の番" : "\(who)が見る"
+        let tail = [place, turn].filter { !$0.isEmpty }.joined(separator: "・")
+        return "\(index + 1). \(step.title)" + (tail.isEmpty ? "" : "（\(tail)）")
     }
 }

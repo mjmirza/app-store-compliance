@@ -11,6 +11,7 @@ struct DeliveryCommandTextChecks {
         checkStoredApprovalConfirmation()
         checkStartGuideAnswers()
         checkListReloadQueue()
+        checkScreenshotRoute()
         try checkScreenSources()
 
         if failures > 0 {
@@ -32,6 +33,32 @@ struct DeliveryCommandTextChecks {
         }
         expect(DeliveryCommandText.operationStatus("approved") == "承認を保存済み", "status: approved")
         expect(DeliveryCommandText.operationStatus("unknown") == "結果未確定", "status: unknown")
+    }
+
+    /// 掲載画像の手順は 撮影 → 加工 → 目視 → 取り込み の順。位置は照合の状態だけから言い、言えないときは言わない。
+    static func checkScreenshotRoute() {
+        expect(ScreenshotRoute.steps.map(\.title) == ["撮影", "加工", "目視", "取り込み"], "route: order")
+        expect(ScreenshotRoute.steps.first { $0.key == "look" }?.owner == "owner", "route: looking is the person's")
+        let pending = ScreenshotRoute.positions(checkState: "pending")
+        expect(pending == ["shoot": "next", "compose": "later", "look": "later", "import": "later"], "route: pending starts at shooting")
+        let stale = ScreenshotRoute.positions(checkState: "stale")
+        expect(stale == ["shoot": "done", "compose": "next", "look": "later", "import": "later"], "route: stale starts at composing")
+        expect(Set(ScreenshotRoute.positions(checkState: "pass").values) == ["done"], "route: pass is done")
+        for state in [nil, "blocked", "not_checked", "unknown"] {
+            expect(ScreenshotRoute.positions(checkState: state).isEmpty, "route: \(state ?? "nil") says no position")
+        }
+        let id = "demo/ios/1.0.0/1/production"
+        expect(ScreenshotRoute.command("import", releaseID: id, platform: "ios", stale: true).hasSuffix("--replace-stale"),
+               "route: a stale pack is replaced")
+        expect(!ScreenshotRoute.command("import", releaseID: id, platform: "ios", stale: false).contains("--reviewed"),
+               "route: the shown import is the plan; --reviewed comes after looking")
+        expect(ScreenshotRoute.command("shoot", releaseID: id, platform: "android", stale: false).contains("--platform android"),
+               "route: android shots name the platform")
+        expect(ScreenshotRoute.command("compose", releaseID: id, platform: "ios", stale: false).contains("screenshot-compose render \(id)"),
+               "route: composing names the release")
+        for step in ScreenshotRoute.steps {
+            expect(!ScreenshotRoute.command(step.key, releaseID: id, platform: "ios", stale: false).isEmpty, "route: \(step.key) has a command")
+        }
     }
 
     /// 保存した承認で送る前の確認は、アプリ名・版・送信先を示し、確認した後にだけ --use-approval を渡す。

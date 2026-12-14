@@ -6,6 +6,9 @@
 //   segment  the word boundaries of each text in a language, from Core Foundation's CFStringTokenizer (word boundary
 //            unit, the language's locale): the pieces that make up the text in order, spaces and punctuation included.
 //            compose_layout.py decides which of them are places a line may break;
+//   scan     reads the text in each capture with Vision (VNRecognizeTextRequest, accurate) and returns, for each match of
+//            the request's patterns and of NSDataDetector's phone numbers, only its kind and its box in pixels. The text
+//            that was read never leaves this process: it is not returned, printed or written, and errors do not quote it;
 //   render   draws a scene (a background, rounded rectangles with a shadow, pictures clipped to a rounded rectangle, a frame
 //            picture on top, lines of text at a baseline) and writes its pixels to standard output as raw 8-bit RGB rows,
 //            top row first, nothing else. The PNG is made by compose.py, so no time or other metadata is ever written.
@@ -16,8 +19,9 @@ import CoreGraphics
 import CoreText
 import Foundation
 import ImageIO
+import Vision
 
-let helperProtocol = 2
+let helperProtocol = 3
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -231,6 +235,105 @@ func segment(_ request: SegmentRequest) -> [SegmentAnswer] {
     return request.items.map { item in SegmentAnswer(segments: item.texts.map { words($0, item.language) }) }
 }
 
+struct ScanItem: Codable {
+    let path: String
+    let languages: [String]
+}
+
+struct ScanRules: Codable {
+    let patterns: [String: String]  // kind -> ICU regular expression
+    let phone: Bool                  // also NSDataDetector's phone numbers, as kind "phone"
+    let digits: [String: Int]        // kind -> the fewest digits a match of that kind must hold to count
+}
+
+struct ScanRequest: Codable {
+    let items: [ScanItem]
+    let rules: ScanRules
+}
+
+struct Finding: Codable {
+    let kind: String
+    let box: [Int]  // x, y, width, height in pixels of the capture, from the top left
+}
+
+struct ScanAnswer: Codable {
+    let width: Int
+    let height: Int
+    let lines: Int
+    let findings: [Finding]
+}
+
+/// The recognition language Vision has for a listing language: the same code, else the first of the same language.
+func recognitionLanguage(_ language: String, _ supported: [String]) -> String? {
+    if supported.contains(language) { return language }
+    let base = language.split(separator: "-").first.map(String.init) ?? language
+    if base == "zh" { return supported.first { $0 == (language.contains("Hant") ? "zh-Hant" : "zh-Hans") } }
+    return supported.first { $0 == base || $0.hasPrefix(base + "-") }
+}
+
+func pixelBox(_ rect: CGRect, _ width: Int, _ height: Int) -> [Int] {
+    // Vision's rectangles are shares of the picture with the origin at the bottom left.
+    let x = Int((rect.minX * Double(width)).rounded(.down))
+    let y = Int(((1 - rect.maxY) * Double(height)).rounded(.down))
+    let right = Int((rect.maxX * Double(width)).rounded(.up))
+    let bottom = Int(((1 - rect.minY) * Double(height)).rounded(.up))
+    let left = max(0, min(width, x)), top = max(0, min(height, y))
+    return [left, top, max(0, min(width, right) - left), max(0, min(height, bottom) - top)]
+}
+
+func scan(_ request: ScanRequest) -> [ScanAnswer] {
+    var patterns: [(String, NSRegularExpression)] = []
+    for (kind, pattern) in request.rules.patterns.sorted(by: { $0.key < $1.key }) {
+        guard let expression = try? NSRegularExpression(pattern: pattern) else { fail("読み取りの規則（\(kind)）を読めません。") }
+        patterns.append((kind, expression))
+    }
+    let phones = request.rules.phone ? try? NSDataDetector(types: NSTextCheckingResult.CheckingType.phoneNumber.rawValue) : nil
+    return request.items.map { item in
+        let image = loadImage(item.path)
+        let width = image.width, height = image.height
+        let reading = VNRecognizeTextRequest()
+        reading.recognitionLevel = .accurate
+        reading.usesLanguageCorrection = false
+        let supported = (try? reading.supportedRecognitionLanguages()) ?? []
+        var chosen: [String] = []
+        for language in item.languages + ["en-US"] {
+            if let match = recognitionLanguage(language, supported), !chosen.contains(match) { chosen.append(match) }
+        }
+        reading.recognitionLanguages = chosen
+        if #available(macOS 13.0, *) { reading.automaticallyDetectsLanguage = false }
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do {
+            try handler.perform([reading])
+        } catch {
+            fail("画像の文字を読み取れません（Vision）。")
+        }
+        let observations = reading.results ?? []
+        var findings: [Finding] = []
+        for observation in observations {
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let text = candidate.string
+            let whole = NSRange(text.startIndex..., in: text)
+            var matches: [(String, NSRange)] = []
+            for (kind, expression) in patterns {
+                matches += expression.matches(in: text, range: whole).map { (kind, $0.range) }
+            }
+            if let phones { matches += phones.matches(in: text, range: whole).map { ("phone", $0.range) } }
+            var taken: [(String, NSRange)] = []
+            for (kind, range) in matches {
+                // The same place found twice (a pattern and the detector) is one finding.
+                if taken.contains(where: { $0.0 == kind && NSIntersectionRange($0.1, range).length > 0 }) { continue }
+                guard let span = Range(range, in: text) else { continue }
+                if let fewest = request.rules.digits[kind], text[span].filter({ $0.isASCII && $0.isNumber }).count < fewest { continue }
+                taken.append((kind, range))
+                let rect = (try? candidate.boundingBox(for: span))?.boundingBox ?? observation.boundingBox
+                findings.append(Finding(kind: kind, box: pixelBox(rect, width, height)))
+            }
+        }
+        findings.sort { ($0.box[1], $0.box[0], $0.kind) < ($1.box[1], $1.box[0], $1.kind) }
+        return ScanAnswer(width: width, height: height, lines: observations.count, findings: findings)
+    }
+}
+
 func loadImage(_ path: String) -> CGImage {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -327,7 +430,7 @@ func render(_ request: RenderRequest) -> Data {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else { fail("使い方: compose-render measure|segment|render|version") }
+guard arguments.count == 2 else { fail("使い方: compose-render measure|segment|scan|render|version") }
 if arguments[1] == "version" {
     print("{\"protocol\":\(helperProtocol)}")
     exit(0)
@@ -345,9 +448,14 @@ case "segment":
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     FileHandle.standardOutput.write(try! encoder.encode(["items": segment(request)]))
+case "scan":
+    guard let request = try? decoder.decode(ScanRequest.self, from: input) else { fail("読み取りの依頼のJSONを読めません。") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    FileHandle.standardOutput.write(try! encoder.encode(["items": scan(request)]))
 case "render":
     guard let request = try? decoder.decode(RenderRequest.self, from: input) else { fail("描く依頼のJSONを読めません。") }
     FileHandle.standardOutput.write(render(request))
 default:
-    fail("使い方: compose-render measure|segment|render|version")
+    fail("使い方: compose-render measure|segment|scan|render|version")
 }

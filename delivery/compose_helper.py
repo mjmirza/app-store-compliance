@@ -18,7 +18,7 @@ from pathlib import Path
 import builds
 
 SOURCE = Path(__file__).with_name("compose_render.swift")
-PROTOCOL = 2
+PROTOCOL = 3
 XCRUN = "/usr/bin/xcrun"
 BUILD_TIMEOUT = 300
 CALL_TIMEOUT = 180
@@ -118,6 +118,25 @@ class Helper:
                 raise ValueError("描画の補助プログラムの区切りの結果が依頼と合いません。")
             result.append(segments)
         return result
+
+    def scan(self, items, rules):
+        """[{width, height, lines, findings: [{kind, box}]}] for [{path, languages}]: where the text read in each picture
+        matches `rules`. Only the kind and the box come back; the text that was read never leaves the helper."""
+        answer = json.loads(self._call("scan", {"items": items, "rules": rules}).decode())
+        found = answer.get("items")
+        if not isinstance(found, list) or len(found) != len(items):
+            raise ValueError("描画の補助プログラムの読み取りの結果が依頼と合いません。")
+        kinds = set(rules["patterns"]) | ({"phone"} if rules.get("phone") else set())
+        for entry in found:
+            findings = entry.get("findings") if isinstance(entry, dict) else None
+            if not isinstance(findings, list) or set(entry) != {"width", "height", "lines", "findings"}:
+                raise ValueError("描画の補助プログラムの読み取りの結果の形が不正です。")
+            for item in findings:
+                box = item.get("box") if isinstance(item, dict) else None
+                if (not isinstance(item, dict) or set(item) != {"kind", "box"} or item["kind"] not in kinds or not isinstance(box, list) or len(box) != 4
+                        or not all(type(n) is int and n >= 0 for n in box)):
+                    raise ValueError("描画の補助プログラムの読み取りの結果の形が不正です。")
+        return found
 
     def render(self, scene):
         """The raw RGB rows (top first) of a scene of scene['width'] x scene['height']."""

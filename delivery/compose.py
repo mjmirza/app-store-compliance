@@ -78,6 +78,26 @@ APP_IN_USE_SHARE = 0.35
 # Pack folders a sheet may name that `device-capture import --slot` does not offer for a capture: the feature graphic is
 # made only by `screenshot-compose feature`.
 SHEET_ONLY_SLOTS = {"ios": [], "android": ["feature"]}
+# What the helper's `scan` looks for in each capture before it is framed. The patterns are StoreGate's own: Apple asks for
+# placeholder text to be scrubbed before submission (2.1) and for fictional account information instead of a real person's
+# data in screenshots (2.3.9), and neither page lists words or patterns (data/store-screenshot-composition.json). Only the
+# kind and the box of a match come back from the helper; the text it read is never returned, written, shown or logged.
+# A phone number is a run of digit groups or NSDataDetector's phone number with at least 9 digits, so dates and times
+# (2026-12-14, 9:41) and prices do not count.
+SCAN_RULES = {
+    "patterns": {
+        "email": r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)*\.[A-Za-z]{2,}",
+        "phone": r"(?<![0-9])(?:\+[0-9]{1,3}[ \-]?)?(?:\([0-9]{1,4}\)[ \-]?)?[0-9]{2,4}[ \-][0-9]{2,4}[ \-][0-9]{3,4}(?![0-9])"
+                 r"|(?<![0-9])0[0-9]{9,10}(?![0-9])",
+        "placeholder": r"(?i)(?<![A-Za-z])(?:lorem ipsum|dolor sit amet|placeholder|dummy|test(?:ing|er|s)?|debug(?:ging)?|todo|fixme)"
+                       r"(?![A-Za-z])|テスト|デバッグ|ダミー",
+    },
+    "phone": True,
+    "digits": {"phone": 9},
+}
+SCAN_LABEL = {"email": "メールアドレスらしい文字列", "phone": "電話番号らしい文字列",
+              "placeholder": "仮・テスト用らしい文言（test・debug・lorem ipsum など）"}
+SCAN_SHOWN = 10
 INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント",
                "icon": "アイコン", "name": "アプリ名", "catchphrase": "キャッチコピー"}
 
@@ -1006,7 +1026,7 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
         if frame["type"] == "image":
             frame["path"] = str(scratch / "frame.png")
             Path(frame["path"]).write_bytes(frame["data"])
-        sources, targets, used, blank, unchecked = [], {}, set(), [], []
+        sources, targets, used, blank, unchecked, scan_items = [], {}, set(), [], [], []
         for index, picture in enumerate(pictures):
             data = device_import.read_source(picture["path"])
             try:
@@ -1017,6 +1037,7 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
             copy.write_bytes(data)
             fits = canvases_for(platform, picture["slot"], (src_w, src_h), sizes, classes, play_rules, picture["name"])
             used.update(fits)
+            scan_items.append({"name": picture["name"], "path": str(copy), "languages": [picture["locale"]]})
             content = device_capture.check_content(copy)
             if content["state"] == "nearly_one_color":
                 blank.append(f"{picture['name']}（{content['dominant_color']}が{content['dominant_share'] * 100:.2f}%）")
@@ -1037,6 +1058,7 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
             raise ValueError(f"--size の {'、'.join(unused)} に合う撮影画像がありません。その種類の端末の撮影フォルダを --from に加えるか、"
                              "--size から外してください。")
         helper = helper or compose_helper.Helper(workspace)
+        scanned, scan_problem = scan_captures(helper, scan_items)
         planned = plan_all(sorted(sources, key=lambda item: (item["canvas"], item["locale"], item["number"])),
                            template, captions, font_path, platform, rules, helper)
         font_record = {"path": str(font_path), "sha256": builds.digest(font_path, cached=False)} if font_path else None
@@ -1050,6 +1072,8 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
                 raise ValueError(f"{item['name']} を加工した画像が8 MiBを超えます（素材パックの検査の上限）。")
             relative = f"{item['canvas'][0]}x{item['canvas'][1]}/{item['locale']}/{item['number']}.png"
             fallback = report.pop("fallback", [])
+            if item["name"] in scanned:
+                report["text_in_capture"] = scanned[item["name"]]
             record = {"file": relative, "sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
                       "width": item["canvas"][0], "height": item["canvas"][1], "locale": item["locale"],
                       "number": item["number"], "slot": item["slot"]}
@@ -1096,6 +1120,9 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
                                     "起動画面や、描画の前に撮った画面かもしれません。アプリを使っている画面か確かめてください。")
         if unchecked:
             notes.append("ほぼ1色かどうかを確かめられなかった元の画像: " + "、".join(unchecked))
+        picture_warnings += scan_warnings(scanned, platform, rules)
+        if scan_problem:
+            notes.append(scan_problem)
         fallback = sorted({code for item in written for code in item.pop("fallback", [])})
         if fallback:
             picture_warnings.append("指定したフォントにない文字を、別のフォントで描きました（見た目が混ざります）: " + "、".join(fallback))
@@ -1113,12 +1140,51 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
     result = {"release": release_id, "out": str(out_path), "sources": [str(root) for root in roots],
               "template": template["file"]["path"], "helper": compose_helper.version(), "written": written,
               "sheet": str(out_path / SHEET_FILE), "contact_sheet": str(out_path / CONTACT_SHEET),
-              "warnings": all_warnings, "claims": claims, "notes": notes, "next": NEXT}
+              "warnings": all_warnings, "claims": claims, "notes": notes, "next": NEXT,
+              "text_scan": {"state": "unchecked" if scan_problem else "checked", "captures": len(scan_items),
+                            "findings": sum(len(found) for found in scanned.values())}}
     if caption_files:
         result["captions"] = {loc: str(path) for loc, path in caption_files.items()}
     if ignored:
         result["ignored"] = ignored[:device_import.IGNORED_SHOWN]
     return result
+
+
+def scan_captures(helper, items):
+    """({capture name: [{kind, box}]}, problem or None). The text in each capture is read once, before it is framed; a
+    failure to read it is reported and does not stop the run, because these are warnings only."""
+    if not items:
+        return {}, None
+    try:
+        answers = helper.scan([{"path": item["path"], "languages": item["languages"]} for item in items], SCAN_RULES)
+    except ValueError:
+        return {}, ("元の画像の文字を読み取れませんでした（Vision）。メールアドレス・電話番号・仮の文言が写っていないかを、"
+                    "contact-sheet.html で自分で確かめてください。")
+    return {item["name"]: answer["findings"] for item, answer in zip(items, answers)}, None
+
+
+def scan_warnings(scanned, platform, rules):
+    """One warning per capture in which the helper found something, with each place as pixels of the capture. The text
+    itself is never shown: only what kind of text it looks like and where it is."""
+    lines = []
+    for name, findings in sorted(scanned.items()):
+        if not findings:
+            continue
+        places = "、".join(f"{SCAN_LABEL[item['kind']]}（x={item['box'][0]}, y={item['box'][1]}, 幅{item['box'][2]}, "
+                          f"高さ{item['box'][3]} px）" for item in findings[:SCAN_SHOWN])
+        more = f" ほか{len(findings) - SCAN_SHOWN}か所" if len(findings) > SCAN_SHOWN else ""
+        cited = []
+        if platform == "ios":
+            kinds = {item["kind"] for item in findings}
+            for rule_id, wanted, label in (("APPLE-2.3.9-FICTIONAL-ACCOUNT", {"email", "phone"}, "実在の人のデータではなく架空のアカウント情報を写すよう求めています（2.3.9"),
+                                           ("APPLE-2.1-NO-PLACEHOLDER", {"placeholder"}, "仮の文言を提出前に消すよう求めています（2.1")):
+                rule = rules.get(rule_id)
+                if rule and kinds & wanted:
+                    cited.append(f"Appleは、{label}、{rule['source_url']}、{rule['verified_on']}確認）。")
+        lines.append(f"元の画像 {name} に、{places}{more}が写っています（位置は元の画像の画素。文字列そのものは表示しません）。"
+                     + "".join(cited) + "文字の種類と位置はStoreGate独自の読み取りの目安で、誤検出もあります。開いて確かめ、実在の人のデータや"
+                     "仮の文言なら、架空のデータで撮り直してください。")
+    return lines
 
 
 def contact_sheet(sheet, captions):

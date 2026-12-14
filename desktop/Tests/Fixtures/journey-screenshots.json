@@ -1,0 +1,55 @@
+{
+ "stages": [
+  {
+   "key": "setup",
+   "title": "アプリの登録",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "preflight",
+   "title": "始める前の確認",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "prepare",
+   "title": "積み込み（点検と素材）",
+   "state": "current",
+   "owner": "ai"
+  },
+  {
+   "key": "build",
+   "title": "ビルド",
+   "state": "upcoming",
+   "owner": "ai"
+  },
+  {
+   "key": "test",
+   "title": "テスト",
+   "state": "upcoming",
+   "owner": "tester"
+  },
+  {
+   "key": "review",
+   "title": "発射判定（ストアの審査）",
+   "state": "upcoming",
+   "owner": "store"
+  },
+  {
+   "key": "publish",
+   "title": "公開",
+   "state": "upcoming",
+   "owner": "owner"
+  }
+ ],
+ "current": "prepare",
+ "turn": "ai",
+ "next": {
+  "code": "screenshots",
+  "title": "掲載画像",
+  "owner": "operator",
+  "state": "blocked",
+  "reason": "加工した画像の元が、取り込んだあとで変わりました。"
+ }
+}
