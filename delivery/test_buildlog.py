@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import builds
 import preflight
-from buildlog import BuildLog, KEEP_LOGS, excerpt, redact, secret_values
+from buildlog import BuildLog, KEEP_LOGS, encoded, excerpt, redact, secret_values
 from storegate import database, execute, save_config
 
 SIGNING_VALUE = "hunter2-signing-value"
@@ -43,7 +43,8 @@ class RedactionTests(unittest.TestCase):
         # Before the patterns started at their anchor, 200 KB of word characters took minutes. The aim is under a
         # second per megabyte on an idle machine; the bound leaves room for a loaded one.
         for text in ("a" * 1_000_000, "a@" * 500_000, "a+" * 500_000, "password" * 125_000, "password_x" * 100_000,
-                     'password "' * 100_000, "eyJ" * 333_000, "ya29." * 200_000, "http://a:" * 110_000):
+                     'password "' * 100_000, "eyJ" * 333_000, "ya29." * 200_000, "http://a:" * 110_000,
+                     "pw=" * 333_000, 'password ?: "x" ' * 62_500, '?: "x"' * 166_000):
             with self.subTest(text=text[:12]):
                 started = time.monotonic()
                 redact(text)
@@ -64,6 +65,34 @@ class RedactionTests(unittest.TestCase):
             self.assertIn(env[name], values)
         self.assertNotIn("/usr/bin", values)
 
+    def test_pass_phrases_short_names_kotlin_fallbacks_and_encoded_values_are_masked(self):
+        text = redact("pw=pw-word-value\npassphrase: phrase-word-value\nSTORE_PW: upper-pw-value\n"
+                      'storePassword = System.getenv("X") ?: "kts-fallback-value"\n'
+                      "pwm=1 rpw=2\nval title = name ?: \"Untitled\"\n")
+        for value in ("pw-word-value", "phrase-word-value", "upper-pw-value", "kts-fallback-value"):
+            self.assertNotIn(value, text)
+        # Words that only contain pw, and a fallback with no secret-looking name before it on its line, stay readable.
+        self.assertIn("pwm=1 rpw=2", text)
+        self.assertIn('val title = name ?: "Untitled"', text)
+        secret = "Fk3!pa ss,w;d#9"
+        env = {"ANDROID_KEYSTORE_PWD": "pwd-env-value", "SIGNING_PWD_FILE_TEXT": "pwd-mid-value", "STORE_SECRET": secret,
+               "PWD": "/Users/someone/project", "OLDPWD": "/Users/someone"}
+        with tempfile.TemporaryDirectory() as folder:
+            values = secret_values(folder, [], env)
+        self.assertIn("pwd-env-value", values)
+        self.assertIn("pwd-mid-value", values)
+        self.assertNotIn("/Users/someone/project", values)
+        import base64
+        from urllib.parse import quote, quote_plus
+        for form in (quote(secret, safe=""), quote_plus(secret), base64.b64encode(secret.encode()).decode(),
+                     base64.urlsafe_b64encode(secret.encode()).decode().rstrip("=")):
+            with self.subTest(form=form):
+                self.assertEqual("sent p=***", redact("sent p=" + form, values))
+        # A long value (a key file) is masked as it is, without its encoded forms.
+        with tempfile.TemporaryDirectory() as folder:
+            long_values = secret_values(folder, [], {"KEY_CONTENT": "k" * 5000})
+        self.assertEqual(["k" * 5000], long_values)
+
     def test_gradle_and_local_properties_give_only_their_secret_looking_values(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)
@@ -72,7 +101,8 @@ class RedactionTests(unittest.TestCase):
                 "org.gradle.jvmargs=-Xmx4g\nandroid.useAndroidX=true\nMYAPP_UPLOAD_STORE_PASSWORD=gradle-secret\n")
             (repo / "android/local.properties").write_text("sdk.dir=/Users/someone/sdk\nMAPS_API_KEY=maps-secret\n")
             values = secret_values(repo, [], {})
-        self.assertEqual({"gradle-secret", "maps-secret"}, set(values))
+        taken = {"gradle-secret", "maps-secret"}
+        self.assertEqual(taken | {form for value in taken for form in encoded(value)}, set(values))
 
     def test_excerpt_prefers_what_went_wrong(self):
         text = "a\n* What went wrong:\nExecution failed\n> reason\n\n* Try:\n> --stacktrace\nBUILD FAILED\n"

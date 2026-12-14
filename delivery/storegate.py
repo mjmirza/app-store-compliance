@@ -139,8 +139,9 @@ GUARD_RULES = {
     "scripts/macos-source-audit.py": "macOSのソース監査", "scripts/android-target-sdk.py": "Androidの対象SDKの判定",
     "scripts/validate-privacy-manifest.py": "Privacy Manifestの検査", "scripts/deadline-checker.py": "規制の期限の判定",
     "data/regulatory-deadlines.json": "規制の期限データ", "scripts/guard-context.py": "ガードの前後関係の読み取り",
+    "data/guard-purpose-strings.json": "ガードが見るパッケージの目的文字列の表",
 }
-LISTING_RULES = {"scripts/metadata-audit.py": "掲載原稿の監査"}
+LISTING_RULES = {"scripts/metadata-audit.py": "掲載原稿の監査", "data/listing-vocabulary.json": "掲載原稿の監査の語彙"}
 # 入力の組み立てを変えた人の確認。変える前の入力で記録し、その入力が今も同じなら、新しい入力へ引き継ぐ（carry_forward）。
 CARRIED = ("declaration_plan", "declarations", "checklist")
 IDENTIFIER = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}\Z")
@@ -578,7 +579,7 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
     artifact_digest = artifact.get("sha256")
     rules = rule_digests() if rules is None else rules
     guard_rules = [rules[name] for name in GUARD_RULES]
-    listing_rules = rules[next(iter(LISTING_RULES))]
+    listing_rules = [rules[name] for name in LISTING_RULES]
     declared = source if declared is None else declared
     # 申告に関わる成果物の中身。Appleは同梱のPrivacy Manifest、Androidは対象SDK（DTSDKNameはXcodeの版で変わるので使わない）。
     packaged = ({"sdk": artifact.get("sdk")} if target["platform"] == "android" else

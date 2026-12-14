@@ -527,6 +527,20 @@ class GoogleAuthTests(unittest.TestCase):
         self.assertIsNone(plain.minter)
         self.assertEqual("ya29.minted-by-a-runner", plain.token)
 
+    def test_a_key_path_that_names_no_file_is_refused_and_never_sent_as_a_token(self):
+        from stores import play_credential_kind
+        missing = self.folder / "moved" / "play-account.json"
+        for supplied in (str(missing), "~/no-such-folder/key.json", "./keys/play.JSON", "keys/play.json"):
+            with self.subTest(supplied=supplied):
+                with self.assertRaises(StoreError) as caught:
+                    self.google_client(supplied)
+                for part in ("moved", "no-such-folder", "keys", ".json", ".JSON"):
+                    self.assertNotIn(part, str(caught.exception))
+                kind, problem = play_credential_kind(supplied)
+                self.assertEqual("invalid", kind)
+                self.assertNotIn(supplied, problem)
+        self.assertEqual(("token", ""), play_credential_kind("ya29.minted-by-a-runner"))
+
     def test_a_wrong_json_is_refused_without_showing_any_of_it(self):
         for broken in ({**self.account, "type": "authorized_user"}, {**self.account, "private_key": "not a key"},
                        {**self.account, "client_email": ""}, {**self.account, "token_uri": "https://evil.example.com/token"}):

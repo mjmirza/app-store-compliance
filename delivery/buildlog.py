@@ -2,24 +2,35 @@
 
 The log is for finding out why a build stopped. Signing values (from the environment, a 1Password runner, or a
 signing.properties file) are masked here, so neither the log file, the summary nor the ledger ever holds them."""
+import base64
 from datetime import datetime
 import os
 from pathlib import Path
 import re
+from urllib.parse import quote, quote_plus
 
 MASK = "***"
 KEEP_LOGS = 5
 SECTION_BYTES = 1_000_000
 EXCERPT_LINES = 8
 SECRET_ENV = re.compile(r"PASSWORD|PASSWD|PASSPHRASE|SECRET|TOKEN|CREDENTIAL|PRIVATE|SIGNIN|CONTACT|KEY_CONTENT|_KEY$|_PASS$"
-                        r"|_PW$|^PW_|_PW_|_B64$|_BASE64$|AUTH(?!OR)", re.I)
+                        r"|_PW$|^PW_|_PW_|_PWD$|_PWD_|_B64$|_BASE64$|AUTH(?!OR)", re.I)
 PROPERTIES_NAME = re.compile(r"(?:key|keystore|[\w.-]*signing[\w.-]*)\.properties\Z", re.I)
 # Build settings that hold signing values beside ordinary ones: only the values of secret-looking keys are taken.
 SHARED_PROPERTIES = re.compile(r"(?:gradle|local)\.properties\Z", re.I)
 SECRET_PROPERTY = re.compile(r"pass|secret|token|credential|private|key|auth|(?:^|[._-])pw(?:$|[._-])", re.I)
 SKIPPED_FOLDERS = {"build", ".build", "node_modules", "Pods", ".git", ".gradle", ".dart_tool", "DerivedData"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
-SECRET_WORD = r"(?:password|passwd|pwd|secret|token|api[_-]?key|credential|storepass|keypass|private[_-]?key)"
+# `pw` only as a word of its own (`pw=`, `STORE_PW:`), so pwm, rpw and the like stay readable.
+SECRET_WORD = (r"(?:password|passwd|passphrase|pwd|(?<![a-z])pw(?![a-z])|secret|token|api[_-]?key|credential|storepass"
+               r"|keypass|private[_-]?key)")
+# Kotlin's fallback after a secret-looking name, `storePassword = System.getenv("X") ?: "value"`: the literal is masked.
+ELVIS = re.compile(r"\?:[ \t]*(\"[^\"\n]*\"|'[^'\n]*')")
+SECRET_BEFORE = re.compile(SECRET_WORD, re.I)
+ELVIS_LOOKBACK = 160
+# A known value is also masked as a URL query, form or Base64 would carry it. Longer values (a key file) are left whole.
+ENCODED_LIMIT = 1024
+
 PATTERNS = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S), MASK),
     (re.compile(r"(?i)(authorization:\s*(?:bearer|basic|token)\s+)\S+"), r"\1" + MASK),
@@ -79,7 +90,26 @@ def secret_values(repo, argvs, environment):
         for piece in (value, *value.splitlines()):
             if len(piece.strip()) >= 4 and piece.strip().lower() not in ("true", "false", "none", "null"):
                 pieces.add(piece.strip())
+    pieces.update(form for piece in list(pieces) for form in encoded(piece))
     return sorted(pieces, key=len, reverse=True)
+
+
+def encoded(value):
+    """The forms a known value takes in a URL or as Base64, each only when it differs from the value itself."""
+    if len(value) > ENCODED_LIMIT:
+        return set()
+    raw = value.encode("utf-8")
+    forms = {quote(value, safe=""), quote_plus(value), base64.b64encode(raw).decode(),
+             base64.urlsafe_b64encode(raw).decode()}
+    forms |= {form.rstrip("=") for form in forms}
+    return {form for form in forms if form != value and len(form) >= 4}
+
+
+def elvis(match):
+    """Masks the fallback literal when a secret-looking name stands earlier on the same line, within a short reach."""
+    start = match.string.rfind("\n", max(0, match.start() - ELVIS_LOOKBACK), match.start()) + 1
+    before = match.string[max(start, match.start() - ELVIS_LOOKBACK):match.start()]
+    return "?: " + MASK if SECRET_BEFORE.search(before) else match.group(0)
 
 
 def redact(text, secrets=()):
@@ -87,7 +117,7 @@ def redact(text, secrets=()):
         text = text.replace(value, MASK)
     for pattern, replacement in PATTERNS:
         text = pattern.sub(replacement, text)
-    return text
+    return ELVIS.sub(elvis, text)
 
 
 def excerpt(text, limit=EXCERPT_LINES):

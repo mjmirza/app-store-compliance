@@ -139,6 +139,15 @@ class BundleContentsTests(unittest.TestCase):
         self.assertTrue(helpers, "the guard no longer resolves helpers by name")
         self.assertEqual(sorted(needed - self.bundled), [], "files the engine or the guard reads, missing from the app")
 
+    def test_the_data_tables_the_guard_and_the_listing_audit_read_are_followed_as_rules(self):
+        guard = (REPO / "agent-os" / "hooks" / "storegate-guard.sh").read_text(encoding="utf-8")
+        listing = (REPO / "scripts" / "metadata-audit.py").read_text(encoding="utf-8")
+        tables = {f"data/{name}" for name in re.findall(r"/\.\./data/([\w.-]+\.json)", guard)}
+        vocabulary = {f"data/{name}" for name in re.findall(r'"data",\s*"([\w.-]+\.json)"', listing)}
+        self.assertTrue(tables and vocabulary, "the guard or the listing audit no longer names its data the same way")
+        self.assertEqual(sorted(tables - set(storegate.GUARD_RULES)), [], "a table the guard reads is not a rule")
+        self.assertEqual(sorted(vocabulary - set(storegate.LISTING_RULES)), [], "a table the listing audit reads is not a rule")
+
     def test_every_data_file_the_engine_reads_is_copied(self):
         needed = set()
         for path in ROOT.glob("*.py"):

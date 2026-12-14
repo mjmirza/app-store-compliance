@@ -52,9 +52,14 @@ def service_account(supplied):
     JSON file. None when the value is neither, which is an access token a runner minted. Contents are never shown."""
     text = supplied.strip()
     if not text.startswith("{"):
+        # A token minted by a runner never starts like a path or ends in .json, so such a value that names no file is
+        # a mistyped or moved key path: refused here, never sent to Google as a bearer token.
+        looks_like_path = text.startswith(("/", "~", "./", "../")) or text.lower().endswith(".json")
         try:
             path = Path(text).expanduser()
             if not path.is_file():
+                if looks_like_path:
+                    raise StoreError("サービスアカウントJSONのファイルが見つかりません。auth_env に渡したパスを確かめてください（パスは表示しません）。")
                 return None
             if path.stat().st_size > SERVICE_ACCOUNT_LIMIT:
                 raise StoreError("サービスアカウントJSONが大きすぎます。鍵のファイルを指定しているか確認してください。")

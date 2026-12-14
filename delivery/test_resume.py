@@ -680,6 +680,25 @@ class EvidenceScopeTests(unittest.TestCase):
                          context_keys(self.profile, android, {**self.release, "first": False}, git_source(self.app), [],
                                       dict(self.artifact))[0]["metadata"])
 
+    def test_the_data_tables_the_guard_and_the_listing_audit_read_rerun_their_audits(self):
+        target = self.profile["targets"]["ios"]
+
+        def keys(**changed):
+            return context_keys(self.profile, target, self.release, git_source(self.app), [], dict(self.artifact),
+                                rules={**rule_digests(), **changed})[0]
+
+        before = keys()
+        vocabulary = keys(**{"data/listing-vocabulary.json": "0" * 64})
+        self.assertNotEqual(before["metadata"], vocabulary["metadata"])
+        self.assertEqual(before["source"], vocabulary["source"])
+        purposes = keys(**{"data/guard-purpose-strings.json": "0" * 64})
+        self.assertNotEqual(before["source"], purposes["source"])
+        self.assertEqual(before["metadata"], purposes["metadata"])
+        # What a person confirmed is not taken back by a rules update.
+        for name in ("declaration_plan", "declarations", "checklist", "device"):
+            self.assertEqual(before[name], vocabulary[name])
+            self.assertEqual(before[name], purposes[name])
+
     def test_confirmations_under_the_inputs_used_before_are_carried_while_still_true(self):
         target = self.profile["targets"]["ios"]
 
