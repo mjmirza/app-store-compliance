@@ -8,7 +8,6 @@ and is marked as one until the person has read it and the command is run again w
 The contact email is read from the environment for one run and goes into the HTML pages and nowhere else: not into the
 saved registration, the result, the log or any other file. The pages are written to a folder the person names, outside
 the StoreGate workspace. Nothing here uses the network."""
-import hashlib
 import html
 import json
 import os
@@ -160,8 +159,10 @@ def state_from(values, answers, email, type_labels):
         if code not in types:
             types.append(code)
     answered = {key: values[key] for key in CHOICES if values.get(key) in CHOICES[key]}
-    if data in ("local", "user_directed") and "yes" in (answered.get("ads"), answered.get("tracking"), answered.get("account_creation")):
-        raise ValueError("端末外へ個人データを送らないと回答しているのに、広告・トラッキング・アカウント作成のどれかが「あり」です。"
+    # Content other users can see has left the device: "posts are shared" contradicts "nothing leaves the device".
+    if data in ("local", "user_directed") and "yes" in (answered.get("ads"), answered.get("tracking"), answered.get("account_creation"),
+                                                       answered.get("ugc")):
+        raise ValueError("端末外へ個人データを送らないと回答しているのに、広告・トラッキング・アカウント作成・利用者の投稿のどれかが「あり」です。"
                          "回答が食い違っているため、下書きを作れません。見直してください。")
     # `intake` leaves tracking out when the data stays on the device, so there is nothing to answer there: a "yes" is a
     # contradiction (above), and anything else is taken as the device-only answer already says it.
@@ -336,14 +337,31 @@ def gaps(state, target_contact_public=None):
     return found
 
 
+def same_or_inside(path, guarded):
+    """Whether `path` is `guarded` or under it, compared by device and inode of each existing ancestor, so a name that
+    differs only in letter case or Unicode form on a case-insensitive volume still matches."""
+    try:
+        target = guarded.stat()
+    except OSError:
+        return False
+    for candidate in (path, *path.parents):
+        try:
+            info = candidate.stat()
+        except OSError:
+            continue
+        if (info.st_dev, info.st_ino) == (target.st_dev, target.st_ino):
+            return True
+    return False
+
+
 def check_out(out, workspace, root):
     """The folder the pages go to: new or empty, not a link, and outside the StoreGate workspace and the playbook itself."""
     path = Path(out).expanduser()
     if path.is_symlink():
         raise ValueError("出力先にリンクは指定できません。")
     resolved = path.resolve()
-    for guarded in (Path(workspace).resolve(), Path(root).resolve()):
-        if resolved == guarded or guarded in resolved.parents:
+    for guarded in (Path(workspace), Path(root)):
+        if same_or_inside(resolved, guarded):
             raise ValueError("出力先は、StoreGateの作業領域とリポジトリの外のフォルダにしてください。")
     if resolved.exists() and (not resolved.is_dir() or any(resolved.iterdir())):
         raise ValueError("出力先は、新しいフォルダか空のフォルダにしてください。既存のファイルは上書きしません。")
@@ -369,8 +387,8 @@ def write(out, files):
             if path.is_dir():
                 path.rmdir()
         raise ValueError("ファイルを書き出せませんでした。出力先を確認してください。") from None
-    return [{"path": name, "bytes": len(text.encode()), "sha256": hashlib.sha256(text.encode()).hexdigest()}
-            for name, text in sorted(files.items())]
+    # No digest of a page: every page holds the support address, and a digest would let a guessed address be checked.
+    return [{"path": name, "bytes": len(text.encode())} for name, text in sorted(files.items())]
 
 
 def draft(app, values, target, repo, out, workspace, root, environ=None, today=None, approved=False, data=None):

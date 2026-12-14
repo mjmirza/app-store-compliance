@@ -932,7 +932,10 @@ class AuditScriptTests(unittest.TestCase):
             path = Path(folder) / compose.CAPTIONS_FILE
             path.write_text(json.dumps({"version": 1, "captions": {"01": {"headline": "102種類のテンプレート"}}},
                                        ensure_ascii=True), encoding="utf-8")
+            # The two URLs keep the listing free of high findings, which exit 2 since metadata-audit's exit code change.
             done = subprocess.run([sys.executable, str(ROOT / "scripts/metadata-audit.py"), "--name", "Timer",
+                                   "--privacy_url", "https://timer.host.invalid/privacy",
+                                   "--support_url", "https://timer.host.invalid/support",
                                    "--claims-from", str(path)], capture_output=True, encoding="utf-8", timeout=60)
         self.assertEqual(0, done.returncode, done.stdout + done.stderr)
         self.assertIn("102種類", done.stdout)

@@ -206,9 +206,12 @@ class SelectionTests(unittest.TestCase):
             state_from(values(data="transmitted", data_types="usage"), {}, EMAIL, DATA["data_type_labels"])
 
     def test_answers_that_contradict_each_other_stop_the_draft(self):
-        for key in ("ads", "account_creation"):
-            with self.subTest(key), self.assertRaisesRegex(ValueError, "食い違"):
-                state_from(values(**{key: "yes"}), {}, EMAIL, DATA["data_type_labels"])
+        for key in ("ads", "account_creation", "ugc"):
+            for data in ("local", "user_directed"):
+                with self.subTest(key=key, data=data), self.assertRaisesRegex(ValueError, "食い違"):
+                    state_from(values(**{key: "yes", "data": data}), {}, EMAIL, DATA["data_type_labels"])
+        # Shared posts are fine when the data is declared as sent.
+        self.assertEqual("yes", state_from(sent(ugc="yes"), {}, EMAIL, DATA["data_type_labels"])["answers"]["ugc"])
 
     def test_an_unknown_data_type_is_refused(self):
         with self.assertRaisesRegex(ValueError, "teleport"):
@@ -267,6 +270,12 @@ class DraftTests(Tree):
         first = self.draft()
         second = self.draft(out=self.root / "again")
         self.assertEqual(first["files"], second["files"])
+        self.assertEqual(self.pages(), self.pages(self.root / "again"))
+
+    def test_the_result_gives_no_digest_of_pages_that_hold_the_address(self):
+        # A digest of a page with the support address lets anyone check a guessed address against it.
+        for item in self.draft()["files"]:
+            self.assertEqual({"path", "bytes"}, set(item), item["path"])
 
     def test_every_relative_link_leads_to_a_page_that_was_written(self):
         self.draft()
@@ -395,6 +404,11 @@ class OutputFolderTests(Tree):
         for bad in (self.workspace, self.workspace / "pages", self.playbook / "pages"):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "外のフォルダ"):
                 self.draft(out=bad)
+        # On a case-insensitive volume another spelling of the same folder is the same folder.
+        upper = Path(str(self.workspace.resolve()).upper())
+        if upper.exists() and str(upper) != str(self.workspace.resolve()):
+            with self.assertRaisesRegex(ValueError, "外のフォルダ"):
+                self.draft(out=upper / "pages")
         full = self.root / "full"
         full.mkdir()
         (full / "keep.txt").write_text("mine")
@@ -535,6 +549,25 @@ class CommandTests(unittest.TestCase):
         self.assertIn("services.item", result["sentences"])
         self.assertIn("Example Analytics", (self.root / "pages" / "privacy" / "index.html").read_text(encoding="utf-8"))
         self.assertNotIn(EMAIL, json.dumps(result, ensure_ascii=False))
+
+    def test_a_test_release_uses_the_apps_production_answer_about_purchases(self):
+        # A test release is not asked about purchases; the policy covers the app, so the production answer is used.
+        declared = {"ads": "no", "data": "local", "account_creation": "no", "age": "general"}
+        profile = self.root / "profile-android.json"
+        profile.write_text(json.dumps({"id": "fixture-android", "name": "Synthetic Fixture", "repo": str(self.repo), "targets": {
+            "android": {"bundle": "org.example.fixture", "store_id": "org.example.fixture", "build_method": "gradle",
+                        "default_language": "ja", "locales": ["ja-JP"], "declarations": declared}}}))
+        self.call("register", file=profile)
+        ids = {}
+        for track, extra in (("production", {"price": "free", "publication": "manual", "purchases": False, "first": True,
+                                             "regions": ["JP"]}), ("closed", {"regions": ["JP"]})):
+            source = self.root / f"release-{track}.json"
+            source.write_text(json.dumps({"app": "fixture-android", "platform": "android", "version": "1.0.0", "build": "3",
+                                          "track": track, **extra}))
+            ids[track] = self.call("release", file=source)["id"]
+        result = self.pages_draft(id=ids["closed"])["pages_draft"]
+        self.assertEqual("draft", result["state"])
+        self.assertIn("アプリ内の購入はありません", (self.root / "pages" / "privacy" / "index.html").read_text(encoding="utf-8"))
 
     def test_the_output_inside_the_workspace_is_refused(self):
         self.save({"ads": "no", "data": "local", "account_creation": "no", "age": "general"})

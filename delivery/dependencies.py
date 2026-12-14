@@ -7,9 +7,10 @@ import os
 from pathlib import Path
 import re
 
+import suggest
+
 DATA = Path(__file__).resolve().parent.parent / "data" / "dependency-declarations.json"
-SKIP = {".git", ".claude", ".dart_tool", ".gradle", ".build", "build", "node_modules", "Pods", "DerivedData", "vendor",
-        "test", "tests", "androidTest"}
+SKIP = suggest.SKIP
 LIMIT = 1024 * 1024
 
 
@@ -20,7 +21,7 @@ def load(path=DATA):
 
 def files(repo, wanted):
     for folder, folders, names in os.walk(repo):
-        folders[:] = [name for name in folders if name not in SKIP]
+        folders[:] = [name for name in folders if not suggest.skipped(name)]
         for name in names:
             path = Path(folder) / name
             if name in wanted and not path.is_symlink():

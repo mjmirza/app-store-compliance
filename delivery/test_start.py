@@ -267,6 +267,57 @@ class StartTests(unittest.TestCase):
         self.assertEqual({}, report["answers"])
         self.assertEqual(1, report["round"]["number"])
 
+    def test_an_internal_id_another_app_uses_is_never_overwritten_and_another_id_can_be_chosen(self):
+        self.answer_all()
+        self.start(finish=True)
+        self.start(register=True)
+        # Another app in another folder, with the same name, gets the same internal ID from the name.
+        other = self.repo.parent / "other-app"
+        other.mkdir()
+        self.start({"repo": str(other)})
+        self.answer_all(repo=str(other), bundle="dev.storegatetest.othertimer")
+        with self.assertRaisesRegex(ValueError, r"simple-timer.*start --id"):
+            self.start(finish=True)
+        with database(self.folder) as db:
+            self.assertEqual(str(self.repo.resolve()), fetch(db, "profiles", "simple-timer")["repo"])
+        self.assertEqual(str(self.repo.resolve()), json.loads((self.folder / "starts/simple-timer/profile.json").read_text())["repo"])
+        with self.assertRaisesRegex(ValueError, "内部ID"):
+            self.start(app_id="Other Timer")
+        report = self.start(app_id="other-timer")
+        self.assertEqual("other-timer", next(row["value"] for row in report["confirmation"] if row["key"] == "app_id"))
+        self.assertEqual("files_ready", self.start(finish=True)["state"])
+        self.assertEqual("registered", self.start(register=True)["state"])
+        with database(self.folder) as db:
+            self.assertEqual(str(other.resolve()), fetch(db, "profiles", "other-timer")["repo"])
+            self.assertEqual(str(self.repo.resolve()), fetch(db, "profiles", "simple-timer")["repo"])
+
+    def test_files_another_folders_draft_wrote_are_not_overwritten_but_this_drafts_own_are(self):
+        self.answer_all()
+        self.start(finish=True)
+        # Changing an answer of the same draft and finishing again rewrites its own files.
+        self.answer_all(bundle="dev.storegatetest.simpletimer2")
+        self.assertEqual("files_ready", self.start(finish=True)["state"])
+        other = self.repo.parent / "other-app"
+        other.mkdir()
+        self.start({"repo": str(other)})
+        self.answer_all(repo=str(other))
+        with self.assertRaisesRegex(ValueError, "未登録の別のアプリ"):
+            self.start(finish=True)
+
+    def test_registering_a_profile_file_over_another_app_is_refused(self):
+        self.answer_all()
+        self.start(finish=True)
+        self.start(register=True)
+        other = self.repo.parent / "other-app"
+        other.mkdir()
+        source = self.repo.parent / "profile.json"
+        source.write_text(json.dumps({"id": "simple-timer", "name": "Other", "repo": str(other), "targets": {
+            "android": {"bundle": "dev.storegatetest.other", "build_method": "ci", "store_id": "dev.storegatetest.other"}}}))
+        with database(self.folder) as db:
+            with self.assertRaisesRegex(ValueError, "別のアプリ"):
+                execute(self.folder, db, argparse.Namespace(command="register", file=source))
+            self.assertEqual(str(self.repo.resolve()), fetch(db, "profiles", "simple-timer")["repo"])
+
     def test_the_app_folder_is_asked_first_and_other_answers_do_not_skip_it(self):
         self.folder = self.folder.parent / "untouched"
         report = self.start()
@@ -383,6 +434,36 @@ class StartTests(unittest.TestCase):
         self.assertTrue(any("IDルール" in item for item in report["blockers"]))
         with self.assertRaises(ValueError):
             self.start(finish=True)
+
+    def test_the_listing_file_labels_follow_the_audited_limits(self):
+        import listing_copy
+        pairs = {"apple": {"name": "name", "subtitle": "subtitle", "description": "description", "keywords": "keywords",
+                           "promotional_text": "promotional_text"},
+                 "google": {"name": "name", "short_description": "short_description", "full_description": "description"}}
+        for store, platform in (("apple", "apple"), ("google", "android")):
+            labels = dict(guide.LISTING_FIELDS[platform])
+            for field, limit_key in pairs[store].items():
+                with self.subTest(store=store, field=field):
+                    self.assertIn(str(listing_copy.LIMITS[store][limit_key]), labels[field])
+        # A changed limit changes the label: nothing is written twice.
+        import importlib
+        try:
+            with patch.dict(listing_copy.LIMITS["apple"], {"keywords": 99}):
+                self.assertIn("99バイト", dict(importlib.reload(guide).LISTING_FIELDS["apple"])["keywords"])
+        finally:
+            importlib.reload(guide)
+
+    def test_adding_a_store_later_checks_the_name_and_the_languages_again(self):
+        self.answer_all(platforms="android", name="T", bundle="dev.storegatetest.t", locales="ja,es-419")
+        self.assertEqual("files_ready", self.start(finish=True)["state"])
+        report = self.start({"platforms": "android,ios"})
+        self.assertEqual("incomplete", report["state"])
+        self.assertTrue(any(item.startswith(guide.FIELDS["name"]["title"]) for item in report["blockers"]))
+        self.assertTrue(any(item.startswith(guide.FIELDS["locales"]["title"]) for item in report["blockers"]))
+        with self.assertRaises(ValueError):
+            self.start(finish=True)
+        report = self.start({"name": "Timer", "locales": "ja,en-US"})
+        self.assertFalse(any("選んだストアでは使えません" in item for item in report["blockers"]))
 
     def test_a_review_sign_in_gets_a_route_per_store_and_no_value_is_asked(self):
         plain = " ".join(step["text"] for step in self.answer_all()["procedures"])
