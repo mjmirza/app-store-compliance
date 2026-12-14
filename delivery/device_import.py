@@ -20,6 +20,12 @@ A Google Play release (platform android) takes the pictures of `device-capture s
 (phone, tablet-7, tablet-10) is never taken from the size: the person names it (`slot`), and without it every picture is
 refused with the folders whose range holds its size. The language goes to the Google Play code of the same table.
 
+A folder written by `screenshot-compose render` (it holds compose-sheet.json) is taken only as its sheet says: every
+picture must be listed, unchanged, with its record beside it, and each goes to the language it was drawn for and to the
+pack folder named at drawing time (or the one `slot` names). The confirmation value then also covers the sheet, so one
+value takes the whole sheet the person looked at (contact-sheet.html), and the manifest keeps each picture's record
+(`composed`), from which `resume` says when the capture, the caption or the template changed afterwards.
+
 The pictures themselves are not judged. Whether a picture shows the right screen, and nothing private, is for the person
 to see: this module only reports the paths to look at.
 
@@ -456,10 +462,12 @@ def check_destination(root, base, slot, locale):
             raise ValueError(f"素材パックの中の「{part}」がフォルダではありません。")
 
 
-def confirmation(release_id, root, items):
+def confirmation(release_id, root, items, sheet=None):
     body = {"release": release_id, "pack": str(root),
             "items": [[item["source_sha256"], item["slot"], item["locale"], item["order"], item["file"], item["sha256"]]
                       for item in items]}
+    if sheet is not None:
+        body["sheet"] = sheet
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
@@ -485,48 +493,77 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
     capture = capture_folder(source)
     if root == capture or root in capture.parents or capture in root.parents:
         raise ValueError("撮影フォルダと素材パックは、別のフォルダにしてください（一方が他方の中にあります）。")
-    groups, ignored = discover(capture)
-    mapping = assign_locales(groups, locale, parse_map(locale_map), locales, table, platform)
     wanted = parse_pick(pick)
+    sheet = None
+    if (capture / "compose-sheet.json").exists() or (capture / "compose-sheet.json").is_symlink():
+        import compose
+        if locale is not None or locale_map:
+            raise ValueError("加工した画像のフォルダでは、言語は加工したときの記録で決まります。--locale と --locale-map は付けないでください。")
+        sheet = compose.read_sheet(capture, release_id, platform)
+        ignored = sheet["ignored"]
+        candidates = []
+        for entry in sorted(sheet["items"], key=lambda entry: (locales.index(entry["locale"]) if entry["locale"] in locales
+                                                               else len(locales), entry["locale"], entry["slot"] or "",
+                                                               entry["width"], entry["height"], entry["number"])):
+            if wanted is not None and entry["number"] not in wanted:
+                continue
+            reason = None
+            if entry["locale"] not in locales:
+                reason = f"言語「{entry['locale']}」は、この対象版の言語ではありません。"
+            elif entry["slot"] is not None and slot is not None and entry["slot"] != slot:
+                reason = f"加工したときの枠「{entry['slot']}」と --slot {slot} が違います。"
+            candidates.append((entry["path"], entry["number"], entry["file"], entry["locale"],
+                               entry["slot"] if entry["slot"] is not None else slot, entry["composed"], reason))
+        if wanted is not None:
+            numbers = {entry["number"] for entry in sheet["items"]}
+            for number in wanted:
+                if number not in numbers:
+                    candidates.append((None, number, None, None, slot, None, "この番号の画像が加工の記録にありません。"))
+    else:
+        groups, ignored = discover(capture)
+        mapping = assign_locales(groups, locale, parse_map(locale_map), locales, table, platform)
+        candidates = []
+        for name in sorted(groups, key=lambda group: (locales.index(mapping[group]), group or "")):
+            pictures = groups[name]
+            for number in wanted if wanted is not None else sorted(pictures):
+                path = pictures.get(number)
+                candidates.append((path, number, name, mapping[name], slot, None,
+                                   None if path is not None else "この番号の画像がありません。"))
     manifest, previous = read_manifest(root)
     existing, _ = inspect_images(root, platform, locales, locales[0], slots)
     taken = {(image["locale"], image["slot"], image["order"]) for image in existing}
     present = {(image["locale"], image["slot"], image["sha256"]): (image["order"], "素材パックの") for image in existing}
     listed = {entry.get("file") for entry in manifest["images"] if isinstance(entry, dict)}
     refused, items, notes = [], [], []
-    for name in sorted(groups, key=lambda group: (locales.index(mapping[group]), group or "")):
-        pictures = groups[name]
-        for number in wanted if wanted is not None else sorted(pictures):
-            path = pictures.get(number)
-            if path is None:
-                where = capture / name if name else capture
-                refused.append({"source": str(where / f"{number}.png"), "reason": "この番号の画像がありません。"})
-                continue
-            try:
-                item = build_item(path, slot, sizes, platform)
-            except ValueError as exc:
-                refused.append({"source": str(path), "reason": str(exc),
-                                **({"candidates": exc.candidates} if isinstance(exc, SlotChoice) else {})})
-                continue
-            code = mapping[name]
-            if (code, item["slot"], item["sha256"]) in present:
-                number_before, where = present[(code, item["slot"], item["sha256"])]
-                refused.append({"source": str(path), "reason": f"同じ画像が、すでに{where} {code} / {item['slot']} の"
-                                                               f"{number_before}枚目にあります。"})
-                continue
-            limit = slot_limit(platform, item["slot"])
-            for order in range(1, limit + 1):
-                relative = f"{base}/{item['slot']}/{code}/shot-{order:02d}.png"
-                if (code, item["slot"], order) not in taken and relative not in listed and not os.path.lexists(root / relative):
-                    break
-            else:
-                refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{limit}枚あります"
-                                                               + ("（Google Playの上限）。" if platform == "android" else "。")})
-                continue
-            taken.add((code, item["slot"], order))
-            present[(code, item["slot"], item["sha256"])] = (order, "この取り込みの")
-            items.append({**item, "source": str(path), "number": number, "language": name, "locale": code, "order": order,
-                          "file": relative})
+    for path, number, name, code, forced, composed, reason in candidates:
+        if reason is not None:
+            where = path if path is not None else (capture / name if name else capture) / f"{number}.png"
+            refused.append({"source": str(where), "reason": reason})
+            continue
+        try:
+            item = build_item(path, forced, sizes, platform)
+        except ValueError as exc:
+            refused.append({"source": str(path), "reason": str(exc),
+                            **({"candidates": exc.candidates} if isinstance(exc, SlotChoice) else {})})
+            continue
+        if (code, item["slot"], item["sha256"]) in present:
+            number_before, where = present[(code, item["slot"], item["sha256"])]
+            refused.append({"source": str(path), "reason": f"同じ画像が、すでに{where} {code} / {item['slot']} の"
+                                                           f"{number_before}枚目にあります。"})
+            continue
+        limit = slot_limit(platform, item["slot"])
+        for order in range(1, limit + 1):
+            relative = f"{base}/{item['slot']}/{code}/shot-{order:02d}.png"
+            if (code, item["slot"], order) not in taken and relative not in listed and not os.path.lexists(root / relative):
+                break
+        else:
+            refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{limit}枚あります"
+                                                           + ("（Google Playの上限）。" if platform == "android" else "。")})
+            continue
+        taken.add((code, item["slot"], order))
+        present[(code, item["slot"], item["sha256"])] = (order, "この取り込みの")
+        items.append({**item, "source": str(path), "number": number, "language": name if composed is None else code,
+                      "locale": code, "order": order, "file": relative, **({"composed": composed} if composed else {})})
     for item in items:
         check_destination(root, base, item["slot"], item["locale"])
     if any("candidates" in entry for entry in refused):
@@ -551,16 +588,19 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
         notes.append(f"取り込み対象ではないため、読まなかったもの: {shown}")
     if wanted is None and any("candidates" not in entry for entry in refused):
         notes.append("取り込めない画像があります。--pick で取り込む画像の番号を選ぶか、撮り直してください。")
+    if sheet is not None:
+        notes.append("加工した画像は、加工の記録（compose-sheet.json と各画像の .compose.json）のとおりに取り込みます。"
+                     "画像マニフェストには、各画像を何から作ったか（撮影画像・キャプション・テンプレートのハッシュ）を残します。")
     notes.append("撮影フォルダの画像は変えません。素材パックの既存の画像も、上書きしません。")
     return {"root": root, "base": base, "items": items, "refused": refused, "ignored": ignored, "notes": notes,
-            "manifest": manifest, "previous": previous, "existing": existing, "release": release_id,
-            "confirm": confirmation(release_id, root, items) if items and not refused else None}
+            "manifest": manifest, "previous": previous, "existing": existing, "release": release_id, "sheet": sheet,
+            "confirm": confirmation(release_id, root, items, sheet["sha256"] if sheet else None) if items and not refused else None}
 
 
 def public(item):
     keys = ("source", "number", "language", "locale", "slot", "order", "width", "height", "title", "alpha", "source_sha256",
             "sha256", "bytes", "file")
-    return {key: item[key] for key in keys}
+    return {**{key: item[key] for key in keys}, **({"composed": True} if item.get("composed") else {})}
 
 
 def create_file(path, data, made):
@@ -615,7 +655,8 @@ def write(plan, platform, locales, slots):
                 make_folder(current, made_folders)
             create_file(root / item["file"], item["data"], made_files)
         entries = ({"file": item["file"], "width": item["width"], "height": item["height"], "bytes": item["bytes"],
-                    "sha256": item["sha256"], "locale": item["locale"], "order": item["order"]} for item in items)
+                    "sha256": item["sha256"], "locale": item["locale"], "order": item["order"],
+                    **({"composed": item["composed"]} if item.get("composed") else {})} for item in items)
         manifest = {**plan["manifest"], "images": [*plan["manifest"]["images"], *entries]}
         if "count" in manifest:
             manifest["count"] = len(manifest["images"])
@@ -653,9 +694,14 @@ def run(release_id, pack, platform, locales, slots, source, *, locale=None, loca
     shown = {"release": release_id, "pack": str(plan["root"]), "source": str(Path(source).expanduser().resolve()),
              "items": [public(item) for item in plan["items"]], "refused": plan["refused"], "notes": plan["notes"],
              "pack_images_before": len(plan["existing"])}
+    if plan["sheet"] is not None:
+        shown["composed"] = {"sheet_sha256": plan["sheet"]["sha256"], "contact_sheet": plan["sheet"]["contact_sheet"]}
     if reviewed is None:
         shown["state"] = "plan"
         shown["review"] = {"message": LOOK, "paths": [item["source"] for item in plan["items"]]}
+        if plan["sheet"] is not None and plan["sheet"]["contact_sheet"]:
+            shown["review"]["message"] = (f"一覧 {plan['sheet']['contact_sheet']} を開くと、取り込む画像を全部まとめて見られます。" + LOOK)
+            shown["review"]["contact_sheet"] = plan["sheet"]["contact_sheet"]
         if plan["confirm"]:
             shown["review"]["value"] = plan["confirm"]
             shown["review"]["then"] = "確かめたら、同じ引数に --reviewed " + plan["confirm"] + " を付けて、もう一度実行してください。"

@@ -19,7 +19,15 @@ What stops a run before anything is written:
   - an output size the store does not list (Apple) or that falls outside its ranges (Google Play), a source of another
     kind of device than the output (Apple), or a PNG over the 8 MiB the pack check accepts.
 Everything else (emoji, ALL CAPS, words Google asks to avoid, a frame on Google Play pictures, a source drawn larger than
-it was taken, counts to check) comes back as a warning or a note."""
+it was taken, an app screen that covers little of the picture, a capture that is nearly one colour, counts to check)
+comes back as a warning or a note.
+
+Several capture folders (`--from`, each optionally with the pack folder it is for, `iphone=<folder>`) and several sizes
+(`--size`) are drawn in one run: every size goes to the captures of its kind of device. Beside each picture is its record
+(`NN.compose.json`: what it was drawn from, with hashes), and the folder gets one sheet (`compose-sheet.json`) and one page
+to look at everything (`contact-sheet.html`). `device-capture import` takes such a folder only as the sheet says, and the
+manifest of the pack keeps each picture's record, so `resume` can say when the capture, the caption or the template
+changed after the import (composed_report)."""
 import hashlib
 import importlib.util
 import json
@@ -35,6 +43,7 @@ import zlib
 from datetime import date
 from pathlib import Path
 
+import builds
 import compose_helper
 import compose_layout as layout
 import device_capture
@@ -42,7 +51,7 @@ import device_import
 import play_sizes
 import screenshot_sizes
 import store_locales
-from assets import PNG, inspect_png
+from assets import MANIFEST, PNG, inspect_png
 
 ROOT = Path(__file__).resolve().parent.parent
 RULES_DATA = ROOT / "data" / "store-screenshot-composition.json"
@@ -57,6 +66,16 @@ COLOR = re.compile(r"#([0-9A-Fa-f]{6})([0-9A-Fa-f]{2})?")
 SIZE = re.compile(r"([1-9]\d{1,4})x([1-9]\d{1,4})")
 HEADLINE_LIMIT = 200
 SUBTITLE_LIMIT = 300
+SHEET_FILE = "compose-sheet.json"
+CONTACT_SHEET = "contact-sheet.html"
+SIDECAR_SUFFIX = ".compose.json"
+SHEET_FORMAT = "storegate-screenshot-compose"
+SHEET_LIMIT = 8 * 1024 * 1024
+OUTPUT_NAME = re.compile(r"([1-9]\d{1,4})x([1-9]\d{1,4})/([A-Za-z0-9][A-Za-z0-9_-]*)/(\d{2})\.png")
+# StoreGate's own guide for Apple 2.3.3 (screenshots show the app in use): below this share of the picture the app's screen
+# is small next to the background and the caption. A warning only; neither store states a number.
+APP_IN_USE_SHARE = 0.35
+INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント"}
 
 # StoreGate's own readability criteria, not store rules. Sizes are shares of the picture's shorter side: on a phone
 # picture the shorter side is the screen's width, so 0.042 of it is about 18 pt on a 430 pt wide screen, WCAG 2.1's "large
@@ -87,8 +106,9 @@ TEMPLATE_DEFAULTS = {
 FRAME_KEYS = {"generated": {"type", "color", "bezel", "radius", "screen_radius", "shadow"},
               "image": {"type", "path", "screen", "screen_radius"},
               "none": {"type", "radius", "shadow"}}
-NEXT = ("出力した画像を自分で開き、文字の折り返し・読みやすさ・アプリの画面が見えているかを確かめてください。"
-        "この段階ではストアの素材パックには入れていません。")
+NEXT = ("一覧 contact-sheet.html（または各画像）を自分で開き、文字の折り返し・読みやすさ・アプリの画面が見えているか・個人情報や仮のデータが"
+        "写っていないかを確かめてください。素材パックにはまだ入れていません。入れるときは device-capture import <ID> --from <この出力フォルダ> "
+        "で計画を出し、確かめてから --reviewed <値> を付けます。")
 APPLE_FRAME_NOTE = ("生成した枠は、角の丸い板と画面だけを描きます（ノッチ・ボタンなど特定の機種の細部は描きません）。"
                     "Appleのマーケティングのガイドラインは、Apple製品を模した画像を認めず、汎用の端末にはApple固有の細部を入れないよう求めています。"
                     "App Storeのスクリーンショットに当てはまるかはそのページに書かれていないため、本人が判断してください。")
@@ -159,6 +179,7 @@ def load_template(path):
     silently ignored."""
     path = Path(path).expanduser()
     given = read_json(path, "テンプレート")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
     only(given, TEMPLATE_DEFAULTS, "全体")
     if given.get("version") != FORMAT_VERSION:
         raise ValueError(f"テンプレートの version は {FORMAT_VERSION} にしてください。")
@@ -193,7 +214,8 @@ def load_template(path):
     result = {"version": FORMAT_VERSION, "background": background,
               "margin": share(template["margin"], "margin", 0, 0.25),
               "spacing": share(template["spacing"], "spacing", 0, 0.25),
-              "frame": load_frame(template["frame"], path.parent), "caption": None}
+              "frame": load_frame(template["frame"], path.parent), "caption": None,
+              "file": {"path": str(path.resolve()), "sha256": digest}}
     if template.get("caption") is not None:
         result["caption"] = load_caption_style(template["caption"])
     return result
@@ -262,7 +284,7 @@ def load_frame(frame, base):
         raise ValueError(f"テンプレートの frame.screen が、枠の画像（{width}×{height}）の外にはみ出しています。")
     return {"type": kind, "data": data, "width": width, "height": height, "screen": screen,
             "screen_radius": share(frame.get("screen_radius", 0), "frame.screen_radius", 0, 0.3),
-            "sha256": hashlib.sha256(data).hexdigest(), "name": picture.name}
+            "sha256": hashlib.sha256(data).hexdigest(), "name": picture.name, "source": str(picture.resolve())}
 
 
 def captions_path(metadata, locale):
@@ -278,7 +300,12 @@ def load_captions(metadata, locale):
     if not path.exists() and not path.is_symlink():
         raise ValueError(f"言語「{locale}」のキャプションの原稿がありません: {path}\n"
                          "その言語の文面を本人が書いて置いてください。他の言語から補ったり、機械翻訳で埋めたりはしません。")
-    data = read_json(path, f"言語「{locale}」のキャプションの原稿")
+    return read_captions_file(path, f"言語「{locale}」のキャプションの原稿"), path
+
+
+def read_captions_file(path, what="キャプションの原稿"):
+    """{number: {"headline", "subtitle"}} of one caption file, checked as `load_captions` checks it."""
+    data = read_json(path, what)
     if not isinstance(data, dict) or data.get("version") != FORMAT_VERSION or not isinstance(data.get("captions"), dict):
         raise ValueError(f"キャプションの原稿は {{\"version\": 1, \"captions\": {{\"01\": {{\"headline\": \"…\"}}}}}} の形にしてください: {path}")
     captions = {}
@@ -292,7 +319,13 @@ def load_captions(metadata, locale):
         if len(headline) > HEADLINE_LIMIT or len(subtitle) > SUBTITLE_LIMIT:
             raise ValueError(f"キャプションの原稿の「{number}」が長すぎます（見出し{HEADLINE_LIMIT}文字・補足{SUBTITLE_LIMIT}文字まで）: {path}")
         captions[number] = {"headline": headline, "subtitle": subtitle}
-    return captions, path
+    return captions
+
+
+def caption_digest(entry):
+    """The hash of one picture's caption, so a change to another picture's caption leaves this one current."""
+    body = {"headline": entry.get("headline", ""), "subtitle": entry.get("subtitle", "")}
+    return hashlib.sha256(json.dumps(body, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
 def clean(text):
@@ -458,6 +491,43 @@ def parse_size(value):
     return int(match[1]), int(match[2])
 
 
+def parse_sizes(values):
+    """The output sizes, in the order given, each once. None or [] keeps every picture at its own size."""
+    if values is None:
+        return []
+    found = []
+    for value in ([values] if isinstance(values, str) else values):
+        size = parse_size(value)
+        if size not in found:
+            found.append(size)
+    return found
+
+
+def parse_from(values, platform):
+    """[(pack folder or None, capture folder)] from `--from`. A folder may be named with the pack folder its pictures are
+    for (`iphone=<folder>`, `tablet-7=<folder>`): the sizes then go only to that kind of device, and the import puts the
+    pictures there without asking again."""
+    if isinstance(values, (str, os.PathLike)):
+        values = [values]
+    if not values:
+        raise ValueError("--from に撮影フォルダを指定してください。")
+    choices = device_import.SLOT_CHOICES[platform]
+    parsed = []
+    for value in values:
+        text = str(value)
+        head, mark, tail = text.partition("=")
+        if mark and head in choices:
+            if not tail:
+                raise ValueError(f"--from の「{head}=」の後に撮影フォルダを書いてください。")
+            parsed.append((head, tail))
+        elif mark and re.fullmatch(r"[a-z][a-z0-9-]*", head) and not Path(text).expanduser().exists():
+            raise ValueError(f"--from の「{head}=」は掲載枠の名前ではありません。{' / '.join(choices)} のどれかを付けるか、"
+                             "付けずに撮影フォルダだけを指定してください。")
+        else:
+            parsed.append((None, text))
+    return parsed
+
+
 def apple_kinds(width, height, classes):
     return {item["kind"] for item in screenshot_sizes.classify(width, height, None, classes) if item["kind"] in ("iphone", "ipad")}
 
@@ -485,6 +555,52 @@ def check_canvas(platform, source, canvas, classes, play_rules):
         reasons = "；".join(f"{rule['title']}: {'、'.join(play_sizes.shortfalls(width, height, rule))}" for rule in ranges)
         raise ValueError(f"出力の寸法 {width}×{height} は、Google Playの画面サイズの範囲に入りません（{reasons}）。")
     return []
+
+
+def fits_canvas(platform, slot, source, canvas, classes, play_rules):
+    """Whether a capture of size `source` (for pack folder `slot`, or None) is drawn onto `canvas`."""
+    if platform == "ios":
+        out_kinds = apple_kinds(*canvas, classes)
+        if not out_kinds & apple_kinds(*source, classes):
+            return False
+        return slot is None or screenshot_sizes.SLOT_KIND[slot] in out_kinds
+    if slot is not None:
+        rule = play_rules.get(device_import.PLAY_RANGE[slot])
+        return rule is not None and not play_sizes.shortfalls(*canvas, rule)
+    return any(not play_sizes.shortfalls(*canvas, play_rules[kind]) for kind in play_sizes.RANGE_KINDS if kind in play_rules)
+
+
+def output_slot(platform, slot, canvas, classes):
+    """The pack folder an output goes to. For the App Store a folder named `iphone` or `iphone-medium` with --from stands
+    for the iPhone captures, and each output size goes to the folder StoreGate's convention gives that size
+    (device_import.SLOT_OF_CLASS); a size the convention does not place keeps the folder that was named."""
+    if platform != "ios" or slot not in ("iphone", "iphone-medium"):
+        return slot
+    folders = {device_import.SLOT_OF_CLASS.get(item["id"]) for item in screenshot_sizes.classify(*canvas, "iphone", classes)}
+    folders.discard(None)
+    return folders.pop() if len(folders) == 1 else slot
+
+
+def canvases_for(platform, slot, source, sizes, classes, play_rules, name):
+    """The output sizes of one capture: its own size without `--size`, otherwise every given size of its kind of device.
+    Raises ValueError when there is none, or when the capture is not of the device kind of its pack folder."""
+    if platform == "ios" and slot is not None and screenshot_sizes.SLOT_KIND[slot] not in apple_kinds(*source, classes):
+        raise ValueError(f"{name}（{source[0]}×{source[1]}）は、--from で指定した枠「{slot}」の種類の端末の寸法ではありません。")
+    if not sizes:
+        if slot is not None and not fits_canvas(platform, slot, source, source, classes, play_rules):
+            raise ValueError(f"{name}（{source[0]}×{source[1]}）は、枠「{slot}」の寸法の範囲に入りません。--size で範囲内の寸法を指定してください。")
+        check_canvas(platform, source, source, classes, play_rules)
+        return [source]
+    fits = [canvas for canvas in sizes if fits_canvas(platform, slot, source, canvas, classes, play_rules)]
+    if not fits:
+        if len(sizes) == 1:
+            check_canvas(platform, source, sizes[0], classes, play_rules)
+        given = "、".join(f"{w}x{h}" for w, h in sizes)
+        raise ValueError(f"{name}（{source[0]}×{source[1]}{'、枠 ' + slot if slot else ''}）に合う --size がありません（指定: {given}）。"
+                         "その種類の端末の寸法を --size に加えるか、この画像を外してください（--pick）。")
+    for canvas in fits:
+        check_canvas(platform, source, canvas, classes, play_rules)
+    return fits
 
 
 # ---- placing one picture ---------------------------------------------------------------------------------------------
@@ -602,9 +718,10 @@ def place(source, canvas, template, fitted, line_widths, language, platform, lab
             raise ValueError(f"{label}のキャプションが画像の{round(100 * area / (width * height), 1)}%を占めます。"
                              f"Google Playのページは、文字を画像の{round(100 * tagline['max_share'])}%以下にするよう求めています"
                              f"（{tagline['source_url']}、{tagline['verified_on']}確認）。文面を短くしてください。")
-    device, scale = device_layers(source, template, canvas, top, bottom, margin)
+    device, scale, screen = device_layers(source, template, canvas, top, bottom, margin)
     layers = device + texts
     report["scale"] = round(scale, 4)
+    report["screen_share"] = round(screen[2] * screen[3] / (width * height), 4)
     return layers, report
 
 
@@ -655,7 +772,7 @@ def device_layers(source, template, canvas, top, bottom, margin):
         layers.append({"type": "image", "path": source["path"], "rect": rounded_rect(screen),
                        "radius": round(frame["screen_radius"] * short, 3)})
         layers.append({"type": "overlay", "path": frame["path"], "rect": rounded_rect([fx, fy, fw * g, fh * g])})
-        return layers, screen[2] / src_w
+        return layers, screen[2] / src_w, screen
     bezel = frame["bezel"] * short if frame["type"] == "generated" else 0.0
     scale = min((area_w - 2 * bezel) / src_w, (area_h - 2 * bezel) / src_h)
     if scale <= 0:
@@ -675,7 +792,7 @@ def device_layers(source, template, canvas, top, bottom, margin):
             layers.append({"type": "rect", "rect": rounded_rect(screen), "radius": round(radius, 3), "color": [0, 0, 0],
                            "shadow": shadow})
     layers.append({"type": "image", "path": source["path"], "rect": rounded_rect(screen), "radius": round(radius, 3)})
-    return layers, scale
+    return layers, scale, screen
 
 
 def rounded_rect(rect):
@@ -740,35 +857,62 @@ def check_out(out, workspace, root):
     return resolved
 
 
-def gather(source, platform, locales, locale, locale_map, pick):
-    """[(store locale, number, path, relative name)] of the pictures to compose, and the names that were not taken."""
-    root = device_import.capture_folder(source)
-    groups, ignored = device_import.discover(root)
+def gather(folders, platform, locales, locale, locale_map, pick):
+    """(capture roots, pictures to compose, names that were not taken). Each picture is a dict with its store locale,
+    number, path, the name shown in messages and the pack folder named with `--from` (or None)."""
     table = store_locales.table()
-    assigned = device_import.assign_locales(groups, locale, device_import.parse_map(locale_map), locales, table, platform)
     numbers = device_import.parse_pick(pick)
-    found = []
-    for group, pictures in sorted(groups.items(), key=lambda item: item[0] or ""):
-        chosen = [number for number in (numbers or sorted(pictures)) if number in pictures]
-        if numbers:
-            absent = [number for number in numbers if number not in pictures]
-            if absent:
-                raise ValueError(f"--pick の {'・'.join(absent)} が、撮影フォルダ{'の「' + group + '」' if group else ''}にありません。")
-        for number in chosen:
-            found.append((assigned[group], number, pictures[number], f"{group + '/' if group else ''}{number}.png"))
+    mapping = device_import.parse_map(locale_map)
+    roots, found, ignored = [], [], []
+    many = len(folders) > 1
+    used_map, used_locale = set(), False
+    for slot, folder in folders:
+        root = device_import.capture_folder(folder)
+        if root in roots:
+            raise ValueError(f"--from に同じ撮影フォルダが2回あります: {root}")
+        roots.append(root)
+        prefix = f"{root.name}/" if many else ""
+        groups, skipped = device_import.discover(root)
+        ignored.extend(prefix + name for name in skipped)
+        given_locale, given_map = locale, mapping
+        if many:
+            # With several folders, --locale is for the folders without language folders and --locale-map for those with.
+            flat = list(groups) == [None]
+            given_locale = locale if flat else None
+            given_map = {} if flat else {name: code for name, code in mapping.items() if name in groups}
+            used_locale |= flat
+            used_map |= set(given_map)
+        assigned = device_import.assign_locales(groups, given_locale, given_map, locales, table, platform)
+        for group, pictures in sorted(groups.items(), key=lambda item: item[0] or ""):
+            if numbers:
+                absent = [number for number in numbers if number not in pictures]
+                if absent:
+                    raise ValueError(f"--pick の {'・'.join(absent)} が、撮影フォルダ{prefix and '「' + root.name + '」'}"
+                                     f"{'の「' + group + '」' if group else ''}にありません。")
+            for number in (numbers or sorted(pictures)):
+                found.append({"locale": assigned[group], "number": number, "path": pictures[number], "slot": slot,
+                              "name": f"{prefix}{group + '/' if group else ''}{number}.png"})
+    if many and locale is not None and not used_locale:
+        raise ValueError("--locale は言語フォルダのない撮影フォルダの言語ですが、--from のどのフォルダも言語フォルダに分かれています。"
+                         "--locale-map で言語ごとに指定してください。")
+    unknown = sorted(set(mapping) - used_map) if many else []
+    if unknown:
+        raise ValueError(f"--locale-map の「{'」「'.join(unknown)}」は、--from のどの撮影フォルダの言語フォルダでもありません。")
     if not found:
         raise ValueError("加工する画像がありません。")
-    return root, found, ignored
+    return roots, found, ignored
 
 
 def run(release_id, platform, locales, metadata, source, template_path, out, workspace, *, locale=None, locale_map=None,
         pick=None, size=None, font=None, helper=None, today=None):
-    """Compose, check and write. Nothing is written unless every picture passed every check."""
+    """Compose, check and write. Nothing is written unless every picture passed every check. `source` is one capture
+    folder or a list of them (each may start with `<pack folder>=`), `size` one size or a list."""
     if platform not in ("ios", "android"):
         raise ValueError("加工できるのは、iOSとAndroid（Google Play）の対象版のスクリーンショットだけです。")
     template = load_template(template_path)
     font_path = check_font(font)
-    canvas_size = parse_size(size)
+    sizes = parse_sizes(size)
+    folders = parse_from(source, platform)
     out_path = check_out(out, workspace, ROOT)
     rules = load_rules()
     classes, problem = screenshot_sizes.size_classes(today)
@@ -777,18 +921,19 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
     play_rules, play_problem = play_sizes.load_rules(today)
     if platform == "android" and play_problem:
         raise ValueError(play_problem)
-    root, pictures, ignored = gather(source, platform, locales, locale, locale_map, pick)
+    roots, pictures, ignored = gather(folders, platform, locales, locale, locale_map, pick)
 
     captions, caption_files = {}, {}
     if template["caption"]:
-        for store_locale in sorted({item[0] for item in pictures}):
+        for store_locale in sorted({item["locale"] for item in pictures}):
             captions[store_locale], caption_files[store_locale] = load_captions(metadata, store_locale)
-        for store_locale, number, _, name in pictures:
-            if not captions[store_locale].get(number, {}).get("headline"):
-                raise ValueError(f"言語「{store_locale}」のキャプションの原稿に、画像 {number}（{name}）の見出し（headline）がありません: "
-                                 f"{caption_files[store_locale]}\n本人が文面を書いてください。空のままにはせず、他の画像や言語の文面も流用しません。")
+        for item in pictures:
+            if not captions[item["locale"]].get(item["number"], {}).get("headline"):
+                raise ValueError(f"言語「{item['locale']}」のキャプションの原稿に、画像 {item['number']}（{item['name']}）の見出し（headline）がありません: "
+                                 f"{caption_files[item['locale']]}\n本人が文面を書いてください。空のままにはせず、他の画像や言語の文面も流用しません。")
         fields = {f"{loc}/{number}.{kind}": captions[loc][number][kind]
-                  for loc, number, _, _ in pictures for kind in ("headline", "subtitle") if captions[loc][number][kind]}
+                  for loc, number in sorted({(item["locale"], item["number"]) for item in pictures})
+                  for kind in ("headline", "subtitle") if captions[loc][number][kind]}
         stops, warnings, claims = text_checks(fields, platform, rules)
         if stops:
             lines = [f"[{item['severity']}] {item['rule']} {item['field']}: {item['message']}" for item in stops]
@@ -802,23 +947,41 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
         if frame["type"] == "image":
             frame["path"] = str(scratch / "frame.png")
             Path(frame["path"]).write_bytes(frame["data"])
-        sources = []
-        for index, (store_locale, number, path, name) in enumerate(pictures):
-            data = device_import.read_source(path)
+        sources, targets, used, blank, unchecked = [], {}, set(), [], []
+        for index, picture in enumerate(pictures):
+            data = device_import.read_source(picture["path"])
             try:
                 src_w, src_h, _, _ = inspect_png(data)
             except ValueError:
-                raise ValueError(f"{name} をPNGとして読めません。") from None
+                raise ValueError(f"{picture['name']} をPNGとして読めません。") from None
             copy = scratch / f"source-{index:03d}.png"
             copy.write_bytes(data)
-            canvas = canvas_size or (src_w, src_h)
-            check_canvas(platform, (src_w, src_h), canvas, classes, play_rules)
-            sources.append({"locale": store_locale, "number": number, "name": name, "path": str(copy), "width": src_w,
-                            "height": src_h, "sha256": hashlib.sha256(data).hexdigest(), "canvas": canvas})
+            fits = canvases_for(platform, picture["slot"], (src_w, src_h), sizes, classes, play_rules, picture["name"])
+            used.update(fits)
+            content = device_capture.check_content(copy)
+            if content["state"] == "nearly_one_color":
+                blank.append(f"{picture['name']}（{content['dominant_color']}が{content['dominant_share'] * 100:.2f}%）")
+            elif content["state"] == "unchecked":
+                unchecked.append(f"{picture['name']}（{content['message']}）")
+            for canvas in fits:
+                key = (canvas, picture["locale"], picture["number"])
+                if key in targets:
+                    raise ValueError(f"{targets[key]} と {picture['name']} が、同じ出力 {canvas[0]}x{canvas[1]}/{picture['locale']}/"
+                                     f"{picture['number']}.png になります。枠ごと・寸法ごとに分けて実行してください。")
+                targets[key] = picture["name"]
+                sources.append({"locale": picture["locale"], "number": picture["number"], "name": picture["name"],
+                                "path": str(copy), "origin": str(Path(picture["path"]).resolve()),
+                                "slot": output_slot(platform, picture["slot"], canvas, classes),
+                                "width": src_w, "height": src_h, "sha256": hashlib.sha256(data).hexdigest(), "canvas": canvas})
+        unused = [f"{w}x{h}" for w, h in sizes if (w, h) not in used]
+        if unused:
+            raise ValueError(f"--size の {'、'.join(unused)} に合う撮影画像がありません。その種類の端末の撮影フォルダを --from に加えるか、"
+                             "--size から外してください。")
         helper = helper or compose_helper.Helper(workspace)
-        planned = plan_all(sources, template, captions, font_path, platform, rules, helper)
-        written = []
-        rendered = []
+        planned = plan_all(sorted(sources, key=lambda item: (item["canvas"], item["locale"], item["number"])),
+                           template, captions, font_path, platform, rules, helper)
+        font_record = {"path": str(font_path), "sha256": builds.digest(font_path, cached=False)} if font_path else None
+        written, rendered, entries = [], [], []
         for item, (layers, report) in planned:
             scene = {"width": item["canvas"][0], "height": item["canvas"][1],
                      "background": scene_background(template["background"], item["canvas"]), "layers": layers}
@@ -827,40 +990,116 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
             if len(png) > OUTPUT_LIMIT:
                 raise ValueError(f"{item['name']} を加工した画像が8 MiBを超えます（素材パックの検査の上限）。")
             relative = f"{item['canvas'][0]}x{item['canvas'][1]}/{item['locale']}/{item['number']}.png"
-            rendered.append((relative, png))
-            written.append({"file": relative, "source": item["name"], "locale": item["locale"], "number": item["number"],
-                            "width": item["canvas"][0], "height": item["canvas"][1], "bytes": len(png),
-                            "sha256": hashlib.sha256(png).hexdigest(), "source_sha256": item["sha256"], **report})
+            fallback = report.pop("fallback", [])
+            record = {"file": relative, "sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
+                      "width": item["canvas"][0], "height": item["canvas"][1], "locale": item["locale"],
+                      "number": item["number"], "slot": item["slot"]}
+            inputs = {"source": {"path": item["origin"], "sha256": item["sha256"]}, "template": template["file"],
+                      "helper": compose_helper.version()}
+            if template["caption"]:
+                inputs["captions"] = {"path": str(caption_files[item["locale"]].resolve()), "number": item["number"],
+                                      "sha256": caption_digest(captions[item["locale"]][item["number"]])}
+            if frame["type"] == "image":
+                inputs["frame"] = {"path": frame["source"], "sha256": frame["sha256"]}
+            if font_record:
+                inputs["font"] = font_record
+            sidecar = relative[:-len(".png")] + SIDECAR_SUFFIX
+            body = (json.dumps({"format": SHEET_FORMAT, "kind": "picture", "version": FORMAT_VERSION, "release": release_id,
+                                "platform": platform, **record, "inputs": inputs, "checks": report},
+                               ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+            rendered += [(relative, png), (sidecar, body)]
+            entries.append({**record, "source": item["name"], "sidecar": sidecar,
+                            "sidecar_sha256": hashlib.sha256(body).hexdigest(), "inputs": inputs})
+            written.append({**record, "source": item["name"], "sidecar": sidecar, "source_sha256": item["sha256"], **report,
+                            **({"fallback": fallback} if fallback else {})})
+
+        notes = []
+        if frame["type"] == "generated" and platform == "ios":
+            notes.append(APPLE_FRAME_NOTE)
+        if frame["type"] == "image":
+            notes.append(IMAGE_FRAME_NOTE)
+        picture_warnings = []
+        if frame["type"] != "none" and platform == "android":
+            rule = rules.get("PLAY-SHOT-DEVICE-IMAGERY")
+            picture_warnings.append(PLAY_FRAME_NOTE + (f"（{rule['source_url']}、{rule['verified_on']}確認）" if rule else ""))
+        enlarged = [item["file"] for item in written if item["scale"] > 1.0]
+        if enlarged:
+            picture_warnings.append("元の画像を撮った大きさより拡大して描いています（ぼやけて見えることがあります）: " + "、".join(enlarged))
+        small = [f"{item['file']}（{item['screen_share'] * 100:.0f}%）" for item in written if item["screen_share"] < APP_IN_USE_SHARE]
+        if small:
+            rule = rules.get("APPLE-2.3.3-APP-IN-USE")
+            cited = (f"Appleは、スクリーンショットでアプリを使っている様子を見せるよう求めています（2.3.3、{rule['source_url']}、"
+                     f"{rule['verified_on']}確認）。" if platform == "ios" and rule else "")
+            picture_warnings.append(f"アプリの画面が画像の{APP_IN_USE_SHARE * 100:.0f}%未満です: {'、'.join(small)}。{cited}"
+                                    "この割合はStoreGate独自の目安で、ストアの数値ではありません。背景や文字に比べて画面が小さすぎないか確かめてください。")
+        if blank:
+            picture_warnings.append(f"元の画像が、ほぼ1色（同じ1色が全体の{device_capture.NEARLY_ONE_COLOR * 100:g}%以上）でした: {'、'.join(blank)}。"
+                                    "起動画面や、描画の前に撮った画面かもしれません。アプリを使っている画面か確かめてください。")
+        if unchecked:
+            notes.append("ほぼ1色かどうかを確かめられなかった元の画像: " + "、".join(unchecked))
+        fallback = sorted({code for item in written for code in item.pop("fallback", [])})
+        if fallback:
+            picture_warnings.append("指定したフォントにない文字を、別のフォントで描きました（見た目が混ざります）: " + "、".join(fallback))
+        all_warnings = picture_warnings + [f"[{item['severity']}] {item['rule']} {item['field']}: {item['message']}" for item in warnings]
+        sheet = {"format": SHEET_FORMAT, "kind": "sheet", "version": FORMAT_VERSION, "release": release_id, "platform": platform,
+                 "helper": compose_helper.version(), "template": template["file"], "items": entries, "warnings": all_warnings,
+                 "notes": notes}
+        sheet_bytes = (json.dumps(sheet, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode()
+        rendered.append((SHEET_FILE, sheet_bytes))
+        rendered.append((CONTACT_SHEET, contact_sheet(sheet, captions).encode()))
         write_all(out_path, rendered)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
-    notes = []
-    if frame["type"] == "generated" and platform == "ios":
-        notes.append(APPLE_FRAME_NOTE)
-    if frame["type"] == "image":
-        notes.append(IMAGE_FRAME_NOTE)
-    picture_warnings = []
-    if frame["type"] != "none" and platform == "android":
-        rule = rules.get("PLAY-SHOT-DEVICE-IMAGERY")
-        picture_warnings.append(PLAY_FRAME_NOTE + (f"（{rule['source_url']}、{rule['verified_on']}確認）" if rule else ""))
-    enlarged = [item["file"] for item in written if item["scale"] > 1.0]
-    if enlarged:
-        picture_warnings.append("元の画像を撮った大きさより拡大して描いています（ぼやけて見えることがあります）: " + "、".join(enlarged))
-    fallback = sorted({code for _, (_, report) in planned for code in report.get("fallback", [])})
-    if fallback:
-        picture_warnings.append("指定したフォントにない文字を、別のフォントで描きました（見た目が混ざります）: " + "、".join(fallback))
-    for item in written:
-        item.pop("fallback", None)
-    result = {"release": release_id, "out": str(out_path), "source": str(root), "template": str(Path(template_path).expanduser().resolve()),
-              "helper": compose_helper.version(), "written": written, "warnings": picture_warnings + [
-                  f"[{item['severity']}] {item['rule']} {item['field']}: {item['message']}" for item in warnings],
-              "claims": claims, "notes": notes, "next": NEXT}
+    result = {"release": release_id, "out": str(out_path), "sources": [str(root) for root in roots],
+              "template": template["file"]["path"], "helper": compose_helper.version(), "written": written,
+              "sheet": str(out_path / SHEET_FILE), "contact_sheet": str(out_path / CONTACT_SHEET),
+              "warnings": all_warnings, "claims": claims, "notes": notes, "next": NEXT}
     if caption_files:
         result["captions"] = {loc: str(path) for loc, path in caption_files.items()}
     if ignored:
         result["ignored"] = ignored[:device_import.IGNORED_SHOWN]
     return result
+
+
+def contact_sheet(sheet, captions):
+    """One static page with every picture of the run, by language and size, its caption as text and what was measured.
+    Nothing is loaded from elsewhere: the pictures are the files beside it."""
+    from html import escape
+    rows = []
+    by_locale = {}
+    for item in sheet["items"]:
+        by_locale.setdefault(item["locale"], []).append(item)
+    for locale, items in sorted(by_locale.items()):
+        cards = []
+        for item in sorted(items, key=lambda entry: (entry["number"], entry["width"], entry["height"])):
+            caption = captions.get(locale, {}).get(item["number"], {})
+            text = "".join(f"<p class=\"{kind}\">{escape(caption[kind]).replace(chr(10), '<br>')}</p>"
+                           for kind in ("headline", "subtitle") if caption.get(kind))
+            checks = [f"{item['width']}×{item['height']}"]
+            if item.get("slot"):
+                checks.append(f"枠 {escape(item['slot'])}")
+            cards.append(f"<figure><a href=\"{escape(item['file'])}\"><img src=\"{escape(item['file'])}\" alt=\"{escape(item['file'])}\" "
+                         f"loading=\"lazy\"></a><figcaption><code>{escape(item['file'])}</code> {escape(' ・ '.join(checks))}"
+                         f"<br>元: <code>{escape(item['source'])}</code>{text}</figcaption></figure>")
+        rows.append(f"<section><h2>{escape(locale)}</h2><div class=\"grid\">{''.join(cards)}</div></section>")
+    warnings = "".join(f"<li>{escape(line)}</li>" for line in sheet["warnings"]) or "<li>なし</li>"
+    notes = "".join(f"<li>{escape(line)}</li>" for line in sheet["notes"])
+    return ("<!DOCTYPE html>\n<html lang=\"ja\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            f"<title>{escape(sheet['release'])} のスクリーンショット</title><style>"
+            "body{font-family:-apple-system,'Hiragino Sans',sans-serif;margin:24px;color:#1c1c1e;background:#fff}"
+            ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:20px}"
+            "figure{margin:0}img{width:100%;height:auto;border:1px solid #d1d1d6;border-radius:8px}"
+            "figcaption{font-size:13px;line-height:1.5;margin-top:6px}code{font-size:12px}"
+            ".headline{font-weight:600;margin:4px 0 0}.subtitle{margin:2px 0 0;color:#3a3a3c}"
+            "</style></head><body>"
+            f"<h1>{escape(sheet['release'])} のスクリーンショット（{len(sheet['items'])}枚）</h1>"
+            "<p>この一覧の画像を1枚ずつ見て、文字の折り返し・読みやすさ・アプリの画面が見えているか・個人情報や仮のデータが写っていないかを"
+            "確かめてください。取り込むときは <code>device-capture import &lt;ID&gt; --from &lt;このフォルダ&gt;</code> で計画を出し、"
+            "表示された確認値を <code>--reviewed</code> に付けます。1つの値で、この一覧の全部を取り込みます。</p>"
+            f"<h2>警告</h2><ul>{warnings}</ul>" + (f"<h2>注記</h2><ul>{notes}</ul>" if notes else "") +
+            "".join(rows) + "</body></html>\n")
 
 
 def scene_background(background, canvas):
@@ -956,3 +1195,152 @@ def write_all(out, rendered):
             except OSError:
                 pass
         raise
+
+
+# ---- the record, read back -------------------------------------------------------------------------------------------
+
+def read_sheet(folder, release_id, platform):
+    """The pictures of a `render` folder, for `device-capture import`. Everything is checked against the sheet and each
+    picture's record before anything is planned: a picture the sheet does not list, a listed one that is missing or
+    changed, or a record that does not match stops it, so only pictures whose origin is written down are taken."""
+    folder = Path(folder)
+    path = folder / SHEET_FILE
+    if path.is_symlink() or not path.is_file():
+        raise ValueError(f"加工の記録 {SHEET_FILE} がありません（リンクは使えません）。")
+    raw = path.read_bytes()
+    if len(raw) > SHEET_LIMIT:
+        raise ValueError(f"加工の記録 {SHEET_FILE} が大きすぎます。")
+    try:
+        sheet = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError(f"加工の記録 {SHEET_FILE} をJSONとして読めません。") from None
+    if (not isinstance(sheet, dict) or sheet.get("format") != SHEET_FORMAT or sheet.get("kind") != "sheet"
+            or sheet.get("version") != FORMAT_VERSION or not isinstance(sheet.get("items"), list)):
+        raise ValueError(f"{SHEET_FILE} は、screenshot-compose render が書いた記録の形ではありません。")
+    if sheet.get("release") != release_id:
+        raise ValueError(f"この加工フォルダは、対象版「{sheet.get('release')}」のために作られました。キャプションの原稿が対象版ごとに"
+                         "違うため、別の対象版には取り込みません。この対象版で screenshot-compose render をやり直してください。")
+    if sheet.get("platform") != platform:
+        raise ValueError("この加工フォルダは、別のストアの対象版のために作られました。")
+    listed, items = {}, []
+    for entry in sheet["items"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("file"), str) or not isinstance(entry.get("inputs"), dict):
+            raise ValueError(f"{SHEET_FILE} に不正な項目があります。")
+        match = OUTPUT_NAME.fullmatch(entry["file"])
+        sidecar = entry["file"][:-len(".png")] + SIDECAR_SUFFIX
+        if (match is None or entry.get("sidecar") != sidecar or (int(match[1]), int(match[2])) != (entry.get("width"), entry.get("height"))
+                or match[3] != entry.get("locale") or match[4] != entry.get("number") or entry["file"] in listed):
+            raise ValueError(f"{SHEET_FILE} の項目 {entry['file']} が、出力の名前の決まりと合いません。")
+        if entry.get("slot") is not None and entry["slot"] not in device_import.SLOT_CHOICES[platform]:
+            raise ValueError(f"{SHEET_FILE} の項目 {entry['file']} の枠が不正です。")
+        listed[entry["file"]] = entry
+        listed[sidecar] = None
+    ignored = []
+    for directory, folders, files in os.walk(folder):
+        for name in sorted(folders + files):
+            full = Path(directory) / name
+            relative = full.relative_to(folder).as_posix()
+            if full.is_symlink():
+                raise ValueError(f"加工フォルダの中にリンクがあります: {relative}。リンクの先は読みません。")
+            if full.is_dir() or relative in (SHEET_FILE, CONTACT_SHEET) or relative in listed:
+                continue
+            if name.lower().endswith(".png"):
+                raise ValueError(f"加工の記録にない画像があります: {relative}。記録のない画像は、由来をたどれないため取り込みません。"
+                                 "加工フォルダに画像を足さず、screenshot-compose render をやり直してください。")
+            ignored.append(relative)
+    for entry in listed.values():
+        if entry is None:
+            continue
+        picture, sidecar = folder / entry["file"], folder / entry["sidecar"]
+        if not picture.is_file() or not sidecar.is_file():
+            raise ValueError(f"加工の記録にある {entry['file']} か、その記録 {entry['sidecar']} がありません。")
+        if builds.digest(picture, cached=False) != entry.get("sha256"):
+            raise ValueError(f"{entry['file']} が、加工した後に変わっています。変えた画像は由来をたどれないため取り込みません。"
+                             "screenshot-compose render をやり直してください。")
+        body = sidecar.read_bytes()
+        if hashlib.sha256(body).hexdigest() != entry.get("sidecar_sha256"):
+            raise ValueError(f"{entry['sidecar']} が、加工した後に変わっています。")
+        record = json.loads(body)
+        if record.get("inputs") != entry["inputs"] or record.get("sha256") != entry["sha256"]:
+            raise ValueError(f"{entry['sidecar']} と {SHEET_FILE} の記録が合いません。")
+        items.append({"path": picture, "file": entry["file"], "locale": entry["locale"], "number": entry["number"],
+                      "slot": entry.get("slot"), "width": entry["width"], "height": entry["height"],
+                      "composed": {"sheet_sha256": hashlib.sha256(raw).hexdigest(), **entry["inputs"]}})
+    if not items:
+        raise ValueError(f"{SHEET_FILE} に画像がありません。")
+    contact = folder / CONTACT_SHEET
+    return {"sha256": hashlib.sha256(raw).hexdigest(), "items": items, "ignored": ignored,
+            "contact_sheet": str(contact) if contact.is_file() else None}
+
+
+def input_changes(inputs):
+    """(changed, missing): the inputs of one composed picture that differ from its record, and those that cannot be read.
+    The capture, the template, the frame picture and the font are compared by hash; the caption by the hash of that
+    picture's own entry, so editing another picture's caption leaves this one current."""
+    changed, missing = [], []
+    for key in ("source", "template", "frame", "font"):
+        given = inputs.get(key)
+        if not isinstance(given, dict):
+            continue
+        path = Path(str(given.get("path", "")))
+        if not path.is_file():
+            missing.append(key)
+        elif builds.digest(path) != given.get("sha256"):
+            changed.append(key)
+    given = inputs.get("captions")
+    if isinstance(given, dict):
+        path = Path(str(given.get("path", "")))
+        if not path.is_file():
+            missing.append("captions")
+        else:
+            try:
+                entry = read_captions_file(path).get(given.get("number"))
+            except ValueError:
+                entry = None
+            if entry is None or caption_digest(entry) != given.get("sha256"):
+                changed.append("captions")
+    return changed, missing
+
+
+def composed_report(pack):
+    """For the screenshots check of `resume`: the pictures in the pack that `render` made, and which of them were drawn
+    from a capture, a caption or a template that changed after the import. {} when the pack holds none."""
+    if not pack:
+        return {}
+    try:
+        manifest = json.loads((Path(pack).resolve() / MANIFEST).read_text(encoding="utf-8"))
+        images = manifest["images"]
+        if not isinstance(images, list):
+            return {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    current, stale, unknown = 0, [], []
+    for entry in images:
+        if not isinstance(entry, dict) or not isinstance(entry.get("composed"), dict) or not isinstance(entry.get("file"), str):
+            continue
+        changed, missing = input_changes(entry["composed"])
+        if changed:
+            stale.append({"file": entry["file"], "changed": changed})
+        elif missing:
+            unknown.append({"file": entry["file"], "missing": missing})
+        else:
+            current += 1
+    if not (current or stale or unknown):
+        return {}
+    return {"current": current, "stale": stale, "unknown": unknown}
+
+
+def composed_lines(report):
+    """The lines the screenshots check of `resume` adds for `composed_report`."""
+    lines = []
+    if report.get("stale"):
+        shown = "、".join(f"{Path(item['file']).name}（{'・'.join(INPUT_LABEL[key] for key in item['changed'])}）"
+                         for item in report["stale"][:10])
+        more = f" ほか{len(report['stale']) - 10}枚" if len(report["stale"]) > 10 else ""
+        lines.append(f"加工した画像のうち、元が取り込んだ後に変わったもの: {shown}{more}。screenshot-compose render で作り直し、"
+                     "古い画像を素材パックとマニフェストから外してから、device-capture import で取り込み直してください。")
+    if report.get("unknown"):
+        shown = "、".join(f"{Path(item['file']).name}（{'・'.join(INPUT_LABEL[key] for key in item['missing'])}）"
+                         for item in report["unknown"][:10])
+        lines.append(f"加工した画像の元が見つからず、変わったかを確かめられないもの: {shown}。")
+    return lines

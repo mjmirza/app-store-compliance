@@ -1542,12 +1542,16 @@ def snapshot(db, profile, release, *, rules=None, memo=None):
     keys["finding_review"] = fingerprint([keys["checklist"], artifact.get("sha256")])
     legacy["finding_review"] = fingerprint([keys["source"], legacy["checklist"], artifact.get("sha256")])
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
-    stages = [finding("screenshots", "pending" if not release.get("pack") or problems == [EMPTY_PACK]
-                      else "blocked" if problems else "pass",
+    composed = composer.composed_report(release.get("pack"))
+    notes = notes + composer.composed_lines(composed)
+    shots = ("pending" if not release.get("pack") or problems == [EMPTY_PACK] else "blocked" if problems
+             else "stale" if composed.get("stale") else "pass")
+    stages = [finding("screenshots", shots,
                       "\n".join(problems + notes) if problems else
                       "\n".join([f"{len(images)} 枚の掲載画像を照合しました。", *notes]),
                       **apple_size_classes(target["platform"], images),
-                      **({"required_sizes": required} if required else {})), artifact]
+                      **({"required_sizes": required} if required else {}),
+                      **({"composed": composed} if composed else {})), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))
@@ -2952,7 +2956,7 @@ def build_parser():
     device_shot.add_argument("--require-system-language", action="store_true", help="--language を1つだけ指定するときに、シミュレータ本体の言語がその言語と同じでなければ、何も変えずに止める（本体の言語は変えない。キーボードや権限のダイアログも揃えて撮るための確認）")
     device_put = device_actions.add_parser("import", help="撮った画像を、登録済みの対象版の素材パックと画像マニフェストへ取り込む。既定は計画の表示だけで、何も書かない。画像を自分で見てから --reviewed <値> を付けたときだけ、コピーして書く（元の画像は変えない・既存の画像は上書きしない・ストアへは送らない）")
     device_put.add_argument("id", help="対象版のID（登録済みの素材パックと言語を使う。iOSとAndroid（Google Play）の対象版）")
-    device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    device_put.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）、または `screenshot-compose render` の --out のフォルダ（加工の記録 compose-sheet.json のとおりに取り込む）")
     device_put.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード。iOSは ja・en-US、Google Playは ja-JP・en-US など）")
     device_put.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。表にない言語は、これで指定したときだけ取り込む。複数回指定可")
     device_put.add_argument("--slot", choices=("ipad", "iphone", "iphone-medium", "phone", "tablet-7", "tablet-10"), help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
@@ -2962,13 +2966,13 @@ def build_parser():
     compose_actions = compose_cmd.add_subparsers(dest="compose_action", required=True)
     compose_render = compose_actions.add_parser("render", help="テンプレートと掲載原稿のキャプション（listing/<platform>/<言語>/screenshot_captions.json）から画像を作る。文面・コントラスト・文字の大きさ・寸法を確かめ、1つでも止まる理由があれば何も書かない")
     compose_render.add_argument("id", help="対象版のID（登録済みの言語・掲載原稿のフォルダ・ストアを使う。iOSとAndroid（Google Play）の対象版）")
-    compose_render.add_argument("--from", dest="source", required=True, help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）")
+    compose_render.add_argument("--from", dest="source", action="append", required=True, metavar="[枠=]フォルダ", help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）。複数回指定可。先頭に掲載枠を付けると（例 iphone=フォルダ、tablet-7=フォルダ）、その種類の寸法だけを描き、取り込みもその枠に入る")
     compose_render.add_argument("--template", required=True, help="加工のテンプレート（JSON。例 templates/screenshot-compose.example.json）")
     compose_render.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。<幅>x<高さ>/<言語>/NN.png として書く")
     compose_render.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード）")
     compose_render.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。複数回指定可")
     compose_render.add_argument("--pick", nargs="+", metavar="NN", help="加工する画像の番号（01 03 のように）。省略すると、すべて")
-    compose_render.add_argument("--size", metavar="幅x高さ", help="出力の寸法（例 1290x2796）。省略すると元の画像と同じ寸法。Appleは公式の寸法表にある同じ種類の端末の寸法、Google Playは範囲内の寸法だけ")
+    compose_render.add_argument("--size", action="append", metavar="幅x高さ", help="出力の寸法（例 1290x2796）。複数回指定可で、各寸法は同じ種類の端末の撮影画像に使う。省略すると元の画像と同じ寸法。Appleは公式の寸法表にある寸法、Google Playは範囲内の寸法だけ")
     compose_render.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント（日本語はヒラギノ）")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")

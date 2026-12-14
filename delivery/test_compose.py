@@ -17,13 +17,16 @@ from unittest.mock import patch
 
 import compose
 import compose_helper
+import device_import
 import compose_layout as layout
 from assets import PNG, inspect_png
-from storegate import database, execute, fetch
+from assets import MANIFEST
+from storegate import database, execute, fetch, snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
 PHONE = (300, 600)     # a small stand-in for an iPhone size of Apple's page
 OTHER_PHONE = (270, 540)
+MEDIUM_PHONE = (280, 560)
 TABLET = (450, 600)    # a small stand-in for an iPad size
 PLAY_PHONE = (400, 800)
 
@@ -33,6 +36,7 @@ def classes():
         return {"id": identifier, "kind": kind, "title": identifier, "sizes": list(sizes), "source_url": "https://example.com",
                 "verified_on": "2026-12-09", "stale": False, "required": True, "same_size": False}
     return [entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", "iphone", PHONE, OTHER_PHONE),
+            entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-MEDIUM", "iphone", MEDIUM_PHONE),
             entry("APPLE-SHOT-IPAD-13", "ipad", TABLET)]
 
 
@@ -40,11 +44,14 @@ def chunk(kind, body):
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
 
-def picture(width, height, rgb=(30, 60, 90), alpha=False):
+def picture(width, height, rgb=(30, 60, 90), alpha=False, varied=False):
+    """One colour, or with `varied` rows of a second colour every fourth row (an app screen, not a blank one)."""
     pixel = bytes(rgb) + (b"\xff" if alpha else b"")
+    other = bytes((255 - value for value in rgb)) + (b"\xff" if alpha else b"")
     color = 6 if alpha else 2
+    rows = b"".join(b"\0" + (other if varied and y % 4 == 0 else pixel) * width for y in range(height))
     return (PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress((b"\0" + pixel * width) * height)) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def advance(char, size):
@@ -77,7 +84,12 @@ class FakeHelper:
         if self.fail_on is not None and len(self.scenes) == self.fail_on:
             raise ValueError("描画の補助プログラムが止まりました（render）: テスト")
         color = scene["background"].get("color") or scene["background"]["colors"][0]
-        return bytes(round(value * 255) for value in color) * (scene["width"] * scene["height"])
+        pixels = bytes(round(value * 255) for value in color) * (scene["width"] * scene["height"])
+        # The first pixels carry a hash of what was drawn (paths left out: they name a temporary folder), so two pictures
+        # with different captions or sources differ as real ones would.
+        drawn = hashlib.sha256(json.dumps([{key: value for key, value in layer.items() if key != "path"}
+                                           for layer in scene["layers"]], sort_keys=True).encode()).digest()
+        return drawn[:30] + pixels[30:]
 
 
 def template(**changes):
@@ -518,6 +530,230 @@ class RunTests(Workspace):
             self.run_compose()
 
 
+RELEASE = "demo/ios/1.0.0/1/production"
+
+
+class SheetWorkspace(Workspace):
+    def folder(self, name, size, numbers=("01",), varied=True):
+        folder = self.root / name
+        for number in numbers:
+            (folder / f"{number}.png").parent.mkdir(parents=True, exist_ok=True)
+            (folder / f"{number}.png").write_bytes(picture(*size, varied=varied))
+        return folder
+
+    def run_many(self, sources, sizes=None, platform="ios", locales=("ja", "en-US"), listing=None, out=None, **kwargs):
+        self.helper = FakeHelper()
+        return compose.run(RELEASE, platform, list(locales), str(listing or self.listing), [str(item) for item in sources],
+                           str(self.template_path), str(out or self.out), self.workspace, size=sizes, helper=self.helper,
+                           **{"locale": "ja", **kwargs})
+
+
+class SheetTests(SheetWorkspace):
+    """Stage 2: the record of each picture, the sheet, the contact sheet, several folders and sizes, and the checks of
+    the app screen."""
+    def test_each_picture_has_its_record_and_the_folder_one_sheet_and_one_page(self):
+        self.shot("ja/01.png", varied=True)
+        self.shot("en-US/01.png", varied=True)
+        self.captions("ja", {"01": {"headline": "写真を整理", "subtitle": "A&B <b>"}})
+        self.captions("en-US", {"01": {"headline": "Sort photos"}})
+        result = self.run_compose(locale=None)
+        sheet = json.loads((self.out / compose.SHEET_FILE).read_text(encoding="utf-8"))
+        self.assertEqual(["300x600/en-US/01.png", "300x600/ja/01.png"], sorted(item["file"] for item in sheet["items"]))
+        template_hash = hashlib.sha256(self.template_path.read_bytes()).hexdigest()
+        for item in result["written"]:
+            record = json.loads((self.out / item["sidecar"]).read_text(encoding="utf-8"))
+            self.assertEqual(item["file"][:-4] + ".compose.json", item["sidecar"])
+            self.assertEqual(item["sha256"], record["sha256"])
+            source = self.capture / item["locale"] / "01.png"
+            self.assertEqual({"path": str(source), "sha256": hashlib.sha256(source.read_bytes()).hexdigest()},
+                             record["inputs"]["source"])
+            self.assertEqual(template_hash, record["inputs"]["template"]["sha256"])
+            entry = compose.read_captions_file(self.listing / item["locale"] / compose.CAPTIONS_FILE)["01"]
+            self.assertEqual(compose.caption_digest(entry), record["inputs"]["captions"]["sha256"])
+            self.assertIn("screen_share", record["checks"])
+        page = (self.out / compose.CONTACT_SHEET).read_text(encoding="utf-8")
+        self.assertIn('src="300x600/ja/01.png"', page)
+        self.assertIn("A&amp;B &lt;b&gt;", page)
+        self.assertNotIn("http", page)
+        self.assertEqual(str(self.out / compose.CONTACT_SHEET), result["contact_sheet"])
+        again = self.run_compose(locale=None, out=self.root / "again")
+        for name in (compose.SHEET_FILE, compose.CONTACT_SHEET, "300x600/ja/01.compose.json"):
+            self.assertEqual((self.out / name).read_bytes(), (self.root / "again" / name).read_bytes(), name)
+
+    def test_each_size_goes_to_the_captures_of_its_kind_of_device(self):
+        phones, tablets = self.folder("phones", PHONE), self.folder("tablets", TABLET)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        result = self.run_many([phones, tablets], sizes=["300x600", "270x540", "450x600"])
+        made = {item["file"]: item["source"] for item in result["written"]}
+        self.assertEqual({"270x540/ja/01.png": "phones/01.png", "300x600/ja/01.png": "phones/01.png",
+                          "450x600/ja/01.png": "tablets/01.png"}, made)
+        self.assertEqual([str(phones), str(tablets)], result["sources"])
+
+    def test_a_size_no_capture_takes_or_a_capture_no_size_fits_stops(self):
+        phones, tablets = self.folder("phones", PHONE), self.folder("tablets", TABLET)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        with self.assertRaisesRegex(ValueError, "--size の 450x600 に合う撮影画像がありません"):
+            self.run_many([phones], sizes=["300x600", "450x600"])
+        with self.assertRaisesRegex(ValueError, "tablets/01.png.*に合う --size がありません"):
+            self.run_many([phones, tablets], sizes=["300x600", "270x540"])
+        self.assertFalse(self.out.exists())
+
+    def test_a_folder_of_language_folders_and_a_plain_folder_together(self):
+        self.shot("ja/01.png", varied=True)
+        self.shot("en-US/01.png", varied=True)
+        tablets = self.folder("tablets", TABLET)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        self.captions("en-US", {"01": {"headline": "Sort"}})
+        result = self.run_many([f"iphone={self.capture}", f"ipad={tablets}"])
+        self.assertEqual({"capture/en-US/01.png": "en-US", "capture/ja/01.png": "ja", "tablets/01.png": "ja"},
+                         {item["source"]: item["locale"] for item in result["written"]})
+        with self.assertRaisesRegex(ValueError, "どの撮影フォルダの言語フォルダでもありません"):
+            self.run_many([self.capture, tablets], locale_map=["fr=fr-FR"], out=self.root / "other")
+        more = self.root / "more" / "ja"
+        more.mkdir(parents=True)
+        (more / "02.png").write_bytes(picture(*PHONE, varied=True))
+        with self.assertRaisesRegex(ValueError, "どのフォルダも言語フォルダに分かれています"):
+            self.run_many([self.capture, more.parent], out=self.root / "third")
+
+    def test_two_captures_on_the_same_output_stop(self):
+        first, second = self.folder("first", PHONE), self.folder("second", PHONE)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        with self.assertRaisesRegex(ValueError, "first/01.png と second/01.png が、同じ出力 300x600/ja/01.png"):
+            self.run_many([first, second])
+        with self.assertRaisesRegex(ValueError, "同じ撮影フォルダが2回"):
+            self.run_many([first, first])
+
+    def test_a_pack_folder_named_with_from(self):
+        phones = self.folder("phones", PHONE)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        with self.assertRaisesRegex(ValueError, "枠「ipad」の種類の端末の寸法ではありません"):
+            self.run_many([f"ipad={phones}"])
+        with self.assertRaisesRegex(ValueError, "「tablet=」は掲載枠の名前ではありません"):
+            self.run_many([f"tablet={phones}"])
+        self.run_many([f"iphone={phones}"], sizes=["300x600", "280x560"])
+        sheet = json.loads((self.out / compose.SHEET_FILE).read_text(encoding="utf-8"))
+        # Each size goes to the folder its size class takes: the medium iPhone size to iphone-medium.
+        self.assertEqual({"280x560/ja/01.png": "iphone-medium", "300x600/ja/01.png": "iphone"},
+                         {item["file"]: item["slot"] for item in sheet["items"]})
+
+    def test_a_small_app_screen_and_a_one_colour_capture_are_warned(self):
+        self.shot("01.png")
+        self.captions("ja", {"01": {"headline": "整理"}})
+        result = self.run_compose()
+        self.assertTrue(any("ほぼ1色" in line and "01.png" in line for line in result["warnings"]), result["warnings"])
+        self.assertFalse(any("35%未満" in line for line in result["warnings"]))
+        (self.capture / "01.png").write_bytes(picture(*PHONE, varied=True))
+        self.write_template(dict(template(), caption=None, margin=0.25, frame={"type": "none", "radius": 0}))
+        result = self.run_compose(out=self.root / "small")
+        self.assertFalse(any("ほぼ1色" in line for line in result["warnings"]), result["warnings"])
+        self.assertTrue(any("35%未満" in line and "25%" in line and "2.3.3" in line for line in result["warnings"]),
+                        result["warnings"])
+        self.assertEqual(0.25, result["written"][0]["screen_share"])
+
+
+class ComposedImportTests(SheetWorkspace):
+    """`device-capture import` of a `render` folder, and what `resume` reads from the record afterwards."""
+    def setUp(self):
+        super().setUp()
+        self.pack = self.root / "pack"
+        self.pack.mkdir()
+
+    def import_sheet(self, reviewed=None, platform="ios", locales=("ja", "en-US"), source=None, **kwargs):
+        return device_import.run(RELEASE, str(self.pack), platform, list(locales), {}, str(source or self.out),
+                                 reviewed=reviewed, **kwargs)
+
+    def compose_two(self):
+        self.shot("ja/01.png", varied=True)
+        self.shot("ja/02.png", varied=True)
+        self.shot("en-US/01.png", varied=True)
+        self.shot("en-US/02.png", varied=True)
+        self.captions("ja", {"01": {"headline": "一枚目"}, "02": {"headline": "二枚目"}})
+        self.captions("en-US", {"01": {"headline": "First"}, "02": {"headline": "Second"}})
+        self.helper = FakeHelper()
+        return compose.run(RELEASE, "ios", ["ja", "en-US"], str(self.listing), [str(self.capture)], str(self.template_path),
+                           str(self.out), self.workspace, size=["300x600", "270x540"], helper=self.helper)
+
+    def test_one_value_takes_the_whole_sheet_and_the_manifest_keeps_the_record(self):
+        self.compose_two()
+        plan = self.import_sheet()
+        self.assertEqual("plan", plan["state"])
+        self.assertEqual(8, len(plan["items"]))
+        self.assertTrue(all(item["composed"] for item in plan["items"]))
+        self.assertEqual(str(self.out / compose.CONTACT_SHEET), plan["review"]["contact_sheet"])
+        self.assertIn(compose.CONTACT_SHEET, plan["review"]["message"])
+        done = self.import_sheet(reviewed=plan["review"]["value"])
+        self.assertEqual("imported", done["state"])
+        manifest = json.loads((self.pack / MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(8, len(manifest["images"]))
+        record = manifest["images"][0]["composed"]
+        self.assertEqual({"sheet_sha256", "source", "template", "captions", "helper"}, set(record))
+        self.assertEqual({"current": 8, "stale": [], "unknown": []}, compose.composed_report(self.pack))
+
+    def test_the_record_turns_stale_when_a_capture_a_caption_or_the_template_changes(self):
+        self.compose_two()
+        self.import_sheet(reviewed=self.import_sheet()["review"]["value"])
+        self.captions("ja", {"01": {"headline": "一枚目"}, "02": {"headline": "二枚目を直した"}})
+        report = compose.composed_report(self.pack)
+        self.assertEqual(2, len(report["stale"]))
+        self.assertTrue(all(item["changed"] == ["captions"] and "/ja/" in item["file"] for item in report["stale"]))
+        self.assertEqual(6, report["current"])
+        lines = compose.composed_lines(report)
+        self.assertIn("キャプション", lines[0])
+        (self.capture / "en-US" / "01.png").unlink()
+        report = compose.composed_report(self.pack)
+        self.assertEqual(2, len(report["unknown"]))
+        self.assertTrue(all(item["missing"] == ["source"] for item in report["unknown"]))
+        (self.capture / "ja" / "01.png").write_bytes(picture(*PHONE, rgb=(1, 2, 3), varied=True))
+        self.write_template(dict(template(), margin=0.07))
+        report = compose.composed_report(self.pack)
+        self.assertEqual(8, len(report["stale"]))
+        self.assertTrue(all("template" in item["changed"] for item in report["stale"]))
+        recaptured = [item for item in report["stale"] if "source" in item["changed"]]
+        self.assertEqual(2, len(recaptured))  # ja/01 at both sizes
+        self.assertTrue(all("/ja/" in item["file"] for item in recaptured))
+
+    def test_only_what_the_sheet_records_is_taken(self):
+        self.compose_two()
+        extra = self.out / "300x600" / "ja" / "09.png"
+        extra.write_bytes(picture(*PHONE))
+        with self.assertRaisesRegex(ValueError, "記録にない画像があります: 300x600/ja/09.png"):
+            self.import_sheet()
+        extra.unlink()
+        target = self.out / "300x600" / "ja" / "01.png"
+        original = target.read_bytes()
+        target.write_bytes(original + b"\0")
+        with self.assertRaisesRegex(ValueError, "加工した後に変わっています"):
+            self.import_sheet()
+        target.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "別の対象版には取り込みません"):
+            device_import.run("demo/ios/1.0.1/1/production", str(self.pack), "ios", ["ja", "en-US"], {}, str(self.out))
+        with self.assertRaisesRegex(ValueError, "--locale と --locale-map は付けないでください"):
+            self.import_sheet(locale="ja")
+        self.assertFalse((self.pack / MANIFEST).exists())
+        picked = self.import_sheet(pick=["02"])
+        self.assertEqual({"02"}, {item["number"] for item in picked["items"]})
+
+    def test_a_play_sheet_takes_the_folder_named_when_drawing(self):
+        listing = self.root / "listing" / "android"
+        self.captions("ja-JP", {"01": {"headline": "整理"}}, listing=listing)
+        phones = self.folder("phones", PLAY_PHONE)
+        self.write_template(dict(template(), frame={"type": "none", "radius": 0}))
+        self.helper = FakeHelper()
+        compose.run(RELEASE, "android", ["ja-JP"], str(listing), [str(phones)], str(self.template_path), str(self.out),
+                    self.workspace, locale="ja-JP", helper=self.helper)
+        plan = self.import_sheet(platform="android", locales=("ja-JP",))
+        self.assertEqual([["phone"]], [entry["candidates"] for entry in plan["refused"]])
+        self.assertEqual(["phone"], [item["slot"] for item in self.import_sheet(platform="android", locales=("ja-JP",),
+                                                                                  slot="phone")["items"]])
+        named = self.root / "named"
+        compose.run(RELEASE, "android", ["ja-JP"], str(listing), [f"phone={phones}"], str(self.template_path), str(named),
+                    self.workspace, locale="ja-JP", helper=FakeHelper())
+        plan = self.import_sheet(platform="android", locales=("ja-JP",), source=named)
+        self.assertEqual(["phone"], [item["slot"] for item in plan["items"]])
+        refused = self.import_sheet(platform="android", locales=("ja-JP",), source=named, slot="tablet-7")
+        self.assertIn("加工したときの枠「phone」", refused["refused"][0]["reason"])
+
+
 class ScaffoldTests(unittest.TestCase):
     def test_start_writes_an_empty_caption_file_compose_reads(self):
         import start
@@ -676,7 +912,7 @@ class CommandTests(unittest.TestCase):
         (metadata / "ja" / compose.CAPTIONS_FILE).write_text(
             json.dumps({"version": 1, "captions": {"01": {"headline": "タイマーをすぐ開始"}}}, ensure_ascii=False), encoding="utf-8")
         out = self.root / "composed"
-        args = argparse.Namespace(command="screenshot-compose", compose_action="render", id=self.release, source=str(self.capture),
+        args = argparse.Namespace(command="screenshot-compose", compose_action="render", id=self.release, source=[str(self.capture)],
                                   template=str(ROOT / "templates/screenshot-compose.example.json"), out=str(out), locale="ja",
                                   locale_map=None, pick=None, size=None, font=None)
         fake = FakeHelper()
@@ -687,6 +923,45 @@ class CommandTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "言語「en-US」でもない|対象版の言語ではありません"):
             with patch("compose_helper.Helper", return_value=FakeHelper()), database(self.folder) as db:
                 execute(self.folder, db, argparse.Namespace(**{**vars(args), "out": str(self.root / "other"), "locale": "fr"}))
+
+    def test_resume_names_an_imported_picture_whose_caption_changed(self):
+        (self.repo / "README.md").write_text("timer\n")
+        for argv in (["init", "-q"], ["add", "."],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                      "-c", "core.hooksPath=/dev/null", "commit", "-qm", "first"]):
+            subprocess.run(["git", *argv], cwd=self.repo, check=True, capture_output=True)
+        (self.capture / "01.png").write_bytes(picture(*PHONE, varied=True))
+        with database(self.folder) as db:
+            metadata = Path(fetch(db, "releases", self.release)["metadata"])
+        captions = metadata / "ja" / compose.CAPTIONS_FILE
+        captions.parent.mkdir(parents=True, exist_ok=True)
+        captions.write_text(json.dumps({"version": 1, "captions": {"01": {"headline": "タイマーをすぐ開始"}}}, ensure_ascii=False),
+                            encoding="utf-8")
+        out = self.root / "composed"
+        render = argparse.Namespace(command="screenshot-compose", compose_action="render", id=self.release, source=[str(self.capture)],
+                                    template=str(ROOT / "templates/screenshot-compose.example.json"), out=str(out), locale="ja",
+                                    locale_map=None, pick=None, size=None, font=None)
+        put = argparse.Namespace(command="device-capture", device_action="import", id=self.release, source=str(out), locale=None,
+                                 locale_map=None, slot=None, pick=None, reviewed=None)
+        with patch("compose_helper.Helper", return_value=FakeHelper()), database(self.folder) as db:
+            execute(self.folder, db, render)
+            plan = execute(self.folder, db, put)["device_capture"]
+            done = execute(self.folder, db, argparse.Namespace(**{**vars(put), "reviewed": plan["review"]["value"]}))
+        self.assertEqual("imported", done["device_capture"]["state"])
+
+        def screenshots():
+            with database(self.folder) as db:
+                release = fetch(db, "releases", self.release)
+                state, _ = snapshot(db, fetch(db, "profiles", release["app"]), release)
+            return next(check for check in state["checks"] if check["name"] == "screenshots")
+
+        self.assertEqual({"current": 1, "stale": [], "unknown": []}, screenshots()["composed"])
+        captions.write_text(json.dumps({"version": 1, "captions": {"01": {"headline": "タイマーをすぐ止める"}}}, ensure_ascii=False),
+                            encoding="utf-8")
+        check = screenshots()
+        self.assertEqual([["captions"]], [item["changed"] for item in check["composed"]["stale"]])
+        self.assertIn("元が取り込んだ後に変わったもの", check["message"])
+        self.assertIn(check["state"], ("stale", "blocked"))
 
     def test_the_parser_takes_the_options(self):
         done = subprocess.run([sys.executable, str(ROOT / "delivery/storegate.py"), "screenshot-compose", "render", "--help"],
