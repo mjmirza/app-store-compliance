@@ -1415,8 +1415,9 @@ def composed_lines(report):
         shown = "、".join(f"{Path(item['file']).name}（{'・'.join(INPUT_LABEL[key] for key in item['changed'])}）"
                          for item in report["stale"][:10])
         more = f" ほか{len(report['stale']) - 10}枚" if len(report["stale"]) > 10 else ""
-        lines.append(f"加工した画像のうち、元が取り込んだ後に変わったもの: {shown}{more}。screenshot-compose render で作り直し、"
-                     "古い画像を素材パックとマニフェストから外してから、device-capture import で取り込み直してください。")
+        lines.append(f"加工した画像のうち、元が取り込んだ後に変わったもの: {shown}{more}。screenshot-compose render（フィーチャー"
+                     "グラフィックは feature）で作り直し、device-capture import --from <作り直したフォルダ> --replace-stale で計画を見て"
+                     "から、--reviewed <値> を付けて差し替えてください（古い画像は .bak として残します）。")
     if report.get("unknown"):
         shown = "、".join(f"{Path(item['file']).name}（{'・'.join(INPUT_LABEL[key] for key in item['missing'])}）"
                          for item in report["unknown"][:10])
