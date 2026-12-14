@@ -11,7 +11,10 @@
 //            that was read never leaves this process: it is not returned, printed or written, and errors do not quote it;
 //   render   draws a scene (a background, rounded rectangles with a shadow, pictures clipped to a rounded rectangle, a frame
 //            picture on top, lines of text at a baseline) and writes its pixels to standard output as raw 8-bit RGB rows,
-//            top row first, nothing else. The PNG is made by compose.py, so no time or other metadata is ever written.
+//            top row first, nothing else. The PNG is made by compose.py, so no time or other metadata is ever written;
+//   pixels   draws each picture at its own size and writes the pixels of the rectangles asked for to standard output as raw
+//            8-bit RGBA rows (alpha premultiplied), top row first, rectangle after rectangle, nothing else. compose.py
+//            decides which pixels a frame hides and whether they hold anything; this mode only reads.
 // Coordinates are pixels with the origin at the top left. Line breaking, sizes and colours are decided by compose.py: this
 // helper never wraps, shrinks or chooses anything. It reads only the files the request names (pictures, a font file), writes
 // no file and opens no network connection. Errors go to standard error with exit code 2.
@@ -21,7 +24,7 @@ import Foundation
 import ImageIO
 import Vision
 
-let helperProtocol = 3
+let helperProtocol = 4
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -429,8 +432,44 @@ func render(_ request: RenderRequest) -> Data {
     return out
 }
 
+struct PixelItem: Codable {
+    let path: String
+    let rects: [[Int]]  // x, y, width, height in pixels of the picture, from the top left
+}
+
+struct PixelRequest: Codable {
+    let items: [PixelItem]
+}
+
+func pixels(_ request: PixelRequest) -> Data {
+    var out = Data()
+    for item in request.items {
+        let image = loadImage(item.path)
+        let width = image.width, height = image.height
+        guard width > 0, height > 0, width <= 16384, height <= 16384 else { fail("画像の寸法が不正です: \(item.path)") }
+        let bitmap = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: space, bitmapInfo: bitmap) else { fail("画素を読む領域を作れません。") }
+        // The picture is drawn at its own size, so each pixel is copied, not resampled.
+        context.interpolationQuality = .none
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { fail("画素を読めません: \(item.path)") }
+        let bytes = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for rect in item.rects {
+            guard rect.count == 4, rect[0] >= 0, rect[1] >= 0, rect[2] > 0, rect[3] > 0, rect[0] + rect[2] <= width,
+                  rect[1] + rect[3] <= height else { fail("読む範囲が画像の外にはみ出しています: \(item.path)") }
+            for row in rect[1]..<(rect[1] + rect[3]) {
+                let start = (row * width + rect[0]) * 4
+                out.append(bytes + start, count: rect[2] * 4)
+            }
+        }
+    }
+    return out
+}
+
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else { fail("使い方: compose-render measure|segment|scan|render|version") }
+guard arguments.count == 2 else { fail("使い方: compose-render measure|segment|scan|render|pixels|version") }
 if arguments[1] == "version" {
     print("{\"protocol\":\(helperProtocol)}")
     exit(0)
@@ -456,6 +495,9 @@ case "scan":
 case "render":
     guard let request = try? decoder.decode(RenderRequest.self, from: input) else { fail("描く依頼のJSONを読めません。") }
     FileHandle.standardOutput.write(render(request))
+case "pixels":
+    guard let request = try? decoder.decode(PixelRequest.self, from: input) else { fail("画素を読む依頼のJSONを読めません。") }
+    FileHandle.standardOutput.write(pixels(request))
 default:
-    fail("使い方: compose-render measure|segment|scan|render|version")
+    fail("使い方: compose-render measure|segment|scan|render|pixels|version")
 }

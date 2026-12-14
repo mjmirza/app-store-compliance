@@ -18,7 +18,7 @@ from pathlib import Path
 import builds
 
 SOURCE = Path(__file__).with_name("compose_render.swift")
-PROTOCOL = 3
+PROTOCOL = 4
 XCRUN = "/usr/bin/xcrun"
 BUILD_TIMEOUT = 300
 CALL_TIMEOUT = 180
@@ -137,6 +137,22 @@ class Helper:
                         or not all(type(n) is int and n >= 0 for n in box)):
                     raise ValueError("描画の補助プログラムの読み取りの結果の形が不正です。")
         return found
+
+    def pixels(self, items):
+        """[[RGBA bytes of each rect]] for [{path, rects: [[x, y, width, height]]}]: each picture's pixels as it is drawn,
+        four bytes a pixel with the alpha premultiplied, top row first. Only reads; nothing is decided by the helper."""
+        data = self._call("pixels", {"items": items})
+        sizes = [[rect[2] * rect[3] * 4 for rect in item["rects"]] for item in items]
+        if len(data) != sum(sum(found) for found in sizes):
+            raise ValueError("描画の補助プログラムが返した画素の量が依頼と合いません。")
+        result, offset = [], 0
+        for found in sizes:
+            parts = []
+            for size in found:
+                parts.append(data[offset:offset + size])
+                offset += size
+            result.append(parts)
+        return result
 
     def render(self, scene):
         """The raw RGB rows (top first) of a scene of scene['width'] x scene['height']."""

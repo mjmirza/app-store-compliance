@@ -4,6 +4,7 @@ on any machine. What only a real Mac can answer is listed in docs/SCREENSHOT-COM
 import argparse
 import hashlib
 import json
+import math
 import os
 import random
 import struct
@@ -19,6 +20,7 @@ import compose
 import compose_feature
 import compose_helper
 import device_import
+import png_pixels
 import compose_layout as layout
 from assets import PNG, inspect_png
 from assets import MANIFEST
@@ -55,6 +57,30 @@ def picture(width, height, rgb=(30, 60, 90), alpha=False, varied=False):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def marked(width, height, rgb=(242, 242, 247), boxes=(), arcs=(), alpha=False, clear=()):
+    """One colour with dark marks: `boxes` [(x, y, w, h)] and `arcs` [(cx, cy, radius, half width)], each arc a quarter
+    ring to the lower right of its centre. With `alpha`, the picture is opaque except the `clear` boxes, and the marks
+    are drawn opaque over them (a frame picture whose screen is transparent)."""
+    step = 4 if alpha else 3
+    data = bytearray((bytes(rgb) + (b"\xff" if alpha else b"")) * (width * height))
+    mark = bytes((20, 20, 20)) + (b"\xff" if alpha else b"")
+    for x, y, w, h in clear:
+        for row in range(y, y + h):
+            data[(row * width + x) * 4 + 3:(row * width + x + w) * 4:4] = bytes(w)
+    for x, y, w, h in boxes:
+        for row in range(y, y + h):
+            data[(row * width + x) * step:(row * width + x + w) * step] = mark * w
+    for cx, cy, radius, half in arcs:
+        for row in range(int(cy), min(height, int(cy + radius + half) + 1)):
+            for column in range(int(cx), min(width, int(cx + radius + half) + 1)):
+                if abs(math.hypot(column + 0.5 - cx, row + 0.5 - cy) - radius) <= half:
+                    data[(row * width + column) * step:(row * width + column + 1) * step] = mark
+    size = width * step
+    rows = b"".join(b"\0" + bytes(data[row * size:(row + 1) * size]) for row in range(height))
+    return (PNG + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6 if alpha else 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 1)) + chunk(b"IEND", b""))
+
+
 def advance(char, size):
     if char == " ":
         return 0.3 * size
@@ -65,11 +91,37 @@ class FakeHelper:
     """Measures each character as a fixed share of the size and paints the background colour only."""
     version = "fake"
 
-    def __init__(self, missing=(), fallback=(), fail_on=None, words=None, found=None, scan_fails=False):
+    def __init__(self, missing=(), fallback=(), fail_on=None, words=None, found=None, scan_fails=False, pixels_fail=False):
         self.missing, self.fallback, self.fail_on = set(missing), set(fallback), fail_on
-        self.measured, self.scenes, self.segmented, self.scanned = [], [], [], []
+        self.measured, self.scenes, self.segmented, self.scanned, self.read = [], [], [], [], []
         self.words = dict(words or {})
-        self.found, self.scan_fails = dict(found or {}), scan_fails
+        self.found, self.scan_fails, self.pixels_fail = dict(found or {}), scan_fails, pixels_fail
+
+    def pixels(self, items):
+        """The RGBA bytes of each rectangle, read from the PNG itself (the real helper draws it with Core Graphics)."""
+        self.read.append(items)
+        if self.pixels_fail:
+            raise ValueError("描画の補助プログラムが止まりました（pixels）: テスト")
+        answers = []
+        for item in items:
+            width, height, color, rows = png_pixels.scanlines(Path(item["path"]).read_bytes())
+            step = 4 if color == 6 else 3
+            parts = []
+            for x, y, w, h in item["rects"]:
+                if not (0 <= x and 0 <= y and x + w <= width and y + h <= height):
+                    raise ValueError("読む範囲が画像の外にはみ出しています")
+                data = bytearray()
+                for row in rows[y:y + h]:
+                    line = row[x * step:(x + w) * step]
+                    if step == 3:
+                        rgba = bytearray(b"\xff" * (w * 4))
+                        for channel in range(3):
+                            rgba[channel::4] = line[channel::3]
+                        line = rgba
+                    data += line
+                parts.append(bytes(data))
+            answers.append(parts)
+        return answers
 
     def scan(self, items, rules):
         """The findings given for the n-th capture asked about (kind and box only, as the real helper returns), else none."""
@@ -706,6 +758,69 @@ class RunTests(Workspace):
         kinds = [layer["type"] for layer in self.helper.scenes[0]["layers"]]
         self.assertEqual(["image", "overlay"], kinds[:2])
 
+    def test_what_the_screen_corner_hides_is_warned_by_place_and_never_described(self):
+        self.shot("01.png")
+        (self.capture / "02.png").write_bytes(marked(*PHONE, rgb=(30, 60, 90), boxes=[(0, 0, 8, 8), (292, 596, 8, 4)]))
+        self.captions("ja", {"01": {"headline": "整理"}, "02": {"headline": "共有"}})
+        result = self.run_compose()
+        found = {item["file"]: item["hidden_content"] for item in result["written"]}
+        self.assertEqual([], found["300x600/ja/01.png"])
+        places = found["300x600/ja/02.png"]
+        self.assertEqual(["top_left", "bottom_right"], [entry["place"] for entry in places])
+        self.assertEqual([0, 0], places[0]["box"][:2])
+        self.assertEqual(299, places[1]["box"][0] + places[1]["box"][2] - 1)
+        self.assertEqual({"state": "checked", "pictures": 2, "findings": 2}, result["hidden_check"])
+        warned = [line for line in result["warnings"] if "隠しています" in line]
+        self.assertEqual(1, len(warned), result["warnings"])
+        self.assertIn("300x600/ja/02.png（元の画像 02.png）で、画面の角丸が", warned[0])
+        self.assertIn(f"左上の角（x=0, y=0, 幅{places[0]['box'][2]}, 高さ{places[0]['box'][3]} px、背景と違う画素{places[0]['pixels']}個）",
+                      warned[0])
+        self.assertIn("右下の角", warned[0])
+        self.assertIn("frame.tablet.screen_radius", warned[0])
+        self.assertNotRegex(warned[0], "#[0-9A-Fa-f]{6}|rgb|\\(20, 20, 20\\)")
+        record = json.loads((self.out / "300x600/ja/02.compose.json").read_text(encoding="utf-8"))
+        self.assertEqual(places, record["checks"]["hidden_content"])
+        sheet = json.loads((self.out / compose.SHEET_FILE).read_text(encoding="utf-8"))
+        self.assertIn(warned[0], sheet["warnings"])
+        self.assertIn("左上の角（x=0, y=0", (self.out / compose.CONTACT_SHEET).read_text(encoding="utf-8"))
+        # Only the corners are read, not the whole capture.
+        read = [rect for call in self.helper.read for item in call for rect in item["rects"]]
+        self.assertTrue(read)
+        self.assertLess(sum(w * h for _, _, w, h in read), PHONE[0] * PHONE[1] // 10)
+        # Square corners hide nothing.
+        self.write_template(template(frame={**template()["frame"], "screen_radius": 0}))
+        result = self.run_compose(out=self.root / "square")
+        self.assertEqual({"state": "checked", "pictures": 2, "findings": 0}, result["hidden_check"])
+        self.assertFalse(any("隠しています" in line for line in result["warnings"]))
+
+    def test_what_a_frame_picture_covers_is_warned_where_it_covers(self):
+        (self.capture / "01.png").write_bytes(marked(*PHONE, rgb=(30, 60, 90), boxes=[(130, 4, 40, 12)]))
+        (self.capture / "02.png").write_bytes(marked(*PHONE, rgb=(30, 60, 90), boxes=[(130, 40, 40, 12)]))
+        self.captions("ja", {"01": {"headline": "整理"}, "02": {"headline": "共有"}})
+        # A frame whose screen is transparent but for a notch at the top centre: frame pixels 65 to 105 by 10 to 22,
+        # which is the capture's 110 to 190 by 0 to 24.
+        (self.root / "frame.png").write_bytes(marked(170, 320, alpha=True, clear=[(10, 10, 150, 300)], boxes=[(65, 10, 40, 12)]))
+        self.write_template(template(frame={"type": "image", "path": "frame.png", "screen": [10, 10, 150, 300]}))
+        result = self.run_compose()
+        found = {item["source"]: item["hidden_content"] for item in result["written"]}
+        self.assertEqual([], found["02.png"])
+        self.assertEqual([{"place": "top", "box": [130, 4, 40, 12], "pixels": 480}], found["01.png"])
+        warned = [line for line in result["warnings"] if "隠しています" in line]
+        self.assertEqual(1, len(warned), result["warnings"])
+        self.assertIn("枠の画像や画面の角丸が", warned[0])
+        self.assertIn("上の辺（x=130, y=4, 幅40, 高さ12 px、背景と違う画素480個）", warned[0])
+        self.assertIn("frame.screen", warned[0])
+        self.assertEqual([[10, 10, 150, 300]], self.helper.read[0][0]["rects"])  # the frame's screen, read once
+
+    def test_a_capture_whose_hidden_pixels_cannot_be_read_is_noted_and_the_run_goes_on(self):
+        self.shot("01.png")
+        self.captions("ja", {"01": {"headline": "整理"}})
+        result = self.run_compose(helper=FakeHelper(pixels_fail=True))
+        self.assertEqual("unchecked", result["hidden_check"]["state"])
+        self.assertTrue(any("隠れる部分を読めませんでした" in note for note in result["notes"]), result["notes"])
+        self.assertEqual(1, len(result["written"]))
+        self.assertNotIn("hidden_content", result["written"][0])
+
     def test_captions_with_control_characters_or_a_wrong_shape_are_refused(self):
         self.shot("01.png")
         self.captions("ja", {"01": {"headline": "見えない​の文字"}})
@@ -835,6 +950,125 @@ class SheetTests(SheetWorkspace):
         self.assertTrue(any("35%未満" in line and "25%" in line and "2.3.3" in line for line in result["warnings"]),
                         result["warnings"])
         self.assertEqual(0.25, result["written"][0]["screen_share"])
+
+
+class TabletFrameTests(SheetWorkspace):
+    """`frame.tablet`: the values an iPad or a Google Play tablet picture is drawn with."""
+    def radii(self, sources, sizes=None, **kwargs):
+        result = self.run_many(sources, sizes=sizes, out=self.root / f"out-{len(list(self.root.iterdir()))}", **kwargs)
+        found = {}
+        for item, scene in zip(sorted(result["written"], key=lambda entry: (entry["width"], entry["height"])),
+                               sorted(self.helper.scenes, key=lambda entry: (entry["width"], entry["height"]))):
+            layers = {layer["type"]: layer for layer in scene["layers"] if layer["type"] in ("rect", "image")}
+            found[item["device"]] = {kind: layer["radius"] for kind, layer in layers.items()}
+            if "rect" in layers:
+                image, outer = layers["image"]["rect"], layers["rect"]["rect"]
+                found[item["device"]]["bezel"] = round(image[0] - outer[0], 3)
+        return found
+
+    def test_tablet_pictures_take_the_tablet_values_and_phones_keep_theirs(self):
+        phones, tablets = self.folder("phones", PHONE), self.folder("tablets", TABLET)
+        self.captions("ja", {"01": {"headline": "整理"}})
+        found = self.radii([phones, tablets], sizes=["300x600", "450x600"])
+        self.assertEqual({"rect": round(0.085 * 300, 3), "image": round(0.065 * 300, 3), "bezel": round(0.022 * 300, 3)},
+                         found["phone"])
+        self.assertEqual({"rect": round(0.035 * 450, 3), "image": round(0.013 * 450, 3), "bezel": round(0.022 * 450, 3)},
+                         found["tablet"])
+        # Without frame.tablet the defaults apply; with an empty one, tablets are drawn like phones; a key left out of
+        # a frame.tablet that is written takes the frame's own value.
+        frame = {key: value for key, value in template()["frame"].items() if key != "tablet"}
+        self.write_template(template(frame=frame))
+        self.assertEqual(round(0.013 * 450, 3), self.radii([tablets])["tablet"]["image"])
+        self.write_template(template(frame={**frame, "tablet": {}}))
+        self.assertEqual({"rect": round(0.085 * 450, 3), "image": round(0.065 * 450, 3), "bezel": round(0.022 * 450, 3)},
+                         self.radii([tablets])["tablet"])
+        self.write_template(template(frame={**frame, "tablet": {"screen_radius": 0.02, "bezel": 0.03}}))
+        self.assertEqual({"rect": round(0.085 * 450, 3), "image": round(0.02 * 450, 3), "bezel": round(0.03 * 450, 3)},
+                         self.radii([tablets])["tablet"])
+        self.write_template(template(frame={"type": "none"}))
+        self.assertEqual({"image": round(0.013 * 450, 3)}, {key: value for key, value in self.radii([tablets])["tablet"].items()
+                                                            if key == "image"})
+        self.assertEqual(round(0.03 * 300, 3), self.radii([phones])["phone"]["image"])
+
+    def test_tablet_values_are_checked_like_the_others(self):
+        frame = template()["frame"]
+        for tablet, message in (({"screen_radius": 0.5}, "frame.tablet.screen_radius は 0 から 0.3"),
+                                ({"color": "#000000"}, "frame.tablet に知らない項目があります: color"),
+                                ([0.01], "frame.tablet はJSONのオブジェクト")):
+            with self.subTest(tablet):
+                self.write_template(template(frame={**frame, "tablet": tablet}))
+                with self.assertRaisesRegex(ValueError, message):
+                    compose.load_template(self.template_path)
+        self.write_template(template(frame={"type": "none", "tablet": {"screen_radius": 0.01}}))
+        with self.assertRaisesRegex(ValueError, "frame.tablet に知らない項目があります: screen_radius"):
+            compose.load_template(self.template_path)
+        (self.root / "frame.png").write_bytes(picture(170, 320, alpha=True))
+        self.write_template(template(frame={"type": "image", "path": "frame.png", "screen": [10, 10, 150, 300], "tablet": {}}))
+        with self.assertRaisesRegex(ValueError, "frame に知らない項目があります: tablet"):
+            compose.load_template(self.template_path)
+
+    def test_a_play_picture_is_a_tablet_picture_only_in_a_folder_named_for_a_tablet(self):
+        listing = self.root / "listing" / "android"
+        self.captions("ja-JP", {"01": {"headline": "整理"}}, listing=listing)
+        tablets = self.folder("play-tablets", (1080, 1440))
+        found = self.radii([f"tablet-7={tablets}"], platform="android", locales=("ja-JP",), listing=listing, locale="ja-JP")
+        self.assertEqual(round(0.013 * 1080, 3), found["tablet"]["image"])
+        found = self.radii([tablets], platform="android", locales=("ja-JP",), listing=listing, locale="ja-JP")
+        self.assertEqual(round(0.065 * 1080, 3), found["phone"]["image"])
+
+
+# Where the status bar and the corner handle are on real captures (iPadOS 27.2 on an iPad Pro 13-inch (M5) simulator,
+# iOS 27.2 on an iPhone 16 Plus simulator, the Settings app, read on 2026-12-14): the boxes of the time and of the
+# battery, and the window handle in an iPad's lower right corner, a quarter ring about 39 pixels round and 7 thick.
+IPAD_13, IPHONE_LARGE = (2064, 2752), (1290, 2796)
+IPAD_MARKS = {"boxes": [(51, 20, 314, 27), (1874, 20, 138, 24)], "arcs": [(2011.5, 2699.5, 39, 3.5)]}
+IPHONE_MARKS = {"boxes": [(190, 68, 101, 40), (915, 64, 262, 45)]}
+
+
+class StoreSizeCornerTests(SheetWorkspace):
+    """The example template at Apple's sizes, on captures marked where a real status bar is."""
+    def setUp(self):
+        super().setUp()
+
+        def entry(identifier, kind, size):
+            return {"id": identifier, "kind": kind, "title": identifier, "sizes": [tuple(size)], "source_url": "https://example.com",
+                    "verified_on": "2026-12-14", "stale": False, "required": True, "same_size": False}
+        patcher = patch("screenshot_sizes.size_classes", return_value=([
+            entry("APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE", "iphone", IPHONE_LARGE), entry("APPLE-SHOT-IPAD-13", "ipad", IPAD_13)], None))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name, size, marks in (("ipad", IPAD_13, IPAD_MARKS), ("iphone", IPHONE_LARGE, IPHONE_MARKS)):
+            (self.root / name).mkdir()
+            (self.root / name / "01.png").write_bytes(marked(*size, **marks))
+        self.captions("ja", {"01": {"headline": "小さなタイマーで集中できる", "subtitle": "毎日の作業をひとつにまとめます"}})
+
+    def compose_both(self, out):
+        return self.run_many([f"ipad={self.root / 'ipad'}", f"iphone={self.root / 'iphone'}"], out=self.root / out)
+
+    def test_the_example_template_cuts_nothing_of_the_status_bar_on_an_ipad_or_an_iphone(self):
+        result = self.compose_both("fixed")
+        self.assertEqual({"2064x2752/ja/01.png": [], "1290x2796/ja/01.png": []},
+                         {item["file"]: item["hidden_content"] for item in result["written"]})
+        self.assertFalse(any("隠しています" in line for line in result["warnings"]), result["warnings"])
+        self.assertEqual({"2064x2752/ja/01.png": "tablet", "1290x2796/ja/01.png": "phone"},
+                         {item["file"]: item["device"] for item in result["written"]})
+        # Drawn like a phone, as the example template did before frame.tablet, the iPad's corners cut the time, the
+        # battery and the handle; the iPhone's do not.
+        frame = template()["frame"]
+        self.write_template(template(frame={**frame, "tablet": {}}))
+        result = self.compose_both("phone-corners")
+        found = {item["file"]: [entry["place"] for entry in item["hidden_content"]] for item in result["written"]}
+        self.assertEqual({"2064x2752/ja/01.png": ["top_left", "top_right", "bottom_right"], "1290x2796/ja/01.png": []}, found)
+
+    def test_the_same_input_gives_the_same_bytes_and_the_same_findings(self):
+        first = self.compose_both("first")
+        second = self.compose_both("second")
+        self.assertEqual([(item["file"], item["sha256"], item["hidden_content"]) for item in first["written"]],
+                         [(item["file"], item["sha256"], item["hidden_content"]) for item in second["written"]])
+        for item in first["written"]:
+            self.assertEqual((self.root / "first" / item["sidecar"]).read_bytes(), (self.root / "second" / item["sidecar"]).read_bytes())
+            self.assertEqual((item["width"], item["height"], 2, False),
+                             inspect_png((self.root / "first" / item["file"]).read_bytes()))
 
 
 class ComposedImportTests(SheetWorkspace):
@@ -1327,6 +1561,24 @@ class HelperTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(ValueError, "読み取りの結果"):
                             helper.scan(asked, compose.SCAN_RULES)
+
+    def test_a_pixels_answer_is_split_by_rectangle_and_one_of_the_wrong_size_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = compose_helper.binary_path(folder)
+            target.parent.mkdir(parents=True)
+            target.write_text("#!/bin/sh\n")
+            target.chmod(0o755)
+            helper = compose_helper.Helper(folder)
+            asked = [{"path": "a.png", "rects": [[0, 0, 2, 1], [5, 5, 1, 2]]}, {"path": "b.png", "rects": [[1, 1, 1, 1]]}]
+            for name, body in (("ok", bytes(range(20))), ("short", bytes(19)), ("long", bytes(21))):
+                class Done:
+                    returncode, stdout, stderr = 0, body, b""
+                with self.subTest(name), patch("compose_helper._feed", lambda path, mode, request: Done()):
+                    if name == "ok":
+                        self.assertEqual([[bytes(range(8)), bytes(range(8, 16))], [bytes(range(16, 20))]], helper.pixels(asked))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "画素の量が依頼と合いません"):
+                            helper.pixels(asked)
 
     def test_feed_uses_no_shell(self):
         seen = {}
