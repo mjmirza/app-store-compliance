@@ -82,7 +82,7 @@ for _ in range(600):
         message = result.read_text()
         if message != "pass":
             sys.exit(message)
-        print("GUI check passed. Intake save and reopen, preflight, invitation, QA history, approval packet, and journey rail.")
+        print("GUI check passed. Unreadable list and retry, intake save and reopen, preflight, invitation, QA history, approval packet, and journey rail.")
         break
     time.sleep(0.3)
 else:

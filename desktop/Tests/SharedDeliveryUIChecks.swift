@@ -42,6 +42,7 @@ struct SharedDeliveryUIChecks {
                     show(window, workspace: workspace)
                     try await Task.sleep(for: .seconds(600))
                 }
+                try await checkUnreadableList(window, workspace: workspace)
                 try await check(window, workspace: workspace, board: board)
                 try await checkJourney(window, workspace: workspace)
                 try "pass".write(to: result, atomically: true, encoding: .utf8)
@@ -60,6 +61,27 @@ struct SharedDeliveryUIChecks {
             workspace: workspace, delivery: DeliveryStore(url: workspace.appendingPathComponent("delivery-workspace.json")),
             startAdding: .constant(false), openMac: { _ in }, newMacProject: {}, openOnboarding: {}, openSample: {}))
         window.setContentSize(NSSize(width: 1120, height: 1020))
+    }
+
+    /// 一覧を読めないときは空の発射台にせず、読み直すと元の一覧に戻る。同梱漏れのある古いビルドが返した形
+    /// （保存形のままの intake が混じった一覧）を、架空エンジンにそのまま返させる。
+    private static func checkUnreadableList(_ window: NSWindow, workspace: URL) async throws {
+        let fault = workspace.appendingPathComponent("list-fault.json")
+        try Data(#"{"releases":[{"id":"fixture/ios/1.0.12/108/production","app":"fixture","platform":"ios","version":"1.0.12","build":"108","intake":{"saved_at":null,"answers":{}}}],"legacy":[]}"#.utf8)
+            .write(to: fault)
+        show(window, workspace: workspace)
+        _ = try await anchor("list-unavailable")
+        _ = try await anchor("list-retry")
+        guard DeliveryCheckAnchor.views["list-empty"] == nil else {
+            throw Failure(description: "読めていない一覧を、空の発射台として出しています")
+        }
+        try await capture(window, workspace: workspace, name: "list-unavailable")
+        try FileManager.default.removeItem(at: fault)
+        try await click("list-retry", in: window)
+        _ = try await anchor("release-detail-\(android)")
+        guard DeliveryCheckAnchor.views["list-unavailable"] == nil else {
+            throw Failure(description: "読み直した後も、読み込めない表示が残っています")
+        }
     }
 
     /// 現在地パネル。状態ごとに画面を作り直し、レールと実行中表示を確かめる。次の一手は中央にだけ出る。

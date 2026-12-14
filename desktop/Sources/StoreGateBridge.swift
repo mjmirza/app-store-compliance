@@ -71,7 +71,7 @@ final class StoreGateBridge: @unchecked Sendable {
     static let interruptedMessage = unknownOutcomeMessage(.interrupted, arguments: [])
 
     /// 配信エンジンを起動できなかったとき。起動していないので、処理は実行されていない。
-    static let launchFailureMessage = "配信エンジンを起動できませんでした。処理は実行していません。Xcodeのコマンドラインツール（/usr/bin/python3）とアプリの同梱ファイルを確認してください。"
+    static let launchFailureMessage = "配信エンジンを起動できませんでした。処理は実行していません。Xcodeのコマンドラインツール（/usr/bin/python3）を起動できるか確認してください。"
 
     /// 応答の上限時間。配信エンジン側の上限（ビルド・登録したテスト・撮影は7200秒、Transporterの送信は3600秒）が
     /// 先に切れて結果を記録できるよう、後始末の5分を足す。`resume --run` は、ビルド・テスト・送信を続けて行うことがある。
@@ -121,6 +121,8 @@ final class StoreGateBridge: @unchecked Sendable {
         case .cancelled: lead = "処理を中止しました。"
         case .unreadable: lead = "配信エンジンの応答を読み取れませんでした。"
         }
+        // 一覧は読むだけなので、実行されたかどうかは案内しない。次にすることは画面の「読み込みを再試行」が示す。
+        if arguments == ["list"] { return lead }
         if writesToStore(arguments) {
             return lead + "結果不明です。ストアに送られたかどうか分かりません。同じ操作をやり直さず、先に状況を照会してください（「審査と公開の状況を取得」か、ストアの管理画面）。"
         }
@@ -167,7 +169,7 @@ final class StoreGateBridge: @unchecked Sendable {
 
     /// `storegate.py --workspace <workspace> <arguments>` の応答（JSON 1つ）を返す。
     /// 応答が途切れたとき、上限時間を過ぎたとき、`control` で中止したときは、`error` と `"outcome": "unknown"` を持つ
-    /// JSON を返す。単発の起動が何も返さなかったときは `error` を持つ JSON を返す。
+    /// JSON を返す。単発の起動が何も返さなかったときも同じ（原因は分からないので、挙げない）。
     /// 例外を投げるのは、配信エンジンを起動できなかったとき（処理は実行されていない）だけ。
     func call(script: String, workspace: String, arguments: [String], control: StoreGateCallControl? = nil) throws -> Data {
         let key = Key(script: script, workspace: workspace)
@@ -367,7 +369,8 @@ final class StoreGateBridge: @unchecked Sendable {
         let result = box.data
         if result.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) {
             let status = process.isRunning ? "不明" : String(process.terminationStatus)
-            return Self.errorAnswer("配信エンジンから応答がありませんでした（終了コード \(status)）。Python 3と保存先を確認してください。")
+            return Self.errorAnswer(Self.unknownOutcomeMessage(.unreadable, arguments: arguments) + "（終了コード \(status)）",
+                                    outcome: "unknown")
         }
         return result
     }

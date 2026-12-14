@@ -175,3 +175,36 @@ struct ListReloadQueue: Equatable, Sendable {
         return queued
     }
 }
+
+/// 一覧を読めたかどうか。読めていない一覧を「まだ何もない」と取り違えないために、画面はこれで出し分ける。
+struct ListLoadState: Equatable, Sendable {
+    /// 読み込みの結果（成否を問わない）が一度でも出たか。
+    private(set) var attempted = false
+    /// 直近の読み込みが失敗した理由。読めていれば nil。
+    private(set) var failure: String?
+
+    /// 案件を開いていないときに、中央へ出すもの。
+    enum Placeholder: Equatable, Sendable {
+        case loading
+        case unavailable(String)
+        case empty
+        case choose
+    }
+
+    mutating func succeeded() {
+        attempted = true
+        failure = nil
+    }
+
+    mutating func failed(_ reason: String) {
+        attempted = true
+        failure = reason
+    }
+
+    /// 前に読めた案件は、失敗しても残して選んでもらう。案件が手元にないまま失敗したときは、空とは言わない。
+    func placeholder(hasReleases: Bool, hasProjects: Bool) -> Placeholder {
+        if !hasReleases, let failure { return .unavailable(failure) }
+        if !attempted { return .loading }
+        return hasReleases || hasProjects ? .choose : .empty
+    }
+}

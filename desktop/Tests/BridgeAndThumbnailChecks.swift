@@ -245,6 +245,9 @@ struct BridgeAndThumbnailChecks {
         let answer = try object(bridge.call(script: fakes.empty, workspace: workspace.path, arguments: ["x"]))
         let message = answer["error"] as? String ?? ""
         expect(message.contains("終了コード 3"), "empty: the exit status is reported (\(answer))")
+        expect(message.contains("読み取れません") && !message.contains("Python") && !message.contains("保存先"),
+               "empty: no unchecked cause is named (\(message))")
+        expect(answer["outcome"] as? String == "unknown", "empty: reported as unknown (\(answer))")
     }
 
     static func checkLargeAndUnusualAnswers(_ fakes: Fakes, _ root: URL) throws {
@@ -370,8 +373,12 @@ struct BridgeAndThumbnailChecks {
         let local = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["prepare", "x"])
         expect(local.contains("読み取れません") && local.contains("実行し直して") && !local.contains("結果不明"),
                "unreadable local command: read the list again (\(local))")
+        let list = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])
+        expect(list == "配信エンジンの応答を読み取れませんでした。", "unreadable list: only says what was seen (\(list))")
         expect(StoreGateBridge.launchFailureMessage.contains("起動できません") && StoreGateBridge.launchFailureMessage.contains("実行していません"),
                "launch failure: says nothing ran")
+        expect(!StoreGateBridge.launchFailureMessage.contains("同梱") && !StoreGateBridge.launchFailureMessage.contains("保存先"),
+               "launch failure: names only what a launch depends on")
         expect(StoreGateBridge.interruptedMessage.hasPrefix("配信エンジンの応答が途中で途切れました。"), "interrupted: message kept")
     }
 

@@ -1939,8 +1939,11 @@ def list_releases(db, folder=None):
                                      + capacity_checks(folder or workspace(), profile["repo"], target, release)
                                      + build_readiness(target, release, profile["repo"], host=False))
         except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as exc:
-            state = {**release, "app": (profile or {}).get("name", release["app"]),
-                     "next": str(exc), "checks": [], "images": []}
+            # 保存した版はそのまま広げない。保存形の `intake` などは画面が読む形と違い、1件でも混じると
+            # アプリは一覧全体を読めず、登録したアプリが消えたように見える。
+            state = {"id": release["id"], "app": (profile or {}).get("name", release["app"]),
+                     **{key: release.get(key) for key in ("platform", "version", "build", "track")},
+                     "regions": release.get("regions", []), "next": str(exc), "checks": [], "images": []}
             target = profile["targets"].get(release["platform"]) if profile else None
             if target:
                 state.update(incomplete_snapshot(db, target, release, str(exc)))

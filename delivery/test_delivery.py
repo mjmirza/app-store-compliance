@@ -389,6 +389,31 @@ class DeliveryTests(unittest.TestCase):
             listed = execute(folder, db, argparse.Namespace(command="list"))["releases"][0]
             self.assertTrue(listed["testing"]["stages"]["availability"])
 
+    def test_a_release_that_cannot_be_read_never_breaks_the_list(self):
+        """A build that did not copy a rule file raised before the profile was read, and each release came back with
+        its stored intake. Launch Tower could not decode that shape and showed an empty list instead."""
+        with self.workspace() as (folder, db):
+            target = {"bundle": "org.example.app", "platform": "ios", "locales": ["ja"], "store_id": "42"}
+            profile = {"id": "fixture", "name": "Fixture", "repo": str(ROOT), "targets": {"ios": target}}
+            release = {"id": "fixture/ios/1.0/1/production", "app": "fixture", "platform": "ios", "version": "1.0",
+                       "build": "1", "track": "production",
+                       "intake": {"identity": {}, "saved_at": "2026-12-01T00:00:00+00:00", "reused_from": {},
+                                  "submitted": {}, "answers": {}}}
+            save_config(db, "profiles", profile)
+            save_config(db, "releases", release)
+            listing = argparse.Namespace(command="list")
+            with patch.dict("storegate.GUARD_RULES", {"scripts/not-copied.py": "写していない補助"}):
+                [item] = execute(folder, db, listing)["releases"]
+            self.assertEqual(set(item), {"id", "app", "platform", "version", "build", "track", "regions", "next",
+                                         "checks", "images"})
+            self.assertEqual((item["id"], item["version"], item["build"]), (release["id"], "1.0", "1"))
+            self.assertIn("写していない補助", item["next"])
+            # A failure after the profile was read still answers the intake in the shape the screen reads.
+            with patch("storegate.snapshot", side_effect=OSError("読めません")):
+                [item] = execute(folder, db, listing)["releases"]
+            self.assertLessEqual({"id", "revision", "saved_at", "fields"}, set(item["intake"]))
+            self.assertNotIn("answers", item["intake"])
+
     def test_test_rollout_is_scoped_to_the_store_target_and_test_build(self):
         with self.workspace() as (folder, db):
             ios = {"bundle": "org.example.app", "platform": "ios", "locales": ["ja"], "store_id": "42"}
