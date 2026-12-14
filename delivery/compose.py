@@ -640,14 +640,34 @@ def canvases_for(platform, slot, source, sizes, classes, play_rules, name):
 
 # ---- placing one picture ---------------------------------------------------------------------------------------------
 
-def measure_items(captions, style, canvas, font_path, language):
+def word_boundaries(helper, captions, language):
+    """{paragraph: [words]} for every paragraph of the captions of one language: where a line may break in Japanese,
+    Chinese, Thai, Lao, Khmer and Burmese (the helper asks the system tokenizer). One call for the language."""
+    texts = []
+    for caption in captions:
+        for kind in ("headline", "subtitle"):
+            for part in layout.split_paragraphs(caption[kind]) if caption.get(kind) else ():
+                if part and part not in texts:
+                    texts.append(part)
+    if not texts:
+        return {}
+    found = helper.segment([{"language": language, "texts": texts}])[0]
+    words = {}
+    for text, segments in zip(texts, found):
+        if not isinstance(segments, list) or "".join(segments) != text:
+            raise ValueError("描画の補助プログラムの文字の区切りが、キャプションの文と合いません。")
+        words[text] = segments
+    return words
+
+
+def measure_items(captions, style, canvas, font_path, language, words=None):
     """The measuring request for every candidate size of every caption of one language at one canvas size."""
     short = min(canvas)
     items, index = [], {}
     for kind in ("headline", "subtitle"):
         texts = []
         for caption in captions:
-            for piece in layout.piece_texts(caption[kind]) if caption[kind] else ():
+            for piece in layout.piece_texts(caption[kind], words, language) if caption[kind] else ():
                 if piece not in texts:
                     texts.append(piece)
         if not texts:
@@ -671,10 +691,11 @@ def metrics_of(item, answer):
             "fonts": answer["fonts"], "missing": missing, "fallback": fallback}
 
 
-def fit_caption(caption, style, canvas, metrics, label, room=None):
+def fit_caption(caption, style, canvas, metrics, label, room=None, words=None, language=None):
     """(chosen sizes and lines, height) at the largest sizes that fit, or ValueError saying why nothing fits. The headline
     and the subtitle shrink together, each never below its own smallest size. `room` is the (width, height) in pixels
-    the text may take, for a layout other than a screenshot's."""
+    the text may take, for a layout other than a screenshot's. `words` and `language` say where a line may break
+    (word_boundaries)."""
     width, height = canvas
     short = min(canvas)
     margin = style["margin"] * short
@@ -683,7 +704,7 @@ def fit_caption(caption, style, canvas, metrics, label, room=None):
     kinds = [kind for kind in ("headline", "subtitle") if caption[kind]]
     sizes = {kind: layout.candidate_sizes(round(style[kind]["size"] * short), math.ceil(style[kind]["min_size"] * short))
              for kind in kinds}
-    blocks = {kind: layout.paragraphs(caption[kind]) for kind in kinds}
+    blocks = {kind: layout.paragraphs(caption[kind], words, language) for kind in kinds}
     steps = max(len(values) for values in sizes.values())
     reason = None
     for step in range(steps):
@@ -1153,7 +1174,7 @@ def plan_all(sources, template, captions, font_path, platform, rules, helper):
     sizes, one for the chosen lines. Raises ValueError for the first stop."""
     style = template["caption"]
     planned = []
-    groups = {}
+    groups, words = {}, {}
     for item in sources:
         groups.setdefault((item["locale"], item["canvas"]), []).append(item)
     for (store_locale, canvas), items in sorted(groups.items()):
@@ -1161,7 +1182,12 @@ def plan_all(sources, template, captions, font_path, platform, rules, helper):
         chosen_captions = {}
         if style:
             chosen_captions = {item["number"]: captions[store_locale][item["number"]] for item in items}
-            requests, index = measure_items(list(chosen_captions.values()), style, canvas, font_path, store_locale)
+            if store_locale not in words:
+                numbers = sorted({source["number"] for source in sources if source["locale"] == store_locale})
+                words[store_locale] = word_boundaries(helper, [captions[store_locale][number] for number in numbers],
+                                                      store_locale)
+            requests, index = measure_items(list(chosen_captions.values()), style, canvas, font_path, store_locale,
+                                            words[store_locale])
             answers = helper.measure(requests)
             for key, position in index.items():
                 metrics[key] = metrics_of(requests[position], answers[position])
@@ -1173,7 +1199,7 @@ def plan_all(sources, template, captions, font_path, platform, rules, helper):
             for item in items:
                 label = f"「{store_locale}」の画像 {item['number']}"
                 fitted[item["number"]] = fit_caption(chosen_captions[item["number"]], {**style, "margin": template["margin"]},
-                                                     canvas, metrics, label)
+                                                     canvas, metrics, label, words=words[store_locale], language=store_locale)
             wanted = {}
             for chosen, _ in fitted.values():
                 for kind, part in chosen.items():

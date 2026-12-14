@@ -65,9 +65,15 @@ class FakeHelper:
     """Measures each character as a fixed share of the size and paints the background colour only."""
     version = "fake"
 
-    def __init__(self, missing=(), fallback=(), fail_on=None):
+    def __init__(self, missing=(), fallback=(), fail_on=None, words=None):
         self.missing, self.fallback, self.fail_on = set(missing), set(fallback), fail_on
-        self.measured, self.scenes = [], []
+        self.measured, self.scenes, self.segmented = [], [], []
+        self.words = dict(words or {})
+
+    def segment(self, items):
+        """The word boundaries given for a text, or one piece per character (as a tokenizer that knows no words)."""
+        self.segmented.append(items)
+        return [[self.words.get(text, list(text)) for text in item["texts"]] for item in items]
 
     def measure(self, items):
         self.measured.append(items)
@@ -160,6 +166,124 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(100 - 10 - 40, layout.line_x(100, 40, 10, "start", True))
         self.assertEqual(10, layout.line_x(100, 40, 10, "start", False))
         self.assertEqual(30, layout.line_x(100, 40, 10, "center", True))
+
+    # What CFStringTokenizer gave for these on macOS 27.2 (word boundary unit, locale ja-JP), kept here as fixed input.
+    TOKENS = {
+        "小さなタイマーで集中できる": ["小さな", "タイマー", "で", "集中", "できる"],
+        "表示されます": ["表示", "さ", "れ", "ます"],
+        "設定を変更できません": ["設定", "を", "変更", "でき", "ませ", "ん"],
+        "読み込んでいます……": ["読み込ん", "で", "い", "ます", "…", "…"],
+        "3分で終わる": ["3", "分", "で", "終わる"],
+        "通知でお知らせします": ["通知", "で", "お", "知ら", "せ", "し", "ます"],
+        "写真を「すばやく」整理。ワンタップで共有できる": ["写真", "を", "「", "すばやく", "」", "整理", "。", "ワン", "タップ", "で",
+                                            "共有", "できる"],
+        "家でできる運動": ["家", "で", "できる", "運動"],
+        "使いやすいデザイン": ["使い", "やすい", "デザイン"],
+        "Wi-Fiなしでも使える": ["Wi", "-", "Fi", "なし", "で", "も", "使える"],
+    }
+
+    def test_japanese_words_are_joined_into_phrases(self):
+        expected = {
+            "小さなタイマーで集中できる": ["小さな", "タイマーで", "集中できる"],
+            "表示されます": ["表示されます"],
+            "設定を変更できません": ["設定を", "変更できません"],
+            "読み込んでいます……": ["読み込んでいます……"],
+            "3分で終わる": ["3分で", "終わる"],
+            "通知でお知らせします": ["通知で", "お知らせします"],
+            "写真を「すばやく」整理。ワンタップで共有できる": ["写真を", "「すばやく」", "整理。", "ワンタップで", "共有できる"],
+            "家でできる運動": ["家で", "できる", "運動"],
+            "使いやすいデザイン": ["使いやすい", "デザイン"],
+            "Wi-Fiなしでも使える": ["Wi-Fi", "なしでも", "使える"],
+        }
+        for text, phrases in expected.items():
+            pieces = [piece for piece, _ in layout.paragraphs(text, self.TOKENS, "ja-JP")[0]]
+            self.assertEqual(phrases, pieces, text)
+
+    def test_a_line_breaks_between_phrases_never_inside_one(self):
+        text = "小さなタイマーで集中できる"
+        words = {"小さなタイマーで集中できる": self.TOKENS[text]}
+        with_words, without = layout.paragraphs(text, words, "ja"), layout.paragraphs(text)
+        widths = {**self.widths(text), **{piece: sum(advance(c, 10) for c in piece) for piece in layout.piece_texts(text, words, "ja")}}
+        # 70 px holds 7 characters: without words the first line runs on into the next word, with words it does not.
+        self.assertEqual("小さなタイマー", layout.wrap(without, widths, 3.0, 70)[0])
+        self.assertEqual("小さな", layout.wrap(with_words, widths, 3.0, 60)[0])
+        lines = layout.wrap(with_words, widths, 3.0, 70)
+        self.assertEqual(["小さな", "タイマーで", "集中できる"], lines)
+        balanced = layout.balanced(with_words, widths, 3.0, 100)
+        self.assertEqual(text, "".join(balanced))
+        for line in balanced:
+            self.assertNotIn(line[-1], "小さタ", balanced)  # never 小 / さな or 小さな / タイ…
+
+    def test_a_phrase_wider_than_a_line_falls_back_to_characters(self):
+        text = "表示されます"
+        words = {text: self.TOKENS[text]}
+        blocks = layout.paragraphs(text, words, "ja")
+        self.assertEqual(["表示されます"], [piece for piece, _ in blocks[0]])
+        widths = {piece: sum(advance(c, 10) for c in piece) for piece in layout.piece_texts(text, words, "ja")}
+        self.assertIn("表", widths)  # the characters are measured too, for the fallback
+        lines = layout.wrap(blocks, widths, 3.0, 40)
+        self.assertEqual(["表示され", "ます"], lines)
+        self.assertEqual(40.0, layout.widest_piece(blocks, widths, 40) * 4)
+        # A phrase that fits stays whole even when the lines are balanced to a narrower width.
+        two = "設定を変更できません"
+        words = {two: self.TOKENS[two]}
+        blocks = layout.paragraphs(two, words, "ja")
+        widths = {piece: sum(advance(c, 10) for c in piece) for piece in layout.piece_texts(two, words, "ja")}
+        self.assertEqual(["設定を", "変更できません"], layout.balanced(blocks, widths, 3.0, 90))
+
+    def test_the_line_breaking_rules_hold_inside_a_broken_phrase(self):
+        text = "ちょっとした「工夫」で"
+        words = {text: [text]}
+        blocks = layout.paragraphs(text, words, "ja")
+        widths = {piece: sum(advance(c, 10) for c in piece) for piece in layout.piece_texts(text, words, "ja")}
+        for limit in range(20, 110, 10):
+            lines = layout.wrap(blocks, widths, 3.0, limit)
+            if lines is None:
+                continue
+            self.assertEqual(text, "".join(lines))
+            for line in lines:
+                self.assertNotIn(line[0], layout.NO_START, lines)
+                self.assertNotIn(line[-1], layout.NO_END, lines)
+
+    def test_a_written_line_break_is_kept_with_words(self):
+        text = "小さな\nタイマー"
+        words = {"小さな": ["小さな"], "タイマー": ["タイマー"]}
+        self.assertEqual(["小さな", "タイマー"], layout.wrap(layout.paragraphs(text, words, "ja"),
+                                                             {"小さな": 30, "タイマー": 40}, 3.0, 1000))
+
+    def test_word_boundaries_that_do_not_make_up_the_text_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "区切り"):
+            layout.paragraphs("小さな", {"小さな": ["小", "な"]}, "ja")
+
+    def test_latin_words_are_not_split_at_a_word_boundary_without_a_space(self):
+        text = "Don't miss Wi-Fi"
+        words = {text: ["Don't", " ", "miss", " ", "Wi", "-", "Fi"]}
+        self.assertEqual(["Don't", "miss", "Wi-Fi"], [piece for piece, _ in layout.paragraphs(text, words, "en-US")[0]])
+        self.assertEqual(1, len(layout.parts("Wi-Fi")))
+
+    def test_thai_breaks_between_words_and_a_long_word_between_characters_with_their_marks(self):
+        text = "จัดระเบียบรูปภาพของคุณอย่างรวดเร็ว"
+        tokens = ["จัดระเบียบ", "รูปภาพ", "ของ", "คุณ", "อย่างรวดเร็ว"]
+        words = {text: tokens}
+        blocks = layout.paragraphs(text, words, "th")
+        self.assertEqual(tokens, [piece for piece, _ in blocks[0]])
+        widths = {piece: 10.0 * len(piece) for piece in layout.piece_texts(text, words, "th")}
+        lines = layout.wrap(blocks, widths, 3.0, 130)
+        self.assertEqual(["จัดระเบียบ", "รูปภาพของคุณ", "อย่างรวดเร็ว"], lines)
+        # Without words the run is one piece, so it can only be broken into characters when it is wider than a line.
+        self.assertEqual([text], [piece for piece, _ in layout.paragraphs(text)[0]])
+        for part, _ in layout.parts(text):
+            self.assertFalse(layout.mark(part[0]), part)          # a mark never starts a part
+            self.assertNotIn(part[-1], layout.JOIN_NEXT, part)    # a leading vowel never ends one
+        self.assertIn("จั", [part for part, _ in layout.parts(text)])
+        self.assertIn("เร็", [part for part, _ in layout.parts("เร็ว")])
+
+    def test_khmer_and_burmese_keep_a_stacked_consonant_with_its_sign(self):
+        for text in ("ស្រី", "မင်္ဂလာ"):
+            for part, _ in layout.parts(text):
+                self.assertNotIn(part[-1], layout.JOIN_NEXT, (text, part))
+                self.assertFalse(layout.mark(part[0]), (text, part))
+            self.assertEqual(text, "".join(part for part, _ in layout.parts(text)))
 
     def test_sizes_go_down_to_the_floor(self):
         self.assertEqual([20, 18, 16, 15], layout.candidate_sizes(20, 15))
@@ -374,6 +498,21 @@ class RunTests(Workspace):
         self.assertGreaterEqual(size, round(0.05 * 300))
         texts = [layer["text"] for layer in self.helper.scenes[0]["layers"] if layer["type"] == "text"]
         self.assertEqual("あ" * 36, "".join(texts))
+
+    def test_lines_break_where_the_helper_finds_words_once_per_language(self):
+        self.shot("ja/01.png")
+        self.shot("ja/02.png")
+        self.shot("en-US/01.png")
+        self.captions("ja", {"01": {"headline": "小さなタイマーで集中できる"}, "02": {"headline": "整理", "subtitle": "一行目\n二行目"}})
+        self.captions("en-US", {"01": {"headline": "Focus with a small timer"}})
+        helper = FakeHelper(words={"小さなタイマーで集中できる": ["小さな", "タイマー", "で", "集中", "できる"]})
+        self.run_compose(helper=helper, locale=None)
+        self.assertEqual(2, len(helper.segmented))  # one call per language, for every paragraph of its captions
+        asked = {item["language"]: item["texts"] for items in helper.segmented for item in items}
+        self.assertEqual({"ja": ["小さなタイマーで集中できる", "整理", "一行目", "二行目"], "en-US": ["Focus with a small timer"]}, asked)
+        lines = [layer["text"] for scene in helper.scenes for layer in scene["layers"]
+                 if layer["type"] == "text" and "タイマー" in "".join(l.get("text", "") for l in scene["layers"])]
+        self.assertEqual(["小さなタイマーで", "集中できる"], lines)
 
     def test_low_contrast_stops(self):
         self.shot("01.png")

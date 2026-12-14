@@ -3,6 +3,9 @@
 // One JSON request comes on standard input, and the first argument says which:
 //   measure  the advance width of each string in a font at a size, the line metrics, the fonts the text was set in, and the
 //            characters no font could draw (or, for a font file, the ones the file itself does not have);
+//   segment  the word boundaries of each text in a language, from Core Foundation's CFStringTokenizer (word boundary
+//            unit, the language's locale): the pieces that make up the text in order, spaces and punctuation included.
+//            compose_layout.py decides which of them are places a line may break;
 //   render   draws a scene (a background, rounded rectangles with a shadow, pictures clipped to a rounded rectangle, a frame
 //            picture on top, lines of text at a baseline) and writes its pixels to standard output as raw 8-bit RGB rows,
 //            top row first, nothing else. The PNG is made by compose.py, so no time or other metadata is ever written.
@@ -14,7 +17,7 @@ import CoreText
 import Foundation
 import ImageIO
 
-let helperProtocol = 1
+let helperProtocol = 2
 
 func fail(_ message: String) -> Never {
     FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
@@ -46,6 +49,19 @@ struct MeasureAnswer: Codable {
     let fonts: [String]
     let missing: [[String]]   // per text: characters drawn with no glyph (U+XXXX)
     let fallback: [[String]]  // per text, for a font file: characters the file does not have (another font drew them)
+}
+
+struct SegmentItem: Codable {
+    let language: String
+    let texts: [String]
+}
+
+struct SegmentRequest: Codable {
+    let items: [SegmentItem]
+}
+
+struct SegmentAnswer: Codable {
+    let segments: [[String]]  // per text: its pieces, in order, joined back they are the text
 }
 
 struct Layer: Codable {
@@ -185,6 +201,36 @@ func measure(_ request: MeasureRequest) -> [MeasureAnswer] {
     return answers
 }
 
+func words(_ text: String, _ language: String) -> [String] {
+    let string = text as NSString
+    let length = string.length
+    guard length > 0 else { return [] }
+    let locale = CFLocaleCreate(nil, CFLocaleIdentifier(rawValue: language as CFString))
+    guard let tokenizer = CFStringTokenizerCreate(nil, text as CFString, CFRange(location: 0, length: length),
+                                                  kCFStringTokenizerUnitWordBoundary, locale) else {
+        fail("文字の区切りを調べられません（言語 \(language)）。")
+    }
+    var pieces: [String] = [], position = 0
+    while CFStringTokenizerAdvanceToNextToken(tokenizer) != [] {
+        let range = CFStringTokenizerGetCurrentTokenRange(tokenizer)
+        guard range.location >= position, range.length > 0, range.location + range.length <= length else { continue }
+        if range.location > position {
+            // What the tokenizer passed over is kept as a piece of its own, so the pieces always make up the text.
+            pieces.append(string.substring(with: NSRange(location: position, length: range.location - position)))
+        }
+        pieces.append(string.substring(with: NSRange(location: range.location, length: range.length)))
+        position = range.location + range.length
+    }
+    if position < length {
+        pieces.append(string.substring(with: NSRange(location: position, length: length - position)))
+    }
+    return pieces
+}
+
+func segment(_ request: SegmentRequest) -> [SegmentAnswer] {
+    return request.items.map { item in SegmentAnswer(segments: item.texts.map { words($0, item.language) }) }
+}
+
 func loadImage(_ path: String) -> CGImage {
     guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
@@ -281,7 +327,7 @@ func render(_ request: RenderRequest) -> Data {
 }
 
 let arguments = CommandLine.arguments
-guard arguments.count == 2 else { fail("使い方: compose-render measure|render|version") }
+guard arguments.count == 2 else { fail("使い方: compose-render measure|segment|render|version") }
 if arguments[1] == "version" {
     print("{\"protocol\":\(helperProtocol)}")
     exit(0)
@@ -294,9 +340,14 @@ case "measure":
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     FileHandle.standardOutput.write(try! encoder.encode(["items": measure(request)]))
+case "segment":
+    guard let request = try? decoder.decode(SegmentRequest.self, from: input) else { fail("区切りの依頼のJSONを読めません。") }
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    FileHandle.standardOutput.write(try! encoder.encode(["items": segment(request)]))
 case "render":
     guard let request = try? decoder.decode(RenderRequest.self, from: input) else { fail("描く依頼のJSONを読めません。") }
     FileHandle.standardOutput.write(render(request))
 default:
-    fail("使い方: compose-render measure|render|version")
+    fail("使い方: compose-render measure|segment|render|version")
 }

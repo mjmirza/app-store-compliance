@@ -18,7 +18,7 @@ from pathlib import Path
 import builds
 
 SOURCE = Path(__file__).with_name("compose_render.swift")
-PROTOCOL = 1
+PROTOCOL = 2
 XCRUN = "/usr/bin/xcrun"
 BUILD_TIMEOUT = 300
 CALL_TIMEOUT = 180
@@ -104,6 +104,20 @@ class Helper:
         if not isinstance(found, list) or len(found) != len(items):
             raise ValueError("描画の補助プログラムの測定結果が依頼と合いません。")
         return found
+
+    def segment(self, items):
+        """[[words of each text]] for [{language, texts}]: the pieces that make up each text, from the system tokenizer."""
+        answer = json.loads(self._call("segment", {"items": items}).decode())
+        found = answer.get("items")
+        if not isinstance(found, list) or len(found) != len(items):
+            raise ValueError("描画の補助プログラムの区切りの結果が依頼と合いません。")
+        result = []
+        for item, entry in zip(items, found):
+            segments = entry.get("segments") if isinstance(entry, dict) else None
+            if not isinstance(segments, list) or len(segments) != len(item["texts"]):
+                raise ValueError("描画の補助プログラムの区切りの結果が依頼と合いません。")
+            result.append(segments)
+        return result
 
     def render(self, scene):
         """The raw RGB rows (top first) of a scene of scene['width'] x scene['height']."""
