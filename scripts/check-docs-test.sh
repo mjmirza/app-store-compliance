@@ -39,6 +39,13 @@ OUT="$(run)"; RC=$?
 [ "$RC" -eq 0 ] && ok "an angle-bracket link and a reference link to real files pass" || bad "an angle-bracket link and a reference link to real files pass (rc=$RC)"
 expect_fail "a reference link to a missing file fails" "$(printf '[y][g]\n\n[g]: other/NOPE.md\n')" "other/NOPE.md"
 
+printf '# T\n\n[guide](docs/GUIDE.md)\n' > "$T/README.md"
+mkdir -p "$T/desktop/.build/App.app/Contents/Resources/docs"
+printf '[x](../AGENTS.md) and [y](NOPE.md)\n' > "$T/desktop/.build/App.app/Contents/Resources/docs/COPY.md"
+OUT="$(run)"; RC=$?
+[ "$RC" -eq 0 ] && ok "a copy of the docs in a .build folder is not checked" || bad "a copy of the docs in a .build folder is not checked (rc=$RC)"
+rm -rf "$T/desktop"
+
 OUT="$(python3 "$CHECK" 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && ok "the real repository passes" || bad "the real repository passes (rc=$RC)"
 

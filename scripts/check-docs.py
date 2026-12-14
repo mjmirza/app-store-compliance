@@ -10,7 +10,8 @@ import sys
 ROOT = os.environ.get(
     "DOCS_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
-SKIP_DIRS = {".git", "node_modules", "__pycache__"}
+# Build output is not documentation: desktop/build.sh copies docs/ into desktop/.build/, ignored by git.
+SKIP_DIRS = {".git", "node_modules", "__pycache__", ".build"}
 TOP = (
     "docs",
     "data",
