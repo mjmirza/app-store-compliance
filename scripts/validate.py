@@ -907,7 +907,8 @@ def validate_store_locales():
             used[store].add(code)
 SCREENSHOT_COMPOSITION = os.environ.get("SCREENSHOT_COMPOSITION_FILE",
                                         os.path.join(ROOT, "data", "store-screenshot-composition.json"))
-COMPOSITION_KINDS = ("in_use", "no_prices", "other_platforms", "creative_assets", "generic_device", "tagline_share",
+COMPOSITION_KINDS = ("in_use", "no_prices", "other_platforms", "creative_assets", "generic_device", "tagline_share", "placeholder",
+                     "fictional_data",
                      "avoid_terms", "device_imagery", "metadata_policy", "feature_graphic", "feature_design")
 COMPOSITION_FIGURES = ("max_share", "terms", "cta_terms", "terms_ja", "size", "formats", "alpha_allowed")
 

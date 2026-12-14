@@ -1,6 +1,6 @@
 {
   "version": "2.4.0",
-  "updated": "2026-12-13",
+  "updated": "2026-12-14",
   "description": "What the stores' own pages say about a screenshot that has been composed (a caption, a background and a device frame added to an app screen) and about the Google Play feature graphic, each fact tied to the operator's page and the day it was read. StoreGate's screenshot-compose reads the machine fields (a share, a list of terms, a pixel size) to check a composed picture before it is written, and shows the statements as notes. The pixel sizes of screenshots stay in store-screenshot-sizes.json and store-play-screenshot-rules.json. A term list marked terms_ja is StoreGate's own selection of Japanese words for the same idea, not a store's list, and terms_ja_note says so. An entry with status unverified states no number and no term.",
   "composition_rules": [
     {
@@ -46,6 +46,30 @@
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-13",
       "source_note": "Read from the App Review Guidelines, guideline 2.3.14, the store operator's own page; primary for Apple's own rules only. The guideline is about creative assets, not screenshots. It is recorded here because a composed screenshot carries the same kind of text, and screenshot-compose applies the same metadata checks to its captions."
+    },
+    {
+      "id": "APPLE-2.1-NO-PLACEHOLDER",
+      "family": "apple",
+      "kind": "placeholder",
+      "status": "verified",
+      "title": "Placeholder text is scrubbed before submission",
+      "statement": "Submissions should be final versions; placeholder text, empty websites and other temporary content should be scrubbed before submission.",
+      "applies_to_screenshots": "not_stated",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_on": "2026-12-14",
+      "source_note": "Read from the App Review Guidelines, guideline 2.1(a) App Completeness, the store operator's own page, through a fetch tool that returned the page text (the page's last-updated date was not seen in the text read); primary for Apple's own rules only. The guideline is about the submission as a whole and does not name screenshots. screenshot-compose only warns when a capture appears to hold such text (test, debug, lorem ipsum and similar): the words it looks for are StoreGate's own, not Apple's."
+    },
+    {
+      "id": "APPLE-2.3.9-FICTIONAL-ACCOUNT",
+      "family": "apple",
+      "kind": "fictional_data",
+      "status": "verified",
+      "title": "Screenshots show fictional account information",
+      "statement": "You are responsible for securing the rights to all materials in app icons, screenshots and previews, and should display fictional account information instead of data from a real person.",
+      "applies_to_screenshots": "yes",
+      "source_url": "https://developer.apple.com/app-store/review/guidelines/",
+      "verified_on": "2026-12-14",
+      "source_note": "Read from the App Review Guidelines, guideline 2.3.9, the store operator's own page, through a fetch tool that returned the page text; primary for Apple's own rules only. No sentence of guideline 2.3 names an email address or a phone number. screenshot-compose warns when a capture appears to show one; the patterns are StoreGate's own, and a match is a place to look, not a finding that the data is real."
     },
     {
       "id": "APPLE-MARKETING-GENERIC-DEVICE",

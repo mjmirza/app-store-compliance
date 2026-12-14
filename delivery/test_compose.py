@@ -65,10 +65,18 @@ class FakeHelper:
     """Measures each character as a fixed share of the size and paints the background colour only."""
     version = "fake"
 
-    def __init__(self, missing=(), fallback=(), fail_on=None, words=None):
+    def __init__(self, missing=(), fallback=(), fail_on=None, words=None, found=None, scan_fails=False):
         self.missing, self.fallback, self.fail_on = set(missing), set(fallback), fail_on
-        self.measured, self.scenes, self.segmented = [], [], []
+        self.measured, self.scenes, self.segmented, self.scanned = [], [], [], []
         self.words = dict(words or {})
+        self.found, self.scan_fails = dict(found or {}), scan_fails
+
+    def scan(self, items, rules):
+        """The findings given for the n-th capture asked about (kind and box only, as the real helper returns), else none."""
+        self.scanned.append((items, rules))
+        if self.scan_fails:
+            raise ValueError("描画の補助プログラムが止まりました（scan）: テスト")
+        return [{"width": 1, "height": 1, "lines": 0, "findings": self.found.get(index, [])} for index in range(len(items))]
 
     def segment(self, items):
         """The word boundaries given for a text, or one piece per character (as a tokenizer that knows no words)."""
@@ -498,6 +506,44 @@ class RunTests(Workspace):
         self.assertGreaterEqual(size, round(0.05 * 300))
         texts = [layer["text"] for layer in self.helper.scenes[0]["layers"] if layer["type"] == "text"]
         self.assertEqual("あ" * 36, "".join(texts))
+
+    def test_text_in_a_capture_is_warned_by_kind_and_place_and_never_quoted(self):
+        self.shot("ja/01.png")
+        self.shot("ja/02.png")
+        self.shot("en-US/01.png")
+        self.captions("ja", {"01": {"headline": "整理"}, "02": {"headline": "共有"}})
+        self.captions("en-US", {"01": {"headline": "Sort"}})
+        found = [{"kind": "email", "box": [10, 20, 30, 8]}, {"kind": "placeholder", "box": [5, 50, 12, 6]}]
+        helper = FakeHelper(found={1: found})
+        result = self.run_compose(helper=helper, locale=None)
+        self.assertEqual(1, len(helper.scanned))  # one call, each capture once whatever the number of sizes
+        items, rules = helper.scanned[0]
+        self.assertEqual(compose.SCAN_RULES, rules)
+        self.assertEqual([["en-US"], ["ja"], ["ja"]], sorted(item["languages"] for item in items))
+        self.assertEqual({"state": "checked", "captures": 3, "findings": 2}, result["text_scan"])
+        warned = [line for line in result["warnings"] if "らしい" in line]
+        self.assertEqual(1, len(warned), result["warnings"])
+        self.assertIn("メールアドレスらしい文字列（x=10, y=20, 幅30, 高さ8 px）", warned[0])
+        self.assertIn("仮・テスト用らしい文言（test・debug・lorem ipsum など）（x=5, y=50, 幅12, 高さ6 px）", warned[0])
+        self.assertIn("2.3.9", warned[0])
+        self.assertIn("2.1", warned[0])
+        self.assertIn("文字列そのものは表示しません", warned[0])
+        sheet = json.loads((self.out / compose.SHEET_FILE).read_text(encoding="utf-8"))
+        self.assertIn(warned[0], sheet["warnings"])
+        self.assertIn("x=10, y=20", (self.out / compose.CONTACT_SHEET).read_text(encoding="utf-8"))
+        flagged = [item for item in result["written"] if item.get("text_in_capture")]
+        self.assertTrue(flagged)
+        self.assertTrue(all(item["text_in_capture"] == found for item in flagged))
+        record = json.loads((self.out / flagged[0]["sidecar"]).read_text(encoding="utf-8"))
+        self.assertEqual(found, record["checks"]["text_in_capture"])
+
+    def test_a_capture_whose_text_cannot_be_read_is_noted_and_the_run_goes_on(self):
+        self.shot("01.png")
+        self.captions("ja", {"01": {"headline": "整理"}})
+        result = self.run_compose(helper=FakeHelper(scan_fails=True))
+        self.assertEqual("unchecked", result["text_scan"]["state"])
+        self.assertTrue(any("文字を読み取れませんでした" in note for note in result["notes"]), result["notes"])
+        self.assertEqual(1, len(result["written"]))
 
     def test_lines_break_where_the_helper_finds_words_once_per_language(self):
         self.shot("ja/01.png")
@@ -1254,6 +1300,33 @@ class HelperTests(unittest.TestCase):
             with patch("compose_helper._feed", fake_feed):
                 self.assertEqual([{"widths": [1.0]}], helper.measure([{"texts": ["a"]}]))
             self.assertEqual("measure", calls[0][1])
+
+    def test_a_scan_answer_that_carries_anything_but_a_kind_and_a_box_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = compose_helper.binary_path(folder)
+            target.parent.mkdir(parents=True)
+            target.write_text("#!/bin/sh\n")
+            target.chmod(0o755)
+            helper = compose_helper.Helper(folder)
+            answers = {
+                "ok": [{"width": 10, "height": 10, "lines": 1, "findings": [{"kind": "email", "box": [1, 2, 3, 4]}]}],
+                "text": [{"width": 10, "height": 10, "lines": 1,
+                          "findings": [{"kind": "email", "box": [1, 2, 3, 4], "text": "someone@example.com"}]}],
+                "kind": [{"width": 10, "height": 10, "lines": 1, "findings": [{"kind": "name", "box": [1, 2, 3, 4]}]}],
+                "box": [{"width": 10, "height": 10, "lines": 1, "findings": [{"kind": "phone", "box": [1.5, 2, 3, 4]}]}],
+                "extra": [{"width": 10, "height": 10, "lines": 1, "findings": [], "lines_text": ["x"]}],
+                "count": [],
+            }
+            for name, items in answers.items():
+                class Done:
+                    returncode, stdout, stderr = 0, json.dumps({"items": items}).encode(), b""
+                with self.subTest(name), patch("compose_helper._feed", lambda path, mode, request: Done()):
+                    asked = [{"path": "a.png", "languages": ["ja"]}]
+                    if name == "ok":
+                        self.assertEqual(items, helper.scan(asked, compose.SCAN_RULES))
+                    else:
+                        with self.assertRaisesRegex(ValueError, "読み取りの結果"):
+                            helper.scan(asked, compose.SCAN_RULES)
 
     def test_feed_uses_no_shell(self):
         seen = {}

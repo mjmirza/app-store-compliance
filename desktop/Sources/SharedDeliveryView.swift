@@ -927,7 +927,8 @@ struct SharedDeliveryView: View {
     private var journeySubject: JourneyRail.Subject? {
         selected.map { release in
             let phase = currentPhase(release)
-            return JourneyRail.Subject(phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] })
+            return JourneyRail.Subject(phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] },
+                                       screenshots: release.checks?.first { $0.name == "screenshots" }?.state)
         }
     }
 
@@ -941,6 +942,7 @@ struct SharedDeliveryView: View {
         guard let release = selected else { return }
         let testing = release.testing != nil && currentPhase(release) != "production"
         let section = ["setup": "section-registration", "preflight": "section-checks", "prepare": "section-checks",
+                       "screenshots": "section-screenshots",
                        "build": "section-build", "test": testing ? "section-test" : "section-tasks",
                        "review": "section-build", "publish": "section-store"][key] ?? "section-tasks"
         move(to: section)
@@ -1214,15 +1216,22 @@ struct SharedDeliveryView: View {
             }
             checkResults(release)
         }
-        if let images = release.images, !images.isEmpty {
+        // 撮影と取り込みができるのは iOS と Google Play の対象版だけ（device-capture）。
+        if ["ios", "android"].contains(release.platform) || !(release.images ?? []).isEmpty {
             Divider()
-            detailSection("掲載画像") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
-                    ForEach(images) { item in
-                        VStack {
-                            AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220, revision: releasesRevision,
-                                           accessibilityLabel: "\(item.locale) \(item.slot) \(item.order)枚目")
-                            Text("\(item.locale) · \(item.slot) · \(item.order)").font(.caption)
+            detailSection("掲載画像", id: "section-screenshots") {
+                if ["ios", "android"].contains(release.platform) {
+                    ScreenshotRouteList(checkState: release.checks?.first { $0.name == "screenshots" }?.state,
+                                        releaseID: release.id, platform: release.platform)
+                }
+                if let images = release.images, !images.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 12) {
+                        ForEach(images) { item in
+                            VStack {
+                                AsyncThumbnail(path: item.path, height: 106, maxPixelSize: 220, revision: releasesRevision,
+                                               accessibilityLabel: "\(item.locale) \(item.slot) \(item.order)枚目")
+                                Text("\(item.locale) · \(item.slot) · \(item.order)").font(.caption)
+                            }
                         }
                     }
                 }

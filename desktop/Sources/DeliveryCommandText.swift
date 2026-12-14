@@ -26,6 +26,83 @@ enum DeliveryCommandText {
     }
 }
 
+/// 掲載画像を作る4つの手順: 撮影 → 加工 → 目視 → 取り込み（docs/SCREENSHOT-COMPOSE.md）。
+/// どこまで進んだかは、素材パックの照合（`screenshots` のチェックの状態）だけから読む。撮影フォルダや加工フォルダは
+/// 配信エンジンが知らないので、それより細かい位置は言わない。コマンドは表示するだけで、画面からは実行しない
+/// （加工にはテンプレートと書き出し先、取り込みには本人が見たあとの --reviewed が要る）。
+enum ScreenshotRoute {
+    struct Step: Identifiable, Equatable, Sendable {
+        let key: String
+        let title: String
+        /// その手順をするのは誰か（`Journey.ownerLabel` と同じ値）。
+        let owner: String
+        let detail: String
+        var id: String { key }
+    }
+
+    static let steps = [
+        Step(key: "shoot", title: "撮影", owner: "ai",
+             detail: "起動中のシミュレータやエミュレータの画面を、1枚ずつPNGで撮ります。アプリや端末は起動しません。"),
+        Step(key: "compose", title: "加工", owner: "ai",
+             detail: "あなたが書いたキャプションとテンプレートで、背景・枠・文字を付けます。新しい空のフォルダに書き出し、撮った画像は変えません。"
+                 + "写り込んだメールアドレス・電話番号・仮の文言らしい文字は、位置だけを警告します。"),
+        Step(key: "look", title: "目視", owner: "owner",
+             detail: "書き出したフォルダの contact-sheet.html で、全部の画像と警告を見て確かめます。枠の中の画面が意図したものかは、人にしか分かりません。"),
+        Step(key: "import", title: "取り込み", owner: "ai",
+             detail: "計画を表示してから、見たあとで --reviewed <値> を付けて素材パックに入れます。古くなった画像は --replace-stale で差し替え、元の画像は .bak として残します。"),
+    ]
+
+    /// 各手順の位置。`done`（済み）・`next`（ここから）・`later`（このあと）。照合の状態から言えないときは空。
+    static func positions(checkState: String?) -> [String: String] {
+        let start: Int
+        switch checkState {
+        case "pending": start = 0
+        case "stale": start = 1
+        case "pass": start = steps.count
+        default: return [:]
+        }
+        var result: [String: String] = [:]
+        for (index, step) in steps.enumerated() {
+            result[step.key] = index < start ? "done" : index == start ? "next" : "later"
+        }
+        return result
+    }
+
+    static func positionLabel(_ position: String?) -> String {
+        ["done": "済み", "next": "ここから", "later": "このあと"][position ?? ""] ?? ""
+    }
+
+    /// 照合の状態を、手順の前置きの1文にする。
+    static func summary(checkState: String?) -> String {
+        switch checkState {
+        case "pending": "素材パックに、まだ掲載画像がありません。撮影から始めます。"
+        case "stale": "加工した画像の元（撮影画像・キャプション・テンプレートなど）が、取り込んだあとで変わりました。加工からやり直し、差し替えます。"
+        case "pass": "素材パックの掲載画像は、照合が済んでいます。"
+        case "blocked": "素材パックの照合で止まっている点があります。チェック結果の指摘を直してから、必要な手順をやり直します。"
+        default: "掲載画像は、この順に作ります。"
+        }
+    }
+
+    /// 表示するコマンドの例。< > の部分は自分のフォルダやファイルに置き換える。
+    static func command(_ key: String, releaseID: String, platform: String, stale: Bool) -> String {
+        let id = releaseID.isEmpty ? "<ID>" : releaseID
+        switch key {
+        case "shoot":
+            let device = platform == "android" ? " --platform android" : ""
+            return "python3 delivery/storegate.py device-capture shot --device <端末ID> --out <撮影フォルダ>/<言語>\(device)"
+        case "compose":
+            return "python3 delivery/storegate.py screenshot-compose render \(id) --from <撮影フォルダ> --template <テンプレート.json> --out <新しいフォルダ>"
+        case "look":
+            return "open <新しいフォルダ>/contact-sheet.html"
+        case "import":
+            let replace = stale ? " --replace-stale" : ""
+            return "python3 delivery/storegate.py device-capture import \(id) --from <新しいフォルダ>\(replace)"
+        default:
+            return ""
+        }
+    }
+}
+
 /// 保存した承認で審査に送る・公開する前に、1回だけ出す確認。アプリ名・版・送信先を示す。
 struct StoredApprovalConfirmation: Identifiable, Equatable, Sendable {
     let releaseID: String
