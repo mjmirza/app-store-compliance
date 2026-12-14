@@ -2763,9 +2763,9 @@ def update_report(db, profile, release, audits=()):
 def adopt_update(folder, db, args):
     """Bring an already published app into the ledger for its next version, and audit it right away."""
     platform = args.platform
-    app = args.app or guide.slug(args.name or "")
+    app = args.app or guide.id_from(args.name, args.bundle)
     if not app:
-        raise ValueError("登録済みの --app か、英数字を含む --name を指定してください。")
+        raise ValueError("登録済みの --app か、英字を含む --name、または --bundle を指定してください。")
     token(app)
     version, build_number = token(args.version), token(args.build)
     update = updating.settings({"published_version": args.published_version,
@@ -2907,7 +2907,7 @@ def build_parser():
     plan.add_argument("id", nargs="?", help="登録済みの対象版")
     plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
     updated = commands.add_parser("update", help="公開中のアプリを台帳に取り込み、次の版の更新を始める（監査も実行する）")
-    updated.add_argument("--app", help="登録済みのアプリID。未登録なら --name から作る")
+    updated.add_argument("--app", help="登録済みのアプリID。未登録なら --name（英字がなければ --bundle の末尾）から作る")
     updated.add_argument("--name")
     updated.add_argument("--repo", type=Path)
     updated.add_argument("--bundle")

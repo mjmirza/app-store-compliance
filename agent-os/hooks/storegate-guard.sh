@@ -1632,7 +1632,9 @@ if [ "$IS_FLUTTER" -eq 1 ]; then
       finding critical "FLUTTER-PRIVACY-MANIFEST-MISSING" "Flutter plugins that touch required-reason APIs but no PrivacyInfo.xcprivacy anywhere in the project" "Add an app-level PrivacyInfo.xcprivacy AND confirm each Flutter plugin ships its own (permission_handler, image_picker, and most first-party plugins added theirs from Flutter 3.19+). A missing plugin-level manifest is invisible to Apple's aggregator unless the app manifest also declares that plugin's reason codes. This check only runs against an iOS target."
     fi
   fi
-  if [ "$IS_IOS" -eq 0 ]; then
+  # An Android-only target (--platform android, or a command such as flutter build appbundle) sets IS_IOS=0 itself
+  # and never needs ios/, so only a scan that may ship to iOS is told the folder is missing.
+  if [ "$IS_IOS" -eq 0 ] && [ "$CMD_TARGET_ANDROID_ONLY" -eq 0 ]; then
     finding medium "FLUTTER-NO-IOS-RUNNER-FOUND" "No ios/Runner target detected next to pubspec.yaml" "If this is an iOS submission, run flutter create . or confirm the ios/ platform folder exists. A pure Android build never needs one."
   fi
 fi
