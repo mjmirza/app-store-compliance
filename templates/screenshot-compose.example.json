@@ -19,6 +19,7 @@
     "bezel": 0.022,
     "radius": 0.085,
     "screen_radius": 0.065,
-    "shadow": {"color": "#00000040", "blur": 0.04, "offset": 0.012}
+    "shadow": {"color": "#00000040", "blur": 0.04, "offset": 0.012},
+    "tablet": {"radius": 0.035, "screen_radius": 0.013}
   }
 }

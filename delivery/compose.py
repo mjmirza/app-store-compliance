@@ -40,6 +40,7 @@ import struct
 import tempfile
 import unicodedata
 import zlib
+from collections import Counter
 from datetime import date
 from pathlib import Path
 
@@ -98,6 +99,24 @@ SCAN_RULES = {
 SCAN_LABEL = {"email": "メールアドレスらしい文字列", "phone": "電話番号らしい文字列",
               "placeholder": "仮・テスト用らしい文言（test・debug・lorem ipsum など）"}
 SCAN_SHOWN = 10
+# What the frame hides of a capture: the pixels outside the screen's rounded corners, and those under the opaque part of
+# a frame picture. Such a pixel counts as cut when its centre lies more than HIDDEN_MARGIN output pixels outside the
+# corner's arc (past the arc's anti-aliased edge), or when the frame picture's pixel over it is at least HIDDEN_ALPHA
+# opaque. The hidden pixels are grouped by where they are in the capture (a 3 x 3 grid), and in each group a pixel holds
+# something when one of its channels differs from the group's most common colour by more than HIDDEN_TOLERANCE; a group
+# with fewer than HIDDEN_MIN_PIXELS such pixels is not reported. All of this is StoreGate's own: no store states it.
+HIDDEN_MARGIN = 0.5
+HIDDEN_ALPHA = 128
+HIDDEN_TOLERANCE = 48
+HIDDEN_MIN_PIXELS = 4
+PLACES = (("top_left", "top", "top_right"), ("left", "center", "right"), ("bottom_left", "bottom", "bottom_right"))
+PLACE_LABEL = {"top_left": "左上の角", "top": "上の辺", "top_right": "右上の角", "left": "左の辺", "center": "中央",
+               "right": "右の辺", "bottom_left": "左下の角", "bottom": "下の辺", "bottom_right": "右下の角"}
+HIDDEN_ADVICE = {
+    "generated": "テンプレートの frame.screen_radius（タブレットの画像は frame.tablet.screen_radius）を小さくして、加工し直してください。",
+    "none": "テンプレートの frame.radius（タブレットの画像は frame.tablet.radius）を小さくして、加工し直してください。",
+    "image": "枠の画像の画面の部分が透明か、frame.screen の位置と frame.screen_radius が画面に合っているかを見直してください。",
+}
 INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント",
                "icon": "アイコン", "name": "アプリ名", "catchphrase": "キャッチコピー"}
 
@@ -127,9 +146,19 @@ TEMPLATE_DEFAULTS = {
     "frame": {"type": "generated", "color": "#1C1C1E", "bezel": 0.022, "radius": 0.085, "screen_radius": 0.065,
               "shadow": {"color": "#00000040", "blur": 0.04, "offset": 0.012}},
 }
-FRAME_KEYS = {"generated": {"type", "color", "bezel", "radius", "screen_radius", "shadow"},
+FRAME_KEYS = {"generated": {"type", "color", "bezel", "radius", "screen_radius", "shadow", "tablet"},
               "image": {"type", "path", "screen", "screen_radius"},
-              "none": {"type", "radius", "shadow"}}
+              "none": {"type", "radius", "shadow", "tablet"}}
+# The values a tablet picture (an iPad capture, or a Google Play capture named `tablet-7=` or `tablet-10=`) is drawn with
+# instead of the frame's own. An iPad's screen corners are far smaller next to its width than an iPhone's, so the phone's
+# screen corner cuts the status bar on an iPad. Without `frame.tablet` in the template these defaults apply; a key left
+# out of a `frame.tablet` that is written takes the frame's own value, so `"tablet": {}` draws tablets like phones.
+# The numbers are StoreGate's own, chosen so that the example template's iPad screen corner comes out near an iPad's
+# (about 40 pixels of a 2064 pixel wide capture) and the device corner stays round around it; no store states them.
+TABLET_KEYS = {"generated": ("bezel", "radius", "screen_radius"), "none": ("radius",)}
+TABLET_DEFAULTS = {"generated": {"radius": 0.035, "screen_radius": 0.013}, "none": {"radius": 0.013}}
+TABLET_SLOTS = {"ios": {"ipad"}, "android": {slot for slot, kind in device_import.PLAY_RANGE.items() if kind == "tablet"}}
+SHARE_RANGE = {"bezel": (0, 0.1), "radius": (0, 0.3), "screen_radius": (0, 0.3)}
 NEXT = ("一覧 contact-sheet.html（または各画像）を自分で開き、文字の折り返し・読みやすさ・アプリの画面が見えているか・個人情報や仮のデータが"
         "写っていないかを確かめてください。素材パックにはまだ入れていません。入れるときは device-capture import <ID> --from <この出力フォルダ> "
         "で計画を出し、確かめてから --reviewed <値> を付けます。")
@@ -287,12 +316,15 @@ def load_frame(frame, base):
         shadow = {"color": parse_color(given.get("color"), "frame.shadow.color", alpha=True),
                   "blur": share(given.get("blur", 0.04), "frame.shadow.blur", 0, 0.2),
                   "offset": share(given.get("offset", 0.012), "frame.shadow.offset", -0.1, 0.1)}
-    if kind == "generated":
-        return {"type": kind, "color": parse_color(frame["color"], "frame.color"),
-                "bezel": share(frame["bezel"], "frame.bezel", 0, 0.1), "radius": share(frame["radius"], "frame.radius", 0, 0.3),
-                "screen_radius": share(frame["screen_radius"], "frame.screen_radius", 0, 0.3), "shadow": shadow}
-    if kind == "none":
-        return {"type": kind, "radius": share(frame["radius"], "frame.radius", 0, 0.3), "shadow": shadow}
+    if kind in TABLET_KEYS:
+        values = {key: share(frame[key], f"frame.{key}", *SHARE_RANGE[key]) for key in TABLET_KEYS[kind]}
+        given = only(frame.get("tablet", TABLET_DEFAULTS[kind]), TABLET_KEYS[kind], "frame.tablet")
+        tablet = {key: share(given[key], f"frame.tablet.{key}", *SHARE_RANGE[key]) if key in given else values[key]
+                  for key in TABLET_KEYS[kind]}
+        loaded = {"type": kind, **values, "shadow": shadow, "tablet": tablet}
+        if kind == "generated":
+            loaded["color"] = parse_color(frame["color"], "frame.color")
+        return loaded
     path = frame.get("path")
     if not isinstance(path, str) or not path:
         raise ValueError("テンプレートの frame.path に、枠の画像（PNG）の場所を書いてください（テンプレートからの相対パスも可）。")
@@ -587,6 +619,15 @@ def apple_kinds(width, height, classes):
     return {item["kind"] for item in screenshot_sizes.classify(width, height, None, classes) if item["kind"] in ("iphone", "ipad")}
 
 
+def device_of(platform, slot, source, classes):
+    """`tablet` for an iPad capture or a Google Play capture named for a tablet folder, otherwise `phone`: which values of
+    the template's frame the picture is drawn with. For Google Play a pixel size cannot say which captures are tablet
+    captures, so only the folder named with `--from` does."""
+    if platform == "ios":
+        return "tablet" if apple_kinds(*source, classes) == {"ipad"} else "phone"
+    return "tablet" if slot in TABLET_SLOTS["android"] else "phone"
+
+
 def check_canvas(platform, source, canvas, classes, play_rules):
     """Notes about the output size, or ValueError when the store would not take it."""
     width, height = canvas
@@ -800,6 +841,7 @@ def place(source, canvas, template, fitted, line_widths, language, platform, lab
     device, scale, screen = device_layers(source, template, canvas, top, bottom, margin)
     layers = device + texts
     report["scale"] = round(scale, 4)
+    report["device"] = source.get("device", "phone")
     report["screen_share"] = round(screen[2] * screen[3] / (width * height), 4)
     return layers, report
 
@@ -834,6 +876,7 @@ def device_layers(source, template, canvas, top, bottom, margin):
         raise ValueError("キャプションと余白で画像の高さを使い切り、アプリの画面を置く場所がありません。テンプレートを見直してください。")
     layers = []
     shadow = None
+    values = frame["tablet"] if source.get("device") == "tablet" and frame.get("tablet") else frame
     if frame.get("shadow"):
         given = frame["shadow"]
         shadow = {"color": [round(v / 255, 6) for v in given["color"]], "blur": round(given["blur"] * short, 3),
@@ -852,7 +895,7 @@ def device_layers(source, template, canvas, top, bottom, margin):
                        "radius": round(frame["screen_radius"] * short, 3)})
         layers.append({"type": "overlay", "path": frame["path"], "rect": rounded_rect([fx, fy, fw * g, fh * g])})
         return layers, screen[2] / src_w, screen
-    bezel = frame["bezel"] * short if frame["type"] == "generated" else 0.0
+    bezel = values["bezel"] * short if frame["type"] == "generated" else 0.0
     scale = min((area_w - 2 * bezel) / src_w, (area_h - 2 * bezel) / src_h)
     if scale <= 0:
         raise ValueError("アプリの画面を置く場所がありません。テンプレートの余白や枠の太さを見直してください。")
@@ -862,11 +905,11 @@ def device_layers(source, template, canvas, top, bottom, margin):
     outer = [ox, oy, outer_w, outer_h]
     screen = [ox + bezel, oy + bezel, src_w * scale, src_h * scale]
     if frame["type"] == "generated":
-        layers.append({"type": "rect", "rect": rounded_rect(outer), "radius": round(frame["radius"] * short, 3),
+        layers.append({"type": "rect", "rect": rounded_rect(outer), "radius": round(values["radius"] * short, 3),
                        "color": unit(frame["color"]), **({"shadow": shadow} if shadow else {})})
-        radius = frame["screen_radius"] * short
+        radius = values["screen_radius"] * short
     else:
-        radius = frame["radius"] * short
+        radius = values["radius"] * short
         if shadow:
             layers.append({"type": "rect", "rect": rounded_rect(screen), "radius": round(radius, 3), "color": [0, 0, 0],
                            "shadow": shadow})
@@ -1052,7 +1095,8 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
                 sources.append({"locale": picture["locale"], "number": picture["number"], "name": picture["name"],
                                 "path": str(copy), "origin": str(Path(picture["path"]).resolve()),
                                 "slot": output_slot(platform, picture["slot"], canvas, classes),
-                                "width": src_w, "height": src_h, "sha256": hashlib.sha256(data).hexdigest(), "canvas": canvas})
+                                "width": src_w, "height": src_h, "sha256": hashlib.sha256(data).hexdigest(), "canvas": canvas,
+                                "device": device_of(platform, picture["slot"], (src_w, src_h), classes)})
         unused = [f"{w}x{h}" for w, h in sizes if (w, h) not in used]
         if unused:
             raise ValueError(f"--size の {'、'.join(unused)} に合う撮影画像がありません。その種類の端末の撮影フォルダを --from に加えるか、"
@@ -1061,9 +1105,12 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
         scanned, scan_problem = scan_captures(helper, scan_items)
         planned = plan_all(sorted(sources, key=lambda item: (item["canvas"], item["locale"], item["number"])),
                            template, captions, font_path, platform, rules, helper)
+        hidden, hidden_problem = check_hidden(planned, frame, helper)
         font_record = {"path": str(font_path), "sha256": builds.digest(font_path, cached=False)} if font_path else None
         written, rendered, entries = [], [], []
-        for item, (layers, report) in planned:
+        for (item, (layers, report)), found in zip(planned, hidden):
+            if found is not None:
+                report["hidden_content"] = found
             scene = {"width": item["canvas"][0], "height": item["canvas"][1],
                      "background": scene_background(template["background"], item["canvas"]), "layers": layers}
             pixels = helper.render(scene)
@@ -1123,6 +1170,9 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
         picture_warnings += scan_warnings(scanned, platform, rules)
         if scan_problem:
             notes.append(scan_problem)
+        picture_warnings += hidden_warnings(written, frame)
+        if hidden_problem:
+            notes.append(hidden_problem)
         fallback = sorted({code for item in written for code in item.pop("fallback", [])})
         if fallback:
             picture_warnings.append("指定したフォントにない文字を、別のフォントで描きました（見た目が混ざります）: " + "、".join(fallback))
@@ -1142,7 +1192,9 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
               "sheet": str(out_path / SHEET_FILE), "contact_sheet": str(out_path / CONTACT_SHEET),
               "warnings": all_warnings, "claims": claims, "notes": notes, "next": NEXT,
               "text_scan": {"state": "unchecked" if scan_problem else "checked", "captures": len(scan_items),
-                            "findings": sum(len(found) for found in scanned.values())}}
+                            "findings": sum(len(found) for found in scanned.values())},
+              "hidden_check": {"state": "unchecked" if hidden_problem else "checked", "pictures": len(written),
+                               "findings": sum(len(item.get("hidden_content") or []) for item in written)}}
     if caption_files:
         result["captions"] = {loc: str(path) for loc, path in caption_files.items()}
     if ignored:
@@ -1184,6 +1236,138 @@ def scan_warnings(scanned, platform, rules):
         lines.append(f"元の画像 {name} に、{places}{more}が写っています（位置は元の画像の画素。文字列そのものは表示しません）。"
                      + "".join(cited) + "文字の種類と位置はStoreGate独自の読み取りの目安で、誤検出もあります。開いて確かめ、実在の人のデータや"
                      "仮の文言なら、架空のデータで撮り直してください。")
+    return lines
+
+
+def hidden_runs(layers, width, height, frame_alpha=None):
+    """{row: [(start, end), ...]}: the pixels of a `width` x `height` capture the scene hides, row by row. The capture's
+    layer (`image`) gives its place on the canvas and its corner radius, as the helper draws it (the radius at most half
+    the shorter side); `frame_alpha`, for a frame picture, is (the alpha of the frame picture's screen area as rows of
+    bytes, the screen's width and height in the frame picture's pixels)."""
+    image = next(layer for layer in layers if layer["type"] == "image")
+    _, _, w, h = image["rect"]
+    kx, ky = w / width, h / height
+    radius = min(image.get("radius") or 0.0, w / 2, h / 2)
+    rows = {}
+
+    def add(row, start, end):
+        if end > start:
+            rows.setdefault(row, []).append((start, end))
+
+    if radius > 0:
+        for row in range(height):
+            v = (row + 0.5) * ky
+            dv = max(radius - v, radius - (h - v))
+            if dv <= 0:
+                continue
+            # A centre at u (output pixels from the near edge) is cut when hypot(radius - u, dv) > radius + margin.
+            reach = radius - math.sqrt((radius + HIDDEN_MARGIN) ** 2 - dv * dv)
+            count = math.ceil(reach / kx - 0.5) if reach > 0 else 0
+            count = max(0, min(count, width))
+            add(row, 0, count)
+            add(row, width - count, width)
+    if frame_alpha is not None:
+        alpha, screen_w, screen_h = frame_alpha
+        opaque = {}
+        pattern = re.compile(rb"[\x%02x-\xff]+" % HIDDEN_ALPHA)
+        for row in range(height):
+            line = min(screen_h - 1, int((row + 0.5) * screen_h / height))
+            if line not in opaque:
+                opaque[line] = [(found.start(), found.end()) for found in pattern.finditer(alpha[line])]
+            for a, b in opaque[line]:
+                add(row, max(0, math.ceil(a * width / screen_w - 0.5)), min(width, math.ceil(b * width / screen_w - 0.5)))
+    merged_rows = {}
+    for row, spans in rows.items():
+        spans.sort()
+        joined = [list(spans[0])]
+        for start, end in spans[1:]:
+            if start <= joined[-1][1]:
+                joined[-1][1] = max(joined[-1][1], end)
+            else:
+                joined.append([start, end])
+        merged_rows[row] = [(start, end) for start, end in joined if end > start]
+    return {row: spans for row, spans in merged_rows.items() if spans}
+
+
+def hidden_places(runs, width, height):
+    """{place: {"runs": [(row, start, end)], "rect": [x, y, width, height]}}: the hidden pixels grouped by where they are
+    in the capture, the corners and the edges of a 3 x 3 grid, each with the rectangle that holds them."""
+    cuts_x, cuts_y = (width // 3, width - width // 3), (height // 3, height - height // 3)
+    places = {}
+    for row, spans in sorted(runs.items()):
+        band = 0 if row < cuts_y[0] else 2 if row >= cuts_y[1] else 1
+        for start, end in spans:
+            for column, (low, high) in enumerate(((0, cuts_x[0]), (cuts_x[0], cuts_x[1]), (cuts_x[1], width))):
+                a, b = max(start, low), min(end, high)
+                if b > a:
+                    places.setdefault(PLACES[band][column], []).append((row, a, b))
+    found = {}
+    for place, pieces in places.items():
+        x0, x1 = min(a for _, a, _ in pieces), max(b for _, _, b in pieces)
+        y0, y1 = pieces[0][0], pieces[-1][0] + 1
+        found[place] = {"runs": pieces, "rect": [x0, y0, x1 - x0, y1 - y0]}
+    return found
+
+
+def hidden_findings(places, pixels):
+    """[{place, box, pixels}]: in each place, the hidden pixels that differ from that place's most common colour, with
+    the box that holds them in the capture's pixels. `pixels` are the RGBA bytes of each place's rectangle, in the order
+    of `places`. Only where and how many: what the pixels show is never described."""
+    findings = []
+    for (place, entry), data in zip(places.items(), pixels):
+        x0, y0, w, _ = entry["rect"]
+        colors = []
+        for row, start, end in entry["runs"]:
+            offset = ((row - y0) * w + (start - x0)) * 4
+            line = data[offset:offset + (end - start) * 4]
+            colors += [(start + index, row, line[index * 4:index * 4 + 3]) for index in range(end - start)]
+        common = Counter(color for _, _, color in colors).most_common(1)[0][0]
+        differ = [(x, y) for x, y, color in colors if max(abs(a - b) for a, b in zip(color, common)) > HIDDEN_TOLERANCE]
+        if len(differ) >= HIDDEN_MIN_PIXELS:
+            xs, ys = [x for x, _ in differ], [y for _, y in differ]
+            findings.append({"place": place, "box": [min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1],
+                             "pixels": len(differ)})
+    order = [place for band in PLACES for place in band]
+    return sorted(findings, key=lambda item: order.index(item["place"]))
+
+
+def check_hidden(planned, frame, helper):
+    """([findings of each planned picture], problem or None). What the frame hides of each capture is worked out from the
+    picture's layers; the helper only reads the pixels there. A failure to read them is reported and does not stop the
+    run, because this is a warning only."""
+    try:
+        frame_alpha = None
+        if frame["type"] == "image":
+            sx, sy, sw, sh = frame["screen"]
+            data = helper.pixels([{"path": frame["path"], "rects": [[sx, sy, sw, sh]]}])[0][0]
+            alpha = data[3::4]
+            frame_alpha = ([alpha[row * sw:(row + 1) * sw] for row in range(sh)], sw, sh)
+        places = [hidden_places(hidden_runs(layers, item["width"], item["height"], frame_alpha), item["width"], item["height"])
+                  for item, (layers, _) in planned]
+        asked = [{"path": item["path"], "rects": [entry["rect"] for entry in found.values()]}
+                 for (item, _), found in zip(planned, places) if found]
+        answers = iter(helper.pixels(asked)) if asked else iter(())
+        return [hidden_findings(found, next(answers)) if found else [] for found in places], None
+    except ValueError:
+        return [None] * len(planned), ("元の画像のうち枠や角丸で隠れる部分を読めませんでした。各画像の四隅と枠の縁で、時刻や電池などの表示が"
+                                       "欠けていないかを contact-sheet.html で自分で確かめてください。")
+
+
+def hidden_warnings(written, frame):
+    """One warning per picture in which the frame hides something of the capture, with each place as pixels of the
+    capture. What the hidden pixels show is never said: only where they are and how many differ from the background."""
+    cause = "枠の画像や画面の角丸" if frame["type"] == "image" else "画面の角丸"
+    lines = []
+    for item in written:
+        found = item.get("hidden_content")
+        if not found:
+            continue
+        places = "、".join(f"{PLACE_LABEL[entry['place']]}（x={entry['box'][0]}, y={entry['box'][1]}, 幅{entry['box'][2]}, "
+                          f"高さ{entry['box'][3]} px、背景と違う画素{entry['pixels']}個）" for entry in found)
+        lines.append(f"{item['file']}（元の画像 {item['source']}）で、{cause}が元の画像の中身を隠しています: {places}。"
+                     "位置は元の画像の画素で、隠れた部分のうち、その場所で最も多い色と違う画素の範囲です。時刻や電池などの表示が欠けていないか、"
+                     "開いて確かめてください。" + HIDDEN_ADVICE[frame["type"]] + "写真や模様が角まで広がる画面なら、隠れても差し支えないことがあります。"
+                     "この判定はStoreGate独自の目安で、ストアの規則ではありません。")
     return lines
 
 
