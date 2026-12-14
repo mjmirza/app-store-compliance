@@ -852,6 +852,124 @@ class ComposedImportTests(SheetWorkspace):
         self.assertEqual(2, len(recaptured))  # ja/01 at both sizes
         self.assertTrue(all("/ja/" in item["file"] for item in recaptured))
 
+    def import_all_then_change_one_caption(self):
+        self.compose_two()
+        self.import_sheet(reviewed=self.import_sheet()["review"]["value"])
+        self.captions("ja", {"01": {"headline": "一枚目"}, "02": {"headline": "二枚目を直した"}})
+        again = self.root / "again"
+        compose.run(RELEASE, "ios", ["ja", "en-US"], str(self.listing), [str(self.capture)], str(self.template_path),
+                    str(again), self.workspace, size=["300x600", "270x540"], helper=FakeHelper())
+        return again
+
+    def pack_files(self):
+        return {path.relative_to(self.pack).as_posix(): path.read_bytes() for path in sorted(self.pack.rglob("*"))
+                if path.is_file()}
+
+    def test_replace_stale_puts_the_new_picture_in_the_old_ones_place_and_keeps_the_old_one(self):
+        again = self.import_all_then_change_one_caption()
+        before, manifest_before = self.pack_files(), json.loads((self.pack / MANIFEST).read_text(encoding="utf-8"))
+        stale = {item["file"] for item in compose.composed_report(self.pack)["stale"]}
+        self.assertEqual(2, len(stale))
+        # Without the option the new run would be added behind the old pictures: the plan says how to replace them.
+        added = self.import_sheet(source=again, pick=["02"])
+        self.assertTrue(any("--replace-stale" in note for note in added["notes"]), added["notes"])
+        plan = self.import_sheet(source=again, replace_stale=True)
+        self.assertEqual("replace_stale", plan["mode"])
+        self.assertEqual(stale, {item["file"] for item in plan["items"]})
+        self.assertEqual(stale, {item["replaces"]["file"] for item in plan["items"]})
+        self.assertTrue(all(item["replaces"]["changed"] == ["captions"] for item in plan["items"]))
+        self.assertTrue(all(item["replaces"]["kept_as"].startswith("shot-") and item["replaces"]["kept_as"].endswith(".bak")
+                            for item in plan["items"]))
+        self.assertEqual(6, len(plan["skipped"]))
+        self.assertTrue(all(entry["reason"] == device_import.SKIP_CURRENT for entry in plan["skipped"]))
+        self.assertEqual([], plan["refused"])
+        self.assertIn(device_import.LOOK_REPLACED, plan["review"]["message"])
+        self.assertEqual(sorted(str(self.pack / file) for file in stale), sorted(plan["review"]["replaces"]))
+        self.assertEqual(before, self.pack_files())  # the plan writes nothing
+        with self.assertRaisesRegex(ValueError, "--reviewed の値が"):
+            self.import_sheet(source=again, replace_stale=True, reviewed=added["review"].get("value", "0" * 16))
+        done = self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertEqual("imported", done["state"])
+        self.assertEqual((0, 2), (done["manifest"]["added"], done["manifest"]["replaced"]))
+        after = self.pack_files()
+        manifest = json.loads((self.pack / MANIFEST).read_text(encoding="utf-8"))
+        self.assertEqual(8, len(manifest["images"]))
+        for index, (old, new) in enumerate(zip(manifest_before["images"], manifest["images"])):
+            self.assertEqual((old["file"], old["order"], old["locale"]), (new["file"], new["order"], new["locale"]))
+            if old["file"] in stale:
+                self.assertNotEqual(old["sha256"], new["sha256"])
+                kept = f"{old['file']}.{old['sha256'][:12]}.bak"
+                self.assertEqual(before[old["file"]], after[kept])  # the old picture is kept, not deleted
+                self.assertEqual(new["sha256"], hashlib.sha256(after[old["file"]]).hexdigest())
+                self.assertIn(str(self.pack / kept), done["manifest"]["kept"])
+            else:
+                self.assertEqual(old, new)  # a current picture is not touched
+                self.assertEqual(before[old["file"]], after[old["file"]])
+        self.assertEqual({"current": 8, "stale": [], "unknown": []}, compose.composed_report(self.pack))
+        self.assertTrue(any(name.startswith("07_submission/image-manifest.json.") for name in after))
+        self.assertEqual([], [problem for problem in done["pack_check"]["problems"] if "ハッシュ" in problem])
+        nothing = self.import_sheet(source=again, replace_stale=True)
+        self.assertEqual([], nothing["items"])
+        self.assertNotIn("value", nothing["review"])
+
+    def test_replace_stale_takes_only_a_composed_folder_and_never_a_stale_one_of_unclear_origin(self):
+        again = self.import_all_then_change_one_caption()
+        with self.assertRaisesRegex(ValueError, "--replace-stale は、screenshot-compose で加工したフォルダ"):
+            self.import_sheet(source=self.capture, replace_stale=True)
+        # A picture whose inputs can no longer be read is left alone.
+        (self.capture / "en-US" / "02.png").unlink()
+        plan = self.import_sheet(source=again, replace_stale=True)
+        self.assertEqual({device_import.SKIP_CURRENT: 4, device_import.SKIP_UNKNOWN: 2},
+                         {reason: sum(1 for entry in plan["skipped"] if entry["reason"] == reason)
+                          for reason in {entry["reason"] for entry in plan["skipped"]}})
+        # An old picture that no longer matches its manifest entry is refused, not set aside.
+        target = next(self.pack / item["file"] for item in plan["items"])
+        target.write_bytes(target.read_bytes() + b"\0")
+        refused = self.import_sheet(source=again, replace_stale=True)
+        self.assertTrue(any("マニフェストの記録と合いません" in entry["reason"] for entry in refused["refused"]))
+        self.assertNotIn("value", refused["review"])
+
+    def test_replace_stale_keeps_a_copy_already_there_and_refuses_a_different_one(self):
+        again = self.import_all_then_change_one_caption()
+        plan = self.import_sheet(source=again, replace_stale=True)
+        first = plan["items"][0]
+        kept = (self.pack / first["file"]).with_name(first["replaces"]["kept_as"])
+        kept.write_bytes(b"other")
+        refused = self.import_sheet(source=again, replace_stale=True)
+        self.assertTrue(any("別の内容のファイルかリンク" in entry["reason"] for entry in refused["refused"]))
+        kept.write_bytes((self.pack / first["file"]).read_bytes())
+        plan = self.import_sheet(source=again, replace_stale=True)
+        with patch("device_import.os.replace", side_effect=OSError("denied")), self.assertRaises(OSError):
+            self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertTrue(kept.exists())  # a copy that was there before is not removed by the undo
+        done = self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertEqual(2, done["manifest"]["replaced"])
+
+    def test_a_replacement_that_fails_puts_every_old_picture_back(self):
+        again = self.import_all_then_change_one_caption()
+        before = self.pack_files()
+        plan = self.import_sheet(source=again, replace_stale=True)
+        with patch("device_import.os.replace", side_effect=OSError("denied")), self.assertRaises(OSError):
+            self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertEqual(before, self.pack_files())
+        real = os.unlink
+        calls = []
+
+        def second_fails(path, *args, **kwargs):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError("denied")
+            return real(path, *args, **kwargs)
+
+        with patch("device_import.os.unlink", side_effect=second_fails), self.assertRaises(OSError):
+            self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertEqual(before, self.pack_files())
+        with patch("device_import.inspect_images", side_effect=[device_import.inspect_images(
+                self.pack, "ios", ["ja", "en-US"], "ja", {}), ([], ["検査に通りません"])]), \
+                self.assertRaisesRegex(ValueError, "素材パックの検査を通りませんでした"):
+            self.import_sheet(source=again, replace_stale=True, reviewed=plan["review"]["value"])
+        self.assertEqual(before, self.pack_files())
+
     def test_only_what_the_sheet_records_is_taken(self):
         self.compose_two()
         extra = self.out / "300x600" / "ja" / "09.png"
@@ -1039,6 +1157,18 @@ class FeatureTests(SheetWorkspace):
         self.feature(out=second)
         refused = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(second))
         self.assertIn("言語ごとに1枚", refused["refused"][0]["reason"])
+        self.assertIn("--replace-stale", refused["refused"][0]["reason"])
+        old = (pack / "02_images/screenshots/google-play/feature/ja-JP/shot-01.png").read_bytes()
+        plan = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(second), replace_stale=True)
+        self.assertEqual(["02_images/screenshots/google-play/feature/ja-JP/shot-01.png"],
+                         [item["replaces"]["file"] for item in plan["items"]])
+        self.assertEqual(["catchphrase", "icon"], sorted(plan["items"][0]["replaces"]["changed"]))
+        done = device_import.run(FEATURE_RELEASE, str(pack), "android", ["ja-JP"], {}, str(second), replace_stale=True,
+                                 reviewed=plan["review"]["value"])
+        self.assertEqual(1, done["manifest"]["replaced"])
+        self.assertEqual({"current": 1, "stale": [], "unknown": []}, compose.composed_report(pack))
+        kept = pack / "02_images/screenshots/google-play/feature/ja-JP" / f"shot-01.png.{hashlib.sha256(old).hexdigest()[:12]}.bak"
+        self.assertEqual(old, kept.read_bytes())
 
     def test_a_feature_sheet_is_not_taken_for_another_kind_of_folder(self):
         self.feature()
@@ -1236,7 +1366,7 @@ class CommandTests(unittest.TestCase):
                                     template=str(ROOT / "templates/screenshot-compose.example.json"), out=str(out), locale="ja",
                                     locale_map=None, pick=None, size=None, font=None)
         put = argparse.Namespace(command="device-capture", device_action="import", id=self.release, source=str(out), locale=None,
-                                 locale_map=None, slot=None, pick=None, reviewed=None)
+                                 locale_map=None, slot=None, pick=None, reviewed=None, replace_stale=False)
         with patch("compose_helper.Helper", return_value=FakeHelper()), database(self.folder) as db:
             execute(self.folder, db, render)
             plan = execute(self.folder, db, put)["device_capture"]
@@ -1256,6 +1386,16 @@ class CommandTests(unittest.TestCase):
         self.assertEqual([["captions"]], [item["changed"] for item in check["composed"]["stale"]])
         self.assertIn("元が取り込んだ後に変わったもの", check["message"])
         self.assertIn(check["state"], ("stale", "blocked"))
+        self.assertIn("--replace-stale", check["message"])
+        again = self.root / "again"
+        with patch("compose_helper.Helper", return_value=FakeHelper()), database(self.folder) as db:
+            execute(self.folder, db, argparse.Namespace(**{**vars(render), "out": str(again)}))
+            replace = build_parser().parse_args(["device-capture", "import", self.release, "--from", str(again), "--replace-stale"])
+            plan = execute(self.folder, db, replace)["device_capture"]
+            self.assertEqual(["captions"], plan["items"][0]["replaces"]["changed"])
+            done = execute(self.folder, db, argparse.Namespace(**{**vars(replace), "reviewed": plan["review"]["value"]}))
+        self.assertEqual(1, done["device_capture"]["manifest"]["replaced"])
+        self.assertEqual({"current": 1, "stale": [], "unknown": []}, screenshots()["composed"])
 
     def test_the_parser_takes_the_feature_options(self):
         args = build_parser().parse_args(["screenshot-compose", "feature", "demo/android/1.0.0/1/production", "--template", "t.json",

@@ -940,7 +940,7 @@ class CommandTests(unittest.TestCase):
 
     def run_import(self, **kwargs):
         values = {"id": self.release, "source": str(self.capture), "locale": "ja", "locale_map": None, "slot": None, "pick": None,
-                  "reviewed": None, **kwargs}
+                  "reviewed": None, "replace_stale": False, **kwargs}
         with database(self.folder) as db:
             return execute(self.folder, db, argparse.Namespace(command="device-capture", device_action="import", **values))["device_capture"]
 

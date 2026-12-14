@@ -26,6 +26,14 @@ pack folder named at drawing time (or the one `slot` names). The confirmation va
 value takes the whole sheet the person looked at (contact-sheet.html), and the manifest keeps each picture's record
 (`composed`), from which `resume` says when the capture, the caption or the template changed afterwards.
 
+With `replace_stale`, such a folder replaces those stale pictures instead of adding to them. A new picture replaces the
+one in the pack drawn for the same language, folder, capture number and size, only when that one's record says an input
+changed after the import (compose.input_changes); a picture whose inputs are unchanged, or can no longer be read, is not
+touched, and a new picture with no stale counterpart is left out (`skipped`), not added. The old file is kept beside
+itself as `<name>.<12 hex digits of its hash>.bak`, the way the manifest is kept, and never deleted; the new one takes
+its name, its order and its place in the manifest. The value then also covers each old picture, and a failed step puts
+the old files back as the import puts everything back.
+
 The pictures themselves are not judged. Whether a picture shows the right screen, and nothing private, is for the person
 to see: this module only reports the paths to look at.
 
@@ -97,6 +105,13 @@ KEEP_CHUNKS = (b"iCCP", b"sRGB", b"gAMA", b"cHRM")  # how the colours are meant 
 IGNORED_SHOWN = 10
 LOOK = ("各画像を自分で開いて、撮りたい画面か・起動画面や空白でないか・個人情報や仮のデータが写っていないかを確かめてください。"
         "この機能は画像の中身を判定していません。確かめたら、同じコマンドに --reviewed <値> を付けて取り込みます。")
+LOOK_REPLACED = "差し替えで外す古い画像（replaces）も開いて、入れ替えてよいかを確かめてください。"
+SKIP_CURRENT = "素材パックの同じ言語・枠・番号・寸法の画像は、元（撮影画像・キャプション・テンプレートなど）が変わっていないため、差し替えません。"
+SKIP_UNKNOWN = "素材パックの同じ言語・枠・番号・寸法の画像は、元が見つからず変わったかを確かめられないため、差し替えません。"
+SKIP_NONE = ("差し替える古い画像が、素材パックの同じ言語・枠・番号・寸法にありません。新しく足すときは、--replace-stale を付けずに"
+             "取り込んでください。")
+REPLACE_NOTE = ("差し替えでは、古い画像を同じフォルダに「<名前>.<ハッシュ12桁>.bak」として残し（削除しません）、新しい画像を同じ名前・"
+                "同じ順番で置き、画像マニフェストの項目も同じ位置で入れ替えます。元が変わっていない画像には触れません。")
 
 
 def png_chunk(kind, body):
@@ -470,16 +485,79 @@ def check_destination(root, base, slot, locale):
             raise ValueError(f"素材パックの中の「{part}」がフォルダではありません。")
 
 
+def composed_number(record, slot):
+    """The capture number a composed picture of the pack was drawn from: the caption's number, else the capture's file
+    name. A feature graphic has one number of its own. None when the record says neither."""
+    if slot == FEATURE_SLOT:
+        from compose_feature import NUMBER
+        return NUMBER
+    captions = record.get("captions")
+    if isinstance(captions, dict) and isinstance(captions.get("number"), str) and SHOT.fullmatch(captions["number"] + ".png"):
+        return captions["number"]
+    source = record.get("source")
+    match = SHOT.fullmatch(Path(str(source.get("path", ""))).name) if isinstance(source, dict) else None
+    return match[1] if match else None
+
+
+def composed_in_pack(manifest, platform):
+    """{(locale, slot, number, width, height): [{index, state, changed}]} for the pictures of the manifest that
+    `screenshot-compose` drew, with state `stale` (an input changed after the import), `unknown` (an input can no longer be
+    read) or `current`. The size is part of the key: one folder can hold the same capture at several sizes."""
+    import compose
+    base = FOLDERS[platform] + "/"
+    found = {}
+    for index, entry in enumerate(manifest["images"]):
+        if not isinstance(entry, dict) or not isinstance(entry.get("composed"), dict) or not isinstance(entry.get("file"), str):
+            continue
+        parts = entry["file"][len(base):].split("/") if entry["file"].startswith(base) else []
+        if len(parts) != 3:
+            continue
+        slot, locale = parts[0], entry.get("locale", parts[1])
+        number = composed_number(entry["composed"], slot)
+        if number is None:
+            continue
+        changed, missing = compose.input_changes(entry["composed"])
+        state = "stale" if changed else "unknown" if missing else "current"
+        key = (locale, slot, number, entry.get("width"), entry.get("height"))
+        found.setdefault(key, []).append({"index": index, "state": state, "changed": changed})
+    return found
+
+
+def backup_name(path, data):
+    """The name an old file is kept under beside itself, as the manifest is: `<name>.<12 hex digits of its hash>.bak`."""
+    return f"{path.name}.{hashlib.sha256(data).hexdigest()[:12]}.bak"
+
+
+def old_picture(root, entry, found, existing):
+    """What replacing one stale picture of the pack takes: its bytes (as the manifest records them and the pack's check
+    accepts them), its order and the name it is kept under. Raises ValueError(reason) when it cannot be set aside."""
+    relative = entry["file"]
+    path = root / relative
+    accepted = {image["path"]: image for image in existing}.get(str(path.resolve()))
+    if accepted is None or accepted["sha256"] != entry.get("sha256"):
+        raise ValueError(f"差し替える古い画像 {relative} が、画像マニフェストの記録と合いません（ないか、変わっています）。"
+                         "手で確かめてください。")
+    data = read_source(path)
+    if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+        raise ValueError(f"差し替える古い画像 {relative} が、画像マニフェストの記録と合いません。")
+    backup = path.with_name(backup_name(path, data))
+    if os.path.lexists(backup) and (backup.is_symlink() or not backup.is_file() or backup.read_bytes() != data):
+        raise ValueError(f"退避先の {backup.name} に、別の内容のファイルかリンクがあります。上書きしないので、先に確かめてください。")
+    return {"index": found["index"], "file": relative, "sha256": entry["sha256"], "order": accepted["order"],
+            "changed": found["changed"], "backup": backup.name, "data": data}
+
+
 def confirmation(release_id, root, items, sheet=None):
     body = {"release": release_id, "pack": str(root),
-            "items": [[item["source_sha256"], item["slot"], item["locale"], item["order"], item["file"], item["sha256"]]
+            "items": [[item["source_sha256"], item["slot"], item["locale"], item["order"], item["file"], item["sha256"],
+                       *([item["replaces"]["sha256"]] if item.get("replaces") else [])]
                       for item in items]}
     if sheet is not None:
         body["sheet"] = sheet
     return hashlib.sha256(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
 
 
-def prepare(release_id, pack, platform, locales, slots, source, locale, locale_map, slot, pick):
+def prepare(release_id, pack, platform, locales, slots, source, locale, locale_map, slot, pick, replace_stale=False):
     """The whole plan, with the bytes each file would have. Nothing is written."""
     if platform not in FOLDERS:
         raise ValueError("取り込めるのは、iOSとAndroid（Google Play）の対象版だけです（iOSシミュレータとAndroid端末で撮った画像のため）。")
@@ -528,6 +606,9 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
                 if number not in numbers:
                     candidates.append((None, number, None, None, slot, None, "この番号の画像が加工の記録にありません。"))
     else:
+        if replace_stale:
+            raise ValueError("--replace-stale は、screenshot-compose で加工したフォルダ（compose-sheet.json のあるもの）にだけ使えます。"
+                             "差し替えは、加工の記録で古い画像と新しい画像を結び付けて行うためです。")
         groups, ignored = discover(capture)
         mapping = assign_locales(groups, locale, parse_map(locale_map), locales, table, platform)
         candidates = []
@@ -542,7 +623,8 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
     taken = {(image["locale"], image["slot"], image["order"]) for image in existing}
     present = {(image["locale"], image["slot"], image["sha256"]): (image["order"], "素材パックの") for image in existing}
     listed = {entry.get("file") for entry in manifest["images"] if isinstance(entry, dict)}
-    refused, items, notes = [], [], []
+    in_pack = composed_in_pack(manifest, platform) if sheet is not None else {}
+    refused, items, notes, skipped, replaced, hinted = [], [], [], [], set(), False
     for path, number, name, code, forced, composed, reason in candidates:
         if reason is not None:
             where = path if path is not None else (capture / name if name else capture) / f"{number}.png"
@@ -554,10 +636,36 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
             refused.append({"source": str(path), "reason": str(exc),
                             **({"candidates": exc.candidates} if isinstance(exc, SlotChoice) else {})})
             continue
-        if (code, item["slot"], item["sha256"]) in present:
+        found = in_pack.get((code, item["slot"], number, item["width"], item["height"]), [])
+        old = None
+        if replace_stale:
+            if len(found) > 1:
+                refused.append({"source": str(path), "reason": f"素材パックに、{code} / {item['slot']} の {number} 番から加工した"
+                                                               f"{item['width']}×{item['height']}の画像が{len(found)}枚あり、どれを"
+                                                               "差し替えるか決められません。手で確かめてください。"})
+                continue
+            if not found or found[0]["state"] != "stale":
+                skipped.append({"source": str(path), "number": number, "locale": code, "slot": item["slot"],
+                                "reason": SKIP_NONE if not found else SKIP_CURRENT if found[0]["state"] == "current" else SKIP_UNKNOWN})
+                continue
+            try:
+                old = old_picture(root, manifest["images"][found[0]["index"]], found[0], existing)
+            except ValueError as exc:
+                refused.append({"source": str(path), "reason": str(exc)})
+                continue
+        elif any(entry["state"] == "stale" for entry in found):
+            hinted = True
+        if (code, item["slot"], item["sha256"]) in present and not (
+                old is not None and present[(code, item["slot"], item["sha256"])] == (old["order"], "素材パックの")):
             number_before, where = present[(code, item["slot"], item["sha256"])]
             refused.append({"source": str(path), "reason": f"同じ画像が、すでに{where} {code} / {item['slot']} の"
                                                            f"{number_before}枚目にあります。"})
+            continue
+        if old is not None:
+            replaced.add(old["index"])
+            present[(code, item["slot"], item["sha256"])] = (old["order"], "この取り込みの")
+            items.append({**item, "source": str(path), "number": number, "language": code, "locale": code,
+                          "order": old["order"], "file": old["file"], "composed": composed, "replaces": old})
             continue
         # Google Play's own counts (assets.PLAY_COUNTS) give the feature graphic folder one picture per language.
         limit = slot_limit(platform, item["slot"])
@@ -568,8 +676,9 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
         else:
             refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{limit}枚あります"
                                                            + ("（Google Playの上限）。" if platform == "android" else "。")
-                                                           + ("フィーチャーグラフィックは言語ごとに1枚です。入れ替えるときは、古い画像を素材パックと"
-                                                              "マニフェストから外してください。" if item["slot"] == FEATURE_SLOT else "")})
+                                                           + ("フィーチャーグラフィックは言語ごとに1枚です。名前・キャッチコピー・アイコン・"
+                                                              "テンプレートを変えて作り直したときは、--replace-stale を付けて差し替えてください。"
+                                                              if item["slot"] == FEATURE_SLOT else "")})
             continue
         taken.add((code, item["slot"], order))
         present[(code, item["slot"], item["sha256"])] = (order, "この取り込みの")
@@ -602,8 +711,25 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
     if sheet is not None:
         notes.append("加工した画像は、加工の記録（compose-sheet.json と各画像の .compose.json）のとおりに取り込みます。"
                      "画像マニフェストには、各画像を何から作ったか（撮影画像・キャプション・テンプレートのハッシュ）を残します。")
-    notes.append("撮影フォルダの画像は変えません。素材パックの既存の画像も、上書きしません。")
+    if hinted:
+        notes.append("素材パックに、同じ言語・枠・番号・寸法で加工した画像で、元が取り込んだ後に変わったもの（stale）があります。"
+                     "このまま取り込むと、古い画像の後ろに足されます。古い画像と入れ替えるときは、--replace-stale を付けてください。")
+    if replace_stale:
+        notes.append(REPLACE_NOTE)
+        left = sorted((manifest["images"][entry["index"]]["file"], entry["changed"]) for entries in in_pack.values()
+                      for entry in entries if entry["state"] == "stale" and entry["index"] not in replaced)
+        if left:
+            import compose
+            shown = "、".join(f"{Path(file).name}（{'・'.join(compose.INPUT_LABEL[key] for key in changed)}）"
+                             for file, changed in left[:IGNORED_SHOWN])
+            more = f" ほか{len(left) - IGNORED_SHOWN}枚" if len(left) > IGNORED_SHOWN else ""
+            notes.append(f"差し替えないまま残る古い画像（元が変わったもの）: {shown}{more}。この加工フォルダに、同じ言語・枠・番号・寸法の画像が"
+                         "ないか、選ばれていません。")
+        notes.append("加工フォルダの画像は変えません。素材パックの画像は上書きしません（差し替える古い画像は退避します）。")
+    else:
+        notes.append("撮影フォルダの画像は変えません。素材パックの既存の画像も、上書きしません。")
     return {"root": root, "base": base, "items": items, "refused": refused, "ignored": ignored, "notes": notes,
+            "skipped": skipped, "replace_stale": replace_stale,
             "manifest": manifest, "previous": previous, "existing": existing, "release": release_id, "sheet": sheet,
             "confirm": confirmation(release_id, root, items, sheet["sha256"] if sheet else None) if items and not refused else None}
 
@@ -611,7 +737,10 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
 def public(item):
     keys = ("source", "number", "language", "locale", "slot", "order", "width", "height", "title", "alpha", "source_sha256",
             "sha256", "bytes", "file")
-    return {**{key: item[key] for key in keys}, **({"composed": True} if item.get("composed") else {})}
+    old = item.get("replaces")
+    return {**{key: item[key] for key in keys}, **({"composed": True} if item.get("composed") else {}),
+            **({"replaces": {"file": old["file"], "sha256": old["sha256"], "changed": old["changed"],
+                             "kept_as": old["backup"]}} if old else {})}
 
 
 def create_file(path, data, made):
@@ -620,7 +749,57 @@ def create_file(path, data, made):
         handle.write(data)
 
 
-def undo(made_files, made_folders, manifest, previous, replaced):
+def set_aside(path, old, aside):
+    """Keep a stale picture beside itself (`old["backup"]`, created exclusively, or one already there with the same
+    bytes), then take it off its name so the new picture can be created there. Nothing is deleted: `aside` records each
+    step, so `undo` can put the picture back and remove only the copy it made."""
+    if read_source(path) != old["data"]:
+        raise ValueError(f"{old['file']} が、計画を見た後に変わりました。")
+    backup = path.with_name(old["backup"])
+    record = {"path": path, "data": old["data"], "backup": backup, "made": False, "removed": False}
+    aside.append(record)
+    if os.path.lexists(backup):
+        if backup.is_symlink() or not backup.is_file() or backup.read_bytes() != old["data"]:
+            raise ValueError(f"退避先の {backup.name} に、別の内容のファイルかリンクがあります。")
+    else:
+        with open(backup, "xb") as handle:
+            record["made"] = True
+            handle.write(old["data"])
+    if read_source(backup) != old["data"]:
+        raise ValueError(f"{backup.name} に退避した内容を確かめられませんでした。")
+    os.unlink(path)
+    record["removed"] = True
+
+
+def put_back(aside, left):
+    """Undo set_aside, last first: the old picture back on its name, then the copy this run made removed. A copy whose
+    picture could not be put back stays, and both are reported."""
+    for record in reversed(aside):
+        if record["removed"]:
+            try:
+                with open(record["path"], "xb") as handle:
+                    handle.write(record["data"])
+            except FileExistsError:
+                try:
+                    same = read_source(record["path"]) == record["data"]
+                except ValueError:
+                    same = False
+                if not same:
+                    left.append(f"{record['path']}（元の画像は {record['backup'].name} に残っています）")
+                    continue
+            except OSError:
+                left.append(f"{record['path']}（元の画像は {record['backup'].name} に残っています）")
+                continue
+        if record["made"]:
+            try:
+                os.unlink(record["backup"])
+            except FileNotFoundError:
+                pass
+            except OSError:
+                left.append(str(record["backup"]))
+
+
+def undo(made_files, made_folders, manifest, previous, replaced, aside=()):
     """Put the pack back as it was. Returns what could not be put back."""
     left = []
     for path in reversed(made_files):
@@ -630,6 +809,7 @@ def undo(made_files, made_folders, manifest, previous, replaced):
             pass
         except OSError:
             left.append(str(path))
+    put_back(aside, left)
     if replaced:
         try:
             if previous is None:
@@ -656,7 +836,7 @@ def write(plan, platform, locales, slots):
     """Write the planned files and the manifest, check them with the pack's own check, and put everything back when a
     step fails or the check does not accept what was written."""
     root, items, previous = plan["root"], plan["items"], plan["previous"]
-    made_files, made_folders, backup, replaced = [], [], None, False
+    made_files, made_folders, aside, backup, replaced = [], [], [], None, False
     manifest_path = root / MANIFEST
     try:
         for item in items:
@@ -664,11 +844,19 @@ def write(plan, platform, locales, slots):
             for part in (*plan["base"].split("/"), item["slot"], item["locale"]):
                 current = current / part
                 make_folder(current, made_folders)
+            if item.get("replaces"):
+                set_aside(root / item["file"], item["replaces"], aside)
             create_file(root / item["file"], item["data"], made_files)
-        entries = ({"file": item["file"], "width": item["width"], "height": item["height"], "bytes": item["bytes"],
-                    "sha256": item["sha256"], "locale": item["locale"], "order": item["order"],
-                    **({"composed": item["composed"]} if item.get("composed") else {})} for item in items)
-        manifest = {**plan["manifest"], "images": [*plan["manifest"]["images"], *entries]}
+        images, added = list(plan["manifest"]["images"]), []
+        for item in items:
+            entry = {"file": item["file"], "width": item["width"], "height": item["height"], "bytes": item["bytes"],
+                     "sha256": item["sha256"], "locale": item["locale"], "order": item["order"],
+                     **({"composed": item["composed"]} if item.get("composed") else {})}
+            if item.get("replaces"):
+                images[item["replaces"]["index"]] = entry
+            else:
+                added.append(entry)
+        manifest = {**plan["manifest"], "images": [*images, *added]}
         if "count" in manifest:
             manifest["count"] = len(manifest["images"])
         make_folder(manifest_path.parent, made_folders)
@@ -692,19 +880,23 @@ def write(plan, platform, locales, slots):
             related = [problem for problem in problems if any(name in problem for name in bad)]
             raise ValueError("取り込んだ画像が、素材パックの検査を通りませんでした。" + "".join(related))
     except BaseException as exc:
-        left = undo(made_files, made_folders, manifest_path, previous, replaced)
+        left = undo(made_files, made_folders, manifest_path, previous, replaced, aside)
         if left:
             raise ValueError("取り込みを元に戻す途中で、戻せないものが残りました。手で確認してください: " + "、".join(left)) from exc
         raise
-    return images, problems, backup
+    return images, problems, backup, [record["backup"] for record in aside]
 
 
-def run(release_id, pack, platform, locales, slots, source, *, locale=None, locale_map=None, slot=None, pick=None, reviewed=None):
+def run(release_id, pack, platform, locales, slots, source, *, locale=None, locale_map=None, slot=None, pick=None, reviewed=None,
+        replace_stale=False):
     """The plan, or (with `reviewed` equal to the plan's value) the import. Raises ValueError for anything refused."""
-    plan = prepare(release_id, pack, platform, locales, slots, source, locale, locale_map, slot, pick)
+    plan = prepare(release_id, pack, platform, locales, slots, source, locale, locale_map, slot, pick, replace_stale)
     shown = {"release": release_id, "pack": str(plan["root"]), "source": str(Path(source).expanduser().resolve()),
              "items": [public(item) for item in plan["items"]], "refused": plan["refused"], "notes": plan["notes"],
              "pack_images_before": len(plan["existing"])}
+    if replace_stale:
+        shown["mode"] = "replace_stale"
+        shown["skipped"] = plan["skipped"]
     if plan["sheet"] is not None:
         shown["composed"] = {"sheet_sha256": plan["sheet"]["sha256"], "contact_sheet": plan["sheet"]["contact_sheet"]}
     if reviewed is None:
@@ -713,6 +905,9 @@ def run(release_id, pack, platform, locales, slots, source, *, locale=None, loca
         if plan["sheet"] is not None and plan["sheet"]["contact_sheet"]:
             shown["review"]["message"] = (f"一覧 {plan['sheet']['contact_sheet']} を開くと、取り込む画像を全部まとめて見られます。" + LOOK)
             shown["review"]["contact_sheet"] = plan["sheet"]["contact_sheet"]
+        if replace_stale:
+            shown["review"]["message"] += LOOK_REPLACED
+            shown["review"]["replaces"] = [str(plan["root"] / item["file"]) for item in plan["items"]]
         if plan["confirm"]:
             shown["review"]["value"] = plan["confirm"]
             shown["review"]["then"] = "確かめたら、同じ引数に --reviewed " + plan["confirm"] + " を付けて、もう一度実行してください。"
@@ -725,12 +920,16 @@ def run(release_id, pack, platform, locales, slots, source, *, locale=None, loca
     if reviewed != plan["confirm"]:
         raise ValueError("--reviewed の値が、今の計画と合いません。撮影画像・素材パック・登録が、計画を見た後に変わった可能性があります。"
                          "--reviewed を付けずにもう一度実行して、計画を見直してください。何も書き込んでいません。")
-    images, problems, backup = write(plan, platform, locales, slots)
+    images, problems, backup, kept = write(plan, platform, locales, slots)
     notes = [*plan["notes"], "ストアへは何も送っていません。画像の中身は判定していません。"]
     if backup is not None:
         notes.append(f"取り込み前の画像マニフェストを、{backup.name} として同じフォルダに残しました。")
+    if kept:
+        notes.append("差し替えた古い画像を、同じフォルダに残しました（削除していません）: " + "、".join(path.name for path in kept))
+    count = sum(1 for item in plan["items"] if item.get("replaces"))
     return {**shown, "state": "imported", "notes": notes, "pack_images_after": len(images),
-            "manifest": {"path": str(plan["root"] / MANIFEST), "added": len(plan["items"]),
+            "manifest": {"path": str(plan["root"] / MANIFEST), "added": len(plan["items"]) - count,
+                         **({"replaced": count, "kept": [str(path) for path in kept]} if replace_stale else {}),
                          "backup": str(backup) if backup is not None else None},
             "pack_check": {"problems": problems,
                            "message": "素材パックの既存の検査（assets.inspect_images）の結果です。取り込みの合否には使っていません。"},

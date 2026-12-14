@@ -1505,7 +1505,7 @@ def import_capture(db, args):
     target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
     result = device_import.run(args.id, release.get("pack"), target["platform"], target["locales"], target.get("slots", {}),
                                args.source, locale=args.locale, locale_map=args.locale_map, slot=args.slot, pick=args.pick,
-                               reviewed=args.reviewed)
+                               reviewed=args.reviewed, replace_stale=args.replace_stale)
     images = result.pop("images", None)
     if images is not None:
         result.update(apple_size_classes(target["platform"], images))
@@ -2964,6 +2964,7 @@ def build_parser():
     device_put.add_argument("--slot", choices=("ipad", "iphone", "iphone-medium", "phone", "tablet-7", "tablet-10"), help="入れる掲載枠。iOSは省略すると寸法から決める（Dynamic Island の大型は iphone、中型は iphone-medium、iPad は ipad）。決められない寸法は、これで指定したときだけ取り込む。Google Playは寸法から決めないので phone・tablet-7・tablet-10 のどれかを指定する（省略すると取り込まずに、寸法が入る枠の候補を示す）")
     device_put.add_argument("--pick", nargs="+", metavar="NN", help="取り込む画像の番号（01 03 のように）。省略すると、すべて")
     device_put.add_argument("--reviewed", metavar="値", help="計画の表示に出た確認値。画像を自分で見て確かめた後だけ付ける。付けると取り込む")
+    device_put.add_argument("--replace-stale", action="store_true", help="加工したフォルダ（screenshot-compose）の画像で、素材パックの同じ言語・枠・番号・寸法の古い画像のうち、元（撮影画像・キャプション・テンプレートなど）が取り込んだ後に変わったもの（stale）だけを差し替える。古い画像は同じフォルダに <名前>.<ハッシュ12桁>.bak として残し、削除しない。元が変わっていない画像には触れない。計画の表示と --reviewed の流れは同じ")
     compose_cmd = commands.add_parser("screenshot-compose", help="撮った画像に背景・端末の枠・キャプションを付けたストア用の画像を、指定したフォルダへ書き出す（元の画像と素材パックは変えない。何も送信しない。macOSでだけ描ける）")
     compose_actions = compose_cmd.add_subparsers(dest="compose_action", required=True)
     compose_render = compose_actions.add_parser("render", help="テンプレートと掲載原稿のキャプション（listing/<platform>/<言語>/screenshot_captions.json）から画像を作る。文面・コントラスト・文字の大きさ・寸法を確かめ、1つでも止まる理由があれば何も書かない")
