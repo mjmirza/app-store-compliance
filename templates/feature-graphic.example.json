@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "kind": "feature",
+  "background": {"type": "gradient", "colors": ["#1E40AF", "#2563EB"], "angle": 135},
+  "color": "#FFFFFF",
+  "align": "center",
+  "margin": 0.12,
+  "line_spacing": 1.15,
+  "gap": 0.035,
+  "icon": {"size": 0.44, "radius": 0.22, "gap": 0.07},
+  "name": {"weight": "bold", "size": 0.15, "min_size": 0.09, "max_lines": 2},
+  "catchphrase": {"weight": "regular", "size": 0.085, "min_size": 0.06, "max_lines": 2}
+}

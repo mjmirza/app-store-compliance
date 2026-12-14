@@ -82,6 +82,7 @@ android_capture = _LazyModule("android_capture")
 device_capture = _LazyModule("device_capture")
 device_import = _LazyModule("device_import")
 composer = _LazyModule("compose")
+feature_composer = _LazyModule("compose_feature")
 policy_pages = _LazyModule("policy_pages")
 store_lookup = _LazyModule("store_lookup")
 fixplan = _LazyModule("fixplan")
@@ -2974,6 +2975,13 @@ def build_parser():
     compose_render.add_argument("--pick", nargs="+", metavar="NN", help="加工する画像の番号（01 03 のように）。省略すると、すべて")
     compose_render.add_argument("--size", action="append", metavar="幅x高さ", help="出力の寸法（例 1290x2796）。複数回指定可で、各寸法は同じ種類の端末の撮影画像に使う。省略すると元の画像と同じ寸法。Appleは公式の寸法表にある寸法、Google Playは範囲内の寸法だけ")
     compose_render.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント（日本語はヒラギノ）")
+    compose_feature = compose_actions.add_parser("feature", help="Google Playのフィーチャーグラフィック（1024×500）を、掲載原稿のアプリ名（name.txt）と、本人が書いたキャッチコピー（screenshot_captions.json の feature.catchphrase）と、指定したアイコンから作る。文面・コントラスト・文字の大きさを確かめ、止まる理由があれば何も書かない")
+    compose_feature.add_argument("id", help="対象版のID（Google Play（Android）の対象版）")
+    compose_feature.add_argument("--template", required=True, help="フィーチャーグラフィックのテンプレート（JSON。例 templates/feature-graphic.example.json）")
+    compose_feature.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。1024x500/<言語>/01.png として書く")
+    compose_feature.add_argument("--icon", help="入れるアプリのアイコン（正方形のPNG）。省略するとアイコンなし")
+    compose_feature.add_argument("--locale", action="append", help="作る言語（対象版の言語コード）。複数回指定可。省略すると対象版のすべての言語")
+    compose_feature.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
     pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
@@ -3246,6 +3254,10 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "screenshot-compose":
         release = fetch(db, "releases", args.id)
         target = fetch(db, "profiles", release["app"])["targets"][release["platform"]]
+        if args.compose_action == "feature":
+            return {"screenshot_compose": feature_composer.run(args.id, target["platform"], target["locales"], release.get("metadata"),
+                                                               args.template, args.out, folder, locale=args.locale, icon=args.icon,
+                                                               font=args.font)}
         return {"screenshot_compose": composer.run(args.id, target["platform"], target["locales"], release.get("metadata"),
                                                    args.source, args.template, args.out, folder, locale=args.locale,
                                                    locale_map=args.locale_map, pick=args.pick, size=args.size, font=args.font)}

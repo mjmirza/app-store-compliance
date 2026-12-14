@@ -78,6 +78,9 @@ PLAY_RANGE = {"phone": "phone", "tablet-7": "tablet", "tablet-10": "tablet"}
 PLAY_SLOTS = list(PLAY_RANGE)
 FOLDERS = {"ios": SCREENSHOTS, "android": PLAY_SCREENSHOTS}
 SLOT_CHOICES = {"ios": APPLE_SLOTS, "android": PLAY_SLOTS}
+# The pack's feature graphic folder, taken only from a `screenshot-compose feature` sheet: one picture per language.
+FEATURE_SLOT = "feature"
+FEATURE_SIZE = (1024, 500)
 ALPHA_NOTE = {
     "ios": "シミュレータの画像は、全画素が不透明なアルファチャンネルを持っています。Appleは画像にアルファチャンネルや透明を"
            "含められないとしているため、色はそのままでアルファだけを外した複製をパックに置きます（元の撮影画像は変えません）。",
@@ -421,7 +424,12 @@ def build_item(path, forced, sizes, platform="ios"):
         width, height, _, _ = inspect_png(data)
     except ValueError:
         raise ValueError("PNGとして読めません。") from None
-    if platform == "android":
+    if platform == "android" and forced == FEATURE_SLOT:
+        # Only a `screenshot-compose feature` sheet names this folder; the size is the pack check's own (assets.py).
+        if (width, height) != FEATURE_SIZE:
+            raise ValueError(f"フィーチャーグラフィックは {FEATURE_SIZE[0]}×{FEATURE_SIZE[1]} にしてください（{width}×{height}）。")
+        slot, title, stale = FEATURE_SLOT, "フィーチャーグラフィック", False
+    elif platform == "android":
         slot, rule = decide_play_slot(width, height, forced, sizes)
         title, stale = rule["title"], rule["stale"]
     else:
@@ -551,6 +559,7 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
             refused.append({"source": str(path), "reason": f"同じ画像が、すでに{where} {code} / {item['slot']} の"
                                                            f"{number_before}枚目にあります。"})
             continue
+        # Google Play's own counts (assets.PLAY_COUNTS) give the feature graphic folder one picture per language.
         limit = slot_limit(platform, item["slot"])
         for order in range(1, limit + 1):
             relative = f"{base}/{item['slot']}/{code}/shot-{order:02d}.png"
@@ -558,7 +567,9 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
                 break
         else:
             refused.append({"source": str(path), "reason": f"{code} / {item['slot']} の掲載画像が、すでに{limit}枚あります"
-                                                           + ("（Google Playの上限）。" if platform == "android" else "。")})
+                                                           + ("（Google Playの上限）。" if platform == "android" else "。")
+                                                           + ("フィーチャーグラフィックは言語ごとに1枚です。入れ替えるときは、古い画像を素材パックと"
+                                                              "マニフェストから外してください。" if item["slot"] == FEATURE_SLOT else "")})
             continue
         taken.add((code, item["slot"], order))
         present[(code, item["slot"], item["sha256"])] = (order, "この取り込みの")
@@ -575,7 +586,7 @@ def prepare(release_id, pack, platform, locales, slots, source, locale, locale_m
         notes.append(STALE_NOTE[platform])
     if platform == "android":
         # assets.inspect_images expects at least 2 phone pictures when the target names no count, and 0 tablet pictures.
-        outside = sorted({item["slot"] for item in items if item["slot"] != "phone"} - set(slots))
+        outside = sorted({item["slot"] for item in items if item["slot"] not in ("phone", FEATURE_SLOT)} - set(slots))
         if outside:
             notes.append(f"{' / '.join(outside)} は、この対象版の slots（枚数の予定）にありません。取り込みは出来ますが、素材パックの検査は"
                          "予定0枚として数えるため、枚数の問題として報告します。出すときは、対象版の slots に枚数を登録してください。")

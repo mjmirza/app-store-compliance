@@ -1081,6 +1081,9 @@ def listing_readme(values):
         lines += [f"- `{name}.txt` {title}" for name, title in LISTING_FIELDS[family(platform)]]
         lines.append(f"- `{CAPTIONS_FILE}` スクリーンショットのキャプション（任意。`screenshot-compose` が使う。"
                      "画像番号ごとに headline と subtitle。書いていない言語は加工できず、機械翻訳では埋めない）")
+        if platform == "android":
+            lines.append(f"- `{CAPTIONS_FILE}` の `feature.catchphrase` フィーチャーグラフィックのキャッチコピー（任意。"
+                         "`screenshot-compose feature` が `name.txt` と一緒に使う。入れない場合は null）")
         if platform != "android":
             lines.append(f"- `{platform}/{REVIEW_NOTES}` 審査メモ（4000文字まで。初回の提出では必須）")
         lines.append("")

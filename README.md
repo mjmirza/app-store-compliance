@@ -442,6 +442,7 @@ Start with `python3 delivery/storegate.py update` before building or editing the
 | `references/` | A structured, AI loadable reference tree. Rules by category (metadata, privacy, payments, design, performance, entitlements, safety, Android) and guidelines by app type, each with a detection command, generated from the taxonomy. Load the slices that match the task |
 | `docs/SCREENSHOT-COMPOSE.md` | `screenshot-compose render`: store screenshots with a background, a device frame drawn in code and a caption per language, from the pictures `device-capture shot` took. Checks the wording with the listing audit's own rules, the contrast (WCAG 2.1), the text size, Google Play's 20% text share and the store's sizes, and writes nothing unless every picture passes. macOS only |
 | `templates/screenshot-compose.example.json` | A starting template for `screenshot-compose render` |
+| `templates/feature-graphic.example.json` | A starting template for `screenshot-compose feature` (the Google Play feature graphic) |
 | `templates/REVIEW-NOTES-TEMPLATE.md` | A fill in the blanks App Store review notes template, the six sections that clear most 2.1 rejections |
 | `docs/CREDITS.md` | Attribution for every open source repository and tool this playbook learned from |
 | `LICENSE`, `NOTICE` | The OpenRoots Agent License 2.3 pointer and the short notice. See the License section below |
