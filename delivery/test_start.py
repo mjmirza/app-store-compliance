@@ -111,6 +111,14 @@ class StartTests(unittest.TestCase):
         self.assertEqual(("simpletimer", "かんたんタイマー"), (profile["id"], profile["name"]))
         self.assertEqual("registered", self.start(register=True)["state"])
 
+    def test_a_name_whose_only_latin_characters_are_digits_takes_the_id_from_the_bundle(self):
+        report = self.answer_all(name="よるの1まい")
+        rows = {row["key"]: row for row in report["confirmation"]}
+        self.assertEqual("simpletimer", rows["app_id"]["value"])
+        self.assertEqual(("timer-2", "simpletimer", ""), (guide.id_from("Timer 2", "com.example.simpletimer"),
+                                                          guide.id_from("よるの1まい", "com.example.simpletimer"),
+                                                          guide.id_from("2048", "")))
+
     def test_listing_languages_take_either_stores_code_and_each_store_gets_its_own(self):
         self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
         with self.assertRaises(ValueError) as refused:

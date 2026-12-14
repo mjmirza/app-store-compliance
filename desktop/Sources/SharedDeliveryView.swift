@@ -267,6 +267,8 @@ struct SharedDeliveryView: View {
     @State private var busy = false
     @State private var listed = false
     @State private var message: String?
+    /// message と buildLog がどの版の操作の結果か。版を問わない操作では nil。
+    @State private var messageRelease: String?
     @State private var buildLog: String?
     @State private var pending: Approval?
     @State private var showEvidence = false
@@ -473,7 +475,10 @@ struct SharedDeliveryView: View {
     private func move(from offsets: IndexSet, to destination: Int) {
         var ids = cachedAllIDs
         ids.move(fromOffsets: offsets, toOffset: destination)
-        if !order.set(ids) { message = "並び順を保存できませんでした。保存先を確認してください。" }
+        if !order.set(ids) {
+            messageRelease = nil
+            message = "並び順を保存できませんでした。保存先を確認してください。"
+        }
     }
 
     @ViewBuilder private func listRow(_ id: String, _ item: ListItem) -> some View {
@@ -637,8 +642,8 @@ struct SharedDeliveryView: View {
                             }
                         }
                     }
-                    if let message { Text(message).font(.callout).textSelection(.enabled) }
-                    if let buildLog, message != nil {
+                    if let message = visibleMessage { Text(message).font(.callout).textSelection(.enabled) }
+                    if let buildLog, visibleMessage != nil {
                         Button("ビルドのログをFinderで表示") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: buildLog)])
                         }
@@ -930,6 +935,12 @@ struct SharedDeliveryView: View {
             return JourneyRail.Subject(phase: phase, journey: phase.flatMap { release.workflow?.journey?[$0] },
                                        screenshots: release.checks?.first { $0.name == "screenshots" }?.state)
         }
+    }
+
+    /// 操作の結果の文も同じく、その版を見ているときだけ出す。別の版のビルドの失敗を、選び直した版の上に残さない。
+    private var visibleMessage: String? {
+        guard let message, messageRelease == nil || messageRelease == selectedID else { return nil }
+        return message
     }
 
     /// 終わった操作の1行は、その版を見ているときだけ出す。
@@ -1423,6 +1434,7 @@ struct SharedDeliveryView: View {
         cancelling = false
         var running = JourneyActivity(arguments: arguments)
         activity = running
+        messageRelease = running.release
         let checkingPreflight = arguments[0] == "preflight"
         let checkingPacket = arguments[0] == "approval-packet"
         let savingIntake = arguments[0] == "intake"

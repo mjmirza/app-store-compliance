@@ -211,14 +211,22 @@ def slug(name):
 INTERNAL_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}\Z")
 
 
+def id_from(name, bundle):
+    """The internal ID taken from the name when the name has a Latin letter, otherwise from the last part of the Bundle
+    ID. Digits alone are not enough: "よるの1まい" would become "1", which says nothing about the app and is easily
+    taken for a number in a release ID such as 1/android/0.1.10/11/closed."""
+    named = slug(name or "")
+    return named if re.search(r"[a-z]", named) else slug((bundle or "").split(".")[-1])
+
+
 def app_id(values):
     """The internal ID StoreGate files the app under. It never reaches a store. It is the one chosen with `start --id`,
-    or comes from the name when the name has letters or digits, otherwise from the last part of the Bundle ID, so a
+    or comes from the name when the name has a Latin letter, otherwise from the last part of the Bundle ID, so a
     name written only in Japanese is accepted."""
     if values.get("app_id"):
         return values["app_id"]
     name, bundle = values.get("name", PENDING), values.get("bundle", PENDING)
-    return (slug(name) if name != PENDING else "") or (slug(bundle.split(".")[-1]) if bundle != PENDING else "")
+    return id_from(name if name != PENDING else "", bundle if bundle != PENDING else "")
 
 
 def split_ids(values):
