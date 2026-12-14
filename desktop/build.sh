@@ -89,7 +89,7 @@ build_app() {
   fi
   sync_files_to_dir "$resources/data" \
     "$repo/data/rejection-patterns.json" "$repo/data/ruling-register.json" \
-    "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json" "$repo/data/store-screenshot-composition.json"
+    "$repo/data/regulatory-deadlines.json" "$repo/data/store-lead-times.json" "$repo/data/store-id-rules.json" "$repo/data/update-checks.json" "$repo/data/pages-hosting.json" "$repo/data/store-contacts.json" "$repo/data/store-distribution-regions.json" "$repo/data/store-screenshot-sizes.json" "$repo/data/store-play-screenshot-rules.json" "$repo/data/store-app-preview-specs.json" "$repo/data/store-lookup-facts.json" "$repo/data/store-creative-assets.json" "$repo/data/policy-sentences.json" "$repo/data/store-locales.json" "$repo/data/play-account-restrictions.json" "$repo/data/health-declaration-terms.json" "$repo/data/dependency-declarations.json" "$repo/data/store-screenshot-composition.json" "$repo/data/listing-vocabulary.json"
   sync_files_to_dir "$resources" "$repo/LICENSE" "$repo/NOTICE"
   local plist_dst="$bundle/Contents/Info.plist"
   if [[ ! -f "$plist_dst" || "$here/Info.plist" -nt "$plist_dst" ]]; then

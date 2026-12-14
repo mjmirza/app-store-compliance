@@ -5,7 +5,14 @@ import os
 from pathlib import Path
 import re
 
-SKIP = {".git", ".claude", ".dart_tool", ".toolchains", ".fvm", ".gradle", ".build", "build", "node_modules", "Pods", "DerivedData", "vendor", "test", "tests"}
+# Folders that are not the app itself: tools, build output, dependencies, examples and tests. The same set is used by
+# repo_hints, compared without case, so a sample app's dependency never becomes a suggestion for the app.
+SKIP = {".git", ".claude", ".dart_tool", ".toolchains", ".fvm", ".gradle", ".build", ".symlinks", "build", "node_modules", "pods",
+        "deriveddata", "vendor", "third_party", "example", "examples", "test", "tests", "androidtest", "ephemeral"}
+
+
+def skipped(name):
+    return name.lower() in SKIP or name.endswith(("Tests", "UITests"))
 NAMES = {"AndroidManifest.xml", "Info.plist", "pubspec.yaml", "package.json", "build.gradle", "build.gradle.kts",
          "libs.versions.toml", "Podfile", "Package.swift"}
 LIMIT = 1024 * 1024
@@ -35,7 +42,7 @@ RULES = (
 
 def sources(repo):
     for folder, folders, files in os.walk(repo):
-        folders[:] = [name for name in folders if name not in SKIP]
+        folders[:] = [name for name in folders if not skipped(name)]
         for name in files:
             path = Path(folder) / name
             if name in NAMES and not path.is_symlink():

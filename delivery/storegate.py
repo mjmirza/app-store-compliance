@@ -1059,6 +1059,48 @@ def replace_profile(db, app, profile, updated):
     return carried
 
 
+def app_purchases(db, release, target):
+    """Whether the app sells anything, for a release that is not asked: the production release of the same version, else
+    the newest production release of the app on that store, else products saved on the profile. None when unknown."""
+    rows = [json.loads(row["data"]) for row in db.execute(
+        "SELECT data FROM releases WHERE json_extract(data,'$.app')=? AND json_extract(data,'$.platform')=? "
+        "AND json_extract(data,'$.track')='production' ORDER BY rowid DESC", (release["app"], release["platform"]))]
+    for candidate in sorted(rows, key=lambda item: item.get("version") != release.get("version")):
+        if type(candidate.get("purchases")) is bool:
+            return candidate["purchases"]
+    return True if target.get("products") else None
+
+
+def another_app(existing, profile, *, strict=True):
+    """Whether a saved profile under the same ID is another app. Strict (start): a different folder or a different
+    Bundle ID on a shared platform. Not strict (register, which also edits a profile): both differ."""
+    def folder_of(value):
+        return Path(value["repo"]).expanduser().resolve() if isinstance(value.get("repo"), str) and value["repo"] else None
+    other_folder = folder_of(existing) != folder_of(profile)
+    shared = set(existing.get("targets", {})) & set(profile.get("targets", {}))
+    other_bundle = any(existing["targets"][platform].get("bundle") != profile["targets"][platform].get("bundle")
+                       for platform in shared) or not shared
+    return (other_folder or other_bundle) if strict else (other_folder and other_bundle)
+
+
+def internal_id_taken(db, folder, app, profile):
+    """Who already uses this internal ID, when it is not this app: a registered app, or the files another app's
+    `start --finish` wrote and never registered (only a different folder counts there: the same folder is this
+    draft, written again after an answer changed)."""
+    row = db.execute("SELECT data FROM profiles WHERE id=?", (app,)).fetchone()
+    if row and another_app(json.loads(row["data"]), profile):
+        return "登録済みの別のアプリ（フォルダ、Bundle ID、対象ストアのどれかが違う）"
+    written = folder / "starts" / app / "profile.json"
+    if not row and written.exists():
+        try:
+            earlier = json.loads(written.read_text())
+        except (OSError, ValueError):
+            earlier = {}
+        if not isinstance(earlier, dict) or Path(str(earlier.get("repo", ""))).expanduser().resolve() != Path(profile["repo"]).expanduser().resolve():
+            return "未登録の別のアプリの登録用ファイル（別のフォルダ）"
+    return None
+
+
 def start_missing(folder, db, args):
     if not (args.app and args.missing):
         raise ValueError("登録済みのアプリに足りない質問を出すには、--app <アプリID> と --missing を一緒に指定してください。")
@@ -2855,6 +2897,7 @@ def build_parser():
     first.add_argument("--screen", action="store_true", help="画面の表示に使う項目だけを返す（手順・環境確認などを省いて速くする）")
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
+    first.add_argument("--id", dest="app_id", help="内部IDを指定する。名前から作ったIDを別のアプリがすでに使っているときに使う（ストアには出ない）")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
     plan.add_argument("id", nargs="?", help="登録済みの対象版")
     plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
@@ -3112,6 +3155,9 @@ def execute(folder, db, args, *, already_locked=False):
             # A registered draft is used up: the next call starts the questions for another app.
             draft = {"id": guide.DRAFT_ID, "answers": {}}
         adopting = getattr(args, "adopt_proposal", False)
+        if getattr(args, "app_id", None) is not None:
+            draft = guide.choose_id(draft, args.app_id)
+            save_config(db, "settings", draft)
         if args.answers_json is not None or getattr(args, "accept_defaults", False) or adopting:
             try:
                 answers = json.loads(args.answers_json) if args.answers_json is not None else {}
@@ -3131,6 +3177,9 @@ def execute(folder, db, args, *, already_locked=False):
             app, profile, releases = guide.files(draft["answers"])
             if args.register and not draft.get("written"):
                 raise ValueError("先に --finish で登録用ファイルを作り、内容を確認してください。")
+            if taken := internal_id_taken(db, folder, app, profile):
+                raise ValueError(f"内部ID「{app}」は、{taken}が使っています。上書きしないよう止めました。"
+                                 "`start --id <別のID>` で別の内部IDを選んでから、もう一度実行してください（内部IDはストアには出ません）。")
             target_folder = folder / "starts" / app
             if args.finish:
                 target_folder.mkdir(parents=True, exist_ok=True)
@@ -3336,6 +3385,10 @@ def execute(folder, db, args, *, already_locked=False):
     if command == "register":
         profile = profile_from(args.file.resolve())
         with lock(folder / (profile["id"] + ".lock")):
+            row = db.execute("SELECT data FROM profiles WHERE id=?", (profile["id"],)).fetchone()
+            if row and another_app(json.loads(row["data"]), profile, strict=False):
+                raise ValueError(f"アプリID「{profile['id']}」は、フォルダもBundle IDも違う別のアプリがすでに使っています。"
+                                 "上書きしないよう止めました。設定ファイルの id を別の値にしてください。")
             save_config(db, "profiles", profile)
         return {"app": profile["id"]}
     if command == "release":
@@ -3486,9 +3539,14 @@ def execute(folder, db, args, *, already_locked=False):
                     "next": "Play Console の App content > Data safety で内容と提出状態を確認してください。"}
         if command == "suggest-answers":
             health = health_terms.report(profile["repo"])
-            account = (play_account.assess(target.get("play_account"), "medical" if any(item["org_only"] for item in health["candidates"]) else None)
+            suggested = suggestions(profile["repo"])
+            # Both the health words and the suggested `regulated` codes (VPN, background location...) are weighed
+            # against the account kind: a personal account with an organization-only code is named now, as a candidate.
+            codes = [*(["medical"] if any(item["org_only"] for item in health["candidates"]) else []),
+                     *(code for row in suggested if row["key"] == "regulated" for code in row["value"].split(",") if code)]
+            account = (play_account.assess(target.get("play_account"), ",".join(dict.fromkeys(codes)) or None)
                        if release["platform"] == "android" else {"state": "ok"})
-            return {"suggestions": suggestions(profile["repo"]), "health_candidates": health,
+            return {"suggestions": suggested, "health_candidates": health,
                     "dependencies": dependencies.scan(profile["repo"], release["platform"]),
                     **({"play_account_restriction": {**account, "message": "（候補に基づく参考）" + account["message"]}} if account["state"] != "ok" else {}),
                     "rule": "根拠を本人と確認してから `intake` で保存する。見つからないことは「なし」の根拠にしない。"}
@@ -3526,6 +3584,9 @@ def execute(folder, db, args, *, already_locked=False):
             values = {item["key"]: item["value"] for item in checklist(release, target)["fields"]}
             for key, value in (target.get("declarations") or {}).items():
                 values.setdefault(key, value)
+            if values.get("purchases") not in ("yes", "no") and (known := app_purchases(db, release, target)) is not None:
+                # A test release is not asked about purchases: the policy covers the app, so the production answer is used.
+                values["purchases"] = "yes" if known else "no"
             return {"pages_draft": policy_pages.draft(profile["name"], values, target, profile["repo"], args.out,
                                                       folder, ROOT, approved=args.approved)}
         if command == "review-notes":

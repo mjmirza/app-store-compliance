@@ -324,5 +324,89 @@ OUT="$($AUDIT "$CL" 2>&1)"
 echo "$OUT" | grep -q 'screens.txt' && bad "a manuscript is read only when named" || ok "a manuscript is read only when named"
 rm -rf "$CL"
 
+# Japanese listing words are read after NFKC, so full-width letters and digits count (data/listing-vocabulary.json)
+URLS="--privacy_url https://lumina.app/privacy --support_url https://lumina.app/support"
+OUT="$($AUDIT --name "ＮＯ．１家計簿　完全無料" $URLS 2>&1)"
+echo "$OUT" | grep -q 'ranking or price claim (no.1)' && echo "$OUT" | grep -q 'ranking or price claim (無料)' && ok "a full-width No.1 and 無料 in the name are ranking and price claims" || bad "a full-width No.1 and 無料 in the name are ranking and price claims"
+OUT="$($AUDIT --subtitle "ランキング1位の家計簿" $URLS 2>&1)"
+echo "$OUT" | grep -q 'ranking or price claim (1位)' && ok "ランキング1位 in the subtitle is a ranking claim" || bad "ランキング1位 in the subtitle is a ranking claim"
+OUT="$($AUDIT --description "月額500円の自動更新で使えます。家計グラフは近日公開予定です。" $URLS 2>&1)"
+echo "$OUT" | grep -q 'MISLEADING-PRICING' && echo "$OUT" | grep -q 'future functionality (近日公開)' && ok "月額の自動更新 needs a terms link and 近日公開予定 is a future promise" || bad "月額の自動更新 needs a terms link and 近日公開予定 is a future promise"
+OUT="$($AUDIT --description "月額500円の自動更新です。利用規約 https://lumina.app/terms" $URLS 2>&1)"
+echo "$OUT" | grep -q 'MISLEADING-PRICING' && bad "a Japanese subscription with 利用規約 and a terms link passes" || ok "a Japanese subscription with 利用規約 and a terms link passes"
+OUT="$($AUDIT --name "ＬＵＭＩＮＡ ＰＨＯＴＯ" $URLS 2>&1)"
+echo "$OUT" | grep -q 'ALL CAPS' && ok "full-width ALL CAPS words are flagged" || bad "full-width ALL CAPS words are flagged"
+# ordinary Japanese that only looks like the words stays clean
+JA="$(mktemp -d)"; mkdir -p "$JA/ja"
+printf '家計の予定帳' > "$JA/ja/name.txt"
+printf '予定を管理するカレンダー' > "$JA/ja/subtitle.txt"
+printf '家計簿,予定,支出' > "$JA/ja/keywords.txt"
+printf '今後の予定を一覧で表示します。毎月の支出を記録し、配信予定の番組もメモできます。Display store hours.' > "$JA/ja/description.txt"
+printf '{"privacy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$JA/m.json"
+OUT="$($AUDIT "$JA" 2>&1)"; RC=$?
+echo "$OUT" | grep -qE '\[(HIGH|MEDIUM)\]' && { bad "予定, 今後の予定, 毎月 and display store hours are not flagged"; echo "$OUT" | grep -E '\[(HIGH|MEDIUM)\]' -A1 | head -6; } || ok "予定, 今後の予定, 毎月 and display store hours are not flagged"
+[ "$RC" -eq 0 ] && ok "a clean Japanese listing exits 0" || bad "a clean Japanese listing exits 0 (rc=$RC)"
+# other platforms: a word boundary, and review notes may name Android for the reviewer
+OUT="$($AUDIT --description "Display store hours" --review_notes "The Android version is separate" $URLS 2>&1)"
+echo "$OUT" | grep -q 'CROSS-PLATFORM-REFERENCE' && bad "display store hours and review notes are not other-platform mentions" || ok "display store hours and review notes are not other-platform mentions"
+OUT="$($AUDIT --description "Google Playでも配信中" $URLS 2>&1)"
+echo "$OUT" | grep -q 'another platform (google play)' && ok "Google Play in a Japanese sentence is still flagged" || bad "Google Play in a Japanese sentence is still flagged"
+rm -rf "$JA"
+
+# A BOM and decomposed (NFD) text are not counted as extra characters
+BN="$(mktemp -d)"; mkdir -p "$BN/ja"
+python3 - "$BN/ja" <<'PY'
+import sys, unicodedata
+d = sys.argv[1]
+open(f"{d}/name.txt", "w", encoding="utf-8-sig").write("ガ" * 30)
+open(f"{d}/subtitle.txt", "w", encoding="utf-8").write(unicodedata.normalize("NFD", "パ" * 30))
+open(f"{d}/description.txt", "w", encoding="utf-8").write("家計簿")
+open(f"{d}/m.json", "w", encoding="utf-8-sig").write('{"privacy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}')
+PY
+OUT="$($AUDIT "$BN" 2>&1)"
+echo "$OUT" | grep -q 'over the 30 limit' && bad "a BOM and NFD text keep a 30 character name and subtitle under the limit" || ok "a BOM and NFD text keep a 30 character name and subtitle under the limit"
+echo "$OUT" | grep -q 'MISSING-PRIVACY-POLICY' && bad "a JSON file with a BOM is still read" || ok "a JSON file with a BOM is still read"
+rm -rf "$BN"
+
+# Apple counts keywords in bytes: 40 Japanese characters are 120 bytes in UTF-8
+OUT="$($AUDIT --keywords "$(python3 -c 'print("家"*40)')" $URLS 2>&1)"
+echo "$OUT" | grep -q 'keywords is 120 bytes in UTF-8, over the 100 byte limit' && ok "Japanese keywords are counted in bytes" || bad "Japanese keywords are counted in bytes"
+OUT="$($AUDIT --keywords "$(python3 -c 'print("a"*100)')" $URLS 2>&1)"
+echo "$OUT" | grep -q 'over the 100' && bad "100 ASCII keyword bytes pass" || ok "100 ASCII keyword bytes pass"
+
+# An app folder is not a listing: package.json and node_modules are never read
+RN="$(mktemp -d)"; mkdir -p "$RN/node_modules/pkg" "$RN/src"
+printf '{"name":"lumina-app","version":"1.0.0","description":"The #1 app, coming soon on Android","main":"index.js","dependencies":{}}' > "$RN/package.json"
+printf '{"name":"pkg","description":"x"}' > "$RN/node_modules/pkg/listing.json"
+printf 'Coming soon' > "$RN/node_modules/pkg/description.txt"
+printf '{"expo":{"name":"Lumina","slug":"lumina"}}' > "$RN/app.json"
+printf 'export default 1\n' > "$RN/src/App.tsx"
+OUT="$($AUDIT "$RN" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "Nothing was audited" && ok "an RN app folder with package.json and node_modules is not audited as a listing" || bad "an RN app folder with package.json and node_modules is not audited as a listing (rc=$RC)"
+# asc metadata pull writes camelCase JSON, which is still a listing
+mkdir -p "$RN/metadata/version/1.0" "$RN/metadata/app-info"
+printf '{"name":"Lumina","subtitle":"Photo editor","privacyPolicyUrl":"https://lumina.app/privacy","privacyChoicesUrl":""}' > "$RN/metadata/app-info/en-US.json"
+printf '{"description":"Edit photos.","keywords":"photo","marketingUrl":"","promotionalText":"Coming soon: video","supportUrl":"https://lumina.app/support","whatsNew":"Fixes"}' > "$RN/metadata/version/1.0/en-US.json"
+OUT="$($AUDIT "$RN/metadata" 2>&1)"
+echo "$OUT" | grep -q 'promotional_text promises future functionality' && echo "$OUT" | grep -q 'Fields audited. description, keywords, marketing_url, promotional_text, release_notes, support_url' && ok "asc's camelCase JSON keys are read as listing fields" || bad "asc's camelCase JSON keys are read as listing fields"
+rm -rf "$RN"
+
+# A high finding is a non-zero exit without --release-check; a clean listing is 0
+OUT="$($AUDIT --name "Lumina" $URLS 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && ok "a listing with no high finding exits 0" || bad "a listing with no high finding exits 0 (rc=$RC)"
+OUT="$($AUDIT --name "My App also on Android" $URLS 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && ok "a high finding exits 2 without --release-check" || bad "a high finding exits 2 without --release-check (rc=$RC)"
+OUT="$($AUDIT --description "Coming soon, dark mode" $URLS 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && ok "a medium finding alone exits 0" || bad "a medium finding alone exits 0 (rc=$RC)"
+
+# Without the word list the audit stops, never a silent pass
+VB="$(mktemp -d)"; mkdir -p "$VB/scripts" "$VB/data"; cp "$HERE/metadata-audit.py" "$VB/scripts/"
+OUT="$(python3 "$VB/scripts/metadata-audit.py" --name "Lumina" $URLS 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "NOT CHECKED" && ok "a missing word list stops the audit with NOT CHECKED" || bad "a missing word list stops the audit with NOT CHECKED (rc=$RC)"
+printf '{"groups":{}}' > "$VB/data/listing-vocabulary.json"
+OUT="$(python3 "$VB/scripts/metadata-audit.py" --name "Lumina" $URLS 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "no word list for 'ranking'" && ok "an empty word list stops the audit" || bad "an empty word list stops the audit (rc=$RC)"
+rm -rf "$VB"
+
 echo "metadata-audit-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

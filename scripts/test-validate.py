@@ -735,5 +735,57 @@ class TestPatternSource(unittest.TestCase):
         self.assertTrue(any("source_note" in e for e in errors), errors)
 
 
+def run_vocabulary(data):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "vocabulary.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        env = dict(os.environ, LISTING_VOCABULARY_FILE=path)
+        cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    return result.returncode, result.stdout + result.stderr
+
+
+def vocabulary_data(**groups):
+    names = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+    data = {"version": "0", "sources": {"page": {"title": "Fixture", "source_url": "https://example.org/rules",
+                                                 "verified_on": day(-1), "source_note": "Fixture"}},
+            "groups": {n: {"sources": ["page"], "terms": ["word"]} for n in names}}
+    data["groups"].update(groups)
+    return data
+
+
+class TestListingVocabulary(unittest.TestCase):
+    def test_a_complete_word_list_passes(self):
+        rc, out = run_vocabulary(vocabulary_data())
+        self.assertEqual(rc, 0, out)
+
+    def test_a_word_not_in_nfkc_lower_case_fails(self):
+        # A full-width or upper-case word never matches the normalized listing text.
+        rc, out = run_vocabulary(vocabulary_data(ranking={"sources": ["page"], "terms": ["ＮＯ．１"]}))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("NFKC lower case", out)
+
+    def test_a_missing_group_and_an_unknown_source_fail(self):
+        data = vocabulary_data(future={"sources": ["nowhere"], "terms": ["coming soon"]})
+        del data["groups"]["curse"]
+        rc, out = run_vocabulary(data)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("no group 'curse'", out)
+        self.assertIn("unknown source 'nowhere'", out)
+
+    def test_a_source_without_a_read_day_fails(self):
+        data = vocabulary_data()
+        del data["sources"]["page"]["verified_on"]
+        rc, out = run_vocabulary(data)
+        self.assertEqual(rc, 1, out)
+        self.assertIn("verified_on", out)
+
+    def test_a_repeated_word_fails(self):
+        rc, out = run_vocabulary(vocabulary_data(curse={"sources": ["page"], "terms": ["クソ", "クソ"]}))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("twice", out)
+
+
 if __name__ == "__main__":
     unittest.main()

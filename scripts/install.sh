@@ -335,7 +335,7 @@ verify() {
     fi
   fi
   local missing="" p
-  for p in SKILL.md data/rejection-patterns.json data/regulatory-deadlines.json docs/PRE-SUBMISSION-CHECKLIST.md references scripts/deadline-checker.py scripts/validate-privacy-manifest.py scripts/macos-source-audit.py scripts/android-target-sdk.py templates .citation-allowlist; do
+  for p in SKILL.md data/rejection-patterns.json data/regulatory-deadlines.json data/guard-purpose-strings.json docs/PRE-SUBMISSION-CHECKLIST.md references scripts/deadline-checker.py scripts/validate-privacy-manifest.py scripts/macos-source-audit.py scripts/android-target-sdk.py templates .citation-allowlist; do
     [ -e "$SKILL/$p" ] || missing="$missing $p"
   done
   if [ -z "$missing" ]; then good "skill payload complete at $SHOWN/skills/app-store-compliance"; else fail "skill payload is missing.$missing"; fi
@@ -449,12 +449,16 @@ do_uninstall() {
   if [ "$DRY" -eq 1 ]; then
     say "Dry run. Would remove the guard, the skill folder, the slash command and the hook entry from $SHOWN."; exit 0
   fi
-  rm -f "$GUARD" "$CMD_FILE"; rm -rf "$SKILL"
+  # The hook entry goes first, as install_harness.py does: deleting the guard while settings.json still runs it
+  # would leave Claude Code calling a missing file on every command.
   settings_edit remove; local rc=$?
+  case "$rc" in
+    0|3) rm -f "$GUARD" "$CMD_FILE"; rm -rf "$SKILL" ;;
+    *) say "Could not edit settings.json, so nothing was removed. Fix $SETTINGS (or remove the $GUARD_NAME entry by hand), then run uninstall again."; exit 1 ;;
+  esac
   case "$rc" in
     0) say "Removed the guard, the skill, the slash command and the hook entry. A backup of settings.json sits next to it." ;;
     3) say "Removed the guard, the skill and the slash command. No hook entry was registered." ;;
-    *) say "Removed the files. Could not edit settings.json, remove the $GUARD_NAME entry by hand."; exit 1 ;;
   esac
 }
 

@@ -19,7 +19,7 @@ Usage:
     metadata-audit.py --name "..." --keywords "..." --description "..."   audit fields
     metadata-audit.py <dir> --propose           write <dir>/.metadata-fixes.md with suggested fixes
     metadata-audit.py <dir> --check-urls        also HEAD-check URLs (needs network)
-    metadata-audit.py <dir> --release-check     fail for high findings or unverified URL checks
+    metadata-audit.py <dir> --release-check     also exit 3 when a URL check could not be verified
     metadata-audit.py <dir> --platform google   use the Google Play limits and rules (default apple)
     metadata-audit.py <dir> --claims-from copy.txt   also list the counts a screenshot manuscript states (repeatable;
                                                      a screenshot_captions.json is read as its captions)
@@ -32,10 +32,22 @@ Every locale folder is audited on its own and each finding names its locale.
 A folder named android in the path is audited with the Google rules unless
 --platform is given.
 
+A directory audit reads only listing-shaped files: .txt files named after a listing field (name.txt,
+keywords.txt, ...) and JSON files whose keys are mostly listing fields (camelCase keys such as promotionalText
+count). Dependency and build folders (node_modules, Pods, build, vendor, hidden folders, ...) and project files
+such as package.json are never read, so an app folder with no pulled listing is reported as not audited.
+
+Text is read as UTF-8 with or without a BOM and NFC-normalized before anything is counted. Apple counts keywords
+in bytes (100 bytes, read on Apple's page on 2026-12-13), counted here as UTF-8. The words the audit looks for
+(ranking and price claims, future promises, other platforms, subscription wording, profanity) are in
+data/listing-vocabulary.json, in English and Japanese, matched after NFKC and lower-casing; if that file cannot
+be read the audit stops with NOT CHECKED and exit 1, never a pass.
+
 Directory audits check required listing fields; explicit fields are a partial audit.
 Neither mode verifies submission readiness or manual checklist evidence.
-Exit codes: 0 no critical findings, 1 the directory held nothing to audit, 2 a critical finding.
-With --release-check, 2 also covers high findings, and 3 means URL reachability could not be verified.
+Exit codes: 0 no critical or high finding, 1 nothing was audited (an empty folder, a bad argument, or the word
+list could not be read), 2 a critical or high finding. With --release-check, 3 also means URL reachability could
+not be verified.
 """
 
 import itertools
@@ -43,10 +55,12 @@ import os
 import sys
 import re
 import json
-import glob
 import unicodedata
 from urllib.parse import urlparse
 
+# App Store Connect limits, read on 2026-12-13 at developer.apple.com/help/app-store-connect/reference/app-information/
+# platform-version-information (keywords "up to 100 bytes", promotional text 170, description 4000 characters) and
+# .../app-and-compliance-information (name 30, subtitle 30 characters). delivery/listing_copy.py holds the same.
 FIELD_LIMITS = {
     "name": 30,
     "subtitle": 30,
@@ -54,6 +68,9 @@ FIELD_LIMITS = {
     "promotional_text": 170,
     "description": 4000,
 }
+# Apple states the keyword limit in bytes. Which encoding it counts is not on the page; UTF-8 is StoreGate's reading,
+# so a Japanese keyword list holds about 33 characters.
+BYTE_LIMITED = {"keywords"}
 # Google Play listing limits, verified 2026-10-15 at support.google.com/googleplay/android-developer/answer/9859152
 GOOGLE_FIELD_LIMITS = {"name": 30, "short_description": 80, "description": 4000}
 PLATFORMS = ("apple", "google")
@@ -88,21 +105,78 @@ ALIASES = {
 # On Google Play short_description is its own 80 char field, not Apple promotional text.
 GOOGLE_ALIASES = dict(ALIASES, short_description="short_description")
 
-OTHER_PLATFORMS = [
-    "android",
-    "google play",
-    "play store",
-    "windows phone",
-    "blackberry",
-]
-FUTURE = [
-    "coming soon",
-    "coming-soon",
-    "will be available",
-    "in a future update",
-    "stay tuned",
-    "future release",
-]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+VOCABULARY_FILE = os.path.join(ROOT, "data", "listing-vocabulary.json")
+VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+# Fields a person writes for review or that hold an address, not listing text a customer reads.
+NOT_LISTING_TEXT = {"review_notes", "contact_email", *URL_FIELDS}
+# Folders that hold dependencies, build output or tool state, never a pulled listing.
+SKIP_DIRS = {"node_modules", "pods", "carthage", "build", "deriveddata", "vendor", "venv", "__pycache__", "dist",
+             "bower_components", "xcuserdata"}
+# Project files whose keys (name, description) look like listing fields but are not a listing.
+NOT_LISTING_JSON = {"package.json", "package-lock.json", "app.json", "composer.json", "tsconfig.json",
+                    "jsconfig.json", "bower.json", "manifest.json", "deno.json", "jsr.json", "lerna.json",
+                    "project.json", "eas.json", "firebase.json", "google-services.json", "contents.json"}
+
+
+class VocabularyError(RuntimeError):
+    """data/listing-vocabulary.json is missing or broken, so the listing cannot be checked."""
+
+
+_VOCABULARY = None
+
+
+def normalized(text):
+    """NFKC and lower case: full-width letters and digits read as ASCII, the form the word list is written in."""
+    return unicodedata.normalize("NFKC", text or "").lower()
+
+
+def load_vocabulary(path=None):
+    """The word groups of data/listing-vocabulary.json, each a tuple of normalized words. Raises VocabularyError."""
+    path = path or VOCABULARY_FILE
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError) as exc:
+        raise VocabularyError(f"{path} could not be read ({exc.__class__.__name__})") from None
+    groups = data.get("groups") if isinstance(data, dict) else None
+    out = {}
+    for name in VOCABULARY_GROUPS:
+        group = groups.get(name) if isinstance(groups, dict) else None
+        terms = group.get("terms") if isinstance(group, dict) else None
+        if not isinstance(terms, list) or not terms or not all(isinstance(t, str) and t.strip() for t in terms):
+            raise VocabularyError(f"{path} has no word list for '{name}'")
+        out[name] = tuple(normalized(t) for t in terms)
+    return out
+
+
+def vocabulary():
+    global _VOCABULARY
+    if _VOCABULARY is None:
+        _VOCABULARY = load_vocabulary()
+    return _VOCABULARY
+
+
+_TERM_RES = {}
+
+
+def term_re(term):
+    """An ASCII letter or digit at either end of the word must not touch another one, so 'play store' does not
+    match 'display store'. A Japanese word may sit inside a longer phrase."""
+    found = _TERM_RES.get(term)
+    if found is None:
+        head = r"(?<![a-z0-9])" if term[:1].isascii() and term[:1].isalnum() else ""
+        tail = r"(?![a-z0-9])" if term[-1:].isascii() and term[-1:].isalnum() else ""
+        found = _TERM_RES[term] = re.compile(head + re.escape(term) + tail)
+    return found
+
+
+def find_terms(text, group):
+    """The words of one vocabulary group found in text, in the list's order."""
+    t = normalized(text)
+    return [term for term in vocabulary()[group] if term_re(term).search(t)]
+
+
 NEGATIVE_APPLE = ["ios bug", "apple bug", "broken on ios", "fix for ios bug"]
 PLACEHOLDER = [
     "lorem ipsum",
@@ -114,9 +188,6 @@ PLACEHOLDER = [
     "example.com",
 ]
 CHINA_AI = ["chatgpt", "openai", "gemini", "claude", "anthropic", "copilot"]
-RANKING = ["#1", "number one", "best app", "top app", "free", "no.1", "no. 1"]
-# small safe profanity sample; teams extend in their own config
-CURSE = ["fuck", "shit", "asshole", "bitch", "bastard"]
 
 
 # The six sections templates/REVIEW-NOTES-TEMPLATE.md asks for. A section counts as covered when its heading or a
@@ -235,7 +306,8 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
     """The wording rules every listing text goes through, appended to findings in a fixed order: decoration (emoji,
     ranking or price words, ALL CAPS) in the `decorated` fields, then, on Apple, other platforms, future functionality
     and negative Apple references in every field, then placeholder text and profanity in every field. Screenshot
-    captions (delivery/compose.py) go through the same function, so the rules live here only."""
+    captions (delivery/compose.py) go through the same function, so the rules live here only. The words come from
+    data/listing-vocabulary.json; raises VocabularyError when it cannot be read."""
     # decoration in name / subtitle (or the fields given)
     for f in decorated:
         v = fields.get(f, "")
@@ -248,17 +320,16 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
                 f"{f} contains an emoji",
                 f"Remove emoji from {f}",
             )
-        for r in RANKING:
-            if re.search(r"(?<!\w)" + re.escape(r) + r"(?!\w)", lc(v)):
-                add(
-                    findings,
-                    "high",
-                    "BOTH-METADATA-DECORATION",
-                    f,
-                    f"{f} contains a ranking or price claim ({r})",
-                    f"Remove ranking and price claims from {f}",
-                )
-        words = [w for w in re.findall(r"[A-Za-z]{3,}", v) if w.isupper()]
+        for r in find_terms(v, "ranking"):
+            add(
+                findings,
+                "high",
+                "BOTH-METADATA-DECORATION",
+                f,
+                f"{f} contains a ranking or price claim ({r})",
+                f"Remove ranking and price claims from {f}",
+            )
+        words = [w for w in re.findall(r"[A-Za-z]{3,}", unicodedata.normalize("NFKC", v)) if w.isupper()]
         if len(words) >= 2:
             add(
                 findings,
@@ -269,31 +340,32 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
                 f"Use normal case in {f} except a real brand",
             )
 
+    # Listing text only: review notes may explain an Android version to the reviewer, and a URL is not text.
+    text_fields = [(f, v) for f, v in fields.items() if f not in NOT_LISTING_TEXT and isinstance(v, str)]
+
     # other platform mentions (Apple side only, an Android listing may say Android)
-    for f, v in fields.items() if apple else ():
-        for term in OTHER_PLATFORMS:
-            if term in lc(v):
-                add(
-                    findings,
-                    "high",
-                    "APPLE-2.3-CROSS-PLATFORM-REFERENCE",
-                    f,
-                    f"{f} mentions another platform ({term})",
-                    f"Remove the reference to {term} from {f}",
-                )
+    for f, v in text_fields if apple else ():
+        for term in find_terms(v, "other_platforms"):
+            add(
+                findings,
+                "high",
+                "APPLE-2.3-CROSS-PLATFORM-REFERENCE",
+                f,
+                f"{f} mentions another platform ({term})",
+                f"Remove the reference to {term} from {f}",
+            )
 
     # future functionality
-    for f, v in fields.items() if apple else ():
-        for term in FUTURE:
-            if term in lc(v):
-                add(
-                    findings,
-                    "medium",
-                    "APPLE-2.3-FUTURE-FUNCTIONALITY",
-                    f,
-                    f"{f} promises future functionality ({term})",
-                    "Describe only what the build does today",
-                )
+    for f, v in text_fields if apple else ():
+        for term in find_terms(v, "future"):
+            add(
+                findings,
+                "medium",
+                "APPLE-2.3-FUTURE-FUNCTIONALITY",
+                f,
+                f"{f} promises future functionality ({term})",
+                "Describe only what the build does today",
+            )
 
     # negative apple sentiment
     for f, v in fields.items() if apple else ():
@@ -330,20 +402,24 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
 
     # curse words
     for f, v in fields.items():
-        for term in CURSE:
-            if re.search(r"\b" + re.escape(term) + r"\b", lc(v)):
-                add(
-                    findings,
-                    "high",
-                    "APPLE-2.3-CURSE-WORD",
-                    f,
-                    f"{f} contains profanity",
-                    "Remove profanity from the listing",
-                )
+        for term in find_terms(v, "curse"):
+            add(
+                findings,
+                "high",
+                "APPLE-2.3-CURSE-WORD",
+                f,
+                f"{f} contains profanity",
+                "Remove profanity from the listing",
+            )
     return findings
 
 
 def audit_fields(fields, check_urls=False, platform="apple", require_listing=False, require_review_notes=False):
+    """Findings for one listing. Raises VocabularyError when data/listing-vocabulary.json cannot be read."""
+    vocabulary()
+    # A BOM or decomposed (NFD) text would inflate every count and hide words, so values are NFC first.
+    fields = {k: unicodedata.normalize("NFC", v).replace("\ufeff", "") if isinstance(v, str) else v
+              for k, v in fields.items()}
     findings = []
     apple = platform == "apple"
     notes = fields.get("review_notes", "").strip()
@@ -382,17 +458,21 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                     f"Pull the complete listing or add the real {field} value for this locale, then audit the directory again",
                 )
 
-    # char limits
+    # char limits; Apple's keyword limit is in bytes
     for f, limit in (FIELD_LIMITS if apple else GOOGLE_FIELD_LIMITS).items():
         v = fields.get(f, "")
-        if v and len(v) > limit:
+        in_bytes = apple and f in BYTE_LIMITED
+        size = len(v.encode("utf-8")) if in_bytes else len(v)
+        if v and size > limit:
             add(
                 findings,
                 "high",
                 "BOTH-METADATA-DECORATION",
                 f,
-                f"{f} is {len(v)} chars, over the {limit} limit",
-                f"Trim {f} to {limit} characters or fewer",
+                f"{f} is {size} bytes in UTF-8, over the {limit} byte limit" if in_bytes
+                else f"{f} is {size} chars, over the {limit} limit",
+                f"Trim {f} to {limit} bytes or fewer. A Japanese character takes 3 bytes" if in_bytes
+                else f"Trim {f} to {limit} characters or fewer",
             )
 
     text_findings(findings, fields, apple)
@@ -405,7 +485,7 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                 "low",
                 "APPLE-2.3-KEYWORD-FORMAT",
                 "keywords",
-                "keywords field has spaces after commas, which wastes the 100 char budget",
+                "keywords field has spaces after commas, which wastes the 100 byte budget",
                 "Use commas with no spaces between keywords",
             )
         kw = set(w for w in re.split(r"[,\s]+", lc(keywords)) if w)
@@ -477,17 +557,14 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
     # subscription terms, a real Terms or EULA URL is required, the word alone is not enough
     raw_desc = fields.get("description", "") + " " + fields.get("promotional_text", "")
     desc = lc(raw_desc)
-    if apple and any(
-        t in desc
-        for t in ("subscription", "subscribe", "auto-renew", "per month", "per year")
-    ):
+    if apple and find_terms(raw_desc, "subscription"):
         links = re.findall(
             r"https?://[^\s)\"']+|(?:www\.)?apple\.com/legal/[^\s)\"']+",
             fields.get("description", ""),
             re.IGNORECASE,
         )
         # Apple reads the link in the description itself, so promotional text or a terms_url field never replaces it.
-        has_terms = any(is_terms_url(u) for u in links) and ("terms" in desc or "eula" in desc)
+        has_terms = any(is_terms_url(u) for u in links) and bool(find_terms(raw_desc, "terms_words"))
         if not has_terms:
             add(
                 findings,
@@ -565,19 +642,46 @@ def _url_ok(u):
 
 
 def _read_text(path):
+    # utf-8-sig drops a byte order mark, which would otherwise count as a character
     try:
-        with open(path, encoding="utf-8", errors="ignore") as fh:
-            return fh.read().strip()
+        with open(path, encoding="utf-8-sig", errors="ignore") as fh:
+            return unicodedata.normalize("NFC", fh.read()).strip()
     except Exception:
         return None
 
 
 def _read_json(path):
     try:
-        with open(path, encoding="utf-8", errors="ignore") as fh:
+        with open(path, encoding="utf-8-sig", errors="ignore") as fh:
             return json.load(fh)
     except Exception:
         return None
+
+
+def field_key(key):
+    """A JSON key as a listing field name: promotionalText and privacyPolicyUrl read as promotional_text and
+    privacy_policy_url, the form asc metadata pull writes."""
+    return re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", str(key)).lower()
+
+
+def is_listing_json(name, data):
+    """A JSON file counts as a listing only when most of its keys are listing fields and their values are text,
+    so package.json, app.json and other project files are never read as a listing."""
+    if name.lower() in NOT_LISTING_JSON or not isinstance(data, dict):
+        return False
+    known = [k for k in data if field_key(k) in ALIASES]
+    return bool(known) and len(known) >= len(data) - len(known) and all(isinstance(data[k], str) for k in known)
+
+
+def _listing_paths(d):
+    """Listing-shaped files under d: .txt files named after a field and .json files, skipping dependency, build
+    and hidden folders."""
+    for top, dirs, files in os.walk(d):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x.lower() not in SKIP_DIRS)
+        for name in sorted(files):
+            base, ext = os.path.splitext(name)
+            if (ext == ".txt" and base.lower() in ALIASES) or ext == ".json":
+                yield os.path.join(top, name)
 
 
 def _claims_text(path):
@@ -595,7 +699,10 @@ def _claims_text(path):
 def _read_group_files(d):
     """Return {folder relative to d: [(path, base or None, text or dict)]} for listing files."""
     groups = {}
-    for path in sorted(glob.glob(os.path.join(d, "**", "*.txt"), recursive=True)):
+    paths = list(_listing_paths(d))
+    for path in paths:
+        if not path.endswith(".txt"):
+            continue
         txt = _read_text(path)
         if txt is None:
             continue
@@ -603,9 +710,11 @@ def _read_group_files(d):
         groups.setdefault(rel, []).append(
             (path, os.path.splitext(os.path.basename(path))[0].lower(), txt)
         )
-    for path in sorted(glob.glob(os.path.join(d, "**", "*.json"), recursive=True)):
+    for path in paths:
+        if not path.endswith(".json"):
+            continue
         data = _read_json(path)
-        if isinstance(data, dict):
+        if is_listing_json(os.path.basename(path), data):
             groups.setdefault(os.path.relpath(os.path.dirname(path), d), []).append(
                 (path, None, data)
             )
@@ -628,7 +737,7 @@ def _fields_from(entries, aliases, conflicts=None):
             [(aliases.get(base), val)]
             if base is not None
             else [
-                (aliases.get(str(k).lower()), v.strip() if isinstance(v, str) else "")
+                (aliases.get(field_key(k)), unicodedata.normalize("NFC", v).strip() if isinstance(v, str) else "")
                 for k, v in val.items()
             ]
         )
@@ -778,6 +887,13 @@ def main():
         )
         return 1
 
+    try:
+        vocabulary()
+    except VocabularyError as exc:
+        print(f"metadata-audit. NOT CHECKED. The word list {exc}. The listing was not audited; restore "
+              "data/listing-vocabulary.json from the playbook and run again.", file=sys.stderr)
+        return 1
+
     def cli_fields(plat):
         aliases = GOOGLE_ALIASES if plat == "google" else ALIASES
         out = {}
@@ -904,7 +1020,7 @@ def main():
             fh.write("\n".join(lines) + "\n")
         print(f"Wrote suggestions to {report}")
 
-    if crit or (release_check and high):
+    if crit or high:
         return 2
     if release_check and any(f.get("unverified") for f in findings):
         return 3

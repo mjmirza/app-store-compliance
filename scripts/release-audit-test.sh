@@ -155,6 +155,14 @@ OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" 2>&1)"; RC=$?
 [ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && echo "$OUT" | grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." && ok "no listing and no --metadata is INCOMPLETE with the command to run" || bad "no listing and no --metadata is INCOMPLETE with the command to run (rc=$RC)"
 
+# A React Native app folder: package.json and node_modules look like name and description fields but are no listing.
+RNAPP="$W/rnapp"; mkdir -p "$RNAPP/node_modules/pkg"
+printf '{"name":"lumina","version":"1.0.0","description":"Photo editor","main":"index.js","dependencies":{}}' > "$RNAPP/package.json"
+printf '{"name":"pkg","description":"x"}' > "$RNAPP/node_modules/pkg/listing.json"
+printf 'export default 1\n' > "$RNAPP/App.tsx"
+OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$RNAPP" 2>&1)"; RC=$?
+[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." && ok "an RN app folder gets the listing hint, not an audit of package.json" || bad "an RN app folder gets the listing hint, not an audit of package.json (rc=$RC)"
+
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" --metadata "$W/no-such-dir" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "not a directory" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing --metadata folder is rejected before any scan" || bad "a missing --metadata folder is rejected before any scan (rc=$RC)"
 
@@ -215,8 +223,10 @@ metadata = subprocess.run(
     ["python3", "scripts/metadata-audit.py", "--name", "x" * 31,
      "--subtitle", "y" * 31, "--privacy_url", "not|a\n\nurl",
      "--support_url", "https://journal.test/help"],
-    capture_output=True, text=True, check=True,
+    capture_output=True, text=True,
 )
+# a high finding exits 2 without --release-check
+assert metadata.returncode == 2, (metadata.returncode, metadata.stderr)
 actual = ra.parse_findings(metadata.stdout)
 assert {f["field"] for f in actual if f["id"] == "BOTH-METADATA-DECORATION"} == {"name", "subtitle"}
 invalid = next(f for f in actual if f["id"] == "BOTH-INVALID-METADATA-URL")

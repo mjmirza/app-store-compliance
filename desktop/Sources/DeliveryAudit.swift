@@ -97,7 +97,7 @@ enum DeliveryAudit {
         }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
-    static let listingEngineFingerprint = engine(["audit_bridge.py", "scripts/metadata-audit.py"])
+    static let listingEngineFingerprint = engine(["audit_bridge.py", "scripts/metadata-audit.py", "data/listing-vocabulary.json"])
     static let sourceEngineFingerprint = engine(["audit_bridge.py", "scripts/macos-source-audit.py", "scripts/validate-privacy-manifest.py"])
 
     static let registerFingerprint: String? = {

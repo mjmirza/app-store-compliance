@@ -74,6 +74,36 @@ let url = "https://api.host.invalid/live"
         self.assertFalse(scanner.audit(self.root)["complete"])
         self.assertIn("APPLE-MANIFEST-UNREADABLE", self.rules())
 
+    def manifest(self, *categories):
+        types = [{"NSPrivacyAccessedAPIType": c, "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]} for c in categories]
+        (self.root / "PrivacyInfo.xcprivacy").write_bytes(plistlib.dumps({
+            "NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [],
+            "NSPrivacyAccessedAPITypes": types}))
+
+    def missing(self):
+        return [row for row in scanner.audit(self.root)["findings"] if row["rule"] == "APPLE-PRIVACY-MANIFEST-MISSING"]
+
+    def test_app_storage_and_a_suite_need_a_manifest(self):
+        policy = 'let policy = "https://host.invalid/privacy"\n'
+        for code in ('@AppStorage("count") var count = 0\n', 'let d = UserDefaults(suiteName: "group.app")\n',
+                     'let d = UserDefaults.standard\n'):
+            self.source(policy + code)
+            self.assertEqual(1, len(self.missing()), code)
+
+    def test_a_manifest_must_declare_every_category_the_source_uses(self):
+        self.source('let policy = "https://host.invalid/privacy"\n@AppStorage("count") var count = 0\n'
+                    'let a = try FileManager.default.attributesOfItem(atPath: "/")\n')
+        self.manifest("NSPrivacyAccessedAPICategoryUserDefaults")
+        rows = self.missing()
+        self.assertEqual(1, len(rows), rows)
+        self.assertIn("NSPrivacyAccessedAPICategoryFileTimestamp", rows[0]["message"])
+        self.manifest("NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPICategoryFileTimestamp")
+        self.assertEqual([], self.missing())
+
+    def test_a_manifest_with_no_use_in_the_source_adds_nothing(self):
+        self.manifest()
+        self.assertEqual([], self.missing())
+
     def test_other_targets_do_not_take_mac_only_route(self):
         (self.root / "Package.swift").write_text('let platforms = [.macOS(.v14), .iOS(.v17)]')
         self.assertEqual(scanner.audit(self.root)["platform"], "mixed")
