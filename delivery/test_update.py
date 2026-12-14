@@ -209,6 +209,10 @@ class UpdateTests(unittest.TestCase):
         with database(self.folder) as db:
             self.assertIsNone(db.execute("SELECT 1 FROM profiles").fetchone())
 
+    def test_a_name_without_a_latin_letter_takes_the_id_from_the_bundle(self):
+        report = self.adopt(name="よるの1まい")
+        self.assertEqual("bar/ios/1.1.0/7/production", report["id"])
+
     def test_the_new_version_must_differ_and_bad_input_is_refused(self):
         for extra in ({"version": "1.0"}, {"published_ref": "--output=x"}, {"name": None}):
             with self.assertRaises(ValueError):

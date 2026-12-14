@@ -55,7 +55,9 @@ file-tree detection.
   works when the app also ships one.
 - `FLUTTER-NO-IOS-RUNNER-FOUND` (medium, advisory). No `Info.plist` was found, so
   every iOS-specific check in this guard was skipped. Run `flutter create .` or
-  confirm the `ios/` platform folder exists before an iOS submission.
+  confirm the `ios/` platform folder exists before an iOS submission. A scan
+  aimed at Android only (`--platform android`, or an Android build command) never
+  reports it.
 
 Known limitation. The guard cannot see whether a purpose-string value that
 exists only in a localized `InfoPlist.strings` file was also copied into the

@@ -379,6 +379,17 @@ else
 fi
 rm -rf "$D"
 
+# 26b An Android-only target never reports a missing ios/Runner, whether ios/ exists or not
+D="$(mk_flutter_both_platforms)"
+OUT="$(bash "$GUARD" "$D" --platform android 2>&1)"
+echo "$OUT" | grep -q 'FLUTTER-NO-IOS-RUNNER-FOUND' && bad "--platform android on a repo with ios/Runner stays silent on ios/Runner" || ok "--platform android on a repo with ios/Runner stays silent on ios/Runner"
+rm -rf "$D/ios"
+OUT="$(printf '{"tool_input":{"command":"flutter build appbundle --release"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"
+echo "$OUT" | grep -q 'FLUTTER-NO-IOS-RUNNER-FOUND' && bad "An appbundle build without ios/ stays silent on ios/Runner" || ok "An appbundle build without ios/ stays silent on ios/Runner"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+echo "$OUT" | grep -q 'FLUTTER-NO-IOS-RUNNER-FOUND' && ok "A scan with no target and no ios/ still reports the missing ios/Runner" || bad "A scan with no target and no ios/ still reports the missing ios/Runner"
+rm -rf "$D"
+
 # 27 Donation link to a funding platform fires the Payments-policy finding on an Android tree
 D="$(mktemp -d)"; mkdir -p "$D/app/src/main/java/t"
 printf '<manifest package="t"/>' > "$D/app/src/main/AndroidManifest.xml"
