@@ -44,7 +44,8 @@ class RedactionTests(unittest.TestCase):
         # second per megabyte on an idle machine; the bound leaves room for a loaded one.
         for text in ("a" * 1_000_000, "a@" * 500_000, "a+" * 500_000, "password" * 125_000, "password_x" * 100_000,
                      'password "' * 100_000, "eyJ" * 333_000, "ya29." * 200_000, "http://a:" * 110_000,
-                     "pw=" * 333_000, 'password ?: "x" ' * 62_500, '?: "x"' * 166_000):
+                     "pw=" * 333_000, 'password ?: "x" ' * 62_500, '?: "x"' * 166_000,
+                     "password=a," * 90_000, "password=" + ", a" * 330_000, "password=" + ", " * 500_000):
             with self.subTest(text=text[:12]):
                 started = time.monotonic()
                 redact(text)
@@ -92,6 +93,48 @@ class RedactionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             long_values = secret_values(folder, [], {"KEY_CONTENT": "k" * 5000})
         self.assertEqual(["k" * 5000], long_values)
+
+    def test_a_value_with_spaces_or_commas_is_masked_to_the_end_of_its_line(self):
+        text = redact("storePassword=foo bar baz\npassword=abc,def\npassword: ghi;jkl\nnext line stays\n"
+                      "SigningConfig{name=release, storePassword=mno, keyAlias=upload}\n"
+                      "Enter keystore password:\nBUILD FAILED in 3s\n")
+        for value in ("foo", "bar", "baz", "abc", "def", "ghi", "jkl", "mno"):
+            with self.subTest(value=value):
+                self.assertNotIn(value, text)
+        # The next line, the next `name=` pair on the same line and a line after a prompt stay readable.
+        self.assertIn("next line stays", text)
+        self.assertIn("keyAlias=upload}", text)
+        self.assertIn("BUILD FAILED in 3s", text)
+
+    def test_signing_properties_deep_in_a_monorepo_are_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            four = repo / "apps/mobile/android/app"
+            six = repo / "packages/client/apps/store/android/app"
+            hidden = repo / "apps/mobile/node_modules/some-lib/android"
+            for path in (four, six, hidden):
+                path.mkdir(parents=True)
+            (four / "signing.properties").write_text("storePassword=four-deep-value\n")
+            (six / "key.properties").write_text("keyPassword=six-deep-value\n")
+            (hidden / "key.properties").write_text("keyPassword=dependency-value\n")
+            values = secret_values(repo, [], {})
+        self.assertIn("four-deep-value", values)
+        self.assertIn("six-deep-value", values)
+        self.assertNotIn("dependency-value", values)
+
+    def test_short_passwords_are_masked_where_they_stand_as_a_word(self):
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder)
+            (repo / "android").mkdir()
+            (repo / "android/key.properties").write_text("storePassword=abc\nkeyPassword=x9\nkeyAlias=ul\n")
+            env = {"STORE_PASSWORD": "q7z", "UPLOAD_PW": "k2", "AUTH_ENABLED": "yes", "NO_AUTH": "1",
+                   "SECRET_SCANNING": "on", "API_TOKEN": "t1", "PASSWORD_MIN_LENGTH": "12"}
+            values = secret_values(repo, [], env)
+        text = redact("signing with abc, q7z and x9 (k2)\nabcd xq7z x99 ok on yes t1 ul line 12", values)
+        self.assertEqual("signing with ***, *** and *** (***)\nabcd xq7z x99 ok on yes t1 ul line 12", text)
+        # Only password-like names give a short value; a one-character value is never taken.
+        for value in ("yes", "1", "on", "t1", "ul", "12"):
+            self.assertNotIn(value, values)
 
     def test_gradle_and_local_properties_give_only_their_secret_looking_values(self):
         with tempfile.TemporaryDirectory() as folder:

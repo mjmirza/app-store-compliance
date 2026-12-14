@@ -3,6 +3,7 @@
 The log is for finding out why a build stopped. Signing values (from the environment, a 1Password runner, or a
 signing.properties file) are masked here, so neither the log file, the summary nor the ledger ever holds them."""
 import base64
+from collections import deque
 from datetime import datetime
 import os
 from pathlib import Path
@@ -19,7 +20,17 @@ PROPERTIES_NAME = re.compile(r"(?:key|keystore|[\w.-]*signing[\w.-]*)\.propertie
 # Build settings that hold signing values beside ordinary ones: only the values of secret-looking keys are taken.
 SHARED_PROPERTIES = re.compile(r"(?:gradle|local)\.properties\Z", re.I)
 SECRET_PROPERTY = re.compile(r"pass|secret|token|credential|private|key|auth|(?:^|[._-])pw(?:$|[._-])", re.I)
-SKIPPED_FOLDERS = {"build", ".build", "node_modules", "Pods", ".git", ".gradle", ".dart_tool", "DerivedData"}
+SKIPPED_FOLDERS = {"build", ".build", "node_modules", "Pods", ".git", ".gradle", ".dart_tool", "DerivedData", ".cxx",
+                   ".venv", "venv"}
+# Signing files are looked for this many folders below the app folder (a monorepo's apps/<name>/android/app is four),
+# nearest first, and the search stops after this many folders so a large tree cannot hold up a build.
+PROPERTY_DEPTH = 6
+PROPERTY_FOLDERS = 20_000
+# A value of two or three characters is masked only as a word of its own, and only when its name says it is a
+# password: a short flag (`yes`, `on`), a short number (`PASSWORD_MIN_LENGTH=12`) or a one-character value cannot
+# be told apart from the rest of a log.
+PASSWORD_NAME = re.compile(r"pass|pwd|(?:^|[._-])pw(?:$|[._-])", re.I)
+NOT_SECRET = {"true", "false", "none", "null", "yes", "no", "on", "off", "nil"}
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 # `pw` only as a word of its own (`pw=`, `STORE_PW:`), so pwm, rpw and the like stay readable.
 SECRET_WORD = (r"(?:password|passwd|passphrase|pwd|(?<![a-z])pw(?![a-z])|secret|token|api[_-]?key|credential|storepass"
@@ -38,8 +49,10 @@ PATTERNS = (
     # The name before the secret word is left as it is, so the match starts at the word. `name = value`, `name: value`
     # and Groovy's method-call form `storePassword 'value'` (only a quoted value, so prose and getenv(...) stay).
     # (?=(x))\2 takes the name's tail without giving any of it back (Python 3.9 has no possessive quantifier).
-    (re.compile(r"(?i)(" + SECRET_WORD + r"(?=([\w.-]{0,40}))\2(?:[\"']?[ \t]*[=:]\s*|[ \t]+(?=[\"'])))"
-                r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;]+)"), r"\1" + MASK),
+    # An unquoted value runs to the end of its line, so a pass phrase with spaces or commas is masked whole; it stops
+    # before a following `, name=` pair (a printed settings object) and never reaches the next line.
+    (re.compile(r"(?i)(" + SECRET_WORD + r"(?=([\w.-]{0,40}))\2(?:[\"']?[ \t]*[=:][ \t]*|[ \t]+(?=[\"'])))"
+                r"(\"[^\"\n]*\"|'[^'\n]*'|[^\s,;](?:[^\n,;]|[,;](?![ \t]*[\w.-]+[ \t]*[=:]))*)"), r"\1" + MASK),
     (re.compile(r"\bpass:[^\s\"']+"), "pass:" + MASK),
     (re.compile(r"op://[^\s\"']+"), "op://" + MASK),
     (re.compile(r"(?<![\w-])eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"), MASK),
@@ -49,30 +62,47 @@ PATTERNS = (
 )
 
 
-def property_values(path):
-    """Values of a signing properties file, read only to mask them. File and folder locations are left readable.
-    In gradle.properties and local.properties only the values of secret-looking keys are taken."""
+class Word(str):
+    """A short known value, masked only where it stands as a word of its own (not inside a longer word or number)."""
+
+
+def property_entries(path):
+    """Names and values of a signing properties file, read only to mask the values. File and folder locations are left
+    readable. In gradle.properties and local.properties only the values of secret-looking keys are taken."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     shared = bool(SHARED_PROPERTIES.match(Path(path).name))
-    values = []
+    entries = []
     for line in text.splitlines():
         match = re.match(r"\s*([^#!\s=:][^=:]*?)\s*[=:]\s*(.*?)\s*$", line)
         if match and not re.search(r"file|path|dir", match[1], re.I) and (not shared or SECRET_PROPERTY.search(match[1])):
-            values.append(match[2])
-    return values
+            entries.append((match[1], match[2]))
+    return entries
 
 
 def property_files(repo, argvs, environment):
     found = set()
     root = Path(repo)
-    for folder, folders, files in os.walk(root):
-        if len(Path(folder).relative_to(root).parts) >= 3:
-            folders.clear()
-        folders[:] = [name for name in folders if name not in SKIPPED_FOLDERS]
-        found.update(Path(folder) / name for name in files if PROPERTIES_NAME.match(name) or SHARED_PROPERTIES.match(name))
+    queue, seen = deque([(root, 0)]), 0
+    while queue and seen < PROPERTY_FOLDERS:
+        folder, depth = queue.popleft()
+        seen += 1
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            continue
+        for entry in entries:
+            try:
+                is_folder = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                continue
+            if is_folder:
+                if depth < PROPERTY_DEPTH and entry.name not in SKIPPED_FOLDERS:
+                    queue.append((Path(entry.path), depth + 1))
+            elif PROPERTIES_NAME.match(entry.name) or SHARED_PROPERTIES.match(entry.name):
+                found.add(Path(entry.path))
     named = [token for argv in argvs for token in argv] + [value for value in environment.values()]
     for value in named:
         value = value.rsplit("=", 1)[-1]
@@ -82,16 +112,22 @@ def property_files(repo, argvs, environment):
 
 
 def secret_values(repo, argvs, environment):
-    values = [value for name, value in environment.items() if SECRET_ENV.search(name)]
+    entries = [(name, value) for name, value in environment.items() if SECRET_ENV.search(name)]
     for path in property_files(repo, argvs, environment):
-        values.extend(property_values(path))
-    pieces = set()
-    for value in values:
+        entries.extend(property_entries(path))
+    pieces, words = set(), set()
+    for name, value in entries:
         for piece in (value, *value.splitlines()):
-            if len(piece.strip()) >= 4 and piece.strip().lower() not in ("true", "false", "none", "null"):
-                pieces.add(piece.strip())
+            piece = piece.strip()
+            if piece.lower() in NOT_SECRET:
+                continue
+            if len(piece) >= 4:
+                pieces.add(piece)
+            elif len(piece) >= 2 and not piece.isdigit() and PASSWORD_NAME.search(name):
+                words.add(piece)
     pieces.update(form for piece in list(pieces) for form in encoded(piece))
-    return sorted(pieces, key=len, reverse=True)
+    # Longest first, so a value inside another is never masked first; the short words come last.
+    return sorted(pieces, key=len, reverse=True) + [Word(word) for word in sorted(words - pieces, key=len, reverse=True)]
 
 
 def encoded(value):
@@ -114,7 +150,10 @@ def elvis(match):
 
 def redact(text, secrets=()):
     for value in secrets:
-        text = text.replace(value, MASK)
+        if isinstance(value, Word):
+            text = re.sub(r"(?<![0-9A-Za-z])" + re.escape(value) + r"(?![0-9A-Za-z])", MASK, text)
+        else:
+            text = text.replace(value, MASK)
     for pattern, replacement in PATTERNS:
         text = pattern.sub(replacement, text)
     return ELVIS.sub(elvis, text)
