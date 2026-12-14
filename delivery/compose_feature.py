@@ -266,14 +266,15 @@ def run(release_id, platform, locales, metadata, template_path, out, workspace, 
         for code in chosen:
             label = f"「{code}」のフィーチャーグラフィック"
             caption = {"headline": texts[code]["headline"], "subtitle": texts[code]["subtitle"]}
-            requests, index = compose.measure_items([caption], style, canvas, font_path, code)
+            words = compose.word_boundaries(helper, [caption], code)
+            requests, index = compose.measure_items([caption], style, canvas, font_path, code, words)
             answers = helper.measure(requests)
             metrics = {key: compose.metrics_of(requests[position], answers[position]) for key, position in index.items()}
             missing = sorted({char for found in metrics.values() for char in found["missing"]})
             if missing:
                 raise ValueError(f"言語「{code}」のアプリ名かキャッチコピーに、フォントで描けない文字があります（{'、'.join(missing)}）。"
                                  "文字を変えるか、その文字を含むフォントを --font で指定してください。")
-            fitted = compose.fit_caption(caption, style, canvas, metrics, label, room=room)
+            fitted = compose.fit_caption(caption, style, canvas, metrics, label, room=room, words=words, language=code)
             keys = sorted((kind, part["size"]) for kind, part in fitted[0].items())
             line_requests = [{"font": compose.font_spec(font_path, style[kind]["weight"]), "size": size, "language": code,
                               "texts": fitted[0][kind]["lines"]} for kind, size in keys]
