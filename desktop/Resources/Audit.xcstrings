@@ -374,6 +374,28 @@
           }
         }
       }
+    },
+    "finding.BOTH-LISTING-UNTRANSLATED.message": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この言語の欄に、別の言語の欄と同じ文が入っています。翻訳し忘れの可能性があります。"
+          }
+        }
+      }
+    },
+    "finding.BOTH-LISTING-UNTRANSLATED.fix": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "その言語の文に書き換えてください。製品名など、どの言語でも同じにする文なら、そのままで構いません。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
