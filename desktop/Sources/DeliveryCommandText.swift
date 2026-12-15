@@ -176,6 +176,32 @@ struct ListReloadQueue: Equatable, Sendable {
     }
 }
 
+/// 配信の記録（SQLite）が最後に一覧を読んだ後で変わったかを見分ける目印。
+/// CLI など画面の外からの記録は、アプリに戻ったときにこれが変わっていれば読み直す。
+struct WorkspaceDatabaseStamp: Equatable, Sendable {
+    let parts: [String]
+
+    /// 本体と WAL の更新時刻と大きさ。CLI は書き込んで閉じると WAL を本体へ戻して消すので、見出しの変更回数は
+    /// 当てにならない（WAL 方式では増えない）。更新時刻（自分の記録ファイルの時刻＝PrivacyInfo の C617.1）で拾う。
+    /// 読めないファイルは「無い」として扱う（作られたら変化として拾う）。
+    static func read(workspace: URL) -> WorkspaceDatabaseStamp {
+        let names = ["delivery.sqlite3", "delivery.sqlite3-wal"]
+        return WorkspaceDatabaseStamp(parts: names.map { name in
+            let path = workspace.appendingPathComponent(name).path
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else { return name + ":-" }
+            let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSinceReferenceDate ?? 0
+            let size = (attributes[.size] as? NSNumber)?.int64Value ?? -1
+            return "\(name):\(modified):\(size)"
+        })
+    }
+
+    /// 一覧を読んだ時点の目印がない（まだ読めていない）ときは、読み直しを決めない。
+    static func needsReload(listed: WorkspaceDatabaseStamp?, now: WorkspaceDatabaseStamp) -> Bool {
+        guard let listed else { return false }
+        return listed != now
+    }
+}
+
 /// 一覧を読めたかどうか。読めていない一覧を「まだ何もない」と取り違えないために、画面はこれで出し分ける。
 struct ListLoadState: Equatable, Sendable {
     /// 読み込みの結果（成否を問わない）が一度でも出たか。

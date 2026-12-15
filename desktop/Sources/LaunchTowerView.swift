@@ -18,6 +18,11 @@ struct Flight: Decodable, Sendable {
             ["complete": "確認済み", "partial": "一部確認", "pending": "未確認", "blocked": "要対応"][status] ?? "対象外"
         }
 
+        /// 括弧の補足を除いた系統名（「機体（ビルド）」なら「機体」）。狭い幅で補足の途中から折り返さないために使う。
+        var shortTitle: String {
+            title.split(separator: "（", maxSplits: 1).first.map(String.init) ?? title
+        }
+
         var symbol: String {
             ["complete": "checkmark.circle.fill", "partial": "circle.lefthalf.filled", "pending": "circle.dashed",
              "blocked": "exclamationmark.triangle.fill"][status] ?? "minus"
@@ -88,7 +93,13 @@ struct LaunchTowerView: View {
                         Image(systemName: system.symbol)
                             .foregroundStyle(system.status == "blocked" ? Color.warning : Color.subtle)
                             .frame(width: 18)
-                        Text(system.title)
+                        // 幅が足りないときは補足ごと省き、「機体／（ビルド）」のような途中の折り返しを出さない。
+                        ViewThatFits(in: .horizontal) {
+                            Text(system.title)
+                            Text(system.shortTitle).lineLimit(1)
+                        }
+                        .help(system.title)
+                        .accessibilityLabel(system.title)
                         Spacer(minLength: 8)
                         Text(localNote(system) ? "ローカル" + system.statusLabel : system.statusLabel)
                             .foregroundStyle(Color.subtle)

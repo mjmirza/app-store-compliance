@@ -323,6 +323,10 @@ struct SharedDeliveryView: View {
     @State private var cancelling = false
     /// 実行中に来た一覧の読み直しの予約。
     @State private var listQueue = ListReloadQueue()
+    /// 最後に一覧を読んだときの記録の目印。アプリに戻ったときに変わっていれば読み直す（CLI での記録を反映する）。
+    @State private var listedStamp: WorkspaceDatabaseStamp?
+    /// 最初の配置が決まってから現在地を出す。出すのが早いと、オンボーディング直後に3列目が窓の右へはみ出す。
+    @State private var railReady = false
     @State private var jump = Jump()
     /// 現在地から移動した直後だけ強調する見出しの ID。
     @State private var highlighted: String?
@@ -698,13 +702,29 @@ struct SharedDeliveryView: View {
             .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
         }
         // 案件がないうちは現在地に出すものがない。開閉の好みは変えない。
-        .inspector(isPresented: Binding(get: { showJourney && hasRail },
+        .inspector(isPresented: Binding(get: { showJourney && hasRail && railReady },
                                         set: { if hasRail { showJourney = $0 } })) {
             JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage,
                         releaseID: selectedID ?? "")
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
         }
         .task { perform(["list"]) }
+        .task {
+            // 左右の列の幅が決まった次の描画で現在地を出す。
+            await Task.yield()
+            railReady = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            // 画面の外（CLI など）で記録が変わっていたら、戻ったときに一覧を読み直す。変わっていなければ何もしない。
+            guard WorkspaceDatabaseStamp.needsReload(listed: listedStamp,
+                                                     now: WorkspaceDatabaseStamp.read(workspace: workspace)) else { return }
+            listedStamp = nil
+            if busy {
+                _ = listQueue.request(whileBusy: true)
+            } else {
+                reloadQueuedList()
+            }
+        }
         .task(id: iconSources) { await loadIcons() }
         .onChange(of: arrangeTrigger, initial: true) { _, _ in recomputeArranged() }
         .sheet(item: $aliasTarget) { target in
@@ -1590,6 +1610,7 @@ struct SharedDeliveryView: View {
                     if decoded.error == nil, let fresh = decoded.releases {
                         releases = fresh
                         listLoad.succeeded()
+                        listedStamp = WorkspaceDatabaseStamp.read(workspace: workspace)
                     } else {
                         listFailed(decoded.error
                             ?? StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: arguments))
@@ -1615,6 +1636,7 @@ struct SharedDeliveryView: View {
                     case .success(let fresh):
                         releases = fresh
                         listLoad.succeeded()
+                        listedStamp = WorkspaceDatabaseStamp.read(workspace: workspace)
                     case .failure(let failure):
                         listLoad.failed(failure.reason)
                         // 操作そのものは終わっている。一覧だけ古いままかもしれないことを、操作の結果に添えて伝える。
@@ -1684,6 +1706,7 @@ struct SharedDeliveryView: View {
             case .success(let fresh):
                 releases = fresh
                 listLoad.succeeded()
+                listedStamp = WorkspaceDatabaseStamp.read(workspace: workspace)
                 if selectedID == nil || !releases.contains(where: { $0.id == selectedID }) {
                     selectedID = releases.first?.id
                 }
