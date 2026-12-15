@@ -28,7 +28,10 @@ Counts such as "102 samples" or "5 languages" in a listing field or in a --claim
 BOTH-LISTING-COUNT-CLAIM findings. They are claims to check against the source by hand, never a verdict, and
 they never change the exit code.
 
-Every locale folder is audited on its own and each finding names its locale.
+Every locale folder is audited on its own and each finding names its locale. Then the locales of one listing
+are compared: a field that holds the same text as a locale of another language (en-US and ja, not en-US and en-GB)
+is listed as a low BOTH-LISTING-UNTRANSLATED finding on the later locale. The name, review notes, URLs and the
+contact email are left out, and so is text with no letter (a version number). It never changes the exit code.
 A folder named android in the path is audited with the Google rules unless
 --platform is given.
 
@@ -959,6 +962,52 @@ def load_locales(d, platform=None):
     return units
 
 
+# Fields left out of the comparison between languages: the name is often kept in every language on purpose, and the
+# others are addresses or notes for review, not text a shopper reads.
+NOT_COMPARED = {"name", *NOT_LISTING_TEXT}
+LOCALE_FOLDER = re.compile(r"([a-z]{2,3})((?:[-_][a-z0-9]+)*)", re.IGNORECASE)
+LETTER = re.compile(r"[^\W\d_]")
+
+
+def locale_language(label):
+    """The language of a locale folder (en-US and en-GB are both en; zh-Hans and zh-Hant stay apart, as their
+    scripts differ), or None when the folder is not named after a locale."""
+    name = os.path.basename(label)
+    match = LOCALE_FOLDER.fullmatch(name)
+    if not match or name.lower() == "default":
+        return None
+    language = match[1].lower()
+    return language + match[2].lower().replace("_", "-") if language == "zh" else language
+
+
+def untranslated_findings(units):
+    """{unit index: [findings]}: fields that hold the same text as a locale of another language of the same listing
+    (the same platform and the same parent folder), named on the later locale."""
+    out = {}
+    first = {}
+    for index, (label, plat, fields, _clash) in enumerate(units):
+        language = locale_language(label)
+        if language is None:
+            continue
+        group = (plat, os.path.dirname(label))
+        for field, value in sorted(fields.items()):
+            if field in NOT_COMPARED or not isinstance(value, str):
+                continue
+            text = " ".join(unicodedata.normalize("NFC", value).split())
+            if not LETTER.search(text):
+                continue
+            key = (group, field, text)
+            seen = first.setdefault(key, [])
+            earlier = [other for other, other_language in seen if other_language != language]
+            if earlier:
+                add(out.setdefault(index, []), "low", "BOTH-LISTING-UNTRANSLATED", field,
+                    f"{field} is the same text as in {', '.join(earlier)}, another language",
+                    f"Translate {field} for {os.path.basename(label)}, or confirm it is meant to stay in that language. "
+                    "Shoppers and search in this language see the other language's words")
+            seen.append((os.path.basename(label), language))
+    return out
+
+
 def load_dir(d):
     """Backward compatible flat view, the union of every locale, the longest value wins as on origin/main."""
     fields = {}
@@ -1061,6 +1110,7 @@ def main():
         print("Scope. Full directory audit, including required listing fields for every locale.")
     else:
         print("Scope. Partial field audit. Full listing completeness and submission readiness were not assessed.")
+    untranslated = untranslated_findings(units) if d else {}
     for position, (label, plat, fields, clash) in enumerate(units):
         print(
             f"Locale {label} ({plat}). Fields audited. {', '.join(sorted(fields.keys()))}"
@@ -1117,6 +1167,7 @@ def main():
                 claims = numeric_claims(text)
                 if claims:
                     add_claim_finding(unit, os.path.basename(path), claims, os.path.basename(path))
+        unit.extend(untranslated.get(position, []))
         for f in unit:
             f["locale"] = label
             findings.append(f)

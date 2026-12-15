@@ -11,6 +11,7 @@ struct DeliveryCommandTextChecks {
         checkStoredApprovalConfirmation()
         checkStartGuideAnswers()
         checkListReloadQueue()
+        try checkWorkspaceDatabaseStamp()
         checkListLoadState()
         checkScreenshotRoute()
         try checkScreenSources()
@@ -102,6 +103,30 @@ struct DeliveryCommandTextChecks {
         expect(!queue.request(whileBusy: true), "reload: queued again while busy")
         expect(queue.take(), "reload: the queued reload runs after the work")
         expect(!queue.take(), "reload: two requests become one reload")
+    }
+
+    /// 画面の外（CLI）で記録が変わったら、アプリに戻ったときに一覧を読み直す。
+    static func checkWorkspaceDatabaseStamp() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let empty = WorkspaceDatabaseStamp.read(workspace: folder)
+        expect(!WorkspaceDatabaseStamp.needsReload(listed: nil, now: empty), "stamp: nothing listed yet, no reload")
+        expect(!WorkspaceDatabaseStamp.needsReload(listed: empty, now: WorkspaceDatabaseStamp.read(workspace: folder)),
+               "stamp: unchanged files do not reload")
+        try Data("a".utf8).write(to: folder.appendingPathComponent("delivery.sqlite3"))
+        let created = WorkspaceDatabaseStamp.read(workspace: folder)
+        expect(WorkspaceDatabaseStamp.needsReload(listed: empty, now: created), "stamp: a created database reloads")
+        try Data("ab".utf8).write(to: folder.appendingPathComponent("delivery.sqlite3-wal"))
+        let logged = WorkspaceDatabaseStamp.read(workspace: folder)
+        expect(WorkspaceDatabaseStamp.needsReload(listed: created, now: logged), "stamp: a write to the WAL reloads")
+        // 長さが変わらない書き込みも、更新時刻で拾う（CLI が閉じるときに WAL を本体へ戻した後など）。
+        let database = folder.appendingPathComponent("delivery.sqlite3")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_000)], ofItemAtPath: database.path)
+        let before = WorkspaceDatabaseStamp.read(workspace: folder)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 2_000)], ofItemAtPath: database.path)
+        expect(WorkspaceDatabaseStamp.needsReload(listed: before, now: WorkspaceDatabaseStamp.read(workspace: folder)),
+               "stamp: a write that keeps the size still reloads")
     }
 
     /// 読めていない一覧を、空の一覧と取り違えない。
