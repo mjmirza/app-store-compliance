@@ -7,7 +7,7 @@ and is marked as one until the person has read it and the command is run again w
 
 The contact email is read from the environment for one run and goes into the HTML pages and nowhere else: not into the
 saved registration, the result, the log or any other file. The pages are written to a folder the person names, outside
-the StoreGate workspace. Nothing here uses the network."""
+the Launch Tower workspace. Nothing here uses the network."""
 import html
 import json
 import os
@@ -32,7 +32,7 @@ EMAIL = re.compile(r"[^@\s<>\"'()\\,;:]+@[^@\s<>\"'()\\,;:]+\.[^@\s<>\"'()\\,;:]
 CAUSE = re.compile(r"always|nothing_collected|requests|requests_days|has:(developer|email|services|purposes)"
                    r"|answer:\w+=\w+|each:(data_types|purposes|services)")
 NOTES = ["これは下書きです。法的助言ではありません。内容は、実際のアプリの動作と、ストアの申告（Data safety・App Privacy）に一致しているかを、本人が確認してください。",
-         "メールアドレスは、出力したHTMLにだけ含まれます。StoreGateの登録情報・ログ・承認票・この結果には書いていません。公開すると誰でも見られます。"]
+         "メールアドレスは、出力したHTMLにだけ含まれます。Launch Towerの登録情報・ログ・承認票・この結果には書いていません。公開すると誰でも見られます。"]
 
 
 def load(path=DATA):
@@ -355,14 +355,14 @@ def same_or_inside(path, guarded):
 
 
 def check_out(out, workspace, root):
-    """The folder the pages go to: new or empty, not a link, and outside the StoreGate workspace and the playbook itself."""
+    """The folder the pages go to: new or empty, not a link, and outside the Launch Tower workspace and the playbook itself."""
     path = Path(out).expanduser()
     if path.is_symlink():
         raise ValueError("出力先にリンクは指定できません。")
     resolved = path.resolve()
     for guarded in (Path(workspace), Path(root)):
         if same_or_inside(resolved, guarded):
-            raise ValueError("出力先は、StoreGateの作業領域とリポジトリの外のフォルダにしてください。")
+            raise ValueError("出力先は、Launch Towerの作業領域とリポジトリの外のフォルダにしてください。")
     if resolved.exists() and (not resolved.is_dir() or any(resolved.iterdir())):
         raise ValueError("出力先は、新しいフォルダか空のフォルダにしてください。既存のファイルは上書きしません。")
     if not resolved.parent.is_dir():

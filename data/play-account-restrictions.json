@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-12",
-  "description": "Which Play Console declarations only an organization developer account may make. Each entry names the operator's own page and the day it was read. An entry with status unverified states no requirement: StoreGate shows it as unconfirmed with the page to check. 'level' is required when the page names the category as organization-only, and check when the page does not settle whether the declaration alone puts the app in that category.",
+  "description": "Which Play Console declarations only an organization developer account may make. Each entry names the operator's own page and the day it was read. An entry with status unverified states no requirement: Launch Tower shows it as unconfirmed with the page to check. 'level' is required when the page names the category as organization-only, and check when the page does not settle whether the declaration alone puts the app in that category.",
   "restrictions": [
     {
       "code": "finance",
@@ -22,7 +22,7 @@
       "status": "verified",
       "title": "Health apps: Medical apps and Human Subjects Research apps",
       "fact": "Health apps, such as Medical apps and Human Subjects Research apps, must register as an organization. In the Health apps declaration, the Medical group (diseases and conditions management, clinical decision support, disease prevention and public health, emergency and first aid, healthcare services and management, mental and behavioral health, medical reference and education, medication and treatment management, physical therapy and rehabilitation, reproductive and sexual health), Medical Device Apps and Human Subjects Research are the categories those two names point to.",
-      "scope_note": "Reading the declaration form's Medical group, Medical Device Apps and Human Subjects Research as the 'Medical apps and Human Subjects Research apps' of the requirements page is StoreGate's reading of two pages; neither page lists the declaration choices next to the account rule. Health and fitness choices (activity and fitness, nutrition and weight management, period tracking, sleep management, stress management) are not named as organization-only.",
+      "scope_note": "Reading the declaration form's Medical group, Medical Device Apps and Human Subjects Research as the 'Medical apps and Human Subjects Research apps' of the requirements page is Launch Tower's reading of two pages; neither page lists the declaration choices next to the account rule. Health and fitness choices (activity and fitness, nutrition and weight management, period tracking, sleep management, stress management) are not named as organization-only.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/10788890",
       "verified_on": "2026-12-12",
       "source_note": "Requirements read from answer 10788890 (section 1.2) and 13634885; the category groups read from answer 14738291 (Health apps declaration form) and 13996367 (health app categories). All are Play Console Help, the operator's own pages."

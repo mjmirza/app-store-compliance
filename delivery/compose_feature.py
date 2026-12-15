@@ -4,7 +4,7 @@ catchphrase the person wrote and, when given, the app icon.
 The size and the format come from data/store-screenshot-composition.json (PLAY-FEATURE-GRAPHIC, read from Play Console
 Help), and the words to avoid from PLAY-FEATURE-AVOID-TERMS. The text goes through the same checks as a screenshot
 caption: the listing audit's wording rules, the price pattern, contrast, a size floor, fitting without cutting, and
-fonts. Two choices are StoreGate's own and say so: the margin kept around the text (the page names cutoff zones but
+fonts. Two choices are Launch Tower's own and say so: the margin kept around the text (the page names cutoff zones but
 gives no figures), and the size floor and contrast, set for a graphic that a phone shows much smaller than 1024 px.
 
 Like `render`, it writes into a new or empty folder only, with a record beside the picture and a sheet for the folder,
@@ -27,14 +27,14 @@ SLOT = "feature"
 RULE = "PLAY-FEATURE-GRAPHIC"
 DESIGN_RULE = "PLAY-FEATURE-DESIGN"
 NAME_FILE = "name.txt"
-# Shares of the graphic's height (500 px). StoreGate's own: a phone shows the graphic about a third of its width, so text
+# Shares of the graphic's height (500 px). Launch Tower's own: a phone shows the graphic about a third of its width, so text
 # under about 30 px would be under 10 px there, and Google's page asks to avoid fine details phones will not show.
 FLOOR = {"name": 0.08, "catchphrase": 0.06}
 # Every line is held to WCAG 2.1's 4.5:1 for normal text: at the size a phone shows it, no line of the graphic is
-# "large text". StoreGate's own reading, not a store rule.
+# "large text". Launch Tower's own reading, not a store rule.
 CONTRAST_NEEDED = compose.CONTRAST_NORMAL
 # A background colour this close to white, to black or to a dark grey is warned about (Google's page names the colours
-# but no figures; the thresholds are StoreGate's reading).
+# but no figures; the thresholds are Launch Tower's reading).
 NEAR_WHITE = 240
 NEAR_DARK = 72
 GREY_SPREAD = 16
@@ -86,7 +86,7 @@ def load_template(path):
         size = compose.share(part["size"], f"{kind}.size", 0.02, 0.4)
         floor = compose.share(part["min_size"], f"{kind}.min_size", 0.02, 0.4)
         if floor < FLOOR[kind]:
-            raise ValueError(f"テンプレートの {kind}.min_size（{floor}）が、StoreGateの読みやすさの下限 {FLOOR[kind]}（画像の高さに対する"
+            raise ValueError(f"テンプレートの {kind}.min_size（{floor}）が、Launch Towerの読みやすさの下限 {FLOOR[kind]}（画像の高さに対する"
                              "割合）を下回ります。フィーチャーグラフィックはスマートフォンでは小さく表示されるため、下限以上にしてください。")
         if size < floor:
             raise ValueError(f"テンプレートの {kind}.size が min_size より小さくなっています。")
@@ -156,7 +156,7 @@ def design_warnings(background, rules):
     rule = rules.get(DESIGN_RULE)
     cited = f"（{rule['source_url']}、{rule['verified_on']}確認）" if rule else ""
     return [f"背景の色 {'、'.join(found)} は、Google Playの背景に溶け込むため避けるよう、Googleのページが勧めています{cited}。"
-            "近いかどうかの判定はStoreGate独自の目安です。"]
+            "近いかどうかの判定はLaunch Tower独自の目安です。"]
 
 
 def layout_texts(canvas, template, fitted, line_widths, language, icon, label):
@@ -204,7 +204,7 @@ def layout_texts(canvas, template, fitted, line_widths, language, icon, label):
     if worst[0] < CONTRAST_NEEDED:
         raise ValueError(f"{label}の{'アプリ名' if worst[1] == 'headline' else 'キャッチコピー'}の文字色と背景のコントラストが "
                          f"{worst[0]:.2f}:1 です。WCAG 2.1 の {CONTRAST_NEEDED:g}:1 に届きません（スマートフォンでは小さく表示されるため、"
-                         "すべての文字を通常の文字として扱うStoreGate独自の基準で、ストアの規則ではありません）。文字色か背景色を変えてください。")
+                         "すべての文字を通常の文字として扱うLaunch Tower独自の基準で、ストアの規則ではありません）。文字色か背景色を変えてください。")
     report = {"sizes": {("name" if kind == "headline" else "catchphrase"): chosen[kind]["size"] for kind in chosen},
               "lines": {("name" if kind == "headline" else "catchphrase"): len(chosen[kind]["lines"]) for kind in chosen},
               "contrast": {"ratio": round(worst[0], 2), "required": CONTRAST_NEEDED},
@@ -326,7 +326,7 @@ def run(release_id, platform, locales, metadata, template_path, out, workspace, 
             picture_warnings.append("指定したフォントにない文字を、別のフォントで描きました（見た目が混ざります）: " + "、".join(sorted(fallback_all)))
         all_warnings = picture_warnings + [f"[{item['severity']}] {item['rule']} {item['field']}: {item['message']}" for item in warnings]
         notes = [f"寸法 {width}×{height}・アルファなしは、Play Console ヘルプの記載です（{entry['source_url']}、{entry['verified_on']}確認）。"
-                 f"文字の周りの余白（高さの{template['margin']:g}）は、ページが切れる位置を数値で示していないため、StoreGate独自の値です。"]
+                 f"文字の周りの余白（高さの{template['margin']:g}）は、ページが切れる位置を数値で示していないため、Launch Tower独自の値です。"]
         sheet = {"format": compose.SHEET_FORMAT, "kind": "sheet", "version": compose.FORMAT_VERSION, "release": release_id,
                  "platform": platform, "helper": compose_helper.version(), "template": template["file"], "items": entries,
                  "warnings": all_warnings, "notes": notes}

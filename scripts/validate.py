@@ -927,7 +927,7 @@ COMPOSITION_FIGURES = ("max_share", "terms", "cta_terms", "terms_ja", "size", "f
 def validate_screenshot_composition():
     """Each fact about a composed screenshot or the feature graphic names the operator's page. A verified one carries the
     day it was read and a statement, and its machine fields are well formed (a share from 0 to 1, a list of words, a pixel
-    size); an unverified one states no figure and no word. A Japanese word list must say it is StoreGate's own."""
+    size); an unverified one states no figure and no word. A Japanese word list must say it is Launch Tower's own."""
     try:
         with open(SCREENSHOT_COMPOSITION, encoding="utf-8") as f:
             entries = json.load(f)["composition_rules"]
@@ -971,8 +971,8 @@ def validate_screenshot_composition():
                 errors.append(f"composition rule '{did}' needs {key} as a list of words")
         if d.get("kind") == "avoid_terms" and (not d.get("terms") or d.get("applies_to") not in ("screenshot", "feature_graphic")):
             errors.append(f"composition rule '{did}' needs terms and applies_to (screenshot or feature_graphic)")
-        if "terms_ja" in d and "StoreGate" not in str(d.get("terms_ja_note") or ""):
-            errors.append(f"composition rule '{did}' has terms_ja without a terms_ja_note saying they are StoreGate's own")
+        if "terms_ja" in d and "Launch Tower" not in str(d.get("terms_ja_note") or ""):
+            errors.append(f"composition rule '{did}' has terms_ja without a terms_ja_note saying they are Launch Tower's own")
         if d.get("kind") == "feature_graphic":
             size = d.get("size")
             if (not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and n > 0 for n in size)

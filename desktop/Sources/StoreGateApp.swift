@@ -103,7 +103,7 @@ struct StoreGateApp: App {
         .defaultSize(width: 980, height: 690)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("StoreGate について") {
+                Button("Launch Tower について") {
                     NSApp.orderFrontStandardAboutPanel(options: [
                         .credits: NSAttributedString(
                             string: TrademarkNotice.text,

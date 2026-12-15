@@ -1,10 +1,10 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-12",
-  "description": "Words that suggest an app may fall under a Play Console Health apps declaration category. The categories and their definitions are Google's (the source_url, read on verified_on). The words are StoreGate's own selection from those definitions, not Google's list: a hit is a candidate for the person to look at, never a decision, and finding nothing proves nothing. 'org_only' marks a category whose declaration needs an organization developer account (see play-account-restrictions.json).",
+  "description": "Words that suggest an app may fall under a Play Console Health apps declaration category. The categories and their definitions are Google's (the source_url, read on verified_on). The words are Launch Tower's own selection from those definitions, not Google's list: a hit is a candidate for the person to look at, never a decision, and finding nothing proves nothing. 'org_only' marks a category whose declaration needs an organization developer account (see play-account-restrictions.json).",
   "source_url": "https://support.google.com/googleplay/android-developer/answer/14738291",
   "verified_on": "2026-12-12",
-  "source_note": "Categories and definitions read directly from Play Console Help (answers 14738291 and 13996367), the operator's own pages. Whether the Medical group is the 'Medical apps' of the account rule is StoreGate's reading; see play-account-restrictions.json.",
+  "source_note": "Categories and definitions read directly from Play Console Help (answers 14738291 and 13996367), the operator's own pages. Whether the Medical group is the 'Medical apps' of the account rule is Launch Tower's reading; see play-account-restrictions.json.",
   "categories": [
     {"id": "activity_fitness", "group": "health_fitness", "org_only": false, "title": "Activity and Fitness",
      "definition": "Apps that monitor and record physical activities, exercise routines and workouts, body vitals related to fitness (such as heart rate), body composition and weight.",

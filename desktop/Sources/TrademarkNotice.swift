@@ -9,6 +9,6 @@ enum TrademarkNotice {
     App Store、Mac App Store は Apple Inc. のサービスマークです。
     Google Play は Google LLC の商標です。
     そのほか、準備中として表示するストア名・製品名は、各社の商標または登録商標です。
-    StoreGate は独立したアプリで、これらの各社の提供・承認・後援を受けていません。
+    Launch Tower は独立したアプリで、これらの各社の提供・承認・後援を受けていません。
     """
 }

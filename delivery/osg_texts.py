@@ -6,7 +6,7 @@ number, the base language, the editor's language code and `texts`, the text elem
 the project declares them ([{id, text, fontFamily}], plus `inherited` for a language other than the base one: true when
 the language has no text of its own for the element and shows the base language's text). This module reads only that.
 It does not look at the pixels: whether the text was drawn whole, in a font that has its characters, stays a check of the
-person's eyes (or of `screenshot-compose`, for pictures StoreGate draws itself).
+person's eyes (or of `screenshot-compose`, for pictures Launch Tower draws itself).
 
 What it reports:
   - stops: wording the listing rules mark critical or high (rankings, prices, other platforms, placeholders, profanity),

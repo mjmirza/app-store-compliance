@@ -20,7 +20,7 @@ private struct SharedCheck: Decodable, Identifiable, Sendable {
     let category: String?
     let findings: [SharedSourceFinding]?
     let audit_complete: Bool?
-    /// 記録の後にStoreGateの確認ルールが変わったこと。記録は有効なままで、見直しをすすめるだけ。
+    /// 記録の後にLaunch Towerの確認ルールが変わったこと。記録は有効なままで、見直しをすすめるだけ。
     let rulesUpdated: RulesUpdate?
 
     struct RulesUpdate: Decodable, Sendable {

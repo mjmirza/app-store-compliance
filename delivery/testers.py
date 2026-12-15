@@ -66,7 +66,7 @@ def notes(values, waits):
             and int(count) < minimum[0] and values.get("play_account") in ("personal", None, "pending")):
         result.append(f"予定人数が{count}人で、個人アカウントのクローズドテストの最低{minimum[0]}人に届きません。")
     if {"ios", "macos"} & set(chosen) and plan:
-        result.append("Apple（TestFlight）のテスト人数の最低条件は、StoreGateの資料では未確認です。テスターの追加はApp Store Connectの画面で行います。")
+        result.append("Apple（TestFlight）のテスト人数の最低条件は、Launch Towerの資料では未確認です。テスターの追加はApp Store Connectの画面で行います。")
     if plan == PLAN_SELF and "android" in chosen and values.get("play_account") == "organization":
         result.append("組織アカウントの待機条件は未確認です。公式ページで確認してください。")
     return result

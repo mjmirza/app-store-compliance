@@ -61,7 +61,7 @@ Record, per declared feature:
 
 1. The user's action in the app that starts the feature (required by the page).
 2. The feature working (the page's per-type rows).
-3. The notification shown while the service runs. This is StoreGate's recommendation: the page names a notification as one way to keep users aware of the service, but its video requirements do not mention it.
+3. The notification shown while the service runs. This is Launch Tower's recommendation: the page names a notification as one way to keep users aware of the service, but its video requirements do not mention it.
 
 ## Apple build processing and review results: what the API gives, what the screen gives
 
@@ -70,7 +70,7 @@ Record, per declared feature:
 What the App Store Connect API returns (Apple's API reference, read 2026-12-10):
 
 - The build's processing state: `PROCESSING`, `FAILED`, `INVALID` or `VALID`. The build has no field for why ([Build attributes](https://developer.apple.com/documentation/appstoreconnectapi/build/attributes-data.dictionary)).
-- The upload's state (`AWAITING_UPLOAD`, `PROCESSING`, `FAILED`, `COMPLETE`) with its errors, warnings and infos, each a code and a description ([BuildUpload state](https://developer.apple.com/documentation/appstoreconnectapi/buildupload/attributes-data.dictionary/state-data.dictionary), [List build uploads](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-apps-_id_-builduploads)). Whether an upload made with Transporter or Xcode appears in that list is not stated on the pages read, so an upload StoreGate cannot find is "not observed", never "not uploaded".
+- The upload's state (`AWAITING_UPLOAD`, `PROCESSING`, `FAILED`, `COMPLETE`) with its errors, warnings and infos, each a code and a description ([BuildUpload state](https://developer.apple.com/documentation/appstoreconnectapi/buildupload/attributes-data.dictionary/state-data.dictionary), [List build uploads](https://developer.apple.com/documentation/appstoreconnectapi/get-v1-apps-_id_-builduploads)). Whether an upload made with Transporter or Xcode appears in that list is not stated on the pages read, so an upload Launch Tower cannot find is "not observed", never "not uploaded".
 - The review submission's state and each item's state ([ReviewSubmission](https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmission/attributes-data.dictionary), [ReviewSubmissionItem](https://developer.apple.com/documentation/appstoreconnectapi/reviewsubmissionitem/attributes-data.dictionary)), and the version's state ([AppVersionState](https://developer.apple.com/documentation/appstoreconnectapi/appversionstate)).
 
 What it does not return: App Review's rejection message. The reference index (read 2026-12-10) lists no resource for it, so the reason is read on the screen.
@@ -152,7 +152,7 @@ When the app's dependencies point to a declaration (`suggest-answers` lists them
 2. Run `python3 delivery/storegate.py tester-check` with the addresses on standard input to count them, and show the person the counts (valid, duplicates, rejected positions) before typing. For a Play personal account the closed test needs at least 12 testers for 14 days; fewer is reported, not hidden.
 3. In Play Console, create or pick the tester mailing list named `<app id>-testers` (for example `simple-timer-testers`), so one list serves the internal and the closed track and is found again. The length limit of a list name is not confirmed, so keep it short. Type only the addresses the person gave. After saving, read the list back and record the count only (`record-readback`).
 4. Never write an address into a note, evidence, a commit or a PR. If a screen shows addresses back, do not copy them into your reply.
-5. Apple (TestFlight): StoreGate has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
+5. Apple (TestFlight): Launch Tower has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
 
 ## Contact emails: which screen takes which address, and when
 
@@ -161,7 +161,7 @@ When the app's dependencies point to a declaration (`suggest-answers` lists them
 | When | Screen | Who sees it | What goes in |
 |---|---|---|---|
 | Creating the Play developer account | Developer account contact; the public developer profile | Google only / shown on Google Play (organizations show email and phone, personal accounts show the email) | The address for the "public" or "review-only" policy as chosen. Read the screen to see which field is public before typing |
-| Before the store listing is saved, at the latest before production review | Play Console, Store settings, Store listing contact details | Users, on the store listing | Support email (required). A website and phone number are optional and are not entered here by StoreGate |
+| Before the store listing is saved, at the latest before production review | Play Console, Store settings, Store listing contact details | Users, on the store listing | Support email (required). A website and phone number are optional and are not entered here by Launch Tower |
 | Before answering the content rating questionnaire | Play Console, content rating questionnaire | IARC and the rating authorities (correspondence, certificate email, appeals). The page does not say users see it | The review-only address |
 | Before the support page is published and Support URL is typed | App Store Connect, Support URL | Users. The page behind the URL must show real contact information | The email is written on the support page, not typed into App Store Connect |
 | Before submitting for review | App Store Connect, App Review information: name, email, phone | App Review only; not visible to customers; editable any time | The review-only address, a contact name, and a phone number with a plus sign and country code (the person gives them) |
@@ -169,7 +169,7 @@ When the app's dependencies point to a declaration (`suggest-answers` lists them
 Steps, in order:
 
 1. If the policy is undecided, ask the person to choose before any of these screens. Say which screen stops and before which step (`resume` shows it as `contacts`).
-2. If the address does not exist yet, the person makes it in their mail admin console (for example the Google Workspace Admin console, where an alias on an existing user is one way). The sign-in, two-step verification and passkey are the person's. StoreGate has not read an official page for the menu names, so do not state them as fact. Ask the person to send a test mail to it before it is used.
+2. If the address does not exist yet, the person makes it in their mail admin console (for example the Google Workspace Admin console, where an alias on an existing user is one way). The sign-in, two-step verification and passkey are the person's. Launch Tower has not read an official page for the menu names, so do not state them as fact. Ask the person to send a test mail to it before it is used.
 3. Immediately before the screen, ask for the address in the chat. Show the policy it follows and whether the screen is public. A personal address on a public screen needs an explicit yes.
 4. Type it, save, and read back only that the save succeeded. Never copy the address into a note, evidence, a commit, a PR or your reply. If a screen shows an address back, do not repeat it.
 5. If a screen offers no field you expected (store screens change), stop and say so; do not fill another field with the address.
@@ -198,7 +198,7 @@ Publishing is an external action. Do these in order, and stop for the person's a
 1. Show the person the files that will become public and the repository name and visibility. Wait for a yes. Creating a repository or changing its visibility needs its own yes with the exact name.
 2. Push the files to the pages repository (browser tool or the person's terminal).
 3. In the repository, Settings > Pages: set the publishing source and save. Read the saved state back from the screen.
-4. After the delay, run `pages-check --url <https URL>`. Only the host and the state are kept. Then write the URL into the listing text, not into StoreGate.
+4. After the delay, run `pages-check --url <https URL>`. Only the host and the state are kept. Then write the URL into the listing text, not into Launch Tower.
 
 Never push, create a repository or enable Pages before the yes in step 1. Do not use a token the person pasted into the chat; ask them to sign in themselves.
 
@@ -211,7 +211,7 @@ Bundle IDs and package names are chosen before any screen is opened, so `start` 
 - Both stores: use letters and digits only, each segment starting with a letter, so one ID works everywhere.
 - Google Play package names are permanent and cannot be reused. Whether Apple lets a Bundle ID change after the app record exists is not confirmed, so decide it as if it cannot.
 
-A rule not yet read from an official page is shown as unconfirmed with the page to read. StoreGate does not guess a format.
+A rule not yet read from an official page is shown as unconfirmed with the page to read. Launch Tower does not guess a format.
 
 ## Listing text: drafting and entering it
 

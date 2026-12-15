@@ -541,7 +541,7 @@ def git(folder, *args):
 
 class EvidenceScopeTests(unittest.TestCase):
     """What a person confirmed follows what the confirmation is about. A README edit, an untracked note or an update of
-    StoreGate's own rules does not take it back; a change a declaration can depend on still does."""
+    Launch Tower's own rules does not take it back; a change a declaration can depend on still does."""
 
     PERSON = ("declarations", "checklist", "declaration_plan", "device", "storefront")
 

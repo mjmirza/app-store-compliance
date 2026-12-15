@@ -118,8 +118,8 @@
 
 | 重大度 | 指摘 | 残る確認 |
 | --- | --- | --- |
-| high | APPLE-5.1.1-MISSING-PRIVACY-POLICY | StoreGate自身のポリシー導線・内容の配布前確認 |
-| high | APPLE-PRIVACY-MANIFEST-MISSING | StoreGate自身の必要API理由とPrivacy Manifestの配布前確認 |
+| high | APPLE-5.1.1-MISSING-PRIVACY-POLICY | Launch Tower自身のポリシー導線・内容の配布前確認 |
+| high | APPLE-PRIVACY-MANIFEST-MISSING | Launch Tower自身の必要API理由とPrivacy Manifestの配布前確認 |
 
 ## 発射台（2026-12-03）
 

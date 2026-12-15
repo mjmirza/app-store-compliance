@@ -10,7 +10,7 @@ build="$qa_dir/build"
 bundle="$build/Launch Tower.app"
 export TMPDIR="$qa_dir/tmp"
 mkdir -p "$TMPDIR"
-printf 'StoreGate UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
+printf 'Launch Tower UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 
 STOREGATE_SWIFT_JOBS=1 STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
 xcrun --sdk macosx swiftc -swift-version 6 -D STOREGATE_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
@@ -44,7 +44,7 @@ from pathlib import Path
 import sys
 
 repo, fixture = map(Path, sys.argv[1:])
-profile = {"id": "fixture", "name": "StoreGate UI Fixture", "repo": str(repo), "targets": {
+profile = {"id": "fixture", "name": "Launch Tower UI Fixture", "repo": str(repo), "targets": {
     "android": {"bundle": "org.example.fixture", "build_method": "ci"},
     "ios": {"bundle": "org.example.fixture", "build_method": "ci", "store_id": "123", "provider": "fixture"}
 }}
@@ -86,5 +86,5 @@ for _ in range(600):
         break
     time.sleep(0.3)
 else:
-    sys.exit(f"StoreGate GUI test PID {pid} did not finish.")
+    sys.exit(f"Launch Tower GUI test PID {pid} did not finish.")
 ' "$workspace"

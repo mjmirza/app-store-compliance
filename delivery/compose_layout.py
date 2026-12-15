@@ -11,7 +11,7 @@ How a caption is cut into pieces (a line breaks only between pieces):
     (Core Foundation's CFStringTokenizer, a macOS system framework, with the caption's language) are the places a line may
     break. Japanese words are first joined into phrases (文節) by `japanese_phrases`: particles and auxiliary verbs stay
     with the word before them, so 「小さなタイマー」 breaks as 小さな / タイマー and never as 小 / さな. The joining rules are
-    StoreGate's own approximation of 文節 (the system tokenizer gives no part of speech for Japanese), not a store rule;
+    Launch Tower's own approximation of 文節 (the system tokenizer gives no part of speech for Japanese), not a store rule;
   - without word boundaries (`words` None) a Chinese or Japanese character is a piece of its own and a run of Thai, Lao,
     Khmer or Burmese is one piece, as before the boundaries were used.
 A piece wider than a whole line is broken into its characters (`parts`) only then: one at a time for Chinese and Japanese,
@@ -19,7 +19,7 @@ by character with its marks for Thai, Lao, Khmer and Burmese. A word of a spaced
 Japanese line-breaking rules (行頭禁則・行末禁則) glue pieces together, between phrases and between the characters of a
 broken phrase alike: a piece that starts with a character that may not begin a line (。、」ー っ and the like) stays on the
 line before it, and a piece that ends with a character that may not end a line (「（ and the like) goes down with the piece
-after it. Two dots of an ellipsis (……) or two dashes (——) stay together. The sets are StoreGate's own reading of the usual
+after it. Two dots of an ellipsis (……) or two dashes (——) stay together. The sets are Launch Tower's own reading of the usual
 rules (JIS X 4051 lists the classes), not a store rule.
 
 A line break written into the caption is always kept."""
@@ -48,7 +48,7 @@ JOIN_NEXT = frozenset("្္เแโใไເແໂໃໄ‍")
 # Thai and Lao SARA AM are letters, not marks, but end the syllable before them: a broken word never starts a line on them.
 JOIN_PREVIOUS = frozenset("ำຳๅ‌")
 
-# StoreGate's own approximation of Japanese phrases (文節), for the words CFStringTokenizer gives (it splits particles,
+# Launch Tower's own approximation of Japanese phrases (文節), for the words CFStringTokenizer gives (it splits particles,
 # auxiliary verbs and inflections off: 表示|さ|れ|ます). These words stay with the word before them.
 JA_FUNCTION_WORDS = frozenset((
     # particles (助詞)
@@ -117,7 +117,7 @@ def japanese_phrases(words):
     """The words of one paragraph joined into phrases (文節): a function word stays with the word before it, する and
     できる with a noun in kanji or katakana before them, いる with the て form, a prefix with the word after it, a number
     with the counter after it, and a run of katakana words or of kanji words (a compound) stays together. Spaces and
-    punctuation are left where they are (the line-breaking rules handle punctuation). StoreGate's own rules."""
+    punctuation are left where they are (the line-breaking rules handle punctuation). Launch Tower's own rules."""
     phrases, last, prefix = [], None, ""
     for word in words:
         if not word or word.isspace():

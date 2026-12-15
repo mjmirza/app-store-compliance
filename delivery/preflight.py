@@ -41,7 +41,7 @@ TOOL_VARIABLE = re.compile(r"(?:\w+_)?(?:BIN|JAR|SDK|SDK_ROOT)|(?:JAVA|ANDROID|A
                            r"|FLUTTER_ROOT|DEVELOPER_DIR|BUNDLETOOL")
 INTERPRETERS = {"bash", "sh", "zsh", "python", "python3"}
 TOOL_NEXT = ("道具を用意し直すか、プロファイルの build_command・preflight・java_home・bundletool の場所を直してください。"
-             "SDKなどのダウンロードを伴う用意は、あなたの承認を得てから行います。StoreGateは自動で取得しません。")
+             "SDKなどのダウンロードを伴う用意は、あなたの承認を得てから行います。Launch Towerは自動で取得しません。")
 
 
 def command_paths(argv):
@@ -241,7 +241,7 @@ def auth_checks(target, release):
                     authentication.update(state="blocked", outcome="unreadable", message=problem + PLAY_KEY_ADVICE)
                 elif kind == "service_account":
                     authentication["message"] = (
-                        "サービスアカウントJSONの形を確かめました（中身は表示しません）。StoreGateが実行のたびにアクセストークンを作り、"
+                        "サービスアカウントJSONの形を確かめました（中身は表示しません）。Launch Towerが実行のたびにアクセストークンを作り、"
                         "メモリだけで使います（鍵はディスクに書かず、記録もしません）。対象アプリを照会して権限を確認してください。")
     elif release["platform"] == "android":
         authentication["message"] += PLAY_KEY_ADVICE

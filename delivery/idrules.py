@@ -1,7 +1,7 @@
 """Rules for the IDs a person types while creating an app in a store, and the check of a chosen Bundle ID against them.
 
 The character rules are the ones read from each operator's own page (data/store-id-rules.json). The two-segment rule is
-a StoreGate house rule: both stores show IDs in reverse-DNS form."""
+a Launch Tower house rule: both stores show IDs in reverse-DNS form."""
 import json
 import re
 from datetime import datetime, timezone

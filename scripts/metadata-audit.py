@@ -72,7 +72,7 @@ FIELD_LIMITS = {
     "promotional_text": 170,
     "description": 4000,
 }
-# Apple states the keyword limit in bytes. Which encoding it counts is not on the page; UTF-8 is StoreGate's reading,
+# Apple states the keyword limit in bytes. Which encoding it counts is not on the page; UTF-8 is Launch Tower's reading,
 # so a Japanese keyword list holds about 33 characters.
 BYTE_LIMITED = {"keywords"}
 # Google Play listing limits, verified 2026-10-15 at support.google.com/googleplay/android-developer/answer/9859152

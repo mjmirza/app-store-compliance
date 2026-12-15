@@ -183,7 +183,7 @@ class TestVersionsAgree(unittest.TestCase):
         self.assertIn(".codex-plugin/plugin.json says version", out)
 
 
-# StoreGate はプラグイン配布物（.claude-plugin/ と skills/）を取り込まないため、配布物がある場合だけ実行する。
+# Launch Tower はプラグイン配布物（.claude-plugin/ と skills/）を取り込まないため、配布物がある場合だけ実行する。
 @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, "skills")), "this fork ships no plugin skills")
 class TestSkillDocsAgree(unittest.TestCase):
     """The classic skill and the plugin skill must point at the same docs."""
@@ -503,7 +503,7 @@ class TestScreenshotComposition(unittest.TestCase):
             (lambda d: share(d).update(max_share=1.5), "max_share"),
             (lambda d: share(d).pop("max_share"), "without max_share"),
             (lambda d: terms(d).update(terms=["Best", ""]), "list of words"),
-            (lambda d: terms(d).update(terms_ja_note="Japanese words"), "StoreGate's own"),
+            (lambda d: terms(d).update(terms_ja_note="Japanese words"), "Launch Tower's own"),
             (lambda d: terms(d).pop("applies_to"), "applies_to"),
             (lambda d: feature(d).update(size=[1024, "500"]), "two whole pixels"),
             (lambda d: feature(d).update(verified_on=day(3)), "in the future"),

@@ -11,7 +11,7 @@ shift 2
 executable="$bundle/Contents/MacOS/StoreGate"
 state_root="$(cd "${STOREGATE_UI_STATE_ROOT:-${TMPDIR:-/private/tmp}}" && pwd -P)"
 if [[ ! -x "$executable" || "$state_root" == / || "$workspace" != "$state_root/"* ]]; then
-  printf 'Use a StoreGate test build and an isolated data directory under %s.\n' "$state_root" >&2
+  printf 'Use a Launch Tower test build and an isolated data directory under %s.\n' "$state_root" >&2
   exit 2
 fi
 if [[ "$bundle" != "$state_root/"* ]]; then
@@ -53,16 +53,16 @@ cleanup() {
   wait "$test_pid" 2>/dev/null || true
   after="$(storegate_pids)"
   if [[ "$before" == "$after" ]]; then
-    printf 'Test StoreGate exited. Existing StoreGate PIDs are unchanged.\n'
+    printf 'Test Launch Tower exited. Existing Launch Tower PIDs are unchanged.\n'
   else
-    printf 'Test PID %s exited. StoreGate PIDs before: [%s], after: [%s]\n' "$test_pid" "$before" "$after" >&2
+    printf 'Test PID %s exited. Launch Tower PIDs before: [%s], after: [%s]\n' "$test_pid" "$before" "$after" >&2
   fi
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-printf 'Test StoreGate PID: %s\n' "$test_pid"
+printf 'Test Launch Tower PID: %s\n' "$test_pid"
 if (( $# )); then
   "$@" "$test_pid"
 else

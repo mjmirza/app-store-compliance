@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-12",
-  "description": "Which dependency (Gradle, version catalog, pubspec, package.json, manifest permission) changes which store declaration. Each rule names the pattern StoreGate looks for, the declaration answers it points to, and the operator pages it was read from with the day. Only what a page states is written as a fact. The Play data category for a collected item is StoreGate's reading of Google's own list, because the SDK pages tell the developer to map items to categories with Android's data types guide. A hit is evidence that a declaration may be needed; finding nothing proves nothing.",
+  "description": "Which dependency (Gradle, version catalog, pubspec, package.json, manifest permission) changes which store declaration. Each rule names the pattern Launch Tower looks for, the declaration answers it points to, and the operator pages it was read from with the day. Only what a page states is written as a fact. The Play data category for a collected item is Launch Tower's reading of Google's own list, because the SDK pages tell the developer to map items to categories with Android's data types guide. A hit is evidence that a declaration may be needed; finding nothing proves nothing.",
   "rules": [
     {
       "id": "MLKIT-GENAI",
@@ -38,7 +38,7 @@
         {
           "url": "https://developers.google.com/ml-kit/android-data-disclosure",
           "verified_on": "2026-12-12",
-          "note": "ML Kit Android SDK のデータ開示ページ（最終更新 2026-07-15）。全機能で収集する項目と、GenAI の機能（genai-prompt ほか）で収集する項目を読んだ。ページは各項目の Play のデータ種類への対応を示さず、Android の「データの種類」のガイドで決めるよう述べる。StoreGate の data_types は、その対応を StoreGate が読んだ結果。"
+          "note": "ML Kit Android SDK のデータ開示ページ（最終更新 2026-07-15）。全機能で収集する項目と、GenAI の機能（genai-prompt ほか）で収集する項目を読んだ。ページは各項目の Play のデータ種類への対応を示さず、Android の「データの種類」のガイドで決めるよう述べる。Launch Tower の data_types は、その対応を Launch Tower が読んだ結果。"
         },
         {
           "url": "https://support.google.com/googleplay/android-developer/answer/13985936",
@@ -115,7 +115,7 @@
         {
           "url": "https://developers.google.com/admob/android/privacy/play-data-disclosure",
           "verified_on": "2026-12-12",
-          "note": "Google Mobile Ads SDK (Legacy) のデータ開示ページ（最終更新 2026-12-11、SDK 25.5.0）。自動で収集・共有する項目と、広告IDの収集はマニフェストで止められるという記述を読んだ。tracking は StoreGate の判断（ページは述べない）なので、判断材料として示すだけ。"
+          "note": "Google Mobile Ads SDK (Legacy) のデータ開示ページ（最終更新 2026-12-11、SDK 25.5.0）。自動で収集・共有する項目と、広告IDの収集はマニフェストで止められるという記述を読んだ。tracking は Launch Tower の判断（ページは述べない）なので、判断材料として示すだけ。"
         }
       ]
     },
@@ -267,7 +267,7 @@
   },
   "content_rating_conditions": {
     "status": "unverified",
-    "note": "Play Console Help「Content rating requirements for apps, games, and the ads served on both」(answer 9859655) は 2026-12-12 に読んだ。質問票の手順（連絡先メール、カテゴリ、質問への回答、Summary の確認と Submit）は載るが、「オンラインコンテンツ」「ユーザー間のやり取り」に関する個々の質問の名前と文言は載っていない。IARC側の質問文は読めていない。そのため StoreGate は項目名を断定せず、依存から分かる事実（任意のURLと通信する、AIが文章を作る）を本人に示し、画面の質問文を読んで答えさせる。",
+    "note": "Play Console Help「Content rating requirements for apps, games, and the ads served on both」(answer 9859655) は 2026-12-12 に読んだ。質問票の手順（連絡先メール、カテゴリ、質問への回答、Summary の確認と Submit）は載るが、「オンラインコンテンツ」「ユーザー間のやり取り」に関する個々の質問の名前と文言は載っていない。IARC側の質問文は読めていない。そのため Launch Tower は項目名を断定せず、依存から分かる事実（任意のURLと通信する、AIが文章を作る）を本人に示し、画面の質問文を読んで答えさせる。",
     "source_url": "https://support.google.com/googleplay/android-developer/answer/9859655"
   }
 }

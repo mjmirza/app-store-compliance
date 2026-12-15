@@ -40,7 +40,7 @@
       "reason": "ベトナムでオンラインゲームを配信するには、当局の許可の書類と、定められた情報の表示が必要です。",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/6223646",
       "verified_on": "2026-12-08",
-      "source_note": "Read from Play Console Help. The page says 'online electronic game'; StoreGate treats any game as meeting it. Decree 147/2024/ND-CP itself was not read."
+      "source_note": "Read from Play Console Help. The page says 'online electronic game'; Launch Tower treats any game as meeting it. Decree 147/2024/ND-CP itself was not read."
     },
     {
       "id": "GOOGLE-BR-MERCHANT-VERIFICATION",

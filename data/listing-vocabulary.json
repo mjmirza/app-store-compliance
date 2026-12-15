@@ -1,13 +1,13 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-15",
-  "description": "Words scripts/metadata-audit.py looks for in a store listing, in English and Japanese. The rules are the stores' own (each source names the page and the day it was read). The words are StoreGate's own selection from those rules, not a store's list: a hit is a finding for the person to look at, and finding nothing proves nothing. Text is matched after NFKC and lower-casing, so full-width letters and digits count. An ASCII word must stand alone (no ASCII letter or digit next to the end that is a letter or digit). A Japanese word may sit inside a longer phrase, so a Japanese entry is a compound that rarely means anything else (対応予定, not 予定).",
+  "description": "Words scripts/metadata-audit.py looks for in a store listing, in English and Japanese. The rules are the stores' own (each source names the page and the day it was read). The words are Launch Tower's own selection from those rules, not a store's list: a hit is a finding for the person to look at, and finding nothing proves nothing. Text is matched after NFKC and lower-casing, so full-width letters and digits count. An ASCII word must stand alone (no ASCII letter or digit next to the end that is a letter or digit). A Japanese word may sit inside a longer phrase, so a Japanese entry is a compound that rarely means anything else (対応予定, not 予定).",
   "sources": {
     "apple-2.3": {
       "title": "App Review Guidelines 2.3 Accurate Metadata",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-13",
-      "source_note": "Read on Apple's own page: metadata, including the description, screenshots and previews, must accurately reflect the app's core experience. A promise of a feature the build does not have is StoreGate's reading of that rule."
+      "source_note": "Read on Apple's own page: metadata, including the description, screenshots and previews, must accurately reflect the app's core experience. A promise of a feature the build does not have is Launch Tower's reading of that rule."
     },
     "apple-2.3.7": {
       "title": "App Review Guidelines 2.3.7",
@@ -34,7 +34,7 @@
       "source_note": "The original text of 3.1.2 was not read on 2026-12-13. These words only widen the existing trigger of APPLE-3.1.2-MISLEADING-PRICING to Japanese; they state no new requirement."
     },
     "storegate": {
-      "title": "StoreGate's own selection",
+      "title": "Launch Tower's own selection",
       "status": "unverified",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "source_note": "No store page read on 2026-12-13 names profanity in metadata. These words keep the existing APPLE-2.3-CURSE-WORD check and add Japanese; they state no store rule."
