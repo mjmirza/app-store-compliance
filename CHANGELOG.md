@@ -209,6 +209,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 ### Fixed
 
 - `check-delivery-ui.sh` failed with "保存後にシートが閉じません" on a Mac because the GUI check waited only 5.6 seconds for a sheet to close after a save. The wait is now 48 seconds. With that change the whole GUI check passed on an arm64 Mac (intake save and reopen, preflight, invitation, QA history, approval packet). Why a save takes longer than 5.6 seconds there is not yet known.
+- `check-delivery-ui.sh` stopped with "UI項目が見つかりません launch-tower-fixture/ios/1.0.12/108/production#test", and, behind that, with "UI項目が見つかりません packet-content" in a copy made by `git archive`. Two causes, both in the check. A release on the production track now opens on the production phase until test delivery is started (`default_phase`), so the launch tower of the fixture's iOS release is `#production`, not `#test`. And the check gave the fixture app the repository it was run from as its source; the engine needs Git-managed source (a `HEAD` commit) to build the approval packet, so a copy without `.git` failed there. The check now makes a small Git repository of its own inside its isolated folder and uses that. The app is unchanged.
 - The Mac app did not copy `appleauth.py` into its bundle, so `storegate.py` failed on import (`No module named 'appleauth'`) and every command the app runs stopped working. `desktop/build.sh` now copies it, and `test_bundle.py` fails when any module the engine imports is missing from that list.
 
 ### Added
