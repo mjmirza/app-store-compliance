@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-13",
   "description": "Which cross-platform package needs which iOS purpose string (NS...UsageDescription), read from each package's own page: its README on GitHub or npm, pub.dev, docs.expo.dev or capacitorjs.com. The guard reads this table for Flutter, React Native, Expo and Capacitor apps and reports a package whose required purpose string is not declared with a non-empty value. page_says is what the page asks: required (no condition), or conditional (the condition is quoted in our own words). A conditional key is checked only when its trigger, a call the condition names, appears in the app's own code; one with no trigger is listed and never checked. keys is a group: the guard reports only when none of the group's keys is declared, so a partial set is still for the person to check. Expo plugin options (expo_options) count as declared only in a managed Expo app. The guard checks only the capabilities named in checked_capabilities; other keys are recorded and not checked yet. A package that is not listed is not checked, and this list is not complete: finding nothing proves nothing.",
   "checked_capabilities": ["camera", "location", "photos", "contacts"],

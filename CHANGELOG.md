@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Upstream sync
+
+- Data, documents and audit scripts from upstream `mjmirza/app-store-compliance` up to `ad37ccf` (2.5.7): the merged regulatory deadlines, rejection patterns and detection recipes, the Korea Google Play outside payment date of 31 December 2026, and the listing audit, release audit and installer changes, including Kiro. The upstream plugin marketplace files (`directory/`, `skills/`, `.claude-plugin/`, `.codex-plugin/`, `.agents/`) are not taken, because they publish the plugin under the upstream name. The guard changes of the same releases follow in a separate change.
+
 ### Regulatory
 
 - Australia, re-read on 12 December 2026. The automated decision-making disclosure (APP 1.7 to 1.9) is in force since 10 December 2026. The Children's Online Privacy Code was registered that day and commences on 10 December 2027, so the deadline entry and the ruling register now carry 2027. `docs/GLOBAL-REGULATORY-2026.md` section 3.2 carries both rules.

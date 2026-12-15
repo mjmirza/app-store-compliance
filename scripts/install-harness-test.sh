@@ -23,6 +23,7 @@ cfg() {
     grok) echo "$H/.grok/hooks/app-store-compliance.json" ;;
     qwen) echo "$H/.qwen/settings.json" ;;
     kimi) echo "$H/.kimi-code/config.toml" ;;
+    kiro) echo "$H/.kiro/hooks/app-store-compliance.json" ;;
     droid) echo "$H/.factory/hooks.json" ;;
     auggie) echo "$H/.augment/settings.json" ;;
     windsurf) echo "$H/.codeium/windsurf/hooks.json" ;;
@@ -34,8 +35,13 @@ gdir() {  # where each tool's guard lands
     auggie) echo "$H/.augment/hooks" ;; windsurf) echo "$H/.codeium/windsurf/hooks" ;; *) echo "$H/.$1/hooks" ;;
   esac
 }
+skdir() {  # where each tool's skill lands. Kiro loads skills only from ~/.kiro/skills
+  if [ "$1" = "kiro" ]; then echo "$H/.kiro/skills/app-store-compliance"; else echo "$H/.agents/skills/app-store-compliance"; fi
+}
 count() {  # how many hook entries point at the guard
-  if [ "$1" = "kimi" ]; then grep -c "storegate-guard.sh" "$(cfg kimi)" 2>/dev/null || true; return; fi
+  if [ "$1" = "kimi" ] || [ "$1" = "kiro" ]; then
+    if [ -f "$(cfg "$1")" ]; then grep -c "storegate-guard.sh" "$(cfg "$1")" 2>/dev/null || true; else echo 0; fi; return
+  fi
   python3 - "$1" "$(cfg "$1")" <<'PY'
 import json, sys
 tool, path = sys.argv[1], sys.argv[2]
@@ -55,13 +61,13 @@ print(n)
 PY
 }
 
-for t in codex gemini opencode cursor copilot grok qwen kimi droid auggie windsurf; do
+for t in codex gemini opencode cursor copilot grok qwen kimi kiro droid auggie windsurf; do
   # 1 a fresh install verifies itself end to end
   fresh
   OUT="$(run --tool "$t")"; RC=$?
-  [ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^Install verified\." && ok "$t fresh install verifies" || { bad "$t fresh install verifies (rc=$RC)"; echo "$OUT" | tail -15; }
+  [ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && ok "$t fresh install verifies" || { bad "$t fresh install verifies (rc=$RC)"; echo "$OUT" | tail -15; }
   [ -x "$(gdir "$t")/storegate-guard.sh" ] && ok "$t guard is installed and executable" || bad "$t guard is installed and executable"
-  [ -f "$H/.agents/skills/app-store-compliance/SKILL.md" ] && [ -f "$H/.agents/skills/app-store-compliance/VERSION" ] && ok "$t shared skill and version installed" || bad "$t shared skill and version installed"
+  [ -f "$(skdir "$t")/SKILL.md" ] && [ -f "$(skdir "$t")/VERSION" ] && ok "$t shared skill and version installed" || bad "$t shared skill and version installed"
   if [ "$t" != "opencode" ]; then
     [ "$(count "$t")" = "1" ] && ok "$t hook registered once" || bad "$t hook registered once (got $(count "$t"))"
     BEFORE="$(cat "$(cfg "$t")")"; run --tool "$t" >/dev/null
@@ -70,13 +76,13 @@ for t in codex gemini opencode cursor copilot grok qwen kimi droid auggie windsu
     grep -q 'tool.execute.before' "$(cfg "$t")" && ok "$t plugin written" || bad "$t plugin written"
     # OpenCode before 1.0 loads plugin/, current OpenCode loads plugins/. Both must carry it.
     cmp -s "$(cfg "$t")" "$H/.config/opencode/plugin/app-store-compliance.js" && ok "$t plugin also in the plugin/ folder older OpenCode reads" || bad "$t plugin also in the plugin/ folder older OpenCode reads"
-    echo "$OUT" | grep -q "the plugin stops a submit command" && ok "$t plugin blocks a submit command in node" || bad "$t plugin blocks a submit command in node"
+    grep -q "the plugin stops a submit command" <<<"$OUT" && ok "$t plugin blocks a submit command in node" || bad "$t plugin blocks a submit command in node"
   fi
   # 2 doctor passes, and fails after uninstall
   OUT="$(run --tool "$t" doctor)"; RC=$?
   [ "$RC" -eq 0 ] && ok "$t doctor passes" || bad "$t doctor passes (rc=$RC)"
   run --tool "$t" uninstall >/dev/null
-  [ ! -e "$H/.agents/skills/app-store-compliance" ] && ok "$t uninstall removes the shared skill when no tool is left" || bad "$t uninstall removes the shared skill when no tool is left"
+  [ ! -e "$(skdir "$t")" ] && ok "$t uninstall removes the shared skill when no tool is left" || bad "$t uninstall removes the shared skill when no tool is left"
   if [ "$t" = "opencode" ]; then
     [ ! -e "$(cfg "$t")" ] && [ ! -e "$H/.config/opencode/plugin/app-store-compliance.js" ] && ok "$t uninstall removes the plugin from both folders" || bad "$t uninstall removes the plugin from both folders"
   else
@@ -131,6 +137,69 @@ run --tool grok >/dev/null; run --tool grok doctor >/dev/null; RC=$?
 python3 -c 'import json,sys; g=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"]; sys.exit(0 if [x["matcher"] for x in g]==["Bash|run_terminal_command|run_terminal_cmd|bash|monitor"] else 1)' "$(cfg grok)" && [ "$RC" -eq 0 ] && [ "$(count grok)" = "1" ] \
   && ok "grok install repairs a Bash-only matcher once and doctor then passes" || bad "grok install repairs a Bash-only matcher once and doctor then passes (rc=$RC entries=$(count grok))"
 
+# 2b3 Kiro writes a standalone v1 hook file whose matcher covers every Kiro shell tool, keeping any other hook
+fresh; mkdir -p "$H/.kiro/hooks"
+printf '{\n  "version": "v1",\n  "hooks": [\n    {"name": "my-lint", "trigger": "PreToolUse", "matcher": "read", "action": {"type": "command", "command": "npm run lint"}}\n  ]\n}\n' > "$(cfg kiro)"
+run --tool kiro >/dev/null
+python3 -c 'import json,re,sys
+d=json.load(open(sys.argv[1])); assert d["version"]=="v1"
+names=[h["name"] for h in d["hooks"]]; assert "my-lint" in names, names
+h=[x for x in d["hooks"] if x["name"]=="app-store-compliance"][0]
+m=h["matcher"]
+assert h["trigger"]=="PreToolUse" and h["action"]["type"]=="command" and h["timeout"]==120 and h["enabled"] is True
+sys.exit(0 if all(re.fullmatch(m,t) for t in ("shell","execute_bash","execute_pwsh","execute_cmd")) else 1)' "$(cfg kiro)" \
+  && ok "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook" || bad "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook"
+KLOG="$WORK/kiro-payload$RANDOM.json"; KG="$(gdir kiro)/app-store-compliance-guard.sh"; cp "$KG" "$WORK/kiro-guard.bak"
+printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$KLOG" "$KLOG" > "$KG"
+run --tool kiro doctor >/dev/null
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("hook_event_name")=="PreToolUse" and d.get("tool_name") in ("shell","execute_bash","execute_pwsh","execute_cmd") and "command" in d.get("tool_input",{}) else 1)' "$KLOG" 2>/dev/null \
+  && ok "kiro doctor feeds a PreToolUse payload named for a Kiro shell tool" || bad "kiro doctor feeds a PreToolUse payload named for a Kiro shell tool"
+cp "$WORK/kiro-guard.bak" "$KG"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); [x for x in d["hooks"] if x["name"]=="app-store-compliance"][0]["matcher"]="^shell$"; json.dump(d,open(p,"w"))' "$(cfg kiro)"
+run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 1 ] && ok "kiro doctor fails on a matcher that misses a shell tool" || bad "kiro doctor fails on a matcher that misses a shell tool (rc=$RC)"
+run --tool kiro >/dev/null; run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && [ "$(count kiro)" = "1" ] && ok "kiro install repairs a narrowed matcher once and doctor then passes" || bad "kiro install repairs a narrowed matcher once and doctor then passes (rc=$RC entries=$(count kiro))"
+
+# 2b4 Kiro loads skills only from ~/.kiro/skills, so a Kiro install puts the skill there and nowhere else
+fresh; run --tool kiro >/dev/null
+[ -f "$H/.kiro/skills/app-store-compliance/SKILL.md" ] && [ ! -e "$H/.agents/skills/app-store-compliance" ] \
+  && ok "kiro installs the skill into ~/.kiro/skills, where Kiro loads it" || bad "kiro installs the skill into ~/.kiro/skills, where Kiro loads it"
+
+# 2b5 Kiro selectors and a disabled timeout are valid. Doctor passes on them and install keeps them and the person's fields
+kiro_set() {  # $1 a python statement on h, our hook entry
+  python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); h=[x for x in d["hooks"] if x["name"]=="app-store-compliance"][0]; exec(sys.argv[2]); json.dump(d,open(p,"w"))' "$(cfg kiro)" "$1"
+}
+kiro_get() {  # prints our entry's value for key $1 as JSON
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); h=[x for x in d["hooks"] if x["name"]=="app-store-compliance"][0]; print(json.dumps(h.get(sys.argv[2])))' "$(cfg kiro)" "$1"
+}
+for m in shell @builtin '*' 'execute_.*|shell' '?*' 'shell|execute_' 'execute_'; do  # Kiro matches a regex anywhere in the tool ID
+  fresh; run --tool kiro >/dev/null
+  kiro_set "h['matcher']='$m'; h['description']='mine'"
+  run --tool kiro doctor >/dev/null; RC=$?
+  [ "$RC" -eq 0 ] && ok "kiro doctor accepts the matcher $m" || bad "kiro doctor accepts the matcher $m (rc=$RC)"
+  run --tool kiro >/dev/null
+  [ "$(kiro_get matcher)" = "\"$m\"" ] && [ "$(kiro_get description)" = '"mine"' ] && [ "$(count kiro)" = "1" ] \
+    && ok "kiro install keeps the matcher $m and the person's own fields" || bad "kiro install keeps the matcher $m and the person's own fields (matcher=$(kiro_get matcher))"
+done
+fresh; run --tool kiro >/dev/null
+kiro_set "h['matcher']='read'"
+run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 1 ] && ok "kiro doctor fails on a matcher no shell tool ID contains" || bad "kiro doctor fails on a matcher no shell tool ID contains (rc=$RC)"
+fresh; run --tool kiro >/dev/null
+kiro_set "h['timeout']=0"
+run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && ok "kiro doctor accepts timeout 0, which disables Kiro's timeout" || bad "kiro doctor accepts timeout 0, which disables Kiro's timeout (rc=$RC)"
+run --tool kiro >/dev/null
+[ "$(kiro_get timeout)" = "0" ] && ok "kiro install keeps timeout 0" || bad "kiro install keeps timeout 0 (got $(kiro_get timeout))"
+# a broken entry of ours is repaired in place: only the fields that stop it change
+kiro_set "h['timeout']=30; h['enabled']=False; h['matcher']='^read$'; h['description']='mine'"
+run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 1 ] && ok "kiro doctor fails on a short timeout, a disabled hook and a matcher that skips the shell" || bad "kiro doctor fails on a short timeout, a disabled hook and a matcher that skips the shell (rc=$RC)"
+run --tool kiro >/dev/null; run --tool kiro doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && [ "$(kiro_get timeout)" = "120" ] && [ "$(kiro_get enabled)" = "true" ] && [ "$(kiro_get description)" = '"mine"' ] && [ "$(count kiro)" = "1" ] \
+  && ok "kiro install repairs a broken entry in place and keeps the person's fields" || bad "kiro install repairs a broken entry in place and keeps the person's fields (rc=$RC)"
+
 # 2c Droid keeps using settings.json when its hooks live there, and never shadows them with a new hooks.json
 fresh; mkdir -p "$H/.factory"
 printf '{"model":"x","hooks":{"PostToolUse":[{"matcher":"Edit","hooks":[{"type":"command","command":"fmt"}]}]}}' > "$H/.factory/settings.json"
@@ -148,7 +217,7 @@ cp "$H/.kimi-code/config.toml" "$WORK/kimi-orig.toml"
 OUT="$(run --tool kimi)"; RC=$?
 [ "$RC" -eq 0 ] && grep -q '= "fixture-not-a-secret"' "$H/.kimi-code/config.toml" && python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); h=d["hooks"][0]; sys.exit(0 if h["event"]=="PreToolUse" and h["matcher"]=="^Bash$" and h["timeout"]==120 else 1)' "$H/.kimi-code/config.toml" \
   && ok "kimi appends a valid hook block and keeps the existing settings" || bad "kimi appends a valid hook block and keeps the existing settings (rc=$RC)"
-! echo "$OUT" | grep -q "fixture-not-a-secret" && ok "kimi install never prints the config contents" || bad "kimi install never prints the config contents"
+! grep -q "fixture-not-a-secret" <<<"$OUT" && ok "kimi install never prints the config contents" || bad "kimi install never prints the config contents"
 run --tool kimi >/dev/null
 [ "$(count kimi)" = "1" ] && ok "kimi a second run adds nothing" || bad "kimi a second run adds nothing"
 run --tool kimi uninstall >/dev/null
@@ -164,13 +233,13 @@ fresh; mkdir -p "$H/kimi-custom"; printf 'default_model = "k2"\n' > "$H/kimi-cus
 OUT="$(env -u QWEN_HOME -u CODEX_HOME -u XDG_CONFIG_HOME HOME="$H" KIMI_CODE_HOME="$H/kimi-custom" bash "$INSTALL" --tool kimi 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && grep -q "storegate-guard.sh" "$H/kimi-custom/config.toml" && [ ! -e "$H/.kimi-code/config.toml" ] && ok "kimi follows KIMI_CODE_HOME" || bad "kimi follows KIMI_CODE_HOME (rc=$RC)"
 OUT="$(env -u QWEN_HOME -u CODEX_HOME -u XDG_CONFIG_HOME HOME="$H" KIMI_CODE_HOME="$H/kimi-custom" bash "$INSTALL" --tool all 2>&1)"
-echo "$OUT" | grep -q "== kimi ==" && ok "auto discovery finds Kimi under KIMI_CODE_HOME" || bad "auto discovery finds Kimi under KIMI_CODE_HOME"
+grep -q "== kimi ==" <<<"$OUT" && ok "auto discovery finds Kimi under KIMI_CODE_HOME" || bad "auto discovery finds Kimi under KIMI_CODE_HOME"
 # 2d3 an inline hooks array cannot take a [[hooks]] block, so the file is left as it was and the block is shown
 fresh; mkdir -p "$H/.kimi-code"
 printf 'hooks = [{event = "PreToolUse", matcher = "^Bash$", command = "bash /other/check.sh", timeout = 120}]\ndefault_model = "k2"\n' > "$H/.kimi-code/config.toml"
 cp "$H/.kimi-code/config.toml" "$WORK/kimi-inline.toml"
 OUT="$(run --tool kimi)"; RC=$?
-[ "$RC" -ne 0 ] && cmp -s "$H/.kimi-code/config.toml" "$WORK/kimi-inline.toml" && echo "$OUT" | grep -q "\[\[hooks\]\]" && ok "kimi refuses an inline hooks array and changes nothing" || bad "kimi refuses an inline hooks array and changes nothing (rc=$RC)"
+[ "$RC" -ne 0 ] && cmp -s "$H/.kimi-code/config.toml" "$WORK/kimi-inline.toml" && grep -q "\[\[hooks\]\]" <<<"$OUT" && ok "kimi refuses an inline hooks array and changes nothing" || bad "kimi refuses an inline hooks array and changes nothing (rc=$RC)"
 
 # 2d4 an async handler runs in the background and cannot block, so doctor fails and install repairs it
 fresh; run --tool qwen >/dev/null
@@ -282,6 +351,42 @@ cp "$H/.kimi-code/config.toml" "$WORK/kimi-rep.toml"
 run --tool kimi >/dev/null; RC=$?
 [ "$RC" -ne 0 ] && cmp -s "$H/.kimi-code/config.toml" "$WORK/kimi-rep.toml" && ok "kimi refuses a block repair that would break the file" || bad "kimi refuses a block repair that would break the file (rc=$RC)"
 
+# Partial or duplicate managed markers cannot identify a block to edit.
+for markers in partial duplicate; do
+  for mode in install doctor uninstall; do
+    fresh; mkdir -p "$H/.kimi-code"
+    printf 'default_model = "fixture"\n# >>> app-store-compliance guard >>>\n' > "$(cfg kimi)"
+    if [ "$markers" = duplicate ]; then
+      printf '# <<< app-store-compliance guard <<<\n# >>> app-store-compliance guard >>>\n# <<< app-store-compliance guard <<<\n' >> "$(cfg kimi)"
+    fi
+    cp "$(cfg kimi)" "$WORK/kimi-markers.toml"
+    mkdir -p "$(gdir kimi)"
+    touch "$(gdir kimi)/app-store-compliance-guard.sh"
+    OUT="$(run --tool kimi "$mode")"; RC=$?
+    [ "$RC" -eq 1 ] && cmp -s "$(cfg kimi)" "$WORK/kimi-markers.toml" && [ -f "$(gdir kimi)/app-store-compliance-guard.sh" ] && ! ls "$(cfg kimi)".bak-* >/dev/null 2>&1 && ! grep -q 'Traceback' <<<"$OUT" && grep -q 'ambiguous managed hook markers' <<<"$OUT" \
+      && ok "kimi $mode preserves config with $markers markers without a traceback" || bad "kimi $mode preserves config with $markers markers (rc=$RC)"
+  done
+done
+
+# Indented marker comments are still valid TOML, so the block is still ours.
+fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "fixture"\n' > "$(cfg kimi)"
+run --tool kimi >/dev/null
+sed -i.tmp 's/^# \([<>]\{3\} app-store-compliance guard\)/  # \1/' "$(cfg kimi)" && rm -f "$(cfg kimi).tmp"
+grep -q '^  # >>> app-store-compliance guard' "$(cfg kimi)" || bad "kimi indented-marker fixture was not built"
+OUT="$(run --tool kimi)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(grep -c 'app-store-compliance-guard' "$(cfg kimi)")" -eq 1 ] && ok "kimi reinstall over indented markers keeps one hook" || bad "kimi reinstall over indented markers keeps one hook (rc=$RC)"
+run --tool kimi uninstall >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && ! grep -q 'app-store-compliance' "$(cfg kimi)" && ok "kimi uninstall removes a block with indented markers" || bad "kimi uninstall removes a block with indented markers (rc=$RC)"
+
+# A note after the closing marker is still valid TOML, so doctor and uninstall still find the block.
+fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "fixture"\n' > "$(cfg kimi)"
+run --tool kimi >/dev/null
+sed -i.tmp 's/^# <<< app-store-compliance guard <<</& # keep this block/' "$(cfg kimi)" && rm -f "$(cfg kimi).tmp"
+OUT="$(run --tool kimi)"; RC=$?
+[ "$RC" -eq 0 ] && ! grep -q 'ambiguous' <<<"$OUT" && ok "kimi reinstall accepts a note after the closing marker" || bad "kimi reinstall accepts a note after the closing marker (rc=$RC)"
+run --tool kimi uninstall >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && ! grep -q 'app-store-compliance-guard' "$(cfg kimi)" && ok "kimi uninstall removes a block with a note after its marker" || bad "kimi uninstall removes a block with a note after its marker (rc=$RC)"
+
 # 2d9 a Windows path in the Gemini audit command still gives valid TOML
 python3 -c '
 import sys, tomllib
@@ -299,9 +404,9 @@ printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></pl
 printf 'import Foundation\nlet privacyPolicy = "https://example.com/privacy"\n' > "$APPR/App.swift"
 BASELINE="$(env HOME="$H" bash agent-os/hooks/storegate-guard.sh "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
 OUT="$(run --tool copilot-repo)"; RC=$?
-[ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Pass --repo" && ok "copilot-repo without --repo exits 2 and says what to pass" || bad "copilot-repo without --repo exits 2 (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q "Pass --repo" <<<"$OUT" && ok "copilot-repo without --repo exits 2 and says what to pass" || bad "copilot-repo without --repo exits 2 (rc=$RC)"
 OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^Install verified\." && [ -x "$APPR/.github/hooks/storegate-guard.sh" ] \
+[ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && [ -x "$APPR/.github/hooks/storegate-guard.sh" ] \
   && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["hooks"]["preToolUse"][0]["bash"]=="bash ./.github/hooks/storegate-guard.sh" else 1)' "$APPR/.github/hooks/app-store-compliance.json" \
   && [ ! -e "$H/.agents" ] && ok "copilot-repo writes a relative hook into the repository and nothing in HOME" || { bad "copilot-repo writes a relative hook into the repository (rc=$RC)"; echo "$OUT" | tail -8; }
 AFTER="$(env HOME="$H" bash "$APPR/.github/hooks/storegate-guard.sh" "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
@@ -312,12 +417,12 @@ for p in scripts/validate-privacy-manifest.py scripts/android-target-sdk.py scri
   [ -f "$RP/$p" ] && ok "copilot-repo includes $p" || bad "copilot-repo includes $p"
 done
 OUT="$(run --tool copilot-repo --repo "$APPR" doctor)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q 'validator-only privacy manifest fixture' \
+[ "$RC" -eq 0 ] && grep -q 'validator-only privacy manifest fixture' <<<"$OUT" \
   && ok "copilot-repo doctor proves the validator-only fixture through the registered hook" || bad "copilot-repo doctor proves the validator-only fixture (rc=$RC)"
 for p in scripts/validate-privacy-manifest.py scripts/android-target-sdk.py data/regulatory-deadlines.json; do
   mv "$RP/$p" "$WORK/missing-payload"
   OUT="$(run --tool copilot-repo --repo "$APPR" doctor)"; RC=$?
-  [ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'payload is incomplete' \
+  [ "$RC" -eq 1 ] && grep -q 'payload is incomplete' <<<"$OUT" \
     && ok "copilot-repo doctor rejects missing $p" || bad "copilot-repo doctor rejects missing $p (rc=$RC)"
   mv "$WORK/missing-payload" "$RP/$p"
 done
@@ -328,7 +433,7 @@ mv "$WORK/repo-payload" "$RP"
 cp "$RP/scripts/validate-privacy-manifest.py" "$WORK/manifest-validator.py"
 printf '#!/usr/bin/env python3\nraise SystemExit(0)\n' > "$RP/scripts/validate-privacy-manifest.py"
 OUT="$(run --tool copilot-repo --repo "$APPR" doctor)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'did not block and report the validator-only' \
+[ "$RC" -eq 1 ] && grep -q 'did not block and report the validator-only' <<<"$OUT" \
   && ok "copilot-repo doctor detects a validator that silently skips the critical manifest" || bad "copilot-repo doctor detects a no-op validator (rc=$RC)"
 mv "$WORK/manifest-validator.py" "$RP/scripts/validate-privacy-manifest.py"
 # The checkout and both installed Copilot payload forms must find the same validator-only critical rule.
@@ -418,7 +523,7 @@ fresh; APPR="$WORK/symlink-apprepo$RANDOM"; mkdir -p "$APPR/.github/hooks" "$WOR
 printf 'private user contents\n' > "$WORK/user-payload/keep.txt"
 ln -s "$WORK/user-payload" "$APPR/.github/hooks/storegate"
 OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q 'must not be a symlink' \
+[ "$RC" -eq 1 ] && grep -q 'must not be a symlink' <<<"$OUT" \
   && [ "$(cat "$WORK/user-payload/keep.txt")" = 'private user contents' ] \
   && [ "$(find "$WORK/user-payload" -type f | wc -l | tr -d ' ')" = 1 ] \
   && [ ! -e "$APPR/.github/hooks/storegate-guard.sh" ] \
@@ -479,23 +584,43 @@ run --tool kimi >/dev/null; run --tool kimi doctor >/dev/null; RC=$?
 for body in '{"hooks": [broken' '{"permissions":{"deny":["x"]},"permissions":{"allow":["x"]}}'; do
   fresh; mkdir -p "$H/.codex"; printf '%s' "$body" > "$H/.codex/hooks.json"
   OUT="$(run --tool codex)"; RC=$?
-  [ "$RC" -ne 0 ] && [ "$(cat "$H/.codex/hooks.json")" = "$body" ] && echo "$OUT" | grep -q "Merge this into" && ok "an unsafe codex config is left untouched and a manual block is printed" || bad "an unsafe codex config is left untouched (rc=$RC)"
+  [ "$RC" -ne 0 ] && [ "$(cat "$H/.codex/hooks.json")" = "$body" ] && grep -q "Merge this into" <<<"$OUT" && ok "an unsafe codex config is left untouched and a manual block is printed" || bad "an unsafe codex config is left untouched (rc=$RC)"
+done
+
+# A failed hook removal must leave the guard, skill and ownership files in place.
+for config in '{ incomplete' '{"hooks":{"PreToolUse":{}}}'; do
+  fresh; mkdir -p "$H/.codex/hooks" "$H/.agents/skills/app-store-compliance"
+  printf '%s\n' "$config" > "$(cfg codex)"
+  guard="$(gdir codex)/app-store-compliance-guard.sh"
+  printf '#!/bin/bash\nexit 2\n' > "$guard"; chmod +x "$guard"
+  printf 'codex\t%s\n' "$guard" > "$H/.agents/skills/app-store-compliance/.guards"
+  OUT="$(run --tool codex uninstall)"; RC=$?
+  [ "$RC" -eq 1 ] && [ "$config" = "$(cat "$(cfg codex)")" ] && [ -x "$guard" ] && grep -qF "$guard" "$H/.agents/skills/app-store-compliance/.guards" && ! grep -q '^Removed' <<<"$OUT" \
+    && ok "codex keeps its payload when uninstall cannot remove its hook ($config)" || bad "codex keeps its payload when uninstall cannot remove its hook ($config, rc=$RC)"
 done
 
 # 6 the installed guard finds the deadline list and the manifest validator in the shared skill
 fresh; run --tool codex >/dev/null
 APP="$WORK/app$RANDOM"; mkdir -p "$APP/App"; printf '<plist><dict></dict></plist>' > "$APP/App/Info.plist"; printf 'import UIKit\n' > "$APP/App/A.swift"
 OUT="$(env HOME="$H" bash "$H/.codex/hooks/storegate-guard.sh" "$APP" 2>&1)"
-echo "$OUT" | grep -q "Regulatory Compliance Deadline Status" && ok "the codex guard finds the deadline list in ~/.agents/skills" || bad "the codex guard finds the deadline list in ~/.agents/skills"
+grep -q "Regulatory Compliance Deadline Status" <<<"$OUT" && ok "the codex guard finds the deadline list in ~/.agents/skills" || bad "the codex guard finds the deadline list in ~/.agents/skills"
 
 # 6b release-audit.py run from the shared skill finds the guard installed under the tool's own folder
 fresh; run --tool codex >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
-echo "$OUT" | grep -qF "Guard. $H/.codex/hooks/storegate-guard.sh" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
+grep -qF "Guard. $H/.codex/hooks/storegate-guard.sh" <<<"$OUT" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
 run --tool gemini >/dev/null; run --tool codex uninstall >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
-echo "$OUT" | grep -qF "Guard. $H/.gemini/hooks/storegate-guard.sh" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
+grep -qF "Guard. $H/.gemini/hooks/storegate-guard.sh" <<<"$OUT" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
 rm -rf "$APP"
+
+# A preview rejects configs the matching install would not edit, without modifying them.
+fresh; mkdir -p "$H/.codex"
+printf '{"hooks":{"PreToolUse":{}}}\n' > "$(cfg codex)"
+BEFORE="$(cat "$(cfg codex)")"
+OUT="$(run --tool codex --dry-run)"; RC=$?
+[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$(cfg codex)")" ] && [ ! -e "$(gdir codex)" ] && [ ! -e "$H/.agents" ] && grep -q 'unexpected shape' <<<"$OUT" \
+  && ok "codex dry run returns failure for a rejected config and writes nothing" || bad "codex dry run returns failure for a rejected config and writes nothing (rc=$RC)"
 
 # 7 the audit command points at the installed paths, and the Gemini command is valid TOML
 fresh; run --tool gemini >/dev/null; run --tool opencode >/dev/null
@@ -505,10 +630,10 @@ python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); sys.exit
 # 8 --tool all installs into every tool it finds, and only those
 fresh; mkdir -p "$H/.codex" "$H/.cursor"
 OUT="$(run --tool all)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^Found. codex cursor$" && [ "$(count codex)" = "1" ] && [ "$(count cursor)" = "1" ] && [ ! -e "$H/.gemini" ] && [ ! -e "$H/.claude" ] \
+[ "$RC" -eq 0 ] && grep -q "^Found. codex cursor$" <<<"$OUT" && [ "$(count codex)" = "1" ] && [ "$(count cursor)" = "1" ] && [ ! -e "$H/.gemini" ] && [ ! -e "$H/.claude" ] \
   && ok "--tool all installs into the found tools only" || { bad "--tool all installs into the found tools only (rc=$RC)"; echo "$OUT" | head -5; }
 fresh; OUT="$(run --tool all)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "No supported AI coding tool" && ok "--tool all with no tool says so" || bad "--tool all with no tool says so (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q "No supported AI coding tool" <<<"$OUT" && ok "--tool all with no tool says so" || bad "--tool all with no tool says so (rc=$RC)"
 
 # 8b Qwen reads $QWEN_HOME/settings.json when QWEN_HOME is set, so install, doctor, uninstall and --tool all follow it
 fresh; Q="$WORK/qhome$RANDOM"; mkdir -p "$Q"
@@ -522,7 +647,7 @@ qrun --tool qwen uninstall >/dev/null
 ! grep -q "storegate-guard.sh" "$Q/settings.json" 2>/dev/null && ok "qwen uninstall edits \$QWEN_HOME/settings.json" || bad "qwen uninstall edits \$QWEN_HOME/settings.json"
 fresh; Q="$WORK/qhome$RANDOM"; mkdir -p "$Q"
 OUT="$(qrun --tool all --dry-run)"; RC=$?
-echo "$OUT" | grep -q "^Found. qwen$" && ok "--tool all finds qwen through \$QWEN_HOME" || bad "--tool all finds qwen through \$QWEN_HOME (rc=$RC)"
+grep -q "^Found. qwen$" <<<"$OUT" && ok "--tool all finds qwen through \$QWEN_HOME" || bad "--tool all finds qwen through \$QWEN_HOME (rc=$RC)"
 
 # 8c two installs of one tool, in two config folders, each own the shared skill
 fresh; CA="$WORK/codexa$RANDOM"; CB="$WORK/codexb$RANDOM"; mkdir -p "$CA" "$CB"
@@ -537,7 +662,7 @@ crun "$CA" --tool codex uninstall >/dev/null
 # 8d --tool all expands a QWEN_HOME written with a Windows tilde, as the installer does
 fresh; mkdir -p "$H/qwen-config"
 OUT="$(env -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR QWEN_HOME='~\qwen-config' HOME="$H" bash "$INSTALL" --tool all --dry-run 2>&1)"
-echo "$OUT" | grep -q "^Found. qwen$" && ok "--tool all finds a QWEN_HOME written as ~\folder" || bad "--tool all finds a QWEN_HOME written as ~\folder"
+grep -q "^Found. qwen$" <<<"$OUT" && ok "--tool all finds a QWEN_HOME written as ~\folder" || bad "--tool all finds a QWEN_HOME written as ~\folder"
 
 # 8e Kimi keeps CRLF line endings byte for byte through install and uninstall
 fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "k2"\r\n\r\n' > "$H/.kimi-code/config.toml"; cp "$H/.kimi-code/config.toml" "$WORK/kimi-crlf.toml"
@@ -567,19 +692,64 @@ await a["tool.execute.before"]({ tool: "bash" }, out); await b["tool.execute.bef
 ' "$(cfg opencode)" "$H/.config/opencode/plugin/app-store-compliance.js" "$H" 2>/dev/null
   [ "$(wc -l < "$H/count" | tr -d ' ')" = "1" ] && ok "opencode checks a call once with both plugin folders loaded" || bad "opencode checks a call once with both plugin folders loaded ($(wc -l < "$H/count" 2>/dev/null))"
 else ok "opencode double-load check skipped, node not installed"; fi
+# A same-named local OpenCode plug-in belongs to the user, including in the legacy folder.
+for plugdir in plugin plugins; do
+  fresh
+  foreign="$H/.config/opencode/$plugdir/app-store-compliance.js"
+  mkdir -p "$(dirname "$foreign")"
+  printf 'export const LocalPlugin = () => ({});\n' > "$foreign"
+  cp "$foreign" "$WORK/local-plugin.js"
+  OUT="$(run --tool opencode)"; RC=$?
+  [ "$RC" -eq 1 ] && cmp -s "$foreign" "$WORK/local-plugin.js" && [ ! -e "$(gdir opencode)" ] && [ ! -e "$H/.agents" ] && grep -q 'not created by this installer' <<<"$OUT" \
+    && ok "opencode install leaves a local $plugdir file and payload alone" || bad "opencode install leaves a local $plugdir file and payload alone (rc=$RC)"
+  cp "$WORK/local-plugin.js" "$foreign"
+  run --tool opencode uninstall >/dev/null; RC=$?
+  [ "$RC" -eq 0 ] && cmp -s "$foreign" "$WORK/local-plugin.js" \
+    && ok "opencode uninstall preserves a local $plugdir file" || bad "opencode uninstall preserves a local $plugdir file (rc=$RC)"
+done
+
+# A plug-in path turned into a symlink is unlinked on uninstall, and the file it points to is kept.
+fresh; run --tool opencode >/dev/null
+plug="$(cfg opencode)"; moved="$WORK/moved-plugin.js"
+mv "$plug" "$moved" && ln -s "$moved" "$plug"
+run --tool opencode uninstall >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$plug" ] && [ ! -L "$plug" ] && [ -f "$moved" ] && ok "opencode uninstall unlinks a symlinked plugin and keeps its target" || bad "opencode uninstall unlinks a symlinked plugin and keeps its target (rc=$RC)"
+
+# A dotfile-managed symlink to the installer's own plugin still reinstalls and passes doctor.
+fresh; run --tool opencode >/dev/null
+plug="$(cfg opencode)"; kept="$WORK/dotfiles-plugin.js"
+cp "$plug" "$kept" && rm -f "$plug" && ln -s "$kept" "$plug"
+OUT="$(run --tool opencode)"; RC1=$?; run --tool opencode doctor >/dev/null; RC2=$?
+[ "$RC1" -eq 0 ] && [ "$RC2" -eq 0 ] && ! grep -q 'not created by this installer' <<<"$OUT" && ok "opencode accepts a symlink to its own plugin" || bad "opencode accepts a symlink to its own plugin (rc=$RC1/$RC2)"
+
+# An editor that saves the plugin with a byte order mark does not make it look user-owned.
+fresh; run --tool opencode >/dev/null
+plug="$(cfg opencode)"
+python3 -I -c 'import sys; p=sys.argv[1]; d=open(p,"rb").read(); open(p,"wb").write(bytes([239,187,191])+d)' "$plug"
+OUT="$(run --tool opencode 2>&1)"; RC1=$?; run --tool opencode doctor >/dev/null 2>&1; RC2=$?
+run --tool opencode uninstall >/dev/null 2>&1; RC3=$?
+[ "$RC1" -eq 0 ] && [ "$RC2" -eq 0 ] && [ "$RC3" -eq 0 ] && [ ! -e "$plug" ] && ! grep -q 'not created by this installer' <<<"$OUT" && ok "opencode treats its own plugin saved with a byte order mark as its own" || bad "opencode treats its own plugin saved with a byte order mark as its own (rc=$RC1/$RC2/$RC3)"
+
+# A directive the person added above the header, such as @ts-check, still leaves the plugin the installer's own.
+fresh; run --tool opencode >/dev/null
+plug="$(cfg opencode)"
+python3 -I -c 'import sys; p=sys.argv[1]; d=open(p).read(); open(p,"w").write("// @ts-check" + chr(10) + d)' "$plug"
+run --tool opencode uninstall >/dev/null 2>&1; RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$plug" ] && ok "opencode uninstall removes its own plugin after a directive was added above the header" || bad "opencode uninstall removes its own plugin after a directive was added above the header (rc=$RC)"
+
 # 8h a CRLF Kimi config reinstalls without a rewrite
 fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "k2"\r\n' > "$H/.kimi-code/config.toml"
 run --tool kimi >/dev/null; N1="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"; OUT="$(run --tool kimi)"; N2="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"
-[ "$N1" = "$N2" ] && echo "$OUT" | grep -q 'already registered' && ok "kimi a second run on a CRLF config changes nothing" || bad "kimi a second run on a CRLF config changes nothing ($N1 $N2)"
+[ "$N1" = "$N2" ] && grep -q 'already registered' <<<"$OUT" && ok "kimi a second run on a CRLF config changes nothing" || bad "kimi a second run on a CRLF config changes nothing ($N1 $N2)"
 # 8i without node the OpenCode install never says verified
 fresh; mkdir -p "$H/.config/opencode"
 NONODE="$WORK/nonode$RANDOM"; mkdir -p "$NONODE"; for b in bash sh python3 grep sed awk cat cp mv rm mkdir chmod dirname basename tr head tail find date ls env printf mktemp uname cmp wc sort; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NONODE/$b"; done
 OUT="$(env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR PATH="$NONODE" HOME="$H" bash "$INSTALL" --tool opencode 2>&1)"
-echo "$OUT" | grep -q 'not fully verified' && ! echo "$OUT" | grep -q '^Install verified' && ok "opencode without node says not fully verified" || bad "opencode without node says not fully verified"
+grep -q 'not fully verified' <<<"$OUT" && ! grep -q '^Install verified' <<<"$OUT" && ok "opencode without node says not fully verified" || bad "opencode without node says not fully verified"
 # 8g a non-Claude doctor says when the checkout is newer than the install
 fresh; mkdir -p "$H/.codex"; run --tool codex >/dev/null; printf '1.0.0' > "$H/.agents/skills/app-store-compliance/VERSION"
 OUT="$(run --tool codex doctor)"
-echo "$OUT" | grep -q "this checkout is version" && ok "codex doctor says the checkout is newer" || bad "codex doctor says the checkout is newer"
+grep -q "this checkout is version" <<<"$OUT" && ok "codex doctor says the checkout is newer" || bad "codex doctor says the checkout is newer"
 
 # 9 a home folder with an apostrophe still verifies
 H="$WORK/O'Reilly home"; mkdir -p "$H"
@@ -588,11 +758,359 @@ OUT="$(run --tool cursor)"; RC=$?
 
 # 10 bad input
 fresh; OUT="$(run --tool vim)"; RC=$?
-[ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Unknown tool" && ok "an unknown tool exits 2" || bad "an unknown tool exits 2 (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q "Unknown tool" <<<"$OUT" && ok "an unknown tool exits 2" || bad "an unknown tool exits 2 (rc=$RC)"
 OUT="$(run --tool)"; RC=$?
 [ "$RC" -eq 2 ] && ok "--tool with no name exits 2" || bad "--tool with no name exits 2 (rc=$RC)"
 OUT="$(run --tool gemini --dry-run)"; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$H/.gemini" ] && [ ! -e "$H/.agents" ] && ok "--dry-run writes nothing" || bad "--dry-run writes nothing (rc=$RC)"
+
+# 11 the hook runner keeps the PATH bash and only skips the WSL launcher on Windows (#2445)
+python3 - <<'PY' && ok "bash_executable keeps the PATH bash and replaces only the WSL launcher with Git Bash" || bad "bash_executable keeps the PATH bash and replaces only the WSL launcher with Git Bash"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+B = chr(92)
+
+def win(p):
+    return p.replace("/", B)
+
+def norm(p):
+    return p.replace(B, "/").lower()
+
+git = lambda p: norm(p).endswith("/git/bin/bash.exe")
+env = {"ProgramFiles": win("C:/Program Files"), "SystemRoot": win("C:/Windows"), "LOCALAPPDATA": win("C:/Users/a/AppData/Local")}
+GIT = "c:/program files/git/bin/bash.exe"
+
+# The WSL launcher first in PATH, in System32 or in the per-user WindowsApps folder: Git Bash wins.
+for first in ("C:/Windows/System32/bash.exe", "C:/Users/a/AppData/Local/Microsoft/WindowsApps/bash.exe"):
+    got = ih.bash_executable(name="nt", which=lambda n, f=first: win(f), isfile=git, environ=env)
+    assert norm(got) == GIT, (first, got)
+
+# System32 under another SystemRoot is still the launcher.
+got = ih.bash_executable(name="nt", which=lambda n: win("D:/Win/System32/bash.exe"), isfile=git, environ=dict(env, SystemRoot=win("D:/Win")))
+assert norm(got) == GIT, got
+
+# Any other bash first in PATH is left alone, as on main, also in a folder that only shares the name.
+for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe", "C:/repo/digital-tools/bash.exe", "C:/portable/System32/bash.exe", "C:/tools/WindowsApps/bash.exe"):
+    got = ih.bash_executable(name="nt", which=lambda n, f=first: win(f), isfile=git, environ=env)
+    assert got == "bash", (first, got)
+
+# The WSL launcher and no Git Bash installed: unchanged.
+got = ih.bash_executable(name="nt", which=lambda n: win("C:/Windows/System32/bash.exe"), isfile=lambda p: False, environ=env)
+assert got == "bash", got
+
+# Not Windows: unchanged.
+assert ih.bash_executable(name="posix") == "bash"
+PY
+
+# 12 run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows and only on exit 1 (#2445)
+STUB="$WORK/bashstub$RANDOM"; mkdir -p "$STUB"
+printf '#!/bin/bash\necho "stub-bash $2"\n' > "$STUB/bash"
+printf '#!/bin/bash\necho "The Windows Subsystem for Linux optional component is not enabled" >&2\nexit 1\n' > "$STUB/wslbash"
+printf '#!/bin/bash\necho "The Windows Subsystem for Linux optional component is not enabled"\nexit 0\n' > "$STUB/wsltext0"
+printf '#!/bin/bash\necho "Project. C:/Windows Subsystem for Linux/App"\necho "note: one medium finding"\nexit 1\n' > "$STUB/notebash"
+printf '#!/bin/bash\necho "C:/repo/Wsl/App is not a directory"\nexit 1\n' > "$STUB/wslpath"
+chmod +x "$STUB"/*
+python3 - "$STUB" <<'PY' && ok "run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows and exit 1" || bad "run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows and exit 1"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+stub = sys.argv[1]
+
+def run(name):
+    ih.bash_executable = lambda **k: stub + "/" + name
+    return ih.run_hook("ignored", {}, os.getcwd())
+
+assert run("bash") == (0, "stub-bash ignored")
+ih._on_windows = lambda: True
+assert run("wslbash")[0] == 126
+assert run("wsltext0")[0] == 0, "an exit 0 is never reread"
+assert run("notebash")[0] == 1, "a folder named like the launcher message is the guard's exit 1"
+assert run("wslpath")[0] == 1, "a Wsl folder in a path is the guard's exit 1"
+ih._on_windows = lambda: False
+assert run("wslbash")[0] == 1, "off Windows the launcher text is never reread"
+ih.bash_executable = lambda **k: "bash"
+assert ih.run_hook("echo control", {}, os.getcwd()) == (0, "control")
+PY
+
+# 13 the generated OpenCode plugin runs Git Bash only past the WSL launcher, and refuses a submit only when the launcher fails (#2445)
+if command -v node >/dev/null 2>&1; then
+  P13="$WORK/plug13$RANDOM"
+  mkdir -p "$P13/PF/Git/bin" "$P13/Win/System32" "$P13/portable/System32" "$P13/trusted" "$P13/digital-tools" "$P13/note" "$P13/wsl0" "$P13/shells;stable"
+  python3 - "$P13/plugin.mjs" "$P13/guard.sh" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+open(sys.argv[1], "w").write(ih.plugin_source(sys.argv[2]))
+PY
+  printf '#!/bin/bash\nexit 0\n' > "$P13/guard.sh"
+  mk() { printf '#!/bin/bash\necho "%s" >> "%s/ran"\n%s\n' "$2" "$P13" "$3" > "$1/bash"; cp "$1/bash" "$1/bash.exe"; chmod +x "$1/bash" "$1/bash.exe"; }
+  mk "$P13/PF/Git/bin" git 'exit 2'
+  rm -f "$P13/PF/Git/bin/bash"
+  mk "$P13/Win/System32" launcher 'echo "WslRegisterDistribution failed with error: 0x8007019e" >&2; exit 1'
+  mk "$P13/portable/System32" portable 'exit 2'
+  mk "$P13/trusted" trusted 'exit 0'
+  mk "$P13/digital-tools" digital 'exit 0'
+  mk "$P13/note" note 'echo "Project. C:/Windows Subsystem for Linux/App"; exit 1'
+  mk "$P13/wsl0" wsl0 'echo "WslRegisterDistribution failed with error: 0x8007019e"; exit 0'
+  mk "$P13/shells;stable" quoted 'exit 0'
+  chmod +x "$P13/guard.sh"
+  RES="$(P13="$P13" node --input-type=module -e '
+import { readFileSync, rmSync } from "node:fs";
+const d = process.env.P13;
+const real = process.platform;
+const go = async (platform, path, git) => {
+  rmSync(d + "/ran", { force: true });
+  Object.defineProperty(process, "platform", { value: platform });
+  process.env.PATH = path;
+  process.env.SystemRoot = d + "/Win";
+  if (git) process.env.ProgramFiles = d + "/PF"; else delete process.env.ProgramFiles;
+  delete process.env["ProgramFiles(x86)"]; delete process.env.LOCALAPPDATA;
+  const m = await import(d + "/plugin.mjs?" + Math.random());
+  const p = await m.AppStoreCompliance({ directory: d });
+  let r;
+  try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: "fast" + "lane deliver" } }); r = "allowed"; } catch (e) { r = "thrown"; }
+  Object.defineProperty(process, "platform", { value: real });
+  let ran = "none";
+  try { ran = readFileSync(d + "/ran", "utf8").trim().replace(/\n/g, "+"); } catch {}
+  return r + ":" + ran;
+};
+const out = [
+  await go("win32", d + "/Win/System32", true),
+  await go("win32", d + "/Win/System32", false),
+  await go("win32", d + "/portable/System32", true),
+  await go("win32", d + "/trusted;" + d + "/digital-tools", false),
+  await go("win32", d + "/note", true),
+  await go("linux", d + "/Win/System32", true),
+  await go("win32", d + "/wsl0", true),
+  await go("win32", "\"" + d + "/shells;stable\";" + d + "/Win/System32", true),
+];
+console.log(out.join(" "));
+' 2>/dev/null)"
+  # a semicolon PATH cannot be resolved by this non-Windows host, so the plain "bash" the plugin keeps
+  # finds nothing here. What matters is that the project folder, and Git Bash, never ran.
+  WANT="thrown:git thrown:launcher thrown:portable thrown:none allowed:note allowed:launcher allowed:wsl0"
+  case "$RES" in
+    "$WANT "*) case "${RES##* }" in *git*) ok_q=no;; *) ok_q=yes;; esac;;
+    *) ok_q=no;;
+  esac
+  [ "$ok_q" = yes ] \
+    && ok "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails" \
+    || bad "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails (got $RES)"
+else ok "opencode Git Bash check skipped, node not installed"; fi
+
+# 14 a project bash.exe in the current folder is passed over on Windows unless it is Git Bash (#2457)
+python3 - <<'PY' && ok "bash_executable passes over a project bash.exe in the current folder" || bad "bash_executable passes over a project bash.exe in the current folder"
+import os, posixpath, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+B = chr(92)
+
+def win(p):
+    return p.replace("/", B)
+
+def norm(p):
+    # the real file system treats C:/repo/./bash.exe as C:/repo/bash.exe
+    return posixpath.normpath(p.replace(B, "/")).lower()
+
+def files(*paths):
+    have = {norm(p) for p in paths}
+    return lambda p: norm(p) in have
+
+env = {"ProgramFiles": win("C:/Program Files"), "SystemRoot": win("C:/Windows"),
+       "PATH": win("C:/repo;C:/msys64/usr/bin;C:/Windows/System32")}
+REPO = "C:/repo/bash.exe"
+MSYS = "C:/msys64/usr/bin/bash.exe"
+GIT = "C:/Program Files/Git/bin/bash.exe"
+LAUNCHER = "C:/Windows/System32/bash.exe"
+
+def pick(which_hit, have, cwds, environ=env):
+    return ih.bash_executable(name="nt", which=lambda n: win(which_hit) if which_hit else None,
+                              isfile=files(*have), environ=environ, cwds=[win(c) for c in cwds])
+
+# The current folder bash is what the PATH lookup found, the next PATH bash is named instead.
+got = pick(REPO, [REPO, MSYS, LAUNCHER, GIT], ["C:/repo"])
+assert norm(got) == norm(MSYS), got
+# Windows runs the current folder bash before PATH even when PATH lists it nowhere.
+got = pick(MSYS, [REPO, MSYS, LAUNCHER], ["C:/repo"], dict(env, PATH=win("C:/msys64/usr/bin")))
+assert norm(got) == norm(MSYS), got
+# The hook folder counts as well as the process folder.
+got = pick(MSYS, [REPO, MSYS], ["C:/elsewhere", "C:/repo"], dict(env, PATH=win("C:/msys64/usr/bin")))
+assert norm(got) == norm(MSYS), got
+# Past the project bash only the WSL launcher remains, so Git Bash wins.
+got = pick(REPO, [REPO, LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/repo;C:/Windows/System32")))
+assert norm(got) == norm(GIT), got
+# A Git Bash folder as the current folder is Git Bash, left alone.
+GITUSR = "C:/Program Files/Git/usr/bin/bash.exe"
+GITCMD = "C:/Program Files/Git/cmd/git.exe"
+got = pick(GIT, [GIT, GITUSR, GITCMD, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
+assert got == "bash", got
+# Portable or custom Git Bash is known by its install shape, not its folder name.
+OTHER = "C:/other/bin/bash.exe"
+penv = dict(env, PATH=win("C:/PortableGit/bin;C:/other/bin"))
+got = pick("C:/PortableGit/bin/bash.exe", ["C:/PortableGit/bin/bash.exe", "C:/PortableGit/usr/bin/bash.exe", "C:/PortableGit/mingw64/bin/git.exe", OTHER], ["C:/PortableGit/bin"], penv)
+assert got == "bash", got
+got = pick("C:/tools/MyGit/usr/bin/bash.exe", ["C:/tools/MyGit/usr/bin/bash.exe", "C:/tools/MyGit/mingw64/bin/git.exe", "C:/tools/MyGit/cmd/git.exe", OTHER], ["C:/tools/MyGit/usr/bin"], penv)
+assert got == "bash", got
+# A bin folder without that shape is still a project copy.
+got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
+assert norm(got) == norm(OTHER), got
+# One Git marker alone, such as a planted cmd/git.exe, is not a Git install.
+got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", "C:/repo/cmd/git.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
+assert norm(got) == norm(OTHER), got
+# Another spelling of the current folder on PATH is the same folder.
+TRUSTED = "C:/trusted/bash.exe"
+got = pick("C:/repo/./bash.exe", [REPO, TRUSTED], ["C:/repo"], dict(env, PATH=win("C:/repo/.;C:/trusted")))
+assert norm(got) == norm(TRUSTED), got
+got = pick("C:/repo/sub/../bash.exe", [REPO, TRUSTED], ["C:/Repo"], dict(env, PATH=win("C:/repo/sub/..;C:/trusted")))
+assert norm(got) == norm(TRUSTED), got
+# A Git Bash on a UNC share keeps its two leading slashes, so its markers are found.
+UNC = "/" + "/server/share/PortableGit"
+got = pick(UNC + "/bin/bash.exe", [UNC + "/bin/bash.exe", UNC + "/usr/bin/bash.exe", UNC + "/mingw64/bin/git.exe", OTHER], [UNC + "/bin"], dict(env, PATH=win(UNC + "/bin;C:/other/bin")))
+assert got == "bash", got
+# Only the PATH entry that holds the project copy is skipped, never the Git Bash one.
+got = pick(GIT, [GIT, GITUSR, GITCMD, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
+assert norm(got) == norm(GIT), got
+# Controls. No bash in the current folder keeps plain bash, as before.
+assert pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"]) == "bash"
+assert pick(GIT, [GIT], ["C:/repo"]) == "bash"
+# The launcher first and no project bash still means Git Bash, as in #2445.
+got = pick(LAUNCHER, [LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/Windows/System32")))
+assert norm(got) == norm(GIT), got
+assert ih.bash_executable(name="posix", cwds=["/repo"]) == "bash"
+PY
+
+# 14b off Windows a deleted process folder never stops the hook runner (#2457)
+# main passes this too. It pins that the Windows only folder lookup never runs off Windows.
+python3 - <<'PY' && ok "run_hook runs from a deleted process folder off Windows" || bad "run_hook runs from a deleted process folder off Windows"
+import os, sys, tempfile
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+keep = os.getcwd()
+gone = tempfile.mkdtemp()
+os.chdir(gone)
+os.rmdir(gone)
+assert ih.bash_executable() == "bash"
+assert ih.run_hook("echo ok", {}, keep) == (0, "ok")
+PY
+
+# 15 run_hook reads more WSL launcher failures as 126, and never the guard's own exit 1 (#2457)
+STUB15="$WORK/bashstub15$RANDOM"; mkdir -p "$STUB15"
+printf '#!/bin/bash\necho "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2\nexit 1\n' > "$STUB15/vmp"
+printf '#!/bin/bash\necho "Error: WSL 2 requires an update to its kernel component. For information please visit https://aka.ms/wsl2kernel"\nexit 1\n' > "$STUB15/kernel"
+printf '#!/bin/bash\ncat "%s/utf16.txt" >&2\nexit 1\n' "$STUB15" > "$STUB15/utf16"
+printf '#!/bin/bash\necho "app-store-compliance-guard. C:/repo/error 0x80370102/WSL 2 requires an update to its kernel component is not a directory. Nothing was scanned." >&2\nexit 1\n' > "$STUB15/guardpath"
+printf '#!/bin/bash\necho "NOT CHECKED. No iOS or Android project was found in C:/Error 0x80370102, so the store checks did not run."\nexit 1\n' > "$STUB15/guardnote"
+printf '#!/bin/bash\necho "Error: WSL 2 requires an update to its kernel component."\nexit 0\n' > "$STUB15/kernel0"
+python3 -c 'import sys; open(sys.argv[1], "wb").write("WslRegisterDistribution failed with error. 0x8007019e".encode("utf-16-le"))' "$STUB15/utf16.txt"
+chmod +x "$STUB15"/vmp "$STUB15"/kernel "$STUB15"/utf16 "$STUB15"/guardpath "$STUB15"/guardnote "$STUB15"/kernel0
+python3 - "$STUB15" <<'PY' && ok "run_hook reads more WSL launcher failures as 126 and never the guard's own exit 1" || bad "run_hook reads more WSL launcher failures as 126 and never the guard's own exit 1"
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+stub = sys.argv[1]
+
+def run(name):
+    ih.bash_executable = lambda **k: stub + "/" + name
+    return ih.run_hook("ignored", {}, os.getcwd())[0]
+
+ih._on_windows = lambda: True
+assert run("vmp") == 126, "Virtual Machine Platform missing"
+assert run("kernel") == 126, "WSL 2 kernel update needed"
+assert run("utf16") == 126, "the launcher message printed as UTF-16"
+assert run("guardpath") == 1, "a path holding the message words is the guard's exit 1"
+assert run("guardnote") == 1, "a guard note naming such a folder is the guard's exit 1"
+assert run("kernel0") == 0, "an exit 0 is never reread"
+ih._on_windows = lambda: False
+assert run("vmp") == 1, "off Windows the launcher text is never reread"
+PY
+
+# 16 the OpenCode plugin passes over a project bash.exe and reads the wider WSL failures (#2457)
+if command -v node >/dev/null 2>&1; then
+  P16="$WORK/plug16$RANDOM"
+  mkdir -p "$P16/proj" "$P16/plain" "$P16/trusted" "$P16/Win/System32" "$P16/Win2/System32" "$P16/Win3/System32" "$P16/Win4/System32"
+  python3 - "$P16/plugin.mjs" "$P16/guard.sh" <<'PY'
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
+import install_harness as ih
+open(sys.argv[1], "w").write(ih.plugin_source(sys.argv[2]))
+PY
+  printf '#!/bin/bash\nexit 0\n' > "$P16/guard.sh"; chmod +x "$P16/guard.sh"
+  mk16() { printf '#!/bin/bash\necho "%s" >> "%s/ran"\n%s\n' "$2" "$P16" "$3" > "$1/bash"; cp "$1/bash" "$1/bash.exe"; chmod +x "$1/bash" "$1/bash.exe"; }
+  mk16 "$P16/proj" project 'exit 0'
+  mk16 "$P16/trusted" trusted 'exit 2'
+  mkdir -p "$P16/PortableGit/bin" "$P16/PortableGit/usr/bin" "$P16/MyGit/bin" "$P16/MyGit/usr/bin"
+  mk16 "$P16/PortableGit/bin" portable 'exit 2'
+  mk16 "$P16/PortableGit/usr/bin" portableusr 'exit 2'
+  mk16 "$P16/MyGit/bin" mygit 'exit 2'
+  mk16 "$P16/MyGit/usr/bin" mygitusr 'exit 2'
+  mkdir -p "$P16/PortableGit/mingw64/bin" "$P16/MyGit/cmd" "$P16/lone/bin" "$P16/lone/cmd"
+  : > "$P16/PortableGit/mingw64/bin/git.exe"; : > "$P16/MyGit/cmd/git.exe"; : > "$P16/lone/cmd/git.exe"
+  mk16 "$P16/lone/bin" lone 'exit 0'
+  mk16 "$P16/Win/System32" vmp 'echo "Error: 0x80370102 The virtual machine could not be started because a required feature is not installed." >&2; exit 1'
+  # PATH holds only the stub folder here, so the UTF-16 text comes from the printf builtin, not cat
+  U16="$(python3 -c 'print("".join("%s%s" % (c, chr(92) + "000") for c in "WslRegisterDistribution failed"))')"
+  mk16 "$P16/Win2/System32" utf16 "printf '$U16' >&2; exit 1"
+  mk16 "$P16/Win3/System32" guardpath 'echo "C:/repo/error 0x80370102 is not a directory. Nothing was scanned." >&2; exit 1'
+  mk16 "$P16/Win4/System32" kernel 'echo "Error: WSL 2 requires an update to its kernel component."; exit 1'
+  RES16="$(P16="$P16" node --input-type=module -e '
+import { readFileSync, rmSync } from "node:fs";
+const d = process.env.P16;
+const real = process.platform;
+const go = async (dir, path, root, cwd) => {
+  rmSync(d + "/ran", { force: true });
+  const home = process.cwd();
+  if (cwd) process.chdir(cwd);
+  Object.defineProperty(process, "platform", { value: "win32" });
+  process.env.PATH = path;
+  process.env.SystemRoot = d + "/" + root;
+  delete process.env.ProgramFiles; delete process.env["ProgramFiles(x86)"]; delete process.env.LOCALAPPDATA;
+  const m = await import(d + "/plugin.mjs?" + Math.random());
+  const p = await m.AppStoreCompliance({ directory: dir });
+  let r;
+  try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: "fast" + "lane deliver" } }); r = "allowed"; } catch (e) { r = "thrown"; }
+  Object.defineProperty(process, "platform", { value: real });
+  process.chdir(home);
+  let ran = "none";
+  try { ran = readFileSync(d + "/ran", "utf8").trim().replace(/\n/g, "+"); } catch {}
+  return r + ":" + ran;
+};
+const out = [
+  await go(d + "/proj", d + "/proj;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/trusted", "Win"),
+  await go(d + "/plain", d + "/Win/System32", "Win"),
+  await go(d + "/plain", d + "/Win2/System32", "Win2"),
+  await go(d + "/plain", d + "/Win3/System32", "Win3"),
+  await go(d + "/plain", d + "/Win4/System32", "Win4"),
+  await go(d + "/PortableGit/bin", d + "/PortableGit/bin;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/MyGit/bin;" + d + "/trusted", "Win", d + "/MyGit/bin"),
+  await go(d + "/lone/bin", d + "/lone/bin;" + d + "/trusted", "Win"),
+  await go(d + "/proj", d + "/proj/.;" + d + "/trusted", "Win"),
+];
+console.log(out.join(" "));
+' 2>/dev/null)"
+  # a semicolon PATH cannot be resolved here, so the kept plain "bash" finds nothing (thrown:none)
+  WANT16="thrown:trusted thrown:trusted thrown:vmp thrown:utf16 allowed:guardpath thrown:kernel thrown:none thrown:mygit thrown:trusted thrown:trusted"
+  [ "$RES16" = "$WANT16" ] \
+    && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
+    || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"
+else ok "opencode project bash check skipped, node not installed"; fi
+
+# 16b the plugin keeps a UNC root and a drive when it normalizes a folder (#2457)
+if command -v node >/dev/null 2>&1; then
+  P16B="$WORK/plug16b$RANDOM.mjs"
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); import install_harness as ih; open(sys.argv[1], "w").write(ih.plugin_source("/g.sh"))' "$P16B"
+  RES16B="$(P16B="$P16B" node -e '
+const src = require("fs").readFileSync(process.env.P16B, "utf8");
+const block = src.match(/const normFolder = [\s\S]*?\n};\n/)[0];
+const normFolder = new Function(block + "return normFolder;")();
+const unc = "/".repeat(2) + "server/share";
+console.log([unc + "/PortableGit/bin", unc + "/a/../..", "C:/repo/.", "C:/repo/sub/.."].map(normFolder).join(" "));
+' 2>&1)"
+  [ "$RES16B" = "/""/server/share/PortableGit/bin /""/server/share C:/repo C:/repo" ] \
+    && ok "opencode keeps a UNC root and a drive when it normalizes a folder" \
+    || bad "opencode keeps a UNC root and a drive when it normalizes a folder (got $RES16B)"
+else ok "opencode UNC check skipped, node not installed"; fi
 
 echo ""
 # The ownership registry must recognize the exact installed guard through a HOME symlink.
@@ -601,7 +1119,7 @@ mkdir -p "$WORK/alias-parent"
 ln -s "$H" "$WORK/alias-parent/home"
 H="$WORK/alias-parent/home"
 OUT="$(run --tool codex)"; RC=$?
-[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "Install verified." && ok "helper ownership follows the same guard through a HOME symlink" || bad "helper ownership follows the same guard through a HOME symlink (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q "Install verified." <<<"$OUT" && ok "helper ownership follows the same guard through a HOME symlink" || bad "helper ownership follows the same guard through a HOME symlink (rc=$RC)"
 
 echo "install-harness-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-14",
   "description": "What the stores' own pages say about a screenshot that has been composed (a caption, a background and a device frame added to an app screen) and about the Google Play feature graphic, each fact tied to the operator's page and the day it was read. StoreGate's screenshot-compose reads the machine fields (a share, a list of terms, a pixel size) to check a composed picture before it is written, and shows the statements as notes. The pixel sizes of screenshots stay in store-screenshot-sizes.json and store-play-screenshot-rules.json. A term list marked terms_ja is StoreGate's own selection of Japanese words for the same idea, not a store's list, and terms_ja_note says so. An entry with status unverified states no number and no term.",
   "composition_rules": [

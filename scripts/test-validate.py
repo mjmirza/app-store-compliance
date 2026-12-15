@@ -5,6 +5,7 @@ entry names its source and the day it was last read."""
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -174,6 +175,53 @@ class TestVersionsAgree(unittest.TestCase):
             rc, out = self.run_with(f.read())
         self.assertEqual(rc, 0, out)
 
+    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, ".claude-plugin")), "this fork ships no plugin manifests")
+    def test_plugin_manifest_versions_are_checked(self):
+        rc, out = self.run_with("9.9.9\n")
+        self.assertEqual(rc, 1, out)
+        self.assertIn(".claude-plugin/plugin.json says version", out)
+        self.assertIn(".codex-plugin/plugin.json says version", out)
+
+
+# StoreGate はプラグイン配布物（.claude-plugin/ と skills/）を取り込まないため、配布物がある場合だけ実行する。
+@unittest.skipUnless(os.path.isdir(os.path.join(ROOT, "skills")), "this fork ships no plugin skills")
+class TestSkillDocsAgree(unittest.TestCase):
+    """The classic skill and the plugin skill must point at the same docs."""
+
+    def run_copy(self, edit):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = os.path.join(tmp, "repo")
+            shutil.copytree(ROOT, dst, ignore=shutil.ignore_patterns(".git", "node_modules"))
+            edit(dst)
+            env = {k: v for k, v in os.environ.items() if k not in ("DEADLINES_FILE", "VERSION_FILE")}
+            cmd = [sys.executable, os.path.join(dst, "scripts", "validate.py")]
+            r = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        return r.returncode, r.stdout + r.stderr
+
+    def drop_doc(self, rel, doc):
+        def edit(dst):
+            path = os.path.join(dst, rel)
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn(doc, text)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text.replace(doc, "the docs"))
+        return edit
+
+    def test_doc_missing_from_plugin_skill_fails(self):
+        rc, out = self.run_copy(self.drop_doc("skills/app-store-compliance/SKILL.md", "docs/PLATFORM-MECHANICS-2026.md"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("agent-os/skill/SKILL.md names docs/PLATFORM-MECHANICS-2026.md", out)
+
+    def test_doc_missing_from_classic_command_fails(self):
+        rc, out = self.run_copy(self.drop_doc("agent-os/commands/app-store-audit.md", "docs/MISTAKE-PATTERNS.md"))
+        self.assertEqual(rc, 1, out)
+        self.assertIn("skills/app-store-audit/SKILL.md names docs/MISTAKE-PATTERNS.md", out)
+
+    def test_unchanged_copy_passes(self):
+        rc, out = self.run_copy(lambda dst: None)
+        self.assertEqual(rc, 0, out)
+
 
 
 class TestSourceProvenance(unittest.TestCase):
@@ -196,6 +244,17 @@ class TestSourceProvenance(unittest.TestCase):
         rc, out = run(entry(source_url="docs/APPLE.md"))
         self.assertEqual(rc, 1, out)
         self.assertIn("not a web address", out)
+
+    def test_source_url_requires_an_http_host(self):
+        for source in ("", "  ", "https://", "https:///act", "http://bad host/act"):
+            with self.subTest(source=source):
+                rc, out = run(entry(source_url=source))
+                self.assertEqual(rc, 1, out)
+                self.assertIn("source_url", out)
+
+    def test_complete_web_source_is_accepted(self):
+        rc, out = run(entry(source_url="https://example.org/act?article=1#date"))
+        self.assertEqual(rc, 0, out)
 
     def test_bad_verified_on_format_fails(self):
         rc, out = run(entry(verified_on="14 Nov 2026"))
@@ -785,6 +844,46 @@ class TestListingVocabulary(unittest.TestCase):
         rc, out = run_vocabulary(vocabulary_data(curse={"sources": ["page"], "terms": ["クソ", "クソ"]}))
         self.assertEqual(rc, 1, out)
         self.assertIn("twice", out)
+def run_with(db_path, **env_extra):
+    env = dict(os.environ, DEADLINES_FILE=db_path, **env_extra)
+    cmd = [sys.executable, os.path.join(ROOT, "scripts", "validate.py")]
+    result = subprocess.run(cmd, capture_output=True, env=env)
+    return result.returncode, (result.stdout + result.stderr).decode("utf-8", "replace")
+
+
+class TestDataFilesReadAsUtf8(unittest.TestCase):
+    """#2330: validate.py opens the data files as UTF-8, not the platform default."""
+
+    def _db(self, tmp, law):
+        path = os.path.join(tmp, "deadlines.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(
+                {"deadlines": [entry(law=law)]}, f, ensure_ascii=False, indent=2
+            )
+        return path
+
+    def test_non_ascii_entry_validates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = run_with(self._db(tmp, "Act 改正 第56号"))
+        self.assertEqual(rc, 0, out)
+
+    def test_no_default_encoding_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rc, out = run_with(
+                self._db(tmp, "Test Act"), PYTHONWARNDEFAULTENCODING="1"
+            )
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("EncodingWarning", out)
+
+    def test_non_ascii_id_is_read_exactly(self):
+        # A wrong decoding still validates, so check the id the validator echoes back.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "deadlines.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"deadlines": [entry(id="ACTE-\u00e9-1", verified_on="2026-13-40")]}, f, ensure_ascii=False)
+            rc, out = run_with(path, PYTHONIOENCODING="utf-8")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("deadline 'ACTE-\u00e9-1' has invalid verified_on", out)
 
 
 if __name__ == "__main__":
