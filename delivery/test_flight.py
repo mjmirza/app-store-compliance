@@ -1,3 +1,4 @@
+import argparse
 import json
 from pathlib import Path
 import sqlite3
@@ -156,6 +157,51 @@ class JourneyAgreementTest(unittest.TestCase):
         self.assertEqual(tower["label"], "打ち上げ準備中・要対応")
 
 
+class StoreResultAgreementTest(unittest.TestCase):
+    """ストアで読み戻した版の状態を、発射台（flight）と現在地パネル（journey）が同じように伝える。
+    試運転（2026-12-14）では、審査中・公開済みでも現在地が「最初の質問に答える」のまま、承認済みで発射台が準備中に戻った。"""
+    TARGETS = {
+        "android": ({"bundle": "org.example.fixture", "store_id": "org.example.fixture", "provider": "google",
+                     "play_console_developer_id": "111", "play_console_app_id": "222"},
+                    "https://play.google.com/console/u/0/developers/111/app/222/app-dashboard"),
+        "ios": ({"bundle": "org.example.fixture", "store_id": "1234567890"},
+                "https://appstoreconnect.apple.com/apps/1234567890/distribution"),
+    }
+
+    def status_after(self, platform, *values):
+        from storegate import ROOT, database, execute, save_config
+        target, console = self.TARGETS[platform]
+        with tempfile.TemporaryDirectory() as name, database(Path(name)) as db:
+            save_config(db, "profiles", {"id": "fixture", "name": "F", "repo": str(ROOT), "targets": {platform: {
+                "platform": platform, "locales": ["ja-JP"], "build_method": "ci", **target}}})
+            release = {"id": f"fixture/{platform}/1.0.0/5/production", "app": "fixture", "platform": platform,
+                       "version": "1.0.0", "build": "5", "track": "production", "regions": ["JP"]}
+            save_config(db, "releases", release)
+
+            def call(command, **extra):
+                return execute(Path(name), db, argparse.Namespace(command=command, id=release["id"], **extra))
+            for value in values:
+                call("record-store-state", item="release", value=value, source=console, note=None, version="1.0.0", build="5")
+            workflow = call("status")["workflow"]
+            return workflow["flight"]["production"], workflow["journey"]["production"]
+
+    def test_each_store_result_moves_the_tower_and_the_panel_together(self):
+        # 開始時の確認リストは未回答、手元の確認も未完了のまま。ストアの結果が両方の先頭に立つ。
+        expected = {"in_review": ("reviewing", "review", "review"), "approved": ("go", "publish", "approval"),
+                    "rejected": ("hold", "review", "review_feedback"), "published": ("confirming", "publish", "publication")}
+        for platform in self.TARGETS:
+            for value, (state, stage, code) in expected.items():
+                tower, panel = self.status_after(platform, value)
+                self.assertEqual((tower["state"], panel["current"], panel["next"]["code"]), (state, stage, code),
+                                 (platform, value, tower["label"]))
+                here = next(item["state"] for item in panel["stages"] if item["key"] == panel["current"])
+                self.assertEqual(tower["state"] == "hold", here == "attention", (platform, value))
+
+    def test_rejection_after_approval_is_a_no_go(self):
+        tower, panel = self.status_after("ios", "approved", "rejected")
+        self.assertEqual((tower["label"], panel["next"]["code"]), ("NO-GO", "review_feedback"))
+
+
 class FreshReleaseTest(unittest.TestCase):
     def test_just_registered_release_is_preparing_not_hold(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -178,6 +224,10 @@ class FreshReleaseTest(unittest.TestCase):
                 for phase, result in release["workflow"]["flight"].items():
                     self.assertEqual(result["state"], "preparing", (release["platform"], phase, result["headline"]))
                     self.assertNotIn("blocked", statuses(result).values(), (release["platform"], phase))
+                    # 監査できなかった（Gitでない）ソースは未確認。発射台が要対応と言わないものを、現在地も要対応と数えない。
+                    panel = release["workflow"]["journey"][phase]
+                    self.assertFalse([item["key"] for item in panel["stages"] if item["attention"] or item["state"] == "attention"],
+                                     (release["platform"], phase))
 
 
 if __name__ == "__main__":
