@@ -149,7 +149,7 @@ m=h["matcher"]
 assert h["trigger"]=="PreToolUse" and h["action"]["type"]=="command" and h["timeout"]==120 and h["enabled"] is True
 sys.exit(0 if all(re.fullmatch(m,t) for t in ("shell","execute_bash","execute_pwsh","execute_cmd")) else 1)' "$(cfg kiro)" \
   && ok "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook" || bad "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook"
-KLOG="$WORK/kiro-payload$RANDOM.json"; KG="$(gdir kiro)/app-store-compliance-guard.sh"; cp "$KG" "$WORK/kiro-guard.bak"
+KLOG="$WORK/kiro-payload$RANDOM.json"; KG="$(gdir kiro)/storegate-guard.sh"; cp "$KG" "$WORK/kiro-guard.bak"
 printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$KLOG" "$KLOG" > "$KG"
 run --tool kiro doctor >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("hook_event_name")=="PreToolUse" and d.get("tool_name") in ("shell","execute_bash","execute_pwsh","execute_cmd") and "command" in d.get("tool_input",{}) else 1)' "$KLOG" 2>/dev/null \
@@ -361,9 +361,9 @@ for markers in partial duplicate; do
     fi
     cp "$(cfg kimi)" "$WORK/kimi-markers.toml"
     mkdir -p "$(gdir kimi)"
-    touch "$(gdir kimi)/app-store-compliance-guard.sh"
+    touch "$(gdir kimi)/storegate-guard.sh"
     OUT="$(run --tool kimi "$mode")"; RC=$?
-    [ "$RC" -eq 1 ] && cmp -s "$(cfg kimi)" "$WORK/kimi-markers.toml" && [ -f "$(gdir kimi)/app-store-compliance-guard.sh" ] && ! ls "$(cfg kimi)".bak-* >/dev/null 2>&1 && ! grep -q 'Traceback' <<<"$OUT" && grep -q 'ambiguous managed hook markers' <<<"$OUT" \
+    [ "$RC" -eq 1 ] && cmp -s "$(cfg kimi)" "$WORK/kimi-markers.toml" && [ -f "$(gdir kimi)/storegate-guard.sh" ] && ! ls "$(cfg kimi)".bak-* >/dev/null 2>&1 && ! grep -q 'Traceback' <<<"$OUT" && grep -q 'ambiguous managed hook markers' <<<"$OUT" \
       && ok "kimi $mode preserves config with $markers markers without a traceback" || bad "kimi $mode preserves config with $markers markers (rc=$RC)"
   done
 done
@@ -374,7 +374,7 @@ run --tool kimi >/dev/null
 sed -i.tmp 's/^# \([<>]\{3\} app-store-compliance guard\)/  # \1/' "$(cfg kimi)" && rm -f "$(cfg kimi).tmp"
 grep -q '^  # >>> app-store-compliance guard' "$(cfg kimi)" || bad "kimi indented-marker fixture was not built"
 OUT="$(run --tool kimi)"; RC=$?
-[ "$RC" -eq 0 ] && [ "$(grep -c 'app-store-compliance-guard' "$(cfg kimi)")" -eq 1 ] && ok "kimi reinstall over indented markers keeps one hook" || bad "kimi reinstall over indented markers keeps one hook (rc=$RC)"
+[ "$RC" -eq 0 ] && [ "$(grep -c 'storegate-guard' "$(cfg kimi)")" -eq 1 ] && ok "kimi reinstall over indented markers keeps one hook" || bad "kimi reinstall over indented markers keeps one hook (rc=$RC)"
 run --tool kimi uninstall >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ! grep -q 'app-store-compliance' "$(cfg kimi)" && ok "kimi uninstall removes a block with indented markers" || bad "kimi uninstall removes a block with indented markers (rc=$RC)"
 
@@ -385,7 +385,7 @@ sed -i.tmp 's/^# <<< app-store-compliance guard <<</& # keep this block/' "$(cfg
 OUT="$(run --tool kimi)"; RC=$?
 [ "$RC" -eq 0 ] && ! grep -q 'ambiguous' <<<"$OUT" && ok "kimi reinstall accepts a note after the closing marker" || bad "kimi reinstall accepts a note after the closing marker (rc=$RC)"
 run --tool kimi uninstall >/dev/null; RC=$?
-[ "$RC" -eq 0 ] && ! grep -q 'app-store-compliance-guard' "$(cfg kimi)" && ok "kimi uninstall removes a block with a note after its marker" || bad "kimi uninstall removes a block with a note after its marker (rc=$RC)"
+[ "$RC" -eq 0 ] && ! grep -q 'storegate-guard' "$(cfg kimi)" && ok "kimi uninstall removes a block with a note after its marker" || bad "kimi uninstall removes a block with a note after its marker (rc=$RC)"
 
 # 2d9 a Windows path in the Gemini audit command still gives valid TOML
 python3 -c '
@@ -591,7 +591,7 @@ done
 for config in '{ incomplete' '{"hooks":{"PreToolUse":{}}}'; do
   fresh; mkdir -p "$H/.codex/hooks" "$H/.agents/skills/app-store-compliance"
   printf '%s\n' "$config" > "$(cfg codex)"
-  guard="$(gdir codex)/app-store-compliance-guard.sh"
+  guard="$(gdir codex)/storegate-guard.sh"
   printf '#!/bin/bash\nexit 2\n' > "$guard"; chmod +x "$guard"
   printf 'codex\t%s\n' "$guard" > "$H/.agents/skills/app-store-compliance/.guards"
   OUT="$(run --tool codex uninstall)"; RC=$?

@@ -131,11 +131,11 @@ fresh
 printf '{"hooks":{"PreToolUse":{}}}' > "$C/settings.json"
 BEFORE="$(cat "$C/settings.json")"
 mkdir -p "$C/hooks" "$C/commands" "$C/skills/app-store-compliance"
-printf '#!/bin/bash\nexit 2\n' > "$C/hooks/app-store-compliance-guard.sh"
-chmod +x "$C/hooks/app-store-compliance-guard.sh"
-touch "$C/commands/app-store-audit.md" "$C/skills/app-store-compliance/SKILL.md"
+printf '#!/bin/bash\nexit 2\n' > "$C/hooks/storegate-guard.sh"
+chmod +x "$C/hooks/storegate-guard.sh"
+touch "$C/commands/storegate-audit.md" "$C/skills/app-store-compliance/SKILL.md"
 OUT="$(run uninstall)"; RC=$?
-[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$C/settings.json")" ] && [ -x "$C/hooks/app-store-compliance-guard.sh" ] && [ -f "$C/commands/app-store-audit.md" ] && [ -f "$C/skills/app-store-compliance/SKILL.md" ] && ! grep -q '^Removed' <<<"$OUT" \
+[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$C/settings.json")" ] && [ -x "$C/hooks/storegate-guard.sh" ] && [ -f "$C/commands/storegate-audit.md" ] && [ -f "$C/skills/app-store-compliance/SKILL.md" ] && ! grep -q '^Removed' <<<"$OUT" \
   && ok "claude keeps its payload when uninstall cannot remove the hook" || bad "claude keeps its payload when uninstall cannot remove the hook (rc=$RC)"
 
 # 11 an unknown subcommand is refused
