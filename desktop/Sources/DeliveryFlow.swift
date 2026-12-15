@@ -44,8 +44,8 @@ enum DeliveryCheck: String, CaseIterable, Codable, Identifiable {
     var instruction: String {
         switch self {
         case .account: "App Store Connectの「マイApp」で対象のBundle IDを確認。ビジネスで未対応の契約がないことと、アップロード・審査提出を行う権限を確認します。進められない場合は、必要な担当者と待っている内容を残します。"
-        case .source: "Xcodeの対象ターゲットで、使っている権限と用途説明、依存SDKとPrivacy Manifestを照合します。使わない権限、テスト用接続先、仮のコンテンツがないことを確認します。"
-        case .privacy: "配布用ビルドが使うデータとSDKを洗い出し、実際の挙動、アプリ内のポリシー、App Store Connectの申告を照合します。アプリ内からポリシーが開くことも確かめます。"
+        case .source: "Xcodeの対象ターゲットで、使っている権限と用途説明、依存SDKとPrivacy Manifestが合っているかを点検します。使わない権限、テスト用接続先、仮のコンテンツがないことを確認します。"
+        case .privacy: "配布用ビルドが使うデータとSDKを洗い出し、実際の挙動、アプリ内のポリシー、App Store Connectの申告が合っているかを確かめます。アプリ内からポリシーが開くことも確かめます。"
         case .reviewAccess: "配布用ビルドで審査員が使う経路を試し、ログインや制限がある場合は、審査メモに案内を書き、テスト用アカウントは公式画面に直接入力します。"
         case .purchases: "配布用の検証環境で購入と復元を試し、ストアの価格・期間・利用条件と表示の一致を確認します。"
         case .runtime: "対象ビルドをMacで起動し、主要操作・権限・必要なアクセシビリティを試します。確認したmacOSのバージョンと操作内容を残します。"

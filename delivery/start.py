@@ -170,7 +170,7 @@ ROUNDS = (
     ("declare_export", "申告：暗号化", (only(DECLARE["encryption"], APPLE),)),
     ("apple_listing", "App Storeのカテゴリと著作権表示", (
         only(question("apple_category", "App Storeのカテゴリ", "App Store Connect APIのカテゴリIDを、主・副の順にカンマ区切りで2つまで書きます"
-                      "（大文字の英字とアンダースコア。例　PRODUCTIVITY）。反映するときにAppleが返す一覧と照合し、一覧にないIDは送りません",
+                      "（大文字の英字とアンダースコア。例　PRODUCTIVITY）。反映するときにAppleが返す一覧と比べ、一覧にないIDは送りません",
                       group="start"), APPLE),
         only(question("copyright_holder", "著作権表示の権利者名", "App Storeに表示されます。年は反映するときに自動で付けます（例　2026 Example Inc. の"
                       "「Example Inc.」の部分）。連絡先やURLは入力しない", group="start"), APPLE))),

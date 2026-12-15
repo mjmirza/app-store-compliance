@@ -16,7 +16,7 @@ struct ArchivePane: View {
         if !project.scopeConfirmed {
             WorkNotice(text: "先に配信設定で今回のバージョンとビルド番号を保存してください。")
         } else {
-            WorkCard(title: "アーカイブの照合") {
+            WorkCard(title: "アーカイブの点検") {
                 LabeledContent("予定のBundle ID", value: project.bundleID)
                 LabeledContent("予定のバージョン", value: "\(project.scope.version) · ビルド \(project.scope.build)")
                 if inspecting { ProgressView("識別情報・署名・Sandboxを確認中…") }
@@ -34,14 +34,14 @@ struct ArchivePane: View {
                     }
                     .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(inspecting)
-                    .help("Finderからこのカードへドラッグしても照合できます。")
-                    WorkDetails(title: "パスを貼り付けて照合") {
+                    .help("Finderからこのカードへドラッグしても点検できます。")
+                    WorkDetails(title: "場所を貼り付けて点検") {
                         HStack {
                             TextField(".xcarchive のパス", text: $archivePath)
                                 .accessibilityLabel("アーカイブのパス")
                                 .autocorrectionDisabled()
                                 .onSubmit { inspectPath() }
-                            Button("照合") { inspectPath() }
+                            Button("点検") { inspectPath() }
                                 .disabled(inspecting || archivePath.isBlank)
                         }
                     }

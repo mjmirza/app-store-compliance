@@ -58,13 +58,13 @@ struct ChecksPane: View {
             } else {
                 Text("配信地域：\(project.scope.regionCodes.joined(separator: ", "))")
                 if (project.rulesCurrent || !project.phase.editable), let checkedAt = project.rulesCheckedAt, let rules = project.rules {
-                    Text("台帳の照合 \(checkedAt.formatted(date: .abbreviated, time: .shortened)) · \(rules.count)件")
+                    Text("規則の一覧で点検 \(checkedAt.formatted(date: .abbreviated, time: .shortened)) · \(rules.count)件")
                     if rules.isEmpty {
-                        Text("同梱台帳に該当項目はありません。")
+                        Text("Launch Towerに入っている規則の一覧に、当てはまる項目はありません。")
                             .foregroundStyle(Color.subtle)
                     }
                 } else if project.rules != nil && !running {
-                    WorkNotice(text: "前回の台帳照合は再確認待ちです。照合が完了すると提出前の確認に使えます。")
+                    WorkNotice(text: "前回の規則の点検は、やり直しが必要です。点検が終わると、提出前の確認に使えます。")
                 }
                 if running { ProgressView("適用ルールを確認中…") }
                 if let issue { WorkNotice(text: issue) }
@@ -195,7 +195,7 @@ struct ListingPane: View {
                 Picker("掲載準備の作業", selection: $section) {
                     Text("掲載原稿").tag(0)
                     Text("審査メモ").tag(1)
-                    Text("ストアとの照合").tag(2)
+                    Text("ストアの画面と比べる").tag(2)
                 }
                 .pickerStyle(.segmented)
                 .disabled(savingAudit)
@@ -344,7 +344,7 @@ struct ListingPane: View {
                        symbol: report.blocked ? "exclamationmark.triangle" : "checkmark.circle",
                        shade: report.blocked ? .orange : .green)
             WorkDetails(title: "検査範囲と日時") {
-                Text("URLの到達性・画像・実際の掲載内容は「ストアとの照合」で確認します。")
+                Text("URLが開けるか・画像・実際の掲載内容は「ストアの画面と比べる」で確認します。")
                 Text(report.checkedAt.formatted(date: .abbreviated, time: .shortened))
                     .font(.caption).foregroundStyle(Color.subtle)
             }

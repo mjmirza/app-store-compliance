@@ -606,8 +606,8 @@ struct SharedDeliveryView: View {
                     Button("一覧を更新") { perform(["list"]) }
                     Button("すべてのアプリの自動チェックをやり直す") { perform(["prepare"]) }
                     Divider()
-                    Button("アプリの設定ファイル（JSON）を読み込む…") { importFile(command: "register") }
-                    Button("バージョンの設定ファイル（JSON）を読み込む…") { importFile(command: "release") }
+                    Button("アプリの設定ファイルを読み込む…") { importFile(command: "register") }
+                    Button("バージョンの設定ファイルを読み込む…") { importFile(command: "release") }
                     Button("Mac専用の手順で追加…", action: newMacProject)
                     Divider()
                     Button("はじめての使い方を見返す", action: openOnboarding)
