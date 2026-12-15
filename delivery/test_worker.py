@@ -1,4 +1,4 @@
-"""The resident worker the macOS app keeps open (`storegate.py worker`, read by StoreGateBridge.swift).
+"""The resident worker the macOS app keeps open (`launchtower.py worker`, read by LaunchTowerBridge.swift).
 
 What must hold: the first line says the worker is ready; every request line gets exactly one answer line; nothing a
 command does (print, read the input, start a child process, change the environment, set a signal handler, raise
@@ -17,10 +17,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import storegate
+import launchtower
 
 ROOT = Path(__file__).resolve().parent
-SCRIPT = ROOT / "storegate.py"
+SCRIPT = ROOT / "launchtower.py"
 
 
 def lines(payloads):
@@ -33,14 +33,14 @@ class InProcessWorkerTests(unittest.TestCase):
 
     def serve(self, raw, workspace):
         answers = io.BytesIO()
-        code = storegate.serve_worker(Path(workspace), io.BytesIO(raw), answers)
+        code = launchtower.serve_worker(Path(workspace), io.BytesIO(raw), answers)
         return code, [json.loads(line) for line in answers.getvalue().splitlines()]
 
     def test_hello_first_then_one_answer_per_request(self):
         with tempfile.TemporaryDirectory() as folder:
             code, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         self.assertEqual(code, 0)
-        self.assertEqual(answers[0], storegate.WORKER_HELLO)
+        self.assertEqual(answers[0], launchtower.WORKER_HELLO)
         self.assertEqual(answers[1:], [{"legacy": [], "releases": []}] * 2)
 
     def test_bad_requests_are_answered_and_the_worker_goes_on(self):
@@ -64,10 +64,10 @@ class InProcessWorkerTests(unittest.TestCase):
         self.assertEqual(len(answers), 2)
 
     def test_a_request_cut_off_before_its_newline_is_never_run(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed") as run:
+        with tempfile.TemporaryDirectory() as folder, patch.object(launchtower, "run_parsed") as run:
             _, answers = self.serve(json.dumps({"args": ["list"]}).encode(), folder)
         run.assert_not_called()
-        self.assertEqual(answers, [storegate.WORKER_HELLO])
+        self.assertEqual(answers, [launchtower.WORKER_HELLO])
 
     def test_workspace_of_a_request_overrides_the_default(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
@@ -87,39 +87,39 @@ class InProcessWorkerTests(unittest.TestCase):
                 database.unlink()
                 return result
 
-            original = storegate.run_parsed
-            with patch.object(storegate, "run_parsed", side_effect=run):
+            original = launchtower.run_parsed
+            with patch.object(launchtower, "run_parsed", side_effect=run):
                 _, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         self.assertEqual(answers[1:], [{"legacy": [], "releases": []}] * 2)
         self.assertEqual(seen, [False, False])
 
     def test_system_exit_in_a_command_is_answered_and_stops_the_worker(self):
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(storegate, "run_parsed", side_effect=SystemExit(143)) as run:
+                patch.object(launchtower, "run_parsed", side_effect=SystemExit(143)) as run:
             code, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         self.assertEqual(code, 0)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(answers[1], {"error": storegate.WORKER_STOPPED})
+        self.assertEqual(answers[1], {"error": launchtower.WORKER_STOPPED})
         self.assertEqual(len(answers), 2)
 
     def test_keyboard_interrupt_in_a_command_is_answered_and_stops_the_worker(self):
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(storegate, "run_parsed", side_effect=KeyboardInterrupt) as run:
+                patch.object(launchtower, "run_parsed", side_effect=KeyboardInterrupt) as run:
             _, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         self.assertEqual(run.call_count, 1)
-        self.assertEqual(answers[1:], [{"error": storegate.WORKER_STOPPED}])
+        self.assertEqual(answers[1:], [{"error": launchtower.WORKER_STOPPED}])
 
     def test_an_answer_that_is_not_json_is_reported_not_half_written(self):
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(storegate, "run_parsed", return_value=(0, {"path": Path("/x"), "items": {1, 2}})):
+                patch.object(launchtower, "run_parsed", return_value=(0, {"path": Path("/x"), "items": {1, 2}})):
             _, answers = self.serve(lines([{"args": ["list"]}]), folder)
         self.assertIn("JSON", answers[1]["error"])
 
     def test_answers_are_one_line_even_when_text_has_line_breaks(self):
         payload = {"message": "一行目\n二行目\r\n 三行目"}
-        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", return_value=(0, payload)):
+        with tempfile.TemporaryDirectory() as folder, patch.object(launchtower, "run_parsed", return_value=(0, payload)):
             answers = io.BytesIO()
-            storegate.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), answers)
+            launchtower.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), answers)
         raw = answers.getvalue().split(b"\n")
         self.assertEqual(raw[-1], b"")
         self.assertEqual(len(raw), 3)
@@ -131,21 +131,21 @@ class InProcessWorkerTests(unittest.TestCase):
         observed = []
 
         def run(args):
-            observed.append((os.environ.get("STOREGATE_WORKER_PROBE"), os.getcwd(), signal.getsignal(signal.SIGHUP)))
-            os.environ["STOREGATE_WORKER_PROBE"] = "changed"
+            observed.append((os.environ.get("LAUNCHTOWER_WORKER_PROBE"), os.getcwd(), signal.getsignal(signal.SIGHUP)))
+            os.environ["LAUNCHTOWER_WORKER_PROBE"] = "changed"
             os.chdir(tempfile.gettempdir())
             signal.signal(signal.SIGHUP, lambda *_: None)
             return 0, {"ok": True}
 
         try:
-            with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", side_effect=run):
+            with tempfile.TemporaryDirectory() as folder, patch.object(launchtower, "run_parsed", side_effect=run):
                 self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         finally:
-            os.environ.pop("STOREGATE_WORKER_PROBE", None)
+            os.environ.pop("LAUNCHTOWER_WORKER_PROBE", None)
             os.chdir(before_folder)
             signal.signal(signal.SIGHUP, before_handler)
         self.assertEqual(observed[1], (None, before_folder, before_handler))
-        self.assertNotIn("STOREGATE_WORKER_PROBE", os.environ)
+        self.assertNotIn("LAUNCHTOWER_WORKER_PROBE", os.environ)
 
     def test_a_list_default_of_the_reused_parser_is_not_shared(self):
         seen = []
@@ -155,13 +155,13 @@ class InProcessWorkerTests(unittest.TestCase):
             args.url.append("https://example.com/changed")
             return 0, {"ok": True}
 
-        with tempfile.TemporaryDirectory() as folder, patch.object(storegate, "run_parsed", side_effect=run):
+        with tempfile.TemporaryDirectory() as folder, patch.object(launchtower, "run_parsed", side_effect=run):
             self.serve(lines([{"args": ["pages-check"]}, {"args": ["pages-check"]}]), folder)
         self.assertEqual(seen, [[], []])
 
     def test_the_parser_is_built_once_per_worker(self):
         with tempfile.TemporaryDirectory() as folder, \
-                patch.object(storegate, "build_parser", wraps=storegate.build_parser) as built:
+                patch.object(launchtower, "build_parser", wraps=launchtower.build_parser) as built:
             self.serve(lines([{"args": ["list"]}] * 3), folder)
         self.assertEqual(built.call_count, 1)
 
@@ -171,15 +171,15 @@ class InProcessWorkerTests(unittest.TestCase):
                 raise BrokenPipeError
 
         with tempfile.TemporaryDirectory() as folder:
-            code = storegate.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), Closed())
+            code = launchtower.serve_worker(Path(folder), io.BytesIO(lines([{"args": ["list"]}])), Closed())
         self.assertEqual(code, 0)
 
     def test_one_shot_answer_that_is_not_json_is_still_one_json_line(self):
-        with patch.object(storegate, "parse") as parse, \
-                patch.object(storegate, "run_parsed", return_value=(0, {"value": object()})), \
+        with patch.object(launchtower, "parse") as parse, \
+                patch.object(launchtower, "run_parsed", return_value=(0, {"value": object()})), \
                 patch("sys.stdout", new_callable=io.StringIO) as out:
             parse.return_value.command = "list"
-            self.assertEqual(storegate.main(), 0)
+            self.assertEqual(launchtower.main(), 0)
         self.assertIn("JSON", json.loads(out.getvalue())["error"])
 
 
@@ -222,7 +222,7 @@ class ResidentWorkerProcessTests(unittest.TestCase):
     def test_requests_answers_and_end_of_input(self):
         with tempfile.TemporaryDirectory() as folder:
             process = self.spawn(folder)
-            self.assertEqual(json.loads(self.read_line(process)), storegate.WORKER_HELLO)
+            self.assertEqual(json.loads(self.read_line(process)), launchtower.WORKER_HELLO)
             self.assertEqual(self.ask(process, {"args": ["list"]}), {"legacy": [], "releases": []})
             self.assertIn("error", self.ask(process, b"{not json"))
             self.assertIn("regions", self.ask(process, {"args": ["defaults"]})["defaults"])
@@ -251,8 +251,8 @@ class ResidentWorkerProcessTests(unittest.TestCase):
         program = (
             "import os, subprocess, sys\n"
             f"sys.path.insert(0, {str(ROOT)!r})\n"
-            "import storegate\n"
-            "requests, answers = storegate.isolate_worker_streams()\n"
+            "import launchtower\n"
+            "requests, answers = launchtower.isolate_worker_streams()\n"
             "print('stray print')\n"
             "os.write(1, b'stray write\\n')\n"
             "subprocess.run(['/bin/sh', '-c', 'echo stray child; cat'])\n"
@@ -273,13 +273,13 @@ class ResidentWorkerProcessTests(unittest.TestCase):
             helper.write_text(
                 "import signal, sys, time\n"
                 f"sys.path.insert(0, {str(ROOT)!r})\n"
-                "import storegate\n"
+                "import launchtower\n"
                 "def slow(args):\n"
                 "    signal.signal(signal.SIGTERM, lambda number, frame: (_ for _ in ()).throw(SystemExit(143)))\n"
                 "    time.sleep(30)\n"
                 "    return 0, {'finished': True}\n"
-                "storegate.run_parsed = slow\n"
-                "sys.exit(storegate.main())\n")
+                "launchtower.run_parsed = slow\n"
+                "sys.exit(launchtower.main())\n")
             process = self.spawn(folder, helper)
             self.read_line(process)
             process.stdin.write(lines([{"args": ["list"]}]))
@@ -288,7 +288,7 @@ class ResidentWorkerProcessTests(unittest.TestCase):
             process.send_signal(signal.SIGTERM)
             answer = json.loads(self.read_line(process))
             remaining = self.finish(process)
-        self.assertEqual(answer, {"error": storegate.WORKER_STOPPED})
+        self.assertEqual(answer, {"error": launchtower.WORKER_STOPPED})
         self.assertEqual(remaining, b"")
         self.assertEqual(process.returncode, 0)
 
@@ -300,16 +300,16 @@ class ResidentWorkerProcessTests(unittest.TestCase):
                 "import sys, time\n"
                 "from pathlib import Path\n"
                 f"sys.path.insert(0, {str(ROOT)!r})\n"
-                "import storegate\n"
+                "import launchtower\n"
                 "def stop(args):\n"
                 "    raise SystemExit(143)\n"
-                "storegate.run_parsed = stop\n"
-                "requests, answers = storegate.isolate_worker_streams()\n"
-                f"storegate.serve_worker(Path({folder!r}), requests, answers)\n"
+                "launchtower.run_parsed = stop\n"
+                "requests, answers = launchtower.isolate_worker_streams()\n"
+                f"launchtower.serve_worker(Path({folder!r}), requests, answers)\n"
                 "time.sleep(3)\n")  # still running, and still holding the stream, when the next request is written
             process = self.spawn(folder, helper)
             self.read_line(process)
-            self.assertEqual(self.ask(process, {"args": ["list"]}), {"error": storegate.WORKER_STOPPED})
+            self.assertEqual(self.ask(process, {"args": ["list"]}), {"error": launchtower.WORKER_STOPPED})
             self.assertIsNone(process.poll())
             with self.assertRaises(BrokenPipeError):
                 process.stdin.write(lines([{"args": ["list"]}]))
@@ -325,12 +325,12 @@ class Phase3CacheAndWALTests(unittest.TestCase):
     def test_database_enables_wal_and_reuses_ddl_cache(self):
         with tempfile.TemporaryDirectory() as folder:
             ws = Path(folder)
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 mode = db.execute("PRAGMA journal_mode").fetchone()[0]
                 fk = db.execute("PRAGMA foreign_keys").fetchone()[0]
             self.assertEqual(mode.lower(), "wal")
             self.assertEqual(fk, 1)
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 fk2 = db.execute("PRAGMA foreign_keys").fetchone()[0]
             self.assertEqual(fk2, 1)
 
@@ -338,32 +338,32 @@ class Phase3CacheAndWALTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             ws = Path(folder)
             for _ in range(3):
-                with storegate.database(ws) as db:
+                with launchtower.database(ws) as db:
                     self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 1)
 
     def test_tables_dropped_or_a_ledger_replaced_in_place_are_created_again(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as folder:
             ws = Path(folder)
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 db.execute("SELECT 1 FROM store_states").fetchall()
             other = sqlite3.connect(ws / "delivery.sqlite3")
             other.execute("DROP TABLE store_states")
             other.commit()
             other.close()
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM store_states").fetchone()[0], 0)
             (ws / "delivery.sqlite3").unlink()
             for leftover in ws.glob("delivery.sqlite3-*"):
                 leftover.unlink()
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM releases").fetchone()[0], 0)
 
     def test_a_read_only_reader_still_opens_the_wal_ledger(self):
         import sqlite3
         with tempfile.TemporaryDirectory() as folder:
             ws = Path(folder)
-            with storegate.database(ws) as db:
+            with launchtower.database(ws) as db:
                 db.execute("INSERT INTO profiles VALUES ('a', '{}')")
                 db.commit()
             reader = sqlite3.connect(f"file:{ws / 'delivery.sqlite3'}?mode=ro", uri=True, timeout=5)

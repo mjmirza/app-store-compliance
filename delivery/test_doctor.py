@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import preflight
 from preflight import tool_checks
-from storegate import database, execute
+from launchtower import database, execute
 
 
 def by_name(rows):

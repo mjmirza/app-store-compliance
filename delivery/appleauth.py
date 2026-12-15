@@ -6,8 +6,10 @@ import subprocess
 import time
 from pathlib import Path
 
+import envnames
+
 LIFETIME = 15 * 60  # Apple rejects tokens that live longer than 20 minutes.
-KEY_PATH_ENV = "STOREGATE_ASC_KEY_PATH"
+KEY_PATH_ENV = "LAUNCHTOWER_ASC_KEY_PATH"
 # The field names of the shared 1Password item, so `op run` can hand them over unchanged.
 ISSUER_ENV = "APP_STORE_CONNECT_ISSUER_ID"
 KEY_ID_ENV = "APP_STORE_CONNECT_API_KEY_ID"
@@ -24,7 +26,7 @@ def b64url(data):
 
 def key_candidates(key_id):
     """Locations Apple documents for AuthKey_<id>.p8, preceded by an explicit override."""
-    explicit = os.environ.get(KEY_PATH_ENV, "").strip()
+    explicit = envnames.get(KEY_PATH_ENV).strip()
     if explicit and not explicit.startswith("op://"):
         yield Path(explicit).expanduser()
     name = f"AuthKey_{key_id}.p8"
@@ -36,7 +38,7 @@ def key_candidates(key_id):
 
 def transporter_key(key_id):
     """The AuthKey_<id>.p8 iTMSTransporter itself will read for -apiKey: it looks only in these folders (relative to the
-    folder it runs in, then the home folder), never at STOREGATE_ASC_KEY_PATH or an environment variable."""
+    folder it runs in, then the home folder), never at LAUNCHTOWER_ASC_KEY_PATH or an environment variable."""
     if not key_id:
         return None
     home = Path.home()

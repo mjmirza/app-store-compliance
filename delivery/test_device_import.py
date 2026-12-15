@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 import device_import
 from assets import PNG, inspect_images, inspect_png
-from storegate import database, execute, fetch, snapshot
+from launchtower import database, execute, fetch, snapshot
 
 RELEASE = "demo/ios/1.0.0/1/production"
 LOCALES = ["ja", "en-US"]
@@ -912,7 +912,7 @@ class CommandTests(unittest.TestCase):
         self.capture = self.root / "capture"
         self.capture.mkdir()
         self.release = "simple-timer/ios/1.0.0/1/production"
-        patcher = patch("storegate.device_inventory", return_value=None)
+        patcher = patch("launchtower.device_inventory", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
         patcher = patch("screenshot_sizes.size_classes", return_value=(classes(), None))
@@ -969,7 +969,7 @@ class CommandTests(unittest.TestCase):
             release = fetch(db, "releases", self.release)
             profile = fetch(db, "profiles", release["app"])
             from unittest.mock import patch as inner
-            with inner("storegate.git_source", return_value="src"), inner("storegate.declaration_source", return_value="src"):
+            with inner("launchtower.git_source", return_value="src"), inner("launchtower.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         self.assertNotIn("shot-01.png", check["message"])
         self.assertEqual(1, len(check["size_classes"]))
@@ -1000,8 +1000,8 @@ class CommandTests(unittest.TestCase):
             self.run_import(id="nothing/ios/1/1/production")
 
     def test_the_parser_takes_the_options(self):
-        script = str(Path(device_import.__file__).with_name("storegate.py"))
-        env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(self.root / "ws")}
+        script = str(Path(device_import.__file__).with_name("launchtower.py"))
+        env = {**os.environ, "LAUNCHTOWER_WORKSPACE_DIR": str(self.root / "ws")}
 
         def call(*args):
             done = subprocess.run([sys.executable, script, "device-capture", "import", *args], capture_output=True, encoding="utf-8",
@@ -1323,7 +1323,7 @@ class AndroidCommandTests(unittest.TestCase):
         with database(self.folder) as db:
             release = fetch(db, "releases", self.release)
             profile = fetch(db, "profiles", release["app"])
-            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
+            with patch("launchtower.git_source", return_value="src"), patch("launchtower.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         self.assertIn("phone の掲載順または枚数", check["message"])
         self.assertNotIn("shot-01.png", check["message"])

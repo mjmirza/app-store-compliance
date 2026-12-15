@@ -633,8 +633,8 @@ class GoogleAuthTests(unittest.TestCase):
 class ReviewSigninTests(unittest.TestCase):
     def test_a_reference_with_spaces_around_it_is_still_a_reference(self):
         from stores import review_signin_from_env
-        with patch.dict(os.environ, {"STOREGATE_REVIEW_SIGNIN_NAME": "  op://vault/item/name",
-                                     "STOREGATE_REVIEW_SIGNIN_PASSWORD": "example-password"}):
+        with patch.dict(os.environ, {"LAUNCHTOWER_REVIEW_SIGNIN_NAME": "  op://vault/item/name",
+                                     "LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD": "example-password"}):
             with self.assertRaisesRegex(StoreError, "認証ランナー"):
                 review_signin_from_env()
 

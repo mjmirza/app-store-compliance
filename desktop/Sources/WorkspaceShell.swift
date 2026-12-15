@@ -125,7 +125,7 @@ struct WorkspaceShell: View {
                     .accessibilityFocused($accessibilityFocus, equals: .projects)
                 Spacer(minLength: 0)
                 Button("アプリを追加…", systemImage: "plus") { showingNewProject = true }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .controlSize(.large)
                     .disabled(store.saveProblem != nil)
             }
@@ -257,7 +257,7 @@ struct WorkspaceShell: View {
 
             HStack(spacing: 12) {
                 Button("読み込みを再試行", systemImage: "arrow.clockwise") { store.reload() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 if store.hasBackup {
                     Button("バックアップから復元…") { confirmingRestore = true }
                 }
@@ -283,7 +283,7 @@ struct WorkspaceShell: View {
             Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 7) {
                 Button("保存を再試行") { store.retrySave() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 Button("変更を控えに保存して読み直す") { store.preservePendingAndReload() }
                 Button("保存先をFinderで開く") { store.revealStorage() }
                     .buttonStyle(.link)
@@ -392,11 +392,11 @@ private struct DeliveryProjectEditor: View {
                         store.retrySave()
                         if editing != nil && store.saveProblem == nil { dismiss() }
                     }
-                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button(editing == nil ? "追加する" : "変更を保存") { createProject() }
-                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                         .keyboardShortcut(.defaultAction)
                         .disabled(creating)
                 }

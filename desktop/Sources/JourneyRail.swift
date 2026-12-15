@@ -139,7 +139,7 @@ struct JourneyRail: View {
                         journeyBody(journey)
                     } else {
                         Text("このバージョンの現在地は、まだ読み取れません。").foregroundStyle(Color.subtle)
-                            .storeGateCheckID("journey-empty")
+                            .launchTowerCheckID("journey-empty")
                     }
                 } else {
                     Text("左の一覧からアプリを選ぶと表示します。").foregroundStyle(Color.subtle)
@@ -151,7 +151,7 @@ struct JourneyRail: View {
         }
         .onChange(of: releaseID) { _, _ in clicked = nil }
         .onChange(of: subject?.phase) { _, _ in clicked = nil }
-        .storeGateCheckID("journey-rail")
+        .launchTowerCheckID("journey-rail")
     }
 
     @ViewBuilder private func journeyBody(_ journey: Journey) -> some View {
@@ -161,7 +161,7 @@ struct JourneyRail: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel(journey.spoken(stage))
                     .accessibilityHint("中央の該当する項目を表示します")
-                    .storeGateCheckID("journey-stage-\(stage.key)")
+                    .launchTowerCheckID("journey-stage-\(stage.key)")
                 // 次の一手が掲載画像のときだけ、積み込みの下に 撮影 → 加工 → 目視 → 取り込み を出す。
                 if stage.key == "prepare", journey.next?.code == "screenshots" {
                     Button { clicked = "screenshots"; openStage("screenshots") } label: {
@@ -173,7 +173,7 @@ struct JourneyRail: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityHint("中央の掲載画像の手順を表示します")
-                    .storeGateCheckID("journey-screenshot-route")
+                    .launchTowerCheckID("journey-screenshot-route")
                 }
             }
         }
@@ -181,7 +181,7 @@ struct JourneyRail: View {
                    value: journey.stages.map(\.state) + [journey.current ?? ""])
         let turn = Journey.ownerLabel(journey.turn)
         if !turn.isEmpty {
-            Text("いまの番: \(turn)").font(.callout.bold()).storeGateCheckID("journey-turn")
+            Text("いまの番: \(turn)").font(.callout.bold()).launchTowerCheckID("journey-turn")
         }
     }
 
@@ -201,7 +201,7 @@ struct JourneyRail: View {
                     // 今いる段階は、アプリの主ボタンと同じ緑の札で示す。クリックした項目の青い塗りと混ざらない。
                     Text(journey.place(stage)).font(.footnote.bold()).foregroundStyle(.white)
                         .padding(.horizontal, 10).padding(.vertical, 3)
-                        .background(Color.storeGateFill, in: Capsule())
+                        .background(Color.launchTowerFill, in: Capsule())
                         .padding(.top, 3)
                 } else if journey.place(stage) != "これから" {
                     Text(journey.place(stage)).font(.caption).foregroundStyle(stage.flagged ? Color.warning : Color.subtle)
@@ -214,7 +214,7 @@ struct JourneyRail: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
         .background(stage.key == clicked ? Color.accentColor.opacity(0.15) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-        .overlay { if here { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.storeGateFill.opacity(0.8), lineWidth: 1) } }
+        .overlay { if here { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.launchTowerFill.opacity(0.8), lineWidth: 1) } }
         .contentShape(Rectangle())
     }
 
@@ -232,7 +232,7 @@ struct JourneyRail: View {
                 Text(activity.text).font(.callout)
             }
             .accessibilityElement(children: .combine)
-            .storeGateCheckID(activity.state == .running ? "journey-activity-running" : "journey-activity-result")
+            .launchTowerCheckID(activity.state == .running ? "journey-activity-running" : "journey-activity-result")
         }
     }
 }
@@ -272,7 +272,7 @@ struct ScreenshotRouteList: View {
                 }
                 .opacity(position == "done" ? 0.55 : 1)
                 .accessibilityElement(children: .combine)
-                .storeGateCheckID(compact ? "journey-screenshot-\(step.key)" : "screenshot-route-\(step.key)")
+                .launchTowerCheckID(compact ? "journey-screenshot-\(step.key)" : "screenshot-route-\(step.key)")
             }
             if !compact {
                 Text("コマンドは表示するだけです。< > の部分を自分のフォルダやファイルに置き換えて実行します。取り込みは、目視のあとで計画に出た値を --reviewed に付けたときだけ書きます。ストアには何も送りません。")

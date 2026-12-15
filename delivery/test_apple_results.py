@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import apple_results
 from readback import store_readback
-from storegate import (APPLE_WAIT_LIMIT, ROOT, database, execute, read_apple_results, save_config, save_operation)
+from launchtower import (APPLE_WAIT_LIMIT, ROOT, database, execute, read_apple_results, save_config, save_operation)
 from stores import Apple, StoreError
 from flight import flight
 from journey import journey

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import creative_assets
 from creative_assets import check, check_file, jpeg_size, specs
-from storegate import database, execute
+from launchtower import database, execute
 
 PNG = b"\x89PNG\r\n\x1a\n"
 HEADER = (3840, 1646)

@@ -330,7 +330,8 @@ def preprocess(filelist, root, outdir):
 # ----- ledger -----
 
 def workspace():
-    return Path(os.environ.get("STOREGATE_WORKSPACE_DIR") or Path.home() / "Library/Application Support/StoreGate")
+    configured = os.environ.get("LAUNCHTOWER_WORKSPACE_DIR") or os.environ.get("STOREGATE_WORKSPACE_DIR")  # 旧名も読む
+    return Path(configured or Path.home() / "Library/Application Support/StoreGate")
 
 
 def ledger(manifest):

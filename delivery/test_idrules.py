@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 import idrules
-from storegate import profile_from
+from launchtower import profile_from
 
 
 def write(root, entries):

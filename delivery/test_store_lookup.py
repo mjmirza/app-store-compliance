@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import store_lookup
 from store_lookup import check, endpoint
-from storegate import database, execute
+from launchtower import database, execute
 
 ID = "123456789"
 

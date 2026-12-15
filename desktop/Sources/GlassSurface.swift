@@ -88,19 +88,19 @@ extension View {
 
 extension Color {
     /// 文字や記号に使う緑。ダークでは濃い緑が読めないため、塔のミントにする。
-    static let storeGate = Color(nsColor: NSColor(name: nil) { appearance in
+    static let launchTower = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
             ? NSColor(srgbRed: 0.45, green: 0.86, blue: 0.73, alpha: 1)
             : NSColor(srgbRed: 0.07, green: 0.42, blue: 0.37, alpha: 1)
     })
     /// 白い文字を乗せる主ボタンの塗り。明暗で同じ。
-    static let storeGateFill = Color(red: 0.07, green: 0.42, blue: 0.37)
+    static let launchTowerFill = Color(red: 0.07, green: 0.42, blue: 0.37)
 }
 
 /// チェックの印は白いので、塗りは主ボタンと同じ濃い緑にする。
-struct StoreGateCheckbox: ToggleStyle {
+struct LaunchTowerCheckbox: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
-        Toggle(configuration).toggleStyle(.checkbox).tint(.storeGateFill)
+        Toggle(configuration).toggleStyle(.checkbox).tint(.launchTowerFill)
     }
 }
 

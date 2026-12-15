@@ -9,8 +9,8 @@ GUARD="$HERE/storegate-guard.sh"
 [ -x "$GUARD" ] || GUARD="bash $HERE/storegate-guard.sh"
 PASS=0; FAIL=0
 # Hermetic. The guard reads a Launch Tower workspace and a waiver ledger when the environment names them.
-GUARD_TEST_WORKSPACE="$(mktemp -d)"; export STOREGATE_WORKSPACE_DIR="$GUARD_TEST_WORKSPACE"
-unset STOREGATE_WAIVERS STOREGATE_WAIVER_APP
+GUARD_TEST_WORKSPACE="$(mktemp -d)"; export LAUNCHTOWER_WORKSPACE_DIR="$GUARD_TEST_WORKSPACE"
+unset LAUNCHTOWER_WAIVERS LAUNCHTOWER_WAIVER_APP STOREGATE_WAIVERS STOREGATE_WAIVER_APP
 ok()   { PASS=$((PASS+1)); printf 'PASS  %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 # A privacy manifest is a plist. The validator rejects anything it cannot parse, so fixtures carry a real one.
@@ -3641,10 +3641,10 @@ profile = {"repo": sys.argv[2], "targets": {"ios": {"privacy_manifest_sources": 
 db.execute("insert into profiles values (?, ?)", ("fixture", json.dumps(profile)))
 db.commit()
 PY
-OUT="$(STOREGATE_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
+OUT="$(LAUNCHTOWER_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
 echo "$OUT" | grep -qE '^[[:space:]]+\[HIGH\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY .*PrivacyInfo.xcprivacy: NSPrivacyAccessedAPITypes is an empty array\..*profile fixture declares this key removed at packaging \(App.bundle/PrivacyInfo.xcprivacy\)' && [ "$RC" -eq 0 ] && echo "$OUT" | grep -q '^REVIEW\.' && ok "R05 a registered removal at packaging keeps the finding as a high review item" || bad "R05 a registered removal at packaging keeps the finding as a high review item (rc=$RC)"
 printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyAccessedAPITypes</key><array/><key>NSPrivacyTracking</key><true/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
-OUT="$(STOREGATE_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
+OUT="$(LAUNCHTOWER_WORKSPACE_DIR="$LEDGER_WS" bash "$GUARD" "$D" 2>&1)"; RC=$?
 echo "$OUT" | grep -qE '^[[:space:]]+\[CRITICAL\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY' && [ "$RC" -eq 2 ] && ok "R05 a registered manifest with another problem left after the removal stays critical" || bad "R05 a registered manifest with another problem left after the removal stays critical (rc=$RC)"
 rm -rf "$D" "$LEDGER_WS"
 
@@ -3654,7 +3654,7 @@ WAIVER_DIR="$(mktemp -d)"
 waiver_ledger() {  # $1 expires, $2 finding id, $3 app
   printf '{"waivers": [{"app": "%s", "finding_id": "%s", "severity": "critical", "reason": "Removed at packaging.", "evidence": "signed IPA checked", "reviewed_by": "Release owner", "expires": "%s"}]}\n' "$3" "$2" "$1" > "$WAIVER_DIR/w.json"
 }
-run_waived() { FLEET_SWEEP_TESTING=1 FLEET_SWEEP_TEST_TODAY=2026-12-10 STOREGATE_WAIVERS="$WAIVER_DIR/w.json" STOREGATE_WAIVER_APP=fixture bash "$GUARD" "$D" 2>&1; }
+run_waived() { FLEET_SWEEP_TESTING=1 FLEET_SWEEP_TEST_TODAY=2026-12-10 LAUNCHTOWER_WAIVERS="$WAIVER_DIR/w.json" LAUNCHTOWER_WAIVER_APP=fixture bash "$GUARD" "$D" 2>&1; }
 waiver_ledger 2027-01-31 APPLE-MANIFEST-API-TYPES-EMPTY fixture
 OUT="$(run_waived)"; RC=$?
 ! has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^  Waived. critical APPLE-MANIFEST-API-TYPES-EMPTY at app level, held until 2027-01-31, reviewed by Release owner$' && echo "$OUT" | grep -q '^Summary. critical=0 ' && [ "$RC" -eq 0 ] && ok "R05 a usable waiver holds that finding and is listed, not counted" || bad "R05 a usable waiver holds that finding and is listed, not counted (rc=$RC)"
@@ -3663,6 +3663,11 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("fleet", sys.argv[1]); fleet = importlib.util.module_from_spec(spec); spec.loader.exec_module(fleet)
 findings, summaries, coverages = fleet.parse_report(sys.stdin.read())
 sys.exit(1 if fleet.integrity_problem(int(sys.argv[2]), findings, summaries, coverages) else 0)' "$HERE/../../scripts/fleet-sweep.py" "$RC" && ok "R05 a report with a held finding passes Fleet Sweep's integrity check" || bad "R05 a report with a held finding passes Fleet Sweep's integrity check"
+# The earlier names STOREGATE_WAIVERS and STOREGATE_WAIVER_APP hold a finding the same way while the LAUNCHTOWER_ ones are unset.
+OUT="$(FLEET_SWEEP_TESTING=1 FLEET_SWEEP_TEST_TODAY=2026-12-10 STOREGATE_WAIVERS="$WAIVER_DIR/w.json" STOREGATE_WAIVER_APP=fixture bash "$GUARD" "$D" 2>&1)"
+! has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && echo "$OUT" | grep -q '^  Waived. critical APPLE-MANIFEST-API-TYPES-EMPTY at app level, held until 2027-01-31' && ok "R05 the earlier STOREGATE_WAIVERS names still hold a finding" || bad "R05 the earlier STOREGATE_WAIVERS names still hold a finding"
+OUT="$(FLEET_SWEEP_TESTING=1 FLEET_SWEEP_TEST_TODAY=2026-12-10 STOREGATE_WAIVERS="$WAIVER_DIR/w.json" STOREGATE_WAIVER_APP=other LAUNCHTOWER_WAIVER_APP=fixture bash "$GUARD" "$D" 2>&1)"
+! has_finding "$OUT" APPLE-MANIFEST-API-TYPES-EMPTY && ok "R05 a LAUNCHTOWER_ name wins over the earlier one" || bad "R05 a LAUNCHTOWER_ name wins over the earlier one"
 # In-app privacy policy: a missing one asks for a rebuild, and a URL string, WebView or Intent target clears it.
 PD="$(mk_android_bad_privacy)"; OUT="$(bash "$GUARD" "$PD" 2>&1)"
 echo "$OUT" | grep -q 'GOOGLE-MISSING-PRIVACY-POLICY' && echo "$OUT" | grep -q 'inside the app' && echo "$OUT" | grep -q 'rebuild' && ok "P01 no in-app policy says it needs a rebuild" || bad "P01 no in-app policy says it needs a rebuild"

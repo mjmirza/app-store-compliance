@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// 実行中の1つの呼び出しを止める手がかり。画面の「中止」が使う。止めた呼び出しは「結果不明」として返る。
-final class StoreGateCallControl: @unchecked Sendable {
+final class LaunchTowerCallControl: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
 
@@ -21,21 +21,21 @@ final class StoreGateCallControl: @unchecked Sendable {
     }
 }
 
-/// 配信エンジン（delivery/storegate.py）を呼ぶ窓口。
+/// 配信エンジン（delivery/launchtower.py）を呼ぶ窓口。
 ///
-/// 呼ぶたびに Python を起動する待ち時間を省くため、`storegate.py worker` を常駐させて使い回す。守ること:
+/// 呼ぶたびに Python を起動する待ち時間を省くため、`launchtower.py worker` を常駐させて使い回す。守ること:
 /// - 要求が届いた後に応答が途切れたら、やり直さない。提出や公開を二重に実行しないよう、実行されたか分からないと返す。
 /// - 要求が届かなかったと確かなとき（書き込めなかった、起動の合図が来なかった）だけ、別のワーカーか単発の起動で実行する。
 /// - 長い処理（ビルドなど）の間も、ほかの呼び出しは別のワーカーで並行して進む。
 /// - 終わるときに実行中の処理を止めない。待機中のワーカーの入力を閉じ、ワーカーは自分で終わる。
 /// - 応答はコマンドごとの上限時間まで待つ。過ぎたときと「中止」のときは処理を止め、結果不明として返す。
-final class StoreGateBridge: @unchecked Sendable {
-    static let shared = StoreGateBridge()
+final class LaunchTowerBridge: @unchecked Sendable {
+    static let shared = LaunchTowerBridge()
 
     struct Settings: Sendable {
-        /// Python を起動するコマンド。末尾に storegate.py と引数が続く。PATH で別の Python が選ばれないよう、
+        /// Python を起動するコマンド。末尾に launchtower.py と引数が続く。PATH で別の Python が選ばれないよう、
         /// システムの Python を決め打ちし、Python の環境変数（-E）と利用者の site-packages（-s）を読まない。
-        /// -I は使わない。-I はスクリプトのフォルダも sys.path から外し、storegate.py が隣のモジュールを読めなくなる。
+        /// -I は使わない。-I はスクリプトのフォルダも sys.path から外し、launchtower.py が隣のモジュールを読めなくなる。
         var launcher = ["/usr/bin/python3", "-E", "-s", "-B", "-u"]
         /// 起動の合図（1行目）を待つ時間。過ぎたら単発の起動に切り替える。
         var handshakeTimeout: TimeInterval = 15
@@ -99,7 +99,7 @@ final class StoreGateBridge: @unchecked Sendable {
         }
     }
 
-    /// ストアに書き込むことがあるコマンド（delivery/storegate.py でストアの状態を変えるもの）。応答を受け取れなかったときは、
+    /// ストアに書き込むことがあるコマンド（delivery/launchtower.py でストアの状態を変えるもの）。応答を受け取れなかったときは、
     /// 送られたかどうか分からないので、やり直しを勧めずにストアの照会を勧める。`submit`・`publish` は承認がないと内容の
     /// 表示だけだが、承認の有無を取り違えないよう、どちらも書き込みとして扱う。
     static func writesToStore(_ arguments: [String]) -> Bool {
@@ -167,11 +167,11 @@ final class StoreGateBridge: @unchecked Sendable {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// `storegate.py --workspace <workspace> <arguments>` の応答（JSON 1つ）を返す。
+    /// `launchtower.py --workspace <workspace> <arguments>` の応答（JSON 1つ）を返す。
     /// 応答が途切れたとき、上限時間を過ぎたとき、`control` で中止したときは、`error` と `"outcome": "unknown"` を持つ
     /// JSON を返す。単発の起動が何も返さなかったときも同じ（原因は分からないので、挙げない）。
     /// 例外を投げるのは、配信エンジンを起動できなかったとき（処理は実行されていない）だけ。
-    func call(script: String, workspace: String, arguments: [String], control: StoreGateCallControl? = nil) throws -> Data {
+    func call(script: String, workspace: String, arguments: [String], control: LaunchTowerCallControl? = nil) throws -> Data {
         let key = Key(script: script, workspace: workspace)
         var request = try JSONSerialization.data(withJSONObject: ["args": arguments])
         request.append(0x0A)
@@ -324,7 +324,7 @@ final class StoreGateBridge: @unchecked Sendable {
     /// 1回だけ起動して応答を読む。標準入力は空にする（入力を読むコマンドがアプリの入力を待たないように）。
     /// 上限時間を過ぎたときと中止したときは、処理を止めて結果不明を返す。
     private func runOneShot(_ key: Key, _ arguments: [String], deadline: Date, limit: TimeInterval,
-                            control: StoreGateCallControl?) throws -> Data {
+                            control: LaunchTowerCallControl?) throws -> Data {
         lock.lock()
         counts.oneShots += 1
         lock.unlock()
@@ -378,7 +378,7 @@ final class StoreGateBridge: @unchecked Sendable {
     /// 起動時に読まれ、別のコードを読み込ませる変数。Python の変数（PYTHON*）と動的リンカの差し込み（DYLD_*）は前方一致で外す。
     static let removedVariables: Set<String> = ["BASH_ENV", "ENV", "__PYVENV_LAUNCHER__", "VIRTUAL_ENV"]
 
-    /// 配信エンジンに渡す環境。PATH・道具の場所（JAVA_HOME、ANDROID_HOME など）・STOREGATE_*・認証ランナーが渡す変数
+    /// 配信エンジンに渡す環境。PATH・道具の場所（JAVA_HOME、ANDROID_HOME など）・LAUNCHTOWER_*・認証ランナーが渡す変数
     /// （プロファイルの auth_env など、名前は利用者が決める）は残す。外すのは、Python や子のシェルに別のコードを
     /// 読み込ませる変数だけ: PYTHON*（PYTHONPATH、PYTHONHOME、PYTHONSTARTUP、PYTHONINSPECT など）、仮想環境の指定、
     /// DYLD_*、bash・sh が起動時に読むファイル（BASH_ENV、ENV）。
@@ -400,7 +400,7 @@ final class StoreGateBridge: @unchecked Sendable {
 
     // MARK: - 常駐ワーカー
 
-    /// 1つの `storegate.py worker`。貸し出し中は1つの呼び出しだけが使う。
+    /// 1つの `launchtower.py worker`。貸し出し中は1つの呼び出しだけが使う。
     private final class Worker: @unchecked Sendable {
         let generation: Int
         /// 貸し借りの記録。`served` は借り手だけが、`idleToken` はブリッジの鍵の内側だけが変える。
@@ -419,7 +419,7 @@ final class StoreGateBridge: @unchecked Sendable {
             let answers = Pipe()
             input = requests.fileHandleForWriting
             output = answers.fileHandleForReading
-            process.environment = StoreGateBridge.environment()
+            process.environment = LaunchTowerBridge.environment()
             process.executableURL = URL(fileURLWithPath: launcher[0])
             process.arguments = Array(launcher.dropFirst()) + [script, "--workspace", workspace, "worker"]
             process.standardInput = requests
@@ -432,11 +432,11 @@ final class StoreGateBridge: @unchecked Sendable {
             try process.run()
         }
 
-        /// 1行目が `{"worker": "storegate", "protocol": 1}` であることを、時間内に確かめる。
+        /// 1行目が `{"worker": "launchtower", "protocol": 1}` であることを、時間内に確かめる。
         func handshake(timeout: TimeInterval) throws {
             let line = try readLine(deadline: Date().addingTimeInterval(timeout), maxBytes: 64 * 1024)
             guard let hello = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  hello["worker"] as? String == "storegate", hello["protocol"] as? Int == 1 else {
+                  hello["worker"] as? String == "launchtower", hello["protocol"] as? Int == 1 else {
                 throw Failure.handshake
             }
         }
@@ -470,7 +470,7 @@ final class StoreGateBridge: @unchecked Sendable {
 
         /// 改行までの1行。`deadline` を過ぎたら `timedOut`、`control` で中止したら `cancelled` を投げる。
         /// `deadline` がなければ、処理が終わるまで待つ。
-        func readLine(deadline: Date?, maxBytes: Int, control: StoreGateCallControl? = nil,
+        func readLine(deadline: Date?, maxBytes: Int, control: LaunchTowerCallControl? = nil,
                       pollInterval: TimeInterval = 0.2) throws -> Data {
             let descriptor = output.fileDescriptor
             var chunk = [UInt8](repeating: 0, count: 64 * 1024)

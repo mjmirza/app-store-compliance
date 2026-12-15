@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import repo_hints
-from storegate import database, execute
+from launchtower import database, execute
 
 
 def write(root, name, text):
@@ -106,7 +106,7 @@ class ProposalTests(unittest.TestCase):
         root = Path(temporary.name)
         self.folder, self.repo = root / "workspace", root / "app"
         flutter_app(self.repo)
-        patcher = patch("storegate.device_inventory", return_value=None)
+        patcher = patch("launchtower.device_inventory", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
 

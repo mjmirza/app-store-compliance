@@ -24,7 +24,7 @@ import png_pixels
 import compose_layout as layout
 from assets import PNG, inspect_png
 from assets import MANIFEST
-from storegate import build_parser, database, execute, fetch, snapshot
+from launchtower import build_parser, database, execute, fetch, snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
 PHONE = (300, 600)     # a small stand-in for an iPhone size of Apple's page
@@ -1634,7 +1634,7 @@ class CommandTests(unittest.TestCase):
         self.capture = self.root / "capture"
         self.capture.mkdir()
         self.release = "simple-timer/ios/1.0.0/1/production"
-        for name, value in (("storegate.device_inventory", None), ("screenshot_sizes.size_classes", (classes(), None))):
+        for name, value in (("launchtower.device_inventory", None), ("screenshot_sizes.size_classes", (classes(), None))):
             patcher = patch(name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -1762,9 +1762,9 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(("feature", "i.png", ["ja-JP", "en-US"]), (args.compose_action, args.icon, args.locale))
 
     def test_the_parser_takes_the_options(self):
-        done = subprocess.run([sys.executable, str(ROOT / "delivery/storegate.py"), "screenshot-compose", "render", "--help"],
+        done = subprocess.run([sys.executable, str(ROOT / "delivery/launchtower.py"), "screenshot-compose", "render", "--help"],
                               capture_output=True, encoding="utf-8", timeout=60,
-                              env={**os.environ, "STOREGATE_WORKSPACE_DIR": str(self.root / "ws")})
+                              env={**os.environ, "LAUNCHTOWER_WORKSPACE_DIR": str(self.root / "ws")})
         self.assertEqual(0, done.returncode, done.stderr)
         for option in ("--from", "--template", "--out", "--locale", "--locale-map", "--pick", "--size", "--font"):
             self.assertIn(option, done.stdout)

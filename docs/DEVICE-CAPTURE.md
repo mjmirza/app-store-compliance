@@ -25,13 +25,13 @@ The unit tests mock `xcrun simctl`, so they prove the shape of every call and wh
 2. List what is running:
 
    ```bash
-   python3 delivery/storegate.py device-capture list
+   python3 delivery/launchtower.py device-capture list
    ```
 
 3. Take the shot with the device ID from the list:
 
    ```bash
-   python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --out <folder> --clean-status-bar
+   python3 delivery/launchtower.py device-capture shot --device <device ID> --app <bundle ID> --out <folder> --clean-status-bar
    ```
 
    `--app` and `--clean-status-bar` are optional. Without `--app` the result says the app was not checked.
@@ -42,7 +42,7 @@ The unit tests mock `xcrun simctl`, so they prove the shape of every call and wh
 ## A shot in another language
 
 ```bash
-python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --relaunch --out <folder> [--locale ja_JP] [--wait <seconds>] [--require-system-language] [--clean-status-bar]
+python3 delivery/launchtower.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --relaunch --out <folder> [--locale ja_JP] [--wait <seconds>] [--require-system-language] [--clean-status-bar]
 ```
 
 - `--language` needs `--app` and `--relaunch`. `--relaunch` is your word that the app may be stopped and started again; without it nothing is restarted, and `--relaunch`, `--locale` and `--wait` alone are refused.
@@ -63,13 +63,13 @@ One more thing the result does not say: each restart is a real launch of the app
 ## Several languages in one run
 
 ```bash
-python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en-US --relaunch --out <folder> [--wait <seconds>] [--clean-status-bar]
+python3 delivery/launchtower.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en-US --relaunch --out <folder> [--wait <seconds>] [--clean-status-bar]
 ```
 
 To give a language its own region, write it as `<language>=<locale>`:
 
 ```bash
-python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en=en_GB --language fr=de_DE --relaunch --out <folder>
+python3 delivery/launchtower.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en=en_GB --language fr=de_DE --relaunch --out <folder>
 ```
 
 - Give `--language` once for each language, up to 10 in a run. Each language is restarted, waited for (`--wait` is per language) and shot in turn, and the app is started again without a language once, at the end. The status bar is tidied once before the first language and cleared once after the last.
@@ -92,7 +92,7 @@ Apple's page for `CFBundleLocalizations` (https://developer.apple.com/documentat
 ## A deep screen by link
 
 ```bash
-python3 delivery/storegate.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en-US --relaunch --open-url myapp://screen/2 --out <folder> [--wait <seconds>] [--open-wait <seconds>] [--clean-status-bar]
+python3 delivery/launchtower.py device-capture shot --device <device ID> --app <bundle ID> --language ja-JP --language en-US --relaunch --open-url myapp://screen/2 --out <folder> [--wait <seconds>] [--open-wait <seconds>] [--clean-status-bar]
 ```
 
 A restart returns the app to its first screen. With `--open-url` the link is opened after each restart and its wait, and only then is the picture taken: per language, restart, wait `--wait`, check that the app is running, open the link, wait `--open-wait`, check that the app is still running, shoot. At the end the app is started again without a language, once, which also puts the app back on its first screen.
@@ -150,7 +150,7 @@ To get the system screens in the language of the shot, use a simulator that is i
 
 1. In that simulator's Settings app, change its language. Apple's guide below names General > Language & Region > iPhone Language for iOS; the names on your iOS version may differ. The simulator restarts SpringBoard and quits the apps that are running, and the language stays after the run, so use a simulator you do not share with other work.
 2. Start your app on it and go to the screen.
-3. Find its ID with `python3 delivery/storegate.py device-capture list`, and take the shot with that `--device`, a `--language` of the same language, and `--require-system-language`. The run then checks that the simulator is in the language you meant before the app is touched.
+3. Find its ID with `python3 delivery/launchtower.py device-capture list`, and take the shot with that `--device`, a `--language` of the same language, and `--require-system-language`. The run then checks that the simulator is in the language you meant before the app is touched.
 
 Why this command does not change the simulator's language itself. Apple's Internationalization guide ("Reviewing Language and Region Settings", an archived page updated 2015-09-16, https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPInternational/SpecifyingPreferences/SpecifyingPreferences.html, read on 2026-12-09) gives the Settings app as the way, says that on iOS a language change restarts SpringBoard and quits the running apps, and says a region change does not. Its "Testing Your Internationalized App" page (the one linked above) calls changing the language and region in the Simulator's settings the most accurate test of an iOS app. `xcrun simctl help` on Xcode 27.2 (read on 2026-12-09) has no subcommand for the language or the region (`ui` handles appearance, increase_contrast and content_size only). So a change here would be a write to the simulator's settings that Apple does not document, and then a restart of a simulator that this command is told never to start. The change is for the whole simulator and stays after the run: every other app and every other piece of work on it would be in the new language, and a run that was killed could not put it back. The language is therefore left to you, and the command only checks it. A change by command would have to be tried first on a simulator made for the purpose; it was not.
 
@@ -159,8 +159,8 @@ Why this command does not change the simulator's language itself. Apple's Intern
 Stage 4. `shot` never writes into a pack. `import` copies the pictures you have looked at into the pack of a registered iOS or Android (Google Play) release and adds them to its image manifest, in two calls:
 
 ```bash
-python3 delivery/storegate.py device-capture import <release ID> --from <the --out folder of shot> [--locale ja] [--locale-map fr=fr-FR] [--slot iphone] [--pick 01 03]
-python3 delivery/storegate.py device-capture import <release ID> --from <the --out folder of shot> [the same options] --reviewed <value>
+python3 delivery/launchtower.py device-capture import <release ID> --from <the --out folder of shot> [--locale ja] [--locale-map fr=fr-FR] [--slot iphone] [--pick 01 03]
+python3 delivery/launchtower.py device-capture import <release ID> --from <the --out folder of shot> [the same options] --reviewed <value>
 ```
 
 - **The first call only reads.** The pack and the listing languages are the ones registered for that release (`<release ID>`, for example `simple-timer/ios/1.0.0/1/production`), not paths you type. It prints a plan and writes nothing: for each picture its path and hash, pixel size and the Apple device size that lists it (for Android, the Google Play range that holds it), the folder (`slot`), the language, the order, the file it would be written as, and whether the alpha channel would be dropped. `review.paths` lists the files to open and `review.value` is the value for the second call.
@@ -257,13 +257,13 @@ Run each once on a real simulator and write the date, the Xcode version and what
 2. List what adb sees:
 
    ```bash
-   python3 delivery/storegate.py device-capture list --platform android
+   python3 delivery/launchtower.py device-capture list --platform android
    ```
 
 3. Take the shot with the serial from the list:
 
    ```bash
-   python3 delivery/storegate.py device-capture shot --platform android --device <serial> --out <folder> [--app <package>]
+   python3 delivery/launchtower.py device-capture shot --platform android --device <serial> --out <folder> [--app <package>]
    ```
 
    `--app` is optional: it checks with `pidof` that the app has a process, and never starts it. Without it the result says the app was not checked.
@@ -274,7 +274,7 @@ A phone, meaning any serial that is not `emulator-<port>` with an even port from
 ### A shot in another language (stage A2)
 
 ```bash
-python3 delivery/storegate.py device-capture shot --platform android --device <emulator serial> --out <folder> \
+python3 delivery/launchtower.py device-capture shot --platform android --device <emulator serial> --out <folder> \
   --app <package> --language <tag> --recreate [--wait <seconds>]
 ```
 
@@ -296,7 +296,7 @@ Android does not restart an app to change its language. Since Android 13 (API 33
 ### Several languages in one run (stage A3)
 
 ```bash
-python3 delivery/storegate.py device-capture shot --platform android --device <emulator serial> --out <folder> \
+python3 delivery/launchtower.py device-capture shot --platform android --device <emulator serial> --out <folder> \
   --app <package> --language ja --language en-GB --language zh-Hans --recreate [--wait <seconds>]
 ```
 
@@ -318,7 +318,7 @@ The device is changed in the same way as for one language, and put back once:
 ### A copy without the alpha channel (stage A6)
 
 ```bash
-python3 delivery/storegate.py device-capture shot --platform android --device <serial> --out <folder> [--app <package>] --drop-alpha
+python3 delivery/launchtower.py device-capture shot --platform android --device <serial> --out <folder> [--app <package>] --drop-alpha
 ```
 
 The picture adb gives is an 8-bit RGBA PNG (colour type 6) with every pixel opaque (see the checks below), and Google Play takes a 24-bit PNG without alpha or a JPEG, so the picture is refused for its form only. With `--drop-alpha` the command also writes, beside each picture, a copy without the alpha channel: `01.png` gets `01-no-alpha.png`, and with several languages `<folder>/ja/01.png` gets `<folder>/ja/01-no-alpha.png`. It works with or without `--language`, on an emulator and on a phone, and asks adb nothing more.
@@ -376,7 +376,7 @@ Reading the package adds to the run once, not once per language: about 12 second
 ### A clean status bar (stage A4)
 
 ```bash
-python3 delivery/storegate.py device-capture shot --platform android --device <emulator serial> --out <folder> --clean-status-bar \
+python3 delivery/launchtower.py device-capture shot --platform android --device <emulator serial> --out <folder> --clean-status-bar \
   [--app <package> --language <tag> [--language <tag> ...] --recreate [--wait <seconds>]]
 ```
 

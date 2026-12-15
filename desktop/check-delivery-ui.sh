@@ -4,7 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(dirname "$here")"
 state_root="$(cd "${TMPDIR:-/private/tmp}" && pwd -P)"
-qa_dir="$(mktemp -d "${STOREGATE_UI_BUILD_ROOT:-$state_root}/storegate-delivery-ui.XXXXXX")"
+qa_dir="$(mktemp -d "${LAUNCHTOWER_UI_BUILD_ROOT:-$state_root}/storegate-delivery-ui.XXXXXX")"
 workspace="$(mktemp -d "$state_root/storegate-delivery-state.XXXXXX")"
 build="$qa_dir/build"
 bundle="$build/Launch Tower.app"
@@ -12,17 +12,17 @@ export TMPDIR="$qa_dir/tmp"
 mkdir -p "$TMPDIR"
 printf 'Launch Tower UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 
-STOREGATE_SWIFT_JOBS=1 STOREGATE_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
-xcrun --sdk macosx swiftc -swift-version 6 -D STOREGATE_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
+LAUNCHTOWER_SWIFT_JOBS=1 LAUNCHTOWER_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
+xcrun --sdk macosx swiftc -swift-version 6 -D LAUNCHTOWER_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
   -j 1 -module-cache-path "$build/ModuleCache" \
   "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" "$here/Sources/JourneyRail.swift" "$here/Sources/ReleaseListModel.swift" "$here/Sources/ReleaseRow.swift" "$here/Sources/GlassSurface.swift" \
-  "$here/Sources/StoreGateBridge.swift" "$here/Sources/ThumbnailCache.swift" "$here/Sources/DeliveryCommandText.swift" \
+  "$here/Sources/LaunchTowerBridge.swift" "$here/Sources/ThumbnailCache.swift" "$here/Sources/DeliveryCommandText.swift" \
   "$here/Sources/ReleaseFlow.swift" "$here/Sources/DeliveryInputs.swift" "$here/Sources/DeliveryFlow.swift" \
   "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/DeliveryStore.swift" \
-  "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/StoreGate"
-tools="$bundle/Contents/Resources/StoreGateTools/delivery"
-mv "$tools/storegate.py" "$tools/storegate_engine.py"
-cp "$here/Tests/journey_fixture_engine.py" "$tools/storegate.py"
+  "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/LaunchTower"
+tools="$bundle/Contents/Resources/LaunchTowerTools/delivery"
+mv "$tools/launchtower.py" "$tools/launchtower_engine.py"
+cp "$here/Tests/journey_fixture_engine.py" "$tools/launchtower.py"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.storegate.delivery-ui-check' "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"
 
@@ -54,7 +54,7 @@ release = {"app": "fixture", "version": "1.0.12", "build": "108"}
     "test_plan": {"Android QA": ["PDFを開く"]}}))
 (fixture / "ios.json").write_text(json.dumps({**release, "platform": "ios", "track": "production", "price": "JPY 300"}))
 PY
-engine="$bundle/Contents/Resources/StoreGateTools/delivery/storegate.py"
+engine="$bundle/Contents/Resources/LaunchTowerTools/delivery/launchtower.py"
 gate() { python3 "$engine" --workspace "$workspace" "$@" >/dev/null; }
 cp "$here/Tests/Fixtures/"journey-*.json "$workspace/"
 gate register "$workspace/profile.json"
@@ -71,7 +71,7 @@ gate record-test "$id" availability --outcome blocked --source tester --device '
 gate record-test "$id" installation --outcome pass --source tester --device 'Android QA' --version 1.0.12 \
     --build 108 --build-source store --note 'Playから取得'
 
-STOREGATE_UI_STATE_ROOT="$state_root" bash "$here/run-ui-check.sh" "$bundle" "$workspace" python3 -c '
+LAUNCHTOWER_UI_STATE_ROOT="$state_root" bash "$here/run-ui-check.sh" "$bundle" "$workspace" python3 -c '
 from pathlib import Path
 import sys, time
 

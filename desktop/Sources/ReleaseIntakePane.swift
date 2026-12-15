@@ -65,7 +65,7 @@ struct ReleaseIntakePane: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("開始時の確認リスト").font(.title2.bold())
             // プラットフォームは対象の行に含まれる。別の欄で繰り返さない。
-            Text(scope).foregroundStyle(Color.subtle).storeGateCheckID("intake-platform")
+            Text(scope).foregroundStyle(Color.subtle).launchTowerCheckID("intake-platform")
             Text("分かる範囲を保存できます。送信・配信開始・公開は、対象の操作ごとに承認します。")
                 .font(.callout).foregroundStyle(Color.subtle)
             ScrollView {
@@ -76,7 +76,7 @@ struct ReleaseIntakePane: View {
                         DisclosureGroup("そのほかの項目（\(others.count)件・あとで回答できます）", isExpanded: $showingOthers) {
                             VStack(alignment: .leading, spacing: 18) { groups(others) }.padding(.top, 10)
                         }
-                        .storeGateCheckID("intake-others")
+                        .launchTowerCheckID("intake-others")
                     }
                     Text("審査連絡先・テスターの宛先・パスワードは、アプリごとの既存の設定を使います。")
                         .font(.callout).foregroundStyle(Color.subtle)
@@ -88,11 +88,11 @@ struct ReleaseIntakePane: View {
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("保存・確認中") }
                 Spacer()
-                Button("閉じる", role: .cancel, action: close).disabled(busy).storeGateCheckID("release-sheet-close")
+                Button("閉じる", role: .cancel, action: close).disabled(busy).launchTowerCheckID("release-sheet-close")
                 Button("保存して準備を進める") { save(answers) }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(busy)
-                    .storeGateCheckID("intake-save")
+                    .launchTowerCheckID("intake-save")
             }
         }
         .padding(22)
@@ -131,7 +131,7 @@ struct ReleaseIntakePane: View {
                         .labelsHidden()
                         .textFieldStyle(.roundedBorder)
                         .disabled(answer.wrappedValue == "pending")
-                        .storeGateCheckID("intake-\(field.key)")
+                        .launchTowerCheckID("intake-\(field.key)")
                     Toggle("未定", isOn: Binding(get: { answer.wrappedValue == "pending" },
                                                  set: { answer.wrappedValue = $0 ? "pending" : field.value == "pending" ? "" : field.value }))
                 }
@@ -141,7 +141,7 @@ struct ReleaseIntakePane: View {
                     ForEach(field.options, id: \.value) { option in Text(option.label).tag(option.value) }
                 }
                 .labelsHidden()
-                .storeGateCheckID("intake-\(field.key)")
+                .launchTowerCheckID("intake-\(field.key)")
             }
             if let previous = field.previous {
                 Text("変更前 \(field.options.first { $0.value == previous }?.label ?? (previous.isEmpty ? "未記入" : previous))")
@@ -170,7 +170,7 @@ struct ReleaseIntakePane: View {
             }
             .labelsHidden()
             .fixedSize()
-            .storeGateCheckID("intake-price-kind")
+            .launchTowerCheckID("intake-price-kind")
             if paid {
                 Picker("通貨", selection: Binding(get: { currency }, set: { answer.wrappedValue = "\($0) \(amount)" })) {
                     ForEach(Self.currencies.contains(currency) ? Self.currencies : Self.currencies + [currency], id: \.self) {
@@ -184,7 +184,7 @@ struct ReleaseIntakePane: View {
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 140)
-                    .storeGateCheckID("intake-price")
+                    .launchTowerCheckID("intake-price")
             }
         }
     }
@@ -210,7 +210,7 @@ struct ReleaseIntakePane: View {
             }
             .labelsHidden()
             .fixedSize()
-            .storeGateCheckID("intake-regions")
+            .launchTowerCheckID("intake-regions")
             if choosingRegions {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), alignment: .leading)], alignment: .leading) {
                     ForEach(Self.regions, id: \.0) { code, name in

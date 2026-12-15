@@ -42,12 +42,12 @@ Each waiver copies the `app` name from the fleet file and the `finding_id`, `sev
 The guard hook stops a submit command on every run while a critical finding stands. One app can hold a reviewed finding with the same ledger:
 
 ```bash
-STOREGATE_WAIVERS=waivers.json STOREGATE_WAIVER_APP=my-app bash agent-os/hooks/storegate-guard.sh .
+LAUNCHTOWER_WAIVERS=waivers.json LAUNCHTOWER_WAIVER_APP=my-app bash agent-os/hooks/storegate-guard.sh .
 ```
 
-`STOREGATE_WAIVER_APP` is the `app` name the ledger uses, and defaults to the project folder's name. `scripts/guard-context.py` applies Fleet Sweep's own checks: every field filled in, at most 180 days, the severity, ID and `file` exactly as printed, and two waivers for one finding cancel each other. A held finding prints as `Waived. <severity> <ID> at <file>, held until <date>, reviewed by <name>` and is left out of the counts and the verdict. A waiver that is not applied says why, and one that matched nothing in the run is named so you can retire it. A held finding never turns an incomplete scan into a complete one.
+`LAUNCHTOWER_WAIVER_APP` is the `app` name the ledger uses, and defaults to the project folder's name. `scripts/guard-context.py` applies Fleet Sweep's own checks: every field filled in, at most 180 days, the severity, ID and `file` exactly as printed, and two waivers for one finding cancel each other. A held finding prints as `Waived. <severity> <ID> at <file>, held until <date>, reviewed by <name>` and is left out of the counts and the verdict. A waiver that is not applied says why, and one that matched nothing in the run is named so you can retire it. A held finding never turns an incomplete scan into a complete one.
 
-Fleet Sweep and `delivery/storegate.py` remove these variables before they run the guard, so both always see every finding and apply their own review.
+Fleet Sweep and `delivery/launchtower.py` remove these variables before they run the guard, so both always see every finding and apply their own review.
 
 ## Outputs for CI
 

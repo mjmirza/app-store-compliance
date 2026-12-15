@@ -83,7 +83,7 @@ final class ReleaseStore: ObservableObject {
 }
 
 @main
-struct StoreGateApp: App {
+struct LaunchTowerApp: App {
     @NSApplicationDelegateAdaptor(DeliveryApplicationDelegate.self) private var applicationDelegate
     @StateObject private var sample = ReleaseStore(stateURL: Self.sampleFile())
     @StateObject private var delivery = DeliveryStore(url: Self.workspaceFile())
@@ -93,11 +93,11 @@ struct StoreGateApp: App {
 
     var body: some Scene {
         WindowGroup("Launch Tower") {
-            StoreGateEntry(delivery: delivery, sample: sample, onboarding: onboarding,
+            LaunchTowerEntry(delivery: delivery, sample: sample, onboarding: onboarding,
                            workspace: Self.workspaceFile().deletingLastPathComponent())
                 .frame(minWidth: 820, minHeight: 580)
-                .tint(.storeGate)
-                .toggleStyle(StoreGateCheckbox())
+                .tint(.launchTower)
+                .toggleStyle(LaunchTowerCheckbox())
                 .onAppear { applicationDelegate.store = delivery }
         }
         .defaultSize(width: 980, height: 690)
@@ -130,8 +130,13 @@ struct StoreGateApp: App {
             .appendingPathComponent("release-progress.json")
     }
 
+    /// 保存先を差し替える環境変数。LAUNCHTOWER_WORKSPACE_DIR を先に読み、無ければ旧名の STOREGATE_WORKSPACE_DIR を読む。
     private static var isolatedDirectory: URL? {
-        ProcessInfo.processInfo.environment["STOREGATE_WORKSPACE_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+        let environment = ProcessInfo.processInfo.environment
+        let path = ["LAUNCHTOWER_WORKSPACE_DIR", "STOREGATE_WORKSPACE_DIR"]
+            .compactMap { environment[$0] }
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+        return path.map { URL(fileURLWithPath: $0, isDirectory: true) }
     }
 }
 
@@ -153,7 +158,7 @@ final class DeliveryApplicationDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-private struct StoreGateEntry: View {
+private struct LaunchTowerEntry: View {
     @ObservedObject var delivery: DeliveryStore
     @ObservedObject var sample: ReleaseStore
     @ObservedObject var onboarding: OnboardingStore
@@ -310,7 +315,7 @@ private struct ReleaseWindow: View {
         return HStack(spacing: 9) {
             Image(systemName: completed ? "checkmark.circle.fill" : step.symbol)
                 .frame(width: 18)
-                .foregroundStyle(completed || active ? Color.storeGate : Color.subtle)
+                .foregroundStyle(completed || active ? Color.launchTower : Color.subtle)
                 .accessibilityHidden(true)
             Text(step.title)
                 .font(.callout.weight(active ? .semibold : .regular))
@@ -322,7 +327,7 @@ private struct ReleaseWindow: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
-        .background(active ? Color.storeGate.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(active ? Color.launchTower.opacity(0.12) : Color.clear, in: RoundedRectangle(cornerRadius: 7))
         .accessibilityLabel(step.title + (completed ? "、完了" : active ? "、次の作業" : "、未完了"))
     }
 
@@ -357,11 +362,11 @@ private struct ReleaseWindow: View {
             HStack(spacing: 12) {
                 if step == .archive {
                     Button("アーカイブを選ぶ…", systemImage: "folder") { store.chooseArchive() }
-                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     Button("訓練用データで点検") { store.checkSampleArchive() }
                 } else {
                     Button(step == .publication ? "訓練の公開を確認" : "確認して次へ") { store.confirm(step) }
-                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     if step == .publication {
                         Button("差し戻しを試す…") { showChanges = true }
                     }

@@ -69,7 +69,7 @@ struct ChecksPane: View {
                 if running { ProgressView("適用ルールを確認中…") }
                 if let issue { WorkNotice(text: issue) }
                 Button(project.rules == nil ? "適用ルールを確認" : "適用ルールを再確認") { auditRules() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(running || !project.phase.editable)
             }
         }
@@ -331,7 +331,7 @@ struct ListingPane: View {
     private var actions: some View {
         HStack {
             Button(report == nil ? "掲載情報を検査" : "掲載情報を再検査") { inspect() }
-                .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 .disabled(savingAudit || !project.phase.editable)
             if savingAudit { ProgressView().controlSize(.small).accessibilityLabel("掲載情報を検査中") }
         }

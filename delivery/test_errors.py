@@ -7,10 +7,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import storegate
+import launchtower
 from stores import Client, StoreError
 
-ENGINE = Path(__file__).with_name("storegate.py")
+ENGINE = Path(__file__).with_name("launchtower.py")
 
 
 class ErrorReportTest(unittest.TestCase):
@@ -42,11 +42,11 @@ class ErrorReportTest(unittest.TestCase):
         self.assertEqual(database.read_bytes(), b"not a database" * 100)
 
     def test_unexpected_exception_still_returns_json_without_its_text(self):
-        argv = ["storegate.py", "--workspace", str(self.folder), "list"]
+        argv = ["launchtower.py", "--workspace", str(self.folder), "list"]
         with mock.patch.object(sys, "argv", argv), \
-                mock.patch.object(storegate, "execute", side_effect=RuntimeError("secret-value")), \
+                mock.patch.object(launchtower, "execute", side_effect=RuntimeError("secret-value")), \
                 mock.patch("sys.stdout") as out, mock.patch("sys.stderr") as err:
-            self.assertEqual(storegate.main(), 1)
+            self.assertEqual(launchtower.main(), 1)
         printed = "".join(call.args[0] for stream in (out, err) for call in stream.write.call_args_list)
         self.assertIn("RuntimeError", printed)
         self.assertNotIn("secret-value", printed)

@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import uploads
-from storegate import ROOT, database, execute, save_config
+from launchtower import ROOT, database, execute, save_config
 
 
 class UploadPlanTests(unittest.TestCase):

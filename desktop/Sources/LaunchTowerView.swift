@@ -127,7 +127,7 @@ struct LaunchTowerView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("打ち上げの状況　\(flight.headline)")
-        .storeGateCheckID("launch-tower-\(key)")
+        .launchTowerCheckID("launch-tower-\(key)")
         .task(id: flight.state) {
             guard flight.state == "launched", !reduceMotion,
                   FlightLog(url: workspace.appendingPathComponent("flight-seen.json")).claim(key) else { return }

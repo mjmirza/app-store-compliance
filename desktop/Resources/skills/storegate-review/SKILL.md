@@ -18,9 +18,9 @@ You help the person who owns the app decide whether it may go to review. You pre
 
 ## Steps
 
-Where Launch Tower is installed from the repository, run commands from its root. In the Mac app the same scripts, data and the docs named below live under the bundled `StoreGateTools` folder, so run them from there.
+Where Launch Tower is installed from the repository, run commands from its root. In the Mac app the same scripts, data and the docs named below live under the bundled `LaunchTowerTools` folder, so run them from there.
 
-1. **Scope.** `python3 delivery/storegate.py resume [ID]` for a registered app. Note the platforms, version, build and any recorded waits. If the app is not registered yet, tell the person that registering it (`start`) saves a local draft and is their choice. Do not run it unasked. Ask the platforms and version instead and carry on.
+1. **Scope.** `python3 delivery/launchtower.py resume [ID]` for a registered app. Note the platforms, version, build and any recorded waits. If the app is not registered yet, tell the person that registering it (`start`) saves a local draft and is their choice. Do not run it unasked. Ask the platforms and version instead and carry on.
 2. **Gate A, automated.**
    - `bash agent-os/hooks/storegate-guard.sh <app folder>`. Only a last line of `CLEAR.` passes. `BLOCKED.` and `NOT CHECKED.` fail.
    - `python3 scripts/metadata-audit.py <metadata folder> --check-urls` if listing text is available. It checks that the support and privacy URLs are reachable.

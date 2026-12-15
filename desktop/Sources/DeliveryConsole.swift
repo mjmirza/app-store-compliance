@@ -185,7 +185,7 @@ struct ScopePane: View {
             Button("配信条件を保存") {
                 store.update(project.id) { $0.setScope(draft) }
             }
-            .buttonStyle(.borderedProminent).tint(.storeGateFill)
+            .buttonStyle(.borderedProminent).tint(.launchTowerFill)
             .disabled(!draft.isValid || !project.phase.editable)
         }
         .onAppear { draft = project.scope }
@@ -284,7 +284,7 @@ struct CheckCard: View {
                     Button(form.wrappedValue.notApplicable ? "対象外として記録" : "確認結果を保存") {
                         store.update(project.id) { $0.setCheck(key, note: form.wrappedValue.note, notApplicable: form.wrappedValue.notApplicable) }
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(form.wrappedValue.note.isBlank || (key == .account && !DeliveryProject.validStoreID(project.storeAppID))
                         || (key == .storefront && (project.listingBlocked || project.reviewNotes.isBlank)))
                 }

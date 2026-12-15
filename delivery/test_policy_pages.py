@@ -12,7 +12,7 @@ from unittest.mock import patch
 import policy_pages
 from intake import CODE_LISTS
 from policy_pages import ANSWERS_FILE, choose, draft, forbidden_hits, load, read_answers, state_from
-from storegate import database, execute
+from launchtower import database, execute
 
 EMAIL = "support-example@example.com"
 TODAY = date(2026, 12, 9)
@@ -493,7 +493,7 @@ class CommandTests(unittest.TestCase):
             "ios": {"bundle": "org.example.fixture", "store_id": "123", "provider": "fixture", "build_method": "xcode",
                     "export_path": "exports", "preflight": ["fixture-check"], "default_language": "ja", "locales": ["ja", "en-US"]}}}))
         self.call("register", file=profile)
-        inventory = patch("storegate.device_inventory", return_value=None)
+        inventory = patch("launchtower.device_inventory", return_value=None)
         inventory.start()
         self.addCleanup(inventory.stop)
         release = self.root / "release.json"
@@ -507,7 +507,7 @@ class CommandTests(unittest.TestCase):
             return execute(self.folder, db, argparse.Namespace(command=command, **(defaults | kwargs)))
 
     def save(self, answers):
-        with patch("storegate.audit_source"), patch("storegate.audit_build_preflight"), patch("storegate.store_readback"):
+        with patch("launchtower.audit_source"), patch("launchtower.audit_build_preflight"), patch("launchtower.store_readback"):
             self.call("intake", answers_json=json.dumps(answers), revision=None)
 
     def pages_draft(self, **kwargs):

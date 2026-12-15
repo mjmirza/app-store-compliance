@@ -66,7 +66,7 @@
 - 補足は `Color.subtle`、要対応は `Color.warning`、エラーは `Color.danger`。薄さ（透明度）で情報を弱めない。
 - シートの高さは540まで（窓の最小の高さに収める）。ボタンの並びは `FittingRow`、記号だけのボタンは `SquareIconLabel`（24pt角）。
 - 選ぶもの・戻る先がないときは、その列やボタンを出さない。対象外の系統は1行にまとめ、画面の別の場所にある値は繰り返さない。
-- 緑の文字・記号は `Color.storeGate`（ダークはミント）、主ボタンの塗りは `Color.storeGateFill`。主ボタンには必ず `.tint(.storeGateFill)` を付ける。一覧へ戻る・その他は文字色にする。アプリの追加は打ち上げの始まりなので `LaunchStartButton` で大きく見せる。
+- 緑の文字・記号は `Color.launchTower`（ダークはミント）、主ボタンの塗りは `Color.launchTowerFill`。主ボタンには必ず `.tint(.launchTowerFill)` を付ける。一覧へ戻る・その他は文字色にする。アプリの追加は打ち上げの始まりなので `LaunchStartButton` で大きく見せる。
 - 並んだボタンは幅が足りなければ縦に並べ、文字を省略しない。行全体を押せるようにする。
 - 標準のmacOS部品と意味付きの色・文字を使う。部品の一覧は `UI_CATALOG.md`。
 - 案件の画面で枠を持つのは「次にすること」だけ。その中の主ボタンが画面の唯一の主操作。

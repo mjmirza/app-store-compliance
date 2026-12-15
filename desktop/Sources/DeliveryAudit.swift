@@ -81,7 +81,7 @@ enum DeliveryAudit {
     private static let maxRequestBytes = 256 * 1024
     private static let maxResponseBytes = 1024 * 1024
     private static let toolResources = Bundle.main.resourceURL?
-        .appending(path: "StoreGateTools", directoryHint: .isDirectory)
+        .appending(path: "LaunchTowerTools", directoryHint: .isDirectory)
 
     static func fingerprint(_ draft: ListingDraft) -> String? {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]

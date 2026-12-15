@@ -10,15 +10,16 @@ import sys
 from xml.parsers.expat import ExpatError
 
 import appleauth
+import envnames
 from builds import BUILD_FREE_BYTES, disk_for, memory_problem, run, running_build_problem, temporary_path
 from intake import DEVICE_KEYS
 from jdk import resolve_jdk
 
 _REVIEW_CONTACT_ENV_KEYS = (
-    "STOREGATE_REVIEW_CONTACT_FIRST_NAME",
-    "STOREGATE_REVIEW_CONTACT_LAST_NAME",
-    "STOREGATE_REVIEW_CONTACT_PHONE",
-    "STOREGATE_REVIEW_CONTACT_EMAIL",
+    "LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME",
+    "LAUNCHTOWER_REVIEW_CONTACT_LAST_NAME",
+    "LAUNCHTOWER_REVIEW_CONTACT_PHONE",
+    "LAUNCHTOWER_REVIEW_CONTACT_EMAIL",
 )
 
 
@@ -266,7 +267,7 @@ def auth_checks(target, release):
                              if transporter else "API入稿用の参照が不足しています。Transporterの利用許諾、サインインと配信プロバイダを確認してください。"),
                        "outcome": "reference_present" if transporter else "reference_missing"})
         if release["track"] == "production":
-            present = sum(bool(os.environ.get(key, "").strip()) for key in _REVIEW_CONTACT_ENV_KEYS)
+            present = sum(bool(envnames.get(key).strip()) for key in _REVIEW_CONTACT_ENV_KEYS)
             result.append({**row("review_contact", "案件専用の審査連絡先", "pending",
                                  f"既存の案件専用 .env 等から渡された設定は {present}/4 項目です。公式画面で保存結果を照合してください。"),
                            "outcome": "reference_present" if present == 4 else "credential_unavailable"})

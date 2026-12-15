@@ -39,7 +39,7 @@ struct MacSourcePane: View {
             if let issue { WorkNotice(text: issue) }
             if project.phase.editable {
                 Button(project.sourceReport == nil ? "Macソース点検を実行" : "Macソースを再点検") { inspect() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(running || store.saveProblem != nil)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(running || store.saveProblem != nil)
                 if running { ProgressView("ソースを検査中…") }
             }
         }

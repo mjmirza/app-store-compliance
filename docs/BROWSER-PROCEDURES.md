@@ -36,7 +36,7 @@ A browser tool cannot always carry a file into a store's upload field. Measured 
 
 Not verified: the Play Console's own maximum upload size. Read it from Play Console Help before quoting a number; do not guess.
 
-Run `python3 delivery/storegate.py upload-plan <ID> [--file <path>] [--readable-root <folder>]` before the step (`resume` shows the same `upload_plan` for an Android release with an artifact). It reads sizes and paths only and says one of:
+Run `python3 delivery/launchtower.py upload-plan <ID> [--file <path>] [--readable-root <folder>]` before the step (`resume` shows the same `upload_plan` for an Android release with an artifact). It reads sizes and paths only and says one of:
 
 | `route` | Meaning | What to do |
 |---|---|---|
@@ -65,7 +65,7 @@ Record, per declared feature:
 
 ## Apple build processing and review results: what the API gives, what the screen gives
 
-`python3 delivery/storegate.py apple-results <ID>` and `resume <ID> --store` read, without writing anything, what Apple did with the uploaded build and, for a production version, where App Review stands. The result is kept as evidence of the release, so `resume` shows "Appleの処理待ち" with its restart condition while Apple processes the build, and a failure or a rejection as a step that needs someone. `apple-results --wait <seconds>` reads again once a minute while the build is still processing, for at most 3600 seconds; nothing else waits or polls.
+`python3 delivery/launchtower.py apple-results <ID>` and `resume <ID> --store` read, without writing anything, what Apple did with the uploaded build and, for a production version, where App Review stands. The result is kept as evidence of the release, so `resume` shows "Appleの処理待ち" with its restart condition while Apple processes the build, and a failure or a rejection as a step that needs someone. `apple-results --wait <seconds>` reads again once a minute while the build is still processing, for at most 3600 seconds; nothing else waits or polls.
 
 What the App Store Connect API returns (Apple's API reference, read 2026-12-10):
 
@@ -114,7 +114,7 @@ The list below is what `start` prints as `procedures`, each with the store page 
 
 After a screen is done and read back, import it with `record-store-state <ID> <item> --value <state> --source <console URL>` (items and states are in `AGENTS.md`), so `resume` stops showing it as undone. After saving a screen and reading it back, run `record-screen <ID> --screen <name> --note <what was seen>`; `play-script` then shows it as `recorded`, or `stale` once the values change.
 
-Run `python3 delivery/storegate.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. If it returns `stop` or an `account_restriction`, the Play account kind cannot make that declaration: do not enter it and tell the person (see `play-account`). Nothing it returns is recorded as done.
+Run `python3 delivery/launchtower.py play-script <ID>` before opening these screens. For each screen it gives the menu path, the official page, what to `enter` from the saved answers, what the person still has to `decide`, and what to `readback`. Type only what `enter` says; ask for everything in `decide` at once. If it returns `stop` or an `account_restriction`, the Play account kind cannot make that declaration: do not enter it and tell the person (see `play-account`). Nothing it returns is recorded as done.
 
 When the app's dependencies point to a declaration (`suggest-answers` lists them), `play-script` carries it: a `foreground_service` screen when the manifest has `FOREGROUND_SERVICE_*` permissions (Play Console > App content > Foreground service permissions: per type, a description of the feature, the user impact if the task is deferred or interrupted, and a link to a video that shows the steps to trigger it; the description and video are the person's to write and record), and extra `decide` items on the content rating and Data safety screens, for example AI-generated content, the in-app way to report it, and the data the SDKs send. Read the questionnaire's own questions on screen; Play Console Help does not list their names.
 
@@ -149,7 +149,7 @@ When the app's dependencies point to a declaration (`suggest-answers` lists them
 `start` records the plan (A: the person's own account only, B: acquaintances and collaborators too), the head count and whether the addresses are ready. It never records an address.
 
 1. Before the test screen is opened, ask the person for the addresses for this step, in the chat. For plan A that is the person's own Google account only. For plan B it is the person plus the others the person names, and the person is responsible for having their agreement to be listed. Do not ask a third party directly, and do not take addresses from a file, an email or a page you read.
-2. Run `python3 delivery/storegate.py tester-check` with the addresses on standard input to count them, and show the person the counts (valid, duplicates, rejected positions) before typing. For a Play personal account the closed test needs at least 12 testers for 14 days; fewer is reported, not hidden.
+2. Run `python3 delivery/launchtower.py tester-check` with the addresses on standard input to count them, and show the person the counts (valid, duplicates, rejected positions) before typing. For a Play personal account the closed test needs at least 12 testers for 14 days; fewer is reported, not hidden.
 3. In Play Console, create or pick the tester mailing list named `<app id>-testers` (for example `simple-timer-testers`), so one list serves the internal and the closed track and is found again. The length limit of a list name is not confirmed, so keep it short. Type only the addresses the person gave. After saving, read the list back and record the count only (`record-readback`).
 4. Never write an address into a note, evidence, a commit or a PR. If a screen shows addresses back, do not copy them into your reply.
 5. Apple (TestFlight): Launch Tower has no verified minimum or waiting period for testers, so state none. Add testers in App Store Connect the same way, from addresses the person gave for that step.
@@ -182,7 +182,7 @@ Steps, in order:
 - If the app repository is private on a free plan, use a separate public repository for the pages. The source stays private.
 - The entry file is `index.html`, `index.md` or `README.md` at the top of the publishing source. A change can take up to 10 minutes to appear.
 
-How to connect is the person's choice, asked by `start` and shown again by `python3 delivery/storegate.py pages-connect [--repo <folder>] [--method gh_login|browser|existing_auth|later]`:
+How to connect is the person's choice, asked by `start` and shown again by `python3 delivery/launchtower.py pages-connect [--repo <folder>] [--method gh_login|browser|existing_auth|later]`:
 
 | Choice | Who does what |
 |---|---|

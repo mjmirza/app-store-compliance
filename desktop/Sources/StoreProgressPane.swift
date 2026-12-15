@@ -106,7 +106,7 @@ struct StoreProgressPane: View {
             if let archiveIssue { WorkNotice(text: archiveIssue) }
             HStack {
                 Button("提出対象のアーカイブを再確認") { verifyHandoffArchive() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(verifyingArchive)
                 if verifyingArchive { ProgressView().controlSize(.small) }
                 if archiveIssue != nil {
@@ -206,7 +206,7 @@ struct StoreProgressPane: View {
             TextField("App Storeの商品ページURL", text: $publicURL)
             if let publicIssue { WorkNotice(text: publicIssue) }
             Button("この地域の公開を記録") { recordPublication() }
-                .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 .disabled(region.isEmpty || publicVersion.isBlank || publicURL.isBlank)
         case .published:
             Label("対象のバージョンが全地域で公開されていることを記録しました。", systemImage: "checkmark.circle.fill")
@@ -232,7 +232,7 @@ struct StoreProgressPane: View {
     ) -> some View {
         if prominent {
             Button(label) { observation = ObservationAction(label: label, target: target, verifyArchive: needsReadiness) }
-                .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 .disabled(needsReadiness && !project.uploadBlockers.isEmpty)
         } else {
             Button(label) { observation = ObservationAction(label: label, target: target, verifyArchive: needsReadiness) }
@@ -300,10 +300,10 @@ private struct ObservationSheet: View {
                         store.retrySave()
                         if store.saveProblem == nil { dismiss() }
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 } else {
                     Button("確認結果を保存") { submit() }
-                        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                         .disabled([appID, version, build, note].contains(where: \.isBlank) || store.saveProblem != nil || checking)
                 }
             }
@@ -382,12 +382,12 @@ private struct RevisionSheet: View {
                         store.retrySave()
                         if store.saveProblem == nil { dismiss() }
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 } else {
                     Button("修正作業に戻る") {
                         if store.update(project.id, { $0.requestRevision(note: note, areas: areas) }) { dismiss() }
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(note.isBlank || areas.isEmpty)
                 }
             }

@@ -22,7 +22,7 @@ class BundleTests(unittest.TestCase):
         listed = re.search(r'"\$repo/delivery/"\{([^}]*)\}\.py', BUILD.read_text())
         self.assertIsNotNone(listed)
         bundled = set(listed[1].split(","))
-        needed, pending = set(), ["storegate"]
+        needed, pending = set(), ["launchtower"]
         while pending:
             name = pending.pop()
             if name in needed:

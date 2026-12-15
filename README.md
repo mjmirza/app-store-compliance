@@ -2,7 +2,7 @@
 
 # Launch Tower
 
-Get your release ready like a rocket on the pad. Launch Tower was formerly called StoreGate. The command, hooks, data folder and repository still use the `storegate` name while they are renamed in stages.
+Get your release ready like a rocket on the pad. Launch Tower was formerly called StoreGate. The command is now `delivery/launchtower.py` (`delivery/storegate.py` still runs the same engine) and the environment variables start with `LAUNCHTOWER_` (the earlier `STOREGATE_` names are still read when the new one is not set). The hooks, data folder and repository still use the `storegate` name while they are renamed in stages.
 
 Catch App Store and Google Play rejection causes before the reviewer does. A reference and a pre-submission guard for iOS and Android apps that is plain about what a scan can prove and what still needs a person. It does not guarantee approval.
 
@@ -359,7 +359,7 @@ python3 scripts/deadline-checker.py
 
 ### Updating an app that is already published
 
-Start with `python3 delivery/storegate.py update` before building or editing the store listing. It registers the live app for its next version, runs the audits, and `update-status` shows what carries over from the previous version and everything only you can do, asked once. The exact options are in `AGENTS.md`.
+Start with `python3 delivery/launchtower.py update` before building or editing the store listing. It registers the live app for its next version, runs the audits, and `update-status` shows what carries over from the previous version and everything only you can do, asked once. The exact options are in `AGENTS.md`.
 
 ## If something goes wrong
 

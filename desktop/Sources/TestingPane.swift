@@ -145,7 +145,7 @@ struct TestingPane: View {
                         let text = "\(app) \(version)（ビルド \(build)）\n\(channelTitle)\n\(directions)\n\(invite)"
                         copied = NSPasteboard.general.setString(text, forType: .string)
                     }
-                    .storeGateCheckID("test-copy")
+                    .launchTowerCheckID("test-copy")
                     if copied { Text("コピー済み").foregroundStyle(Color.subtle) }
                 }
             }
@@ -162,7 +162,7 @@ struct TestingPane: View {
                 }
                 .padding(.top, 6)
             }
-            .storeGateCheckID("test-other-stages")
+            .launchTowerCheckID("test-other-stages")
             if !testing.history.isEmpty {
                 DisclosureGroup("過去のテスト記録") {
                     ForEach(testing.history) { item in
@@ -206,7 +206,7 @@ struct TestingPane: View {
             Button("記録…") { edit = .observation(stage, nil) }
                 .accessibilityLabel("\(stage.title)を記録")
                 .disabled(stage == .qa && testing.installedDevices.isEmpty)
-                .storeGateCheckID("test-stage-\(stage.rawValue)")
+                .launchTowerCheckID("test-stage-\(stage.rawValue)")
         }
         ForEach(items) { item in
             observation(item, inHistory: false)
@@ -228,7 +228,7 @@ struct TestingPane: View {
                 }
                 if !inHistory {
                     Button("再記録…") { edit = .observation(item.stage, item) }
-                        .storeGateCheckID("test-rerecord-\(item.id)")
+                        .launchTowerCheckID("test-rerecord-\(item.id)")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -236,7 +236,7 @@ struct TestingPane: View {
             Label(title, systemImage: item.symbol)
                 .foregroundStyle(item.needsAttention ? Color.warning : Color.primary)
         }
-        .storeGateCheckID("test-observation-\(item.id)")
+        .launchTowerCheckID("test-observation-\(item.id)")
     }
 }
 
@@ -298,10 +298,10 @@ struct TestEntrySheet: View {
                             ForEach(installedDevices, id: \.self) { Text($0).tag($0) }
                         }
                         TextField("操作名", text: $operation, prompt: Text("例　PDFの取り込み"))
-                            .storeGateCheckID("test-operation")
+                            .launchTowerCheckID("test-operation")
                     } else if stage != .distribution {
                         TextField("端末名", text: $device, prompt: Text("例　テスト用iPhone"))
-                            .storeGateCheckID("test-device")
+                            .launchTowerCheckID("test-device")
                     }
                     Picker("結果", selection: $outcome) {
                         Text("確認済み").tag("pass")
@@ -332,7 +332,7 @@ struct TestEntrySheet: View {
                         }
                     }
                     TextField("結果の点検記録", text: $note, axis: .vertical).lineLimit(2...4)
-                        .storeGateCheckID("test-note")
+                        .launchTowerCheckID("test-note")
                 }
                 .formStyle(.columns)
             } else {
@@ -351,9 +351,9 @@ struct TestEntrySheet: View {
                 Button("キャンセル", role: .cancel) { dismiss() }.disabled(busy)
                 Button("保存") { submit(arguments) }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(!canSave)
-                    .storeGateCheckID("test-save")
+                    .launchTowerCheckID("test-save")
             }
             .disabled(busy)
         }

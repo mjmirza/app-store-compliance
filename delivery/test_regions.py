@@ -9,7 +9,7 @@ from unittest.mock import patch
 from intake import play_console_script, region_label, save_answers
 import regions
 import start as guide
-from storegate import database, execute, release_from
+from launchtower import database, execute, release_from
 
 VALIDATE = Path(__file__).resolve().parent.parent / "scripts" / "validate.py"
 TOOL = {"price_type": "free", "purchases": "no", "app_type": "app", "data": "local", "age": "adults", "sensitive_content": "none"}
@@ -74,7 +74,7 @@ class StartTests(unittest.TestCase):
         root = Path(temporary.name)
         self.folder, self.repo = root / "workspace", root / "app"
         self.repo.mkdir()
-        patcher = patch("storegate.device_inventory", return_value=None)
+        patcher = patch("launchtower.device_inventory", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
 

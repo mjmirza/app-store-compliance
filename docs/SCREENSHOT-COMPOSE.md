@@ -7,7 +7,7 @@ The drawing needs macOS: a small Swift helper ([`delivery/compose_render.swift`]
 ## Use it
 
 ```bash
-python3 delivery/storegate.py screenshot-compose render <release ID> --from <capture folder> --template templates/screenshot-compose.example.json --out <new folder>
+python3 delivery/launchtower.py screenshot-compose render <release ID> --from <capture folder> --template templates/screenshot-compose.example.json --out <new folder>
 ```
 
 - `--from` is the `--out` of `device-capture shot`: `NN.png` files, or one folder per language. Language folders and `--locale`, `--locale-map` and `--pick` work as in `device-capture import`: a folder is matched to one of the release's listing languages, and a language no table entry ties to one is refused, never guessed.
@@ -28,7 +28,7 @@ The result lists each file with its size in bytes, SHA-256, the SHA-256 of the c
 ## Into the store pack
 
 ```bash
-python3 delivery/storegate.py device-capture import <release ID> --from <the render --out folder>
+python3 delivery/launchtower.py device-capture import <release ID> --from <the render --out folder>
 ```
 
 `device-capture import` takes a `render` folder only as its sheet says. Every picture must be listed in `compose-sheet.json`, unchanged, with its record beside it, and the sheet must be for this release; a picture added to the folder, a changed picture or record, `--locale` or `--locale-map` stops the plan. Each picture goes to the language it was drawn for and to the pack folder named with `--from` (or to the one `--slot` names, or, for the App Store, to the one its size decides, as for a capture). The plan shows `contact-sheet.html` as the page to look at, and its value covers the sheet too, so one `--reviewed` value takes every picture on the page.
@@ -129,7 +129,7 @@ The PNG is written by `compose.py`, not by the helper: 8-bit RGB (colour type 2,
 ## The Google Play feature graphic
 
 ```bash
-python3 delivery/storegate.py screenshot-compose feature <release ID> --template templates/feature-graphic.example.json --out <new folder> [--icon <square PNG>]
+python3 delivery/launchtower.py screenshot-compose feature <release ID> --template templates/feature-graphic.example.json --out <new folder> [--icon <square PNG>]
 ```
 
 For a Google Play release, `feature` draws the 1024×500 feature graphic for each listing language (or the ones named with `--locale`, more than once) from:
@@ -168,8 +168,8 @@ The output is `<out>/1024x500/<locale>/01.png` with its record, `compose-sheet.j
 `resume` turns the screenshots check `stale` and names the picture when its capture, caption, template, frame picture or font (for the feature graphic: the name, the catchphrase or the icon) changed after the import. Compose again into a new folder, then replace the old pictures with the new ones, in the same two calls as an import:
 
 ```bash
-python3 delivery/storegate.py device-capture import <ID> --from <the new render or feature folder> --replace-stale
-python3 delivery/storegate.py device-capture import <ID> --from <the new render or feature folder> --replace-stale --reviewed <value>
+python3 delivery/launchtower.py device-capture import <ID> --from <the new render or feature folder> --replace-stale
+python3 delivery/launchtower.py device-capture import <ID> --from <the new render or feature folder> --replace-stale --reviewed <value>
 ```
 
 - **Which pictures.** A new picture replaces the one in the pack drawn for the same language, pack folder, capture number and size, and only when that one is stale. The pack's record says which one: the capture number is the caption's number, or the capture's file name (the feature graphic has one per language). A picture whose inputs did not change, or can no longer be read, is not touched, and a new picture with no stale counterpart is not added; both are listed in `skipped` with the reason, and stale pictures left without a replacement are named in `notes`. Two pictures of the pack with the same language, folder, number and size are refused, because which to replace cannot be told.

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import listing_copy
 import start as guide
-from storegate import database, execute
+from launchtower import database, execute
 
 AUDIT = Path(__file__).resolve().parent.parent / "scripts" / "metadata-audit.py"
 
@@ -20,7 +20,7 @@ class ListingCopyTests(unittest.TestCase):
         root = Path(temporary.name)
         self.folder, self.repo = root / "workspace", root / "app"
         self.repo.mkdir()
-        patcher = patch("storegate.device_inventory", return_value=None)
+        patcher = patch("launchtower.device_inventory", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
 

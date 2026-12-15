@@ -18,7 +18,7 @@ import zipfile
 from assets import inspect_images
 from builds import android_identity, build_host, digest, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
-from storegate import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
+from launchtower import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
                        save_config, snapshot, sync_apple_info, sync_apple_pack, sync_apple_review, sync_apple_terms)
 from stores import (Apple, Google, StoreError, apple_declarations_from_pack, apple_storefront, review_contact_from_env,
@@ -174,7 +174,7 @@ class DeliveryTests(unittest.TestCase):
             checks = [{"name": "account", "state": "pending"}, {"name": "screenshots", "state": "pass"},
                       {"name": "metadata", "state": "pass"}]
             state = {"checks": checks, "images": [], "console": "https://play.google.com/console"}
-            with patch("storegate.snapshot", return_value=(state, {})), patch("stores.Google") as store:
+            with patch("launchtower.snapshot", return_value=(state, {})), patch("stores.Google") as store:
                 result = execute(folder, db, argparse.Namespace(command="draft", id="release"))
                 store.assert_not_called()
             self.assertEqual(result["state"], "console_required")
@@ -182,7 +182,7 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(result["release_notes"], {})
 
     def test_play_test_draft_passes_contact_from_the_environment_and_names_what_it_left(self):
-        names = ("STOREGATE_PLAY_CONTACT_EMAIL", "STOREGATE_PLAY_CONTACT_PHONE", "STOREGATE_PLAY_CONTACT_WEBSITE")
+        names = ("LAUNCHTOWER_PLAY_CONTACT_EMAIL", "LAUNCHTOWER_PLAY_CONTACT_PHONE", "LAUNCHTOWER_PLAY_CONTACT_WEBSITE")
         with self.workspace() as (folder, db):
             profile = {"id": "fixture", "targets": {"android": {"bundle": "org.example.app", "locales": ["ja-JP"],
                                                              "play_staging": True}}}
@@ -192,7 +192,7 @@ class DeliveryTests(unittest.TestCase):
             save_config(db, "releases", release)
             state = {"checks": [{"name": "artifact", "state": "pass", "sha256": "a" * 64}], "images": []}
             staged = {"state": "uncommitted_edit_verified", "release_notes": [], "contact": ["contactEmail"]}
-            with patch("storegate.snapshot", return_value=(state, {})), patch("storegate.require_ready"), \
+            with patch("launchtower.snapshot", return_value=(state, {})), patch("launchtower.require_ready"), \
                  patch("stores.Google") as store, patch.dict(os.environ, {}, clear=False):
                 for name in names:
                     os.environ.pop(name, None)
@@ -228,23 +228,23 @@ class DeliveryTests(unittest.TestCase):
             def upload():
                 return execute(folder, db, argparse.Namespace(command="upload-build", id="release"))
 
-            with patch("storegate.snapshot", return_value=(state, {})), patch("storegate.require_ready"), \
+            with patch("launchtower.snapshot", return_value=(state, {})), patch("launchtower.require_ready"), \
                  patch("stores.Apple") as store:
                 store.return_value.status.return_value = {"state": "PREPARE_FOR_SUBMISSION", "build": None, "platform": "IOS"}
                 store.return_value.available_build.return_value = None
                 store.return_value.transporter.return_value = ["xcrun", "iTMSTransporter", "-m", "upload"]
-                with patch("storegate.shutil.which", return_value=None):
+                with patch("launchtower.shutil.which", return_value=None):
                     with self.assertRaisesRegex(ValueError, "xcrun"):
                         upload()
-                with patch("storegate.shutil.which", return_value="/usr/bin/xcrun"), \
-                     patch("storegate.appleauth.transporter_key", return_value=None):
+                with patch("launchtower.shutil.which", return_value="/usr/bin/xcrun"), \
+                     patch("launchtower.appleauth.transporter_key", return_value=None):
                     with self.assertRaisesRegex(ValueError, "private_keys"):
                         upload()
                 self.assertEqual([], uploads())
                 failed = sp.CompletedProcess([], 1, b"ERROR ITMS-90000 password=example-secret-value\n", None)
-                with patch("storegate.shutil.which", return_value="/usr/bin/xcrun"), \
-                     patch("storegate.appleauth.transporter_key", return_value=Path("key")), \
-                     patch("storegate.run", side_effect=[failed, sp.CompletedProcess([], 0, b"", None)]):
+                with patch("launchtower.shutil.which", return_value="/usr/bin/xcrun"), \
+                     patch("launchtower.appleauth.transporter_key", return_value=Path("key")), \
+                     patch("launchtower.run", side_effect=[failed, sp.CompletedProcess([], 0, b"", None)]):
                     with self.assertRaisesRegex(ValueError, "終了コード 1") as caught:
                         upload()
                     self.assertEqual(["failed"], uploads())
@@ -270,25 +270,25 @@ class DeliveryTests(unittest.TestCase):
                 return {row["state"]: json.loads(row["data"]).get("edit") for row in
                         db.execute("SELECT state, data FROM operations WHERE release='release' AND action='play-edit'")}
 
-            with patch("storegate.require_ready"), patch("stores.Google") as store, patch.dict(os.environ, {}, clear=False):
+            with patch("launchtower.require_ready"), patch("stores.Google") as store, patch.dict(os.environ, {}, clear=False):
                 store.return_value.new_edit.side_effect = ["e1", "e2", "e3"]
                 store.return_value.stage_edit.return_value = dict(staged)
-                with patch("storegate.snapshot", return_value=(state, {"metadata": "first"})):
+                with patch("launchtower.snapshot", return_value=(state, {"metadata": "first"})):
                     execute(folder, db, argparse.Namespace(command="draft", id="release"))
                 self.assertEqual({"validated": "e1"}, edits())
                 # The listing changed: the old edit is thrown away, never committed, and a new one is opened.
-                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                with patch("launchtower.snapshot", return_value=(state, {"metadata": "second"})):
                     execute(folder, db, argparse.Namespace(command="draft", id="release"))
                 store.return_value.discard_edit.assert_called_once_with("e1")
                 self.assertEqual({"discarded": "e1", "validated": "e2"}, edits())
                 # Play dropped the edit: one new edit, then the call is repeated.
                 dropped = StoreError("gone", status=404)
                 store.return_value.stage_edit.side_effect = [dropped, dict(staged)]
-                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                with patch("launchtower.snapshot", return_value=(state, {"metadata": "second"})):
                     execute(folder, db, argparse.Namespace(command="draft", id="release"))
                 self.assertEqual("e3", store.return_value.stage_edit.call_args.args[0])
                 store.return_value.discard_edit.reset_mock()
-                with patch("storegate.snapshot", return_value=(state, {"metadata": "second"})):
+                with patch("launchtower.snapshot", return_value=(state, {"metadata": "second"})):
                     result = execute(folder, db, argparse.Namespace(command="draft", id="release", discard_edit=True))
             self.assertEqual(("edits_discarded", 1), (result["state"], result["discarded"]))
             store.return_value.discard_edit.assert_called_once_with("e3")
@@ -307,16 +307,16 @@ class DeliveryTests(unittest.TestCase):
             def drafts():
                 return db.execute("SELECT state, data FROM operations WHERE release='release' AND action='listing-draft'").fetchall()
 
-            with patch("storegate.snapshot", return_value=(state, keys)), patch("storegate.require_ready"), \
-                 patch("stores.Apple") as store, patch("storegate.sync_apple_info", return_value={}), \
-                 patch("storegate.sync_apple_terms", return_value={}), \
-                 patch("storegate.sync_apple_pack", side_effect=ValueError("pack failed")), \
-                 patch("storegate.sync_apple_review", return_value={"skipped": [{"item": "review_contact", "reason": "x"}]}):
+            with patch("launchtower.snapshot", return_value=(state, keys)), patch("launchtower.require_ready"), \
+                 patch("stores.Apple") as store, patch("launchtower.sync_apple_info", return_value={}), \
+                 patch("launchtower.sync_apple_terms", return_value={}), \
+                 patch("launchtower.sync_apple_pack", side_effect=ValueError("pack failed")), \
+                 patch("launchtower.sync_apple_review", return_value={"skipped": [{"item": "review_contact", "reason": "x"}]}):
                 store.return_value.sync_draft.return_value = {"state": "draft_verified"}
                 with self.assertRaisesRegex(ValueError, "pack failed"):
                     execute(folder, db, argparse.Namespace(command="draft", id="release"))
                 self.assertEqual([], drafts())
-                with patch("storegate.sync_apple_pack", return_value={}):
+                with patch("launchtower.sync_apple_pack", return_value={}):
                     result = execute(folder, db, argparse.Namespace(command="draft", id="release"))
             self.assertEqual(["review_contact"], [item["item"] for item in result["skipped"]])
             (recorded,) = drafts()
@@ -333,7 +333,7 @@ class DeliveryTests(unittest.TestCase):
             save_config(db, "releases", release)
 
             def cli(*arguments, success=True):
-                result = subprocess.run([sys.executable, str(ROOT / "delivery/storegate.py"), "--workspace",
+                result = subprocess.run([sys.executable, str(ROOT / "delivery/launchtower.py"), "--workspace",
                                          str(folder), arguments[0], release["id"], *arguments[1:]],
                                         text=True, capture_output=True, check=False)
                 self.assertEqual(result.returncode, 0 if success else 1, result.stdout + result.stderr)
@@ -402,14 +402,14 @@ class DeliveryTests(unittest.TestCase):
             save_config(db, "profiles", profile)
             save_config(db, "releases", release)
             listing = argparse.Namespace(command="list")
-            with patch.dict("storegate.GUARD_RULES", {"scripts/not-copied.py": "写していない補助"}):
+            with patch.dict("launchtower.GUARD_RULES", {"scripts/not-copied.py": "写していない補助"}):
                 [item] = execute(folder, db, listing)["releases"]
             self.assertEqual(set(item), {"id", "app", "platform", "version", "build", "track", "regions", "next",
                                          "checks", "images"})
             self.assertEqual((item["id"], item["version"], item["build"]), (release["id"], "1.0", "1"))
             self.assertIn("写していない補助", item["next"])
             # A failure after the profile was read still answers the intake in the shape the screen reads.
-            with patch("storegate.snapshot", side_effect=OSError("読めません")):
+            with patch("launchtower.snapshot", side_effect=OSError("読めません")):
                 [item] = execute(folder, db, listing)["releases"]
             self.assertLessEqual({"id", "revision", "saved_at", "fields"}, set(item["intake"]))
             self.assertNotIn("answers", item["intake"])
@@ -439,14 +439,14 @@ class DeliveryTests(unittest.TestCase):
     def test_preflight_surfaces_initial_setup_without_using_live_stores(self):
         with self.workspace() as (folder, db):
             target = {"bundle": "org.example.app", "platform": "ios", "locales": ["ja"], "build_method": "xcode",
-                      "store_id": "42", "provider": "fixture", "team_id": "TEAM123", "auth_env": "STOREGATE_TEST_JWT"}
+                      "store_id": "42", "provider": "fixture", "team_id": "TEAM123", "auth_env": "LAUNCHTOWER_TEST_JWT"}
             profile = {"id": "fixture", "name": "Fixture", "repo": str(ROOT), "targets": {"ios": target}}
             release = {"id": "fixture/ios/1.0/1/production", "app": "fixture", "platform": "ios",
                        "version": "1.0", "build": "1", "track": "production", "regions": []}
             save_config(db, "profiles", profile)
             save_config(db, "releases", release)
             args = argparse.Namespace(command="preflight", id=release["id"], store=False)
-            with patch("preflight.Apple") as apple, patch.dict(os.environ, {"STOREGATE_TEST_JWT": "fixture-only"}):
+            with patch("preflight.Apple") as apple, patch.dict(os.environ, {"LAUNCHTOWER_TEST_JWT": "fixture-only"}):
                 status = execute(folder, db, args)
                 self.assertNotIn("fixture-only", json.dumps(status))
                 rows = {item["name"]: item for item in status["preflight"]["checks"]}
@@ -743,7 +743,7 @@ class DeliveryTests(unittest.TestCase):
                      ({"platform": "android"}, {**base, "first": True}, False))
             for target, release, expected in cases:
                 save_config(db, "releases", release)
-                with patch("storegate.run", return_value=Mock(returncode=0, stdout=b"ok")) as run:
+                with patch("launchtower.run", return_value=Mock(returncode=0, stdout=b"ok")) as run:
                     audit_metadata(db, release, target, "key")
                 self.assertEqual("--require-review-notes" in run.call_args.args[0], expected, (target, release))
 
@@ -978,8 +978,8 @@ class DeliveryTests(unittest.TestCase):
             for artifact, expected in ((verified, True), ({"name": "artifact", "state": "blocked"}, False)):
                 with self.subTest(state=artifact["state"]):
                     fingerprints = contexts(profile, profile["targets"]["android"], release, "src", [], artifact)
-                    with patch("storegate.snapshot", return_value=({"checks": [artifact]}, fingerprints)), \
-                         patch("storegate.run", return_value=Mock(stdout=report, returncode=0)) as runner:
+                    with patch("launchtower.snapshot", return_value=({"checks": [artifact]}, fingerprints)), \
+                         patch("launchtower.run", return_value=Mock(stdout=report, returncode=0)) as runner:
                         audit(db, profile, release)
                     command = runner.call_args.args[0]
                     self.assertEqual("--android-artifact-sdk" in command, expected)
@@ -1003,13 +1003,13 @@ class DeliveryTests(unittest.TestCase):
             artifact = {"name": "artifact", "state": "blocked"}
             report = b"Summary. critical=0 high=0 medium=0\nCoverage. complete ios=0 android=1 web=0"
             fingerprints = contexts(profile, profile["targets"]["android"], release, "src", [], artifact)
-            held = {"STOREGATE_WAIVERS": str(folder / "waivers.json"), "APP_STORE_GUARD_OK": "1"}
+            held = {"LAUNCHTOWER_WAIVERS": str(folder / "waivers.json"), "APP_STORE_GUARD_OK": "1"}
             with patch.dict(os.environ, held), \
-                 patch("storegate.snapshot", return_value=({"checks": [artifact]}, fingerprints)), \
-                 patch("storegate.run", return_value=Mock(stdout=report, returncode=0)) as runner:
+                 patch("launchtower.snapshot", return_value=({"checks": [artifact]}, fingerprints)), \
+                 patch("launchtower.run", return_value=Mock(stdout=report, returncode=0)) as runner:
                 audit(db, profile, release)
             env = runner.call_args.kwargs["env"]
-            self.assertNotIn("STOREGATE_WAIVERS", env)
+            self.assertNotIn("LAUNCHTOWER_WAIVERS", env)
             self.assertNotIn("APP_STORE_GUARD_OK", env)
 
     def test_packaged_privacy_checks_and_reconciles_only_exact_source_finding(self):
@@ -1078,10 +1078,10 @@ class DeliveryTests(unittest.TestCase):
                 state, _ = snapshot(db, profile, release)
                 return next(item for item in state["checks"] if item["name"] == "source")
 
-            with patch("storegate.git_source", return_value="src"), \
-                 patch("storegate.declaration_source", return_value="src"), \
-                 patch("storegate.inspect_images", return_value=([], [])), \
-                 patch("storegate.artifact_status", return_value=artifact):
+            with patch("launchtower.git_source", return_value="src"), \
+                 patch("launchtower.declaration_source", return_value="src"), \
+                 patch("launchtower.inspect_images", return_value=([], [])), \
+                 patch("launchtower.artifact_status", return_value=artifact):
                 check = source_check()
                 self.assertEqual(check["state"], "blocked")
                 self.assertEqual(check["finding_counts"], {
@@ -1105,7 +1105,7 @@ class DeliveryTests(unittest.TestCase):
             receipt = folder / "qa.json"
             receipt.write_text(json.dumps({"artifact_sha256": "wrong", "suite": "smoke", "run": "CI 123", "outcome": "pass"}))
             state = {"checks": [{"name": "artifact", "state": "pass", "sha256": "expected"}]}
-            with patch("storegate.snapshot", return_value=(state, {"qa": "qa-context"})):
+            with patch("launchtower.snapshot", return_value=(state, {"qa": "qa-context"})):
                 with self.assertRaisesRegex(ValueError, "一致しません"):
                     import_qa(db, {}, release, receipt)
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM evidence").fetchone()[0], 0)
@@ -1449,19 +1449,19 @@ class DeliveryTests(unittest.TestCase):
 
     def test_review_contact_preflight_keeps_values_out_of_errors(self):
         with patch.dict(os.environ, {
-            "STOREGATE_REVIEW_CONTACT_FIRST_NAME": "Test",
-            "STOREGATE_REVIEW_CONTACT_LAST_NAME": "Person",
-            "STOREGATE_REVIEW_CONTACT_PHONE": "private-invalid-phone",
-            "STOREGATE_REVIEW_CONTACT_EMAIL": "tester@example.invalid",
+            "LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME": "Test",
+            "LAUNCHTOWER_REVIEW_CONTACT_LAST_NAME": "Person",
+            "LAUNCHTOWER_REVIEW_CONTACT_PHONE": "private-invalid-phone",
+            "LAUNCHTOWER_REVIEW_CONTACT_EMAIL": "tester@example.invalid",
         }, clear=True):
             with self.assertRaises(StoreError) as failure:
                 review_contact_from_env()
             self.assertNotIn("private-invalid-phone", str(failure.exception))
-            os.environ["STOREGATE_REVIEW_CONTACT_PHONE"] = "+15005550006"
+            os.environ["LAUNCHTOWER_REVIEW_CONTACT_PHONE"] = "+15005550006"
             self.assertEqual(review_contact_from_env()["contactPhone"], "+15005550006")
 
     def test_review_signin_is_read_from_the_environment_and_never_echoed(self):
-        names = ("STOREGATE_REVIEW_SIGNIN_NAME", "STOREGATE_REVIEW_SIGNIN_PASSWORD")
+        names = ("LAUNCHTOWER_REVIEW_SIGNIN_NAME", "LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD")
         for name, password in (("", "dummy-pass"), ("reviewer@example.com", ""), ("op://vault/item/name", "dummy-pass"),
                                ("reviewer@example.com", "dummy\npass")):
             with self.subTest(name=name), patch.dict(os.environ, dict(zip(names, (name, password))), clear=True):
@@ -1513,22 +1513,22 @@ class DeliveryTests(unittest.TestCase):
         adapter.sync_review_signin.side_effect = lambda release, required, signin=None: (
             {"state": "review_signin_saved", "password": "sent_not_read_back"} if required
             else {"state": "review_signin_not_required"})
-        contact = {"STOREGATE_REVIEW_CONTACT_FIRST_NAME": "Test", "STOREGATE_REVIEW_CONTACT_LAST_NAME": "Person",
-                   "STOREGATE_REVIEW_CONTACT_PHONE": "+15005550006", "STOREGATE_REVIEW_CONTACT_EMAIL": "tester@example.com"}
-        signin = {"STOREGATE_REVIEW_SIGNIN_NAME": "reviewer@example.com", "STOREGATE_REVIEW_SIGNIN_PASSWORD": "dummy-pass"}
-        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=True):
+        contact = {"LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME": "Test", "LAUNCHTOWER_REVIEW_CONTACT_LAST_NAME": "Person",
+                   "LAUNCHTOWER_REVIEW_CONTACT_PHONE": "+15005550006", "LAUNCHTOWER_REVIEW_CONTACT_EMAIL": "tester@example.com"}
+        signin = {"LAUNCHTOWER_REVIEW_SIGNIN_NAME": "reviewer@example.com", "LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD": "dummy-pass"}
+        with patch.dict(os.environ, {}, clear=True), patch("launchtower.review_access", return_value=True):
             left = sync_apple_review(adapter, release, {})
             self.assertEqual(["review_contact", "review_signin"], [item["item"] for item in left["skipped"]])
-            self.assertIn("STOREGATE_REVIEW_CONTACT_EMAIL", left["skipped"][0]["reason"])
-            self.assertIn("STOREGATE_REVIEW_SIGNIN_PASSWORD", left["skipped"][1]["reason"])
+            self.assertIn("LAUNCHTOWER_REVIEW_CONTACT_EMAIL", left["skipped"][0]["reason"])
+            self.assertIn("LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD", left["skipped"][1]["reason"])
             adapter.assert_not_called()
-        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=None):
+        with patch.dict(os.environ, {}, clear=True), patch("launchtower.review_access", return_value=None):
             self.assertIn("未定", sync_apple_review(adapter, release, {})["skipped"][1]["reason"])
-        with patch.dict(os.environ, {}, clear=True), patch("storegate.review_access", return_value=False):
+        with patch.dict(os.environ, {}, clear=True), patch("launchtower.review_access", return_value=False):
             result = sync_apple_review(adapter, release, {})
             self.assertEqual(result["review_signin"], "review_signin_not_required")
             adapter.sync_review_signin.assert_called_once_with(release, False)
-        with patch.dict(os.environ, {**contact, **signin}, clear=True), patch("storegate.review_access", return_value=True):
+        with patch.dict(os.environ, {**contact, **signin}, clear=True), patch("launchtower.review_access", return_value=True):
             result = sync_apple_review(adapter, release, {})
             self.assertEqual(result, {"review_contact": "review_contact_verified", "review_signin": "review_signin_saved",
                                       "review_signin_password": "sent_not_read_back"})
@@ -1612,7 +1612,7 @@ class DeliveryTests(unittest.TestCase):
             for name in ("sync_app_info", "sync_categories", "sync_content_rights", "sync_version_terms", "sync_free_price"):
                 getattr(adapter, name).return_value = {"state": name}
             target = {"locales": ["ja", "en-US"]}
-            with patch("storegate.checklist", return_value={"fields": [{"key": "rights", "value": "pending"}]}):
+            with patch("launchtower.checklist", return_value={"fields": [{"key": "rights", "value": "pending"}]}):
                 left = sync_apple_info(adapter, release, target)
             self.assertEqual(["app_info", "categories", "content_rights"], [item["item"] for item in left["skipped"]])
             self.assertIn("ja/name.txt", left["skipped"][0]["reason"])
@@ -1626,7 +1626,7 @@ class DeliveryTests(unittest.TestCase):
             Path(folder, "ja", "subtitle.txt").write_text("")
             Path(folder, "ja", "privacy_url.txt").write_text("https://example.com/privacy")
             target.update(categories=["PRODUCTIVITY", "UTILITIES"], copyright_holder="Example Inc.")
-            with patch("storegate.checklist", return_value={"fields": [{"key": "rights", "value": "licensed"}]}):
+            with patch("launchtower.checklist", return_value={"fields": [{"key": "rights", "value": "licensed"}]}):
                 result = sync_apple_info(adapter, release, target)
             self.assertEqual({key: result[key] for key in ("app_info", "categories", "content_rights")},
                              {"app_info": "sync_app_info", "categories": "sync_categories", "content_rights": "sync_content_rights"})

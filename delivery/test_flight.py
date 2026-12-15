@@ -9,7 +9,7 @@ import unittest
 
 from flight import flight
 from workflow import workflows
-from storegate import published_record, record
+from launchtower import published_record, record
 
 NON_GATING = {"additional_qa"}
 
@@ -169,7 +169,7 @@ class StoreResultAgreementTest(unittest.TestCase):
     }
 
     def status_after(self, platform, *values):
-        from storegate import ROOT, database, execute, save_config
+        from launchtower import ROOT, database, execute, save_config
         target, console = self.TARGETS[platform]
         with tempfile.TemporaryDirectory() as name, database(Path(name)) as db:
             save_config(db, "profiles", {"id": "fixture", "name": "F", "repo": str(ROOT), "targets": {platform: {
@@ -214,7 +214,7 @@ class FreshReleaseTest(unittest.TestCase):
                 (root / f"{name}.json").write_text(json.dumps(data))
 
             def run(*args):
-                command = [sys.executable, str(Path(__file__).with_name("storegate.py")), "--workspace", str(root / "w"), *args]
+                command = [sys.executable, str(Path(__file__).with_name("launchtower.py")), "--workspace", str(root / "w"), *args]
                 return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
 
             run("register", str(root / "profile.json"))

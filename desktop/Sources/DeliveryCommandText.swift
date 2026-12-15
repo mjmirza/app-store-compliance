@@ -89,14 +89,14 @@ enum ScreenshotRoute {
         switch key {
         case "shoot":
             let device = platform == "android" ? " --platform android" : ""
-            return "python3 delivery/storegate.py device-capture shot --device <端末ID> --out <撮影フォルダ>/<言語>\(device)"
+            return "python3 delivery/launchtower.py device-capture shot --device <端末ID> --out <撮影フォルダ>/<言語>\(device)"
         case "compose":
-            return "python3 delivery/storegate.py screenshot-compose render \(id) --from <撮影フォルダ> --template <テンプレート.json> --out <新しいフォルダ>"
+            return "python3 delivery/launchtower.py screenshot-compose render \(id) --from <撮影フォルダ> --template <テンプレート.json> --out <新しいフォルダ>"
         case "look":
             return "open <新しいフォルダ>/contact-sheet.html"
         case "import":
             let replace = stale ? " --replace-stale" : ""
-            return "python3 delivery/storegate.py device-capture import \(id) --from <新しいフォルダ>\(replace)"
+            return "python3 delivery/launchtower.py device-capture import \(id) --from <新しいフォルダ>\(replace)"
         default:
             return ""
         }

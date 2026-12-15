@@ -8,8 +8,8 @@ fi
 bundle="$(cd "$1" && pwd -P)"
 workspace="$(cd "$2" && pwd -P)"
 shift 2
-executable="$bundle/Contents/MacOS/StoreGate"
-state_root="$(cd "${STOREGATE_UI_STATE_ROOT:-${TMPDIR:-/private/tmp}}" && pwd -P)"
+executable="$bundle/Contents/MacOS/LaunchTower"
+state_root="$(cd "${LAUNCHTOWER_UI_STATE_ROOT:-${TMPDIR:-/private/tmp}}" && pwd -P)"
 if [[ ! -x "$executable" || "$state_root" == / || "$workspace" != "$state_root/"* ]]; then
   printf 'Use a Launch Tower test build and an isolated data directory under %s.\n' "$state_root" >&2
   exit 2
@@ -23,11 +23,11 @@ if [[ "$bundle" != "$state_root/"* ]]; then
 fi
 
 storegate_pids() {
-  ps -axo pid=,comm= | awk '/\/StoreGate$/ {print $1}' | sort -n
+  ps -axo pid=,comm= | awk '/\/LaunchTower$/ {print $1}' | sort -n
 }
 
 before="$(storegate_pids)"
-STOREGATE_WORKSPACE_DIR="$workspace" PYTHONDONTWRITEBYTECODE=1 "$executable" &
+LAUNCHTOWER_WORKSPACE_DIR="$workspace" PYTHONDONTWRITEBYTECODE=1 "$executable" &
 test_pid=$!
 
 test_running() {

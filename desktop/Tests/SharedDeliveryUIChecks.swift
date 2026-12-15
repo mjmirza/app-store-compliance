@@ -13,7 +13,7 @@ struct SharedDeliveryUIChecks {
     }
 
     static func main() {
-        guard let folder = ProcessInfo.processInfo.environment["STOREGATE_WORKSPACE_DIR"] else { exit(2) }
+        guard let folder = ProcessInfo.processInfo.environment["LAUNCHTOWER_WORKSPACE_DIR"] else { exit(2) }
         let workspace = URL(fileURLWithPath: folder, isDirectory: true)
         let result = workspace.appendingPathComponent("ui-result.txt")
         guard let board = isolatedPasteboard() else {
@@ -34,7 +34,7 @@ struct SharedDeliveryUIChecks {
         Task {
             do {
                 // 実画面を目で確かめるときは、指定した状態の画面を開いたままにする。
-                if let hold = ProcessInfo.processInfo.environment["STOREGATE_UI_HOLD"] {
+                if let hold = ProcessInfo.processInfo.environment["LAUNCHTOWER_UI_HOLD"] {
                     let fixture = workspace.appendingPathComponent("journey-\(hold).json")
                     if let data = try? Data(contentsOf: fixture) {
                         try data.write(to: workspace.appendingPathComponent("journey-fixture.json"))
@@ -428,7 +428,7 @@ struct SharedDeliveryUIChecks {
     }
 
     private static func cli(_ workspace: URL, _ argv: [String]) throws -> [String: Any] {
-        guard let script = Bundle.main.resourceURL?.appendingPathComponent("StoreGateTools/delivery/storegate.py") else {
+        guard let script = Bundle.main.resourceURL?.appendingPathComponent("LaunchTowerTools/delivery/launchtower.py") else {
             throw Failure(description: "検証用の配信エンジンがありません")
         }
         let process = Process()
