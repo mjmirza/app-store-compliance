@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-12",
   "description": "Words that suggest an app may fall under a Play Console Health apps declaration category. The categories and their definitions are Google's (the source_url, read on verified_on). The words are StoreGate's own selection from those definitions, not Google's list: a hit is a candidate for the person to look at, never a decision, and finding nothing proves nothing. 'org_only' marks a category whose declaration needs an organization developer account (see play-account-restrictions.json).",
   "source_url": "https://support.google.com/googleplay/android-developer/answer/14738291",

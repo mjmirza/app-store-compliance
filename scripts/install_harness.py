@@ -2,9 +2,11 @@
 """Install the guard, skill and audit command into every supported AI coding tool other than Claude Code.
 Usage. install_harness.py <tool> [install|doctor|uninstall] [--dry-run] [--repo DIR]. Configs are merged, never replaced."""
 
+import fnmatch
 import hashlib
 import json
 import os
+import ntpath
 import re
 import shutil
 import subprocess
@@ -35,6 +37,10 @@ UNVERIFIED = []
 KIMI_BEGIN = "# >>> app-store-compliance guard >>>"
 KIMI_END = "# <<< app-store-compliance guard <<<"
 KIMI_SEP_FILE = ".app-store-compliance-kimi-sep"
+OPENCODE_HEADER = (
+    "// App Store Compliance Playbook guard for OpenCode. Runs the guard before every shell command\n"
+    "// and stops the command when the guard exits 2. Installed by scripts/install_harness.py.\n"
+)
 
 # How each tool runs a hook before a shell command, from each vendor's hook reference.
 # style nested. groups of {matcher, hooks:[...]} under the event. flat. a list of entries under the event.
@@ -88,6 +94,7 @@ SPECS = {
     "copilot-repo": {"name": "Copilot cloud agent and JetBrains", "style": "copilot"},
     "windsurf": {"name": "Windsurf", "style": "flat", "event": "pre_run_command"},
     "kimi": {"name": "Kimi Code", "style": "toml"},
+    "kiro": {"name": "Kiro", "style": "kiro"},
     "opencode": {"name": "OpenCode", "style": "plugin"},
 }
 TOOLS = tuple(SPECS)
@@ -103,6 +110,7 @@ AFTER = {
     "copilot-repo": "Commit .github/hooks to your default branch. The Copilot cloud agent reads hooks only from there.",
     "windsurf": "Restart Windsurf so it loads the hook.",
     "kimi": "Restart Kimi Code so it loads the hook.",
+    "kiro": "Start a new Kiro CLI session, or restart Kiro, so it loads the hook. Kiro reads a global hook from ~/.kiro/hooks/ only on CLI V3.",
     "opencode": "Restart OpenCode so it loads the plugin.",
 }
 
@@ -144,7 +152,10 @@ def copilot_dir():
     return os.path.abspath(v)
 
 
-def skill_dir():
+def skill_dir(tool=None):
+    if tool == "kiro":
+        # Kiro loads skills only from ~/.kiro/skills/ and .kiro/skills/, never ~/.agents/skills (kiro.dev/docs/skills)
+        return os.path.join(home(), ".kiro", "skills", "app-store-compliance")
     return os.path.join(home(), ".agents", "skills", "app-store-compliance")
 
 
@@ -193,6 +204,7 @@ def layout(tool, repo_dir=None):
         "copilot": copilot_dir(),
         "windsurf": os.path.join(h, ".codeium", "windsurf"),
         "kimi": kimi_dir(),
+        "kiro": os.path.join(h, ".kiro"),
     }
     base = bases[tool]
     configs = {
@@ -205,6 +217,7 @@ def layout(tool, repo_dir=None):
         "copilot": os.path.join("hooks", "app-store-compliance.json"),
         "windsurf": "hooks.json",
         "kimi": "config.toml",
+        "kiro": os.path.join("hooks", "app-store-compliance.json"),
     }
     command = (
         os.path.join(base, "commands", "storegate-audit.toml")
@@ -448,9 +461,69 @@ def container(lay, data):
 
 def plugin_source(guard):
     return (
-        "// App Store Compliance Playbook guard for OpenCode. Runs the guard before every shell command\n"
-        "// and stops the command when the guard exits 2. Installed by scripts/install_harness.py.\n"
-        'import { spawnSync } from "node:child_process";\n\n'
+        OPENCODE_HEADER
+        + 'import { spawnSync } from "node:child_process";\n'
+        + 'import { existsSync } from "node:fs";\n\n'
+        "const wslInitText = /WslRegisterDistribution|0x8007019e|wsl\\.dll|Windows Subsystem for Linux (has no installed distributions|optional component is not enabled|instance has terminated)|error: (0x80370102|WSL 2 requires an update to its kernel component)/i;\n"
+        "const pathDirs = (s) => {\n"
+        "  const out = []; let cur = \"\", quoted = false;\n"
+        "  for (const ch of s) {\n"
+        "    if (ch === '\"') quoted = !quoted;\n"
+        "    else if (ch === \";\" && !quoted) { out.push(cur); cur = \"\"; }\n"
+        "    else cur += ch;\n"
+        "  }\n"
+        "  out.push(cur);\n"
+        "  return out;\n"
+        "};\n"
+        "const normFolder = (d) => {\n"
+        "  // Windows rules, so a UNC //server/share root and a C: drive survive\n"
+        "  const s = d.trim().replace(/\\\\/g, \"/\");\n"
+        "  const unc = /^\\/\\/[^/]/.test(s);\n"
+        "  const keep = unc ? 3 : 1;\n"
+        "  const out = [];\n"
+        "  for (const part of s.replace(/\\/+/g, \"/\").split(\"/\")) {\n"
+        "    if (part === \".\" || (part === \"\" && out.length)) continue;\n"
+        "    if (part === \"..\") { if (out.length > keep) out.pop(); } else out.push(part);\n"
+        "  }\n"
+        "  return (unc ? \"/\" : \"\") + out.join(\"/\");\n"
+        "};\n"
+        "const folderKey = (d) => normFolder(d).toLowerCase();\n"
+        "const isGitBash = (dir) => {\n"
+        "  // Git Bash by install shape, so a portable or custom Git root counts too\n"
+        "  const raw = normFolder(dir);\n"
+        "  const low = raw.toLowerCase();\n"
+        "  let root, other;\n"
+        "  if (low.endsWith(\"/usr/bin\")) { root = raw.slice(0, -8); other = \"/bin/bash.exe\"; }\n"
+        "  else if (low.endsWith(\"/bin\")) { root = raw.slice(0, -4); other = \"/usr/bin/bash.exe\"; }\n"
+        "  else return false;\n"
+        "  return [other, \"/mingw64/bin/git.exe\", \"/cmd/git.exe\"].filter((t) => existsSync(root + t)).length >= 2;\n"
+        "};\n"
+        "const processCwd = () => { try { return process.cwd(); } catch { return \"\"; } };\n"
+        "const bashCommand = (directory) => {\n"
+        "  if (process.platform !== \"win32\") return \"bash\";\n"
+        "  // Windows looks in the current folder before PATH, so a project bash.exe there is passed over\n"
+        "  const shadows = [directory, processCwd()].filter((d) => d && existsSync(d + \"/bash.exe\") && !isGitBash(d)).map(folderKey);\n"
+        "  const launchers = [folderKey((process.env.SystemRoot || process.env.windir || \"C:/Windows\") + \"/System32\")];\n"
+        "  if (process.env.LOCALAPPDATA) launchers.push(folderKey(process.env.LOCALAPPDATA + \"/Microsoft/WindowsApps\"));\n"
+        "  for (const raw of pathDirs(process.env.PATH || process.env.Path || \"\")) {\n"
+        "    const d = raw.trim();\n"
+        "    if (!d || shadows.includes(folderKey(d)) || !existsSync(d + \"/bash.exe\")) continue;\n"
+        "    if (!launchers.includes(folderKey(d))) return shadows.length ? d + \"/bash.exe\" : \"bash\";\n"
+        "    break;\n"
+        "  }\n"
+        "  const bases = [process.env.ProgramFiles, process.env[\"ProgramFiles(x86)\"]];\n"
+        "  if (process.env.LOCALAPPDATA) bases.push(process.env.LOCALAPPDATA + \"/Programs\");\n"
+        "  for (const b of bases) {\n"
+        "    if (!b) continue;\n"
+        "    for (const sub of [\"Git/bin\", \"Git/usr/bin\"]) {\n"
+        "      const p = b + \"/\" + sub + \"/bash.exe\";\n"
+        "      if (existsSync(p)) return p;\n"
+        "    }\n"
+        "  }\n"
+        "  return \"bash\";\n"
+        "};\n"
+        "\n"
+
         "export const AppStoreCompliance = async ({ directory }) => ({\n"
         '  "tool.execute.before": async (input, output) => {\n'
         '    if (input.tool !== "bash") return;\n'
@@ -460,13 +533,14 @@ def plugin_source(guard):
         "    const seen = (globalThis.__appStoreComplianceSeen ||= new WeakSet());\n"
         "    if (seen.has(output)) return;\n"
         "    seen.add(output);\n"
-        '    const r = spawnSync("bash", [' + json.dumps(guard) + "], {\n"
+        '    const r = spawnSync(bashCommand(directory), [' + json.dumps(guard) + "], {\n"
         '      input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd: directory }),\n'
         '      encoding: "utf8", timeout: 120000, cwd: directory,\n'
         "    });\n"
         '    if (r.status === 2) throw new Error((r.stdout || "") + (r.stderr || "") || "Blocked by the App Store compliance guard.");\n'
-        '    if (r.error || (r.status !== 0 && r.status !== 1)) {\n'
-        '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
+        '    const wslInit = process.platform === \"win32\" && r.status === 1 && wslInitText.test(((r.stdout || "") + (r.stderr || "")).split(String.fromCharCode(0)).join(""));\n'
+        "    if (r.error || wslInit || (r.status !== 0 && r.status !== 1)) {\n"
+        '      const why = "The App Store compliance guard could not run (" + (r.error ? r.error.message : wslInit ? "the WSL launcher failed to start instead of running the guard" : "exit " + r.status) + "). Run install.sh --tool opencode doctor.";\n'
         '      if (/fastlane|eas |xcrun|altool|notarytool|transporter|gradle|bundletool|xcodebuild|flutter|expo|capacitor|cap |cordova|ionic|unity|dotnet|tauri|npm|pnpm|yarn|bun |make|turbo|nx |lerna/i.test(command.replace(/[\\\\\\x27"`]/g, "").replace(/\\s+/g, " "))) throw new Error(why);\n'
         '      console.error(why);\n'
         '    }\n'
@@ -482,6 +556,19 @@ def legacy_plugin(lay):
         "plugin",
         os.path.basename(lay["config"]),
     )
+
+
+def owned_plugin(path):
+    # A symlink counts when the file it points to is the installer's plugin.
+    if not os.path.isfile(path):
+        return False
+    try:
+        # utf-8-sig drops a byte order mark an editor may add. The header may sit below a line the
+        # person added, such as a @ts-check directive, so it is looked for near the top, not at byte 0.
+        with open(path, encoding="utf-8-sig") as f:
+            return OPENCODE_HEADER in f.read(65536).replace("\r\n", "\n")
+    except (OSError, UnicodeError):
+        return False
 
 
 def kimi_block(cmd):
@@ -501,19 +588,30 @@ def kimi_block(cmd):
     )
 
 
-def kimi_entry(text):
-    """The [[hooks]] table inside our marked block, {} when it does not parse, None when absent."""
-    m = re.search(re.escape(KIMI_BEGIN) + r"\r?\n(.*?)" + re.escape(KIMI_END), text, re.S)
-    if not m:
+def kimi_bounds(text):
+    """Offsets for a single complete managed block, or None when no markers exist."""
+    begin, end = map(re.escape, (KIMI_BEGIN, KIMI_END))
+    markers = list(re.finditer(r"^[ \t]*(" + begin + "|" + end + r")[^\r\n]*(?:\r?\n|$)", text, re.M))
+    if not markers:
         return None
+    if [m.group(1) for m in markers] != [KIMI_BEGIN, KIMI_END]:
+        raise ValueError("incomplete or ambiguous managed hook markers")
+    first, last = markers
+    return first.start(), first.end(), last.start(), last.end()
+
+
+def kimi_entry(text, bounds):
+    """The [[hooks]] table inside our marked block, or {} when it does not parse."""
+    _, start, end, _ = bounds
+    content = text[start:end]
     try:
         import tomllib
 
-        hooks = tomllib.loads(m.group(1)).get("hooks")
+        hooks = tomllib.loads(content).get("hooks")
         return hooks[0] if isinstance(hooks, list) and hooks and isinstance(hooks[0], dict) else {}
     except ImportError:
         out = {}
-        for line in m.group(1).splitlines():
+        for line in content.splitlines():
             k, eq, v = line.partition("=")
             if eq:
                 try:
@@ -544,7 +642,7 @@ def command_text(tool, guard):
     ) as f:
         md = f.read()
     md = md.replace("~/.claude/hooks/" + GUARD_NAME, shown(guard)).replace(
-        "~/.claude/skills/app-store-compliance", shown(skill_dir())
+        "~/.claude/skills/app-store-compliance", shown(skill_dir(tool))
     )
     if tool == "opencode":
         return md
@@ -566,6 +664,14 @@ def manual_block(tool, lay, cmd):
             + shown(lay["config"])
             + " yourself.\n\n"
             + kimi_block(cmd)
+        )
+    if tool == "kiro":
+        return (
+            "\nMerge this hook into the \"hooks\" list of "
+            + shown(lay["config"])
+            + " yourself.\n\n"
+            + json.dumps(kiro_entry(cmd), indent=2)
+            + "\n"
         )
     events_map = {ev: [new_entry(tool, st, cmd)] for ev, st in events(tool)}
     data = {"hooks": events_map} if lay["wrap"] else events_map
@@ -605,6 +711,8 @@ def register(tool, lay, guard, dry):
         return True
     if style == "toml":
         return register_kimi(lay, cmd, dry)
+    if style == "kiro":
+        return register_kiro(lay, cmd, dry)
     data = load_json(lay["config"])
     if data is None:
         fail(
@@ -712,17 +820,22 @@ def register_kimi(lay, cmd, dry):
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
     nl = "\r\n" if "\r\n" in text else "\n"
-    if KIMI_BEGIN in text:
-        h = kimi_entry(text)
+    try:
+        bounds = kimi_bounds(text)
+    except ValueError:
+        fail(shown(path) + " has incomplete or ambiguous managed hook markers. It was not changed.")
+        return False
+    if bounds is not None:
+        h = kimi_entry(text, bounds)
         if kimi_live(h) and h.get("command") == cmd:
             ok("hook already registered in " + shown(path))
             return True
         if dry:
             print("  would rewrite the guard block in " + shown(path) + ", with a backup")
             return True
-        pattern = re.escape(KIMI_BEGIN) + r".*?" + re.escape(KIMI_END) + r"(\r?\n)?"
-        repaired = re.sub(pattern, lambda _m: kimi_block(cmd).replace("\n", nl), text, count=1, flags=re.S)
-        if kimi_hooks_taken(re.sub(pattern, "", text, count=1, flags=re.S)) or not toml_still_valid(text, repaired):
+        start, _, _, end = bounds
+        repaired = text[:start] + kimi_block(cmd).replace("\n", nl) + text[end:]
+        if kimi_hooks_taken(text[:start] + text[end:]) or not toml_still_valid(text, repaired):
             fail(shown(path) + " defines hooks another way, so the guard block cannot be repaired. It was not changed.")
             print(manual_block("kimi", lay, cmd))
             return False
@@ -757,23 +870,198 @@ def register_kimi(lay, cmd, dry):
     return True
 
 
+# Kiro keeps a standalone hook file: {"version":"v1","hooks":[ {name,trigger,matcher,action:{type,command},...} ]}.
+# The hooks value is a flat list of self-describing entries, not the event-keyed map the other JSON tools use,
+# so Kiro gets its own register/unregister/check, as Kimi (TOML) and OpenCode (plugin) do.
+# Kiro's shell tool IDs. A matcher must reach all of them, so a narrower one is replaced. Kiro CLI 3.6.1 on macOS sends
+# execute_bash; execute_pwsh and execute_cmd are the Windows ones (kiro.dev/docs/hooks). shell is a category, not an ID.
+KIRO_TOOLS = ("execute_bash", "execute_pwsh", "execute_cmd")
+KIRO_MATCHER = "^(shell|execute_bash|execute_pwsh|execute_cmd)$"
+
+
+def kiro_entry(cmd):
+    return {
+        "name": "app-store-compliance",
+        "trigger": "PreToolUse",
+        "matcher": KIRO_MATCHER,
+        "action": {"type": "command", "command": cmd},
+        "timeout": 120,
+        "enabled": True,
+    }
+
+
+def kiro_is_ours(h, cmd, guard):
+    if not isinstance(h, dict):
+        return False
+    a = h.get("action")
+    c = str(a.get("command", "")).strip() if isinstance(a, dict) else ""
+    return c in (cmd, "bash " + guard, 'bash "' + guard + '"', "bash '" + guard + "'")
+
+
+# Kiro selectors that cover every built-in shell tool: the shell category and all built-in tools (kiro.dev/docs/hooks/types)
+KIRO_SHELL_SELECTORS = ("shell", "@builtin")
+
+
+def kiro_hits(m, tool_id):
+    """Kiro's own rule. No matcher means every tool, a regex may match anywhere in the ID, and * ? are wildcards."""
+    if m is None or m in ("", "*"):
+        return True
+    if not isinstance(m, str):
+        return False
+    try:
+        if re.search(m, tool_id):
+            return True
+    except re.error:
+        pass
+    return fnmatch.fnmatchcase(tool_id, m)
+
+
+def kiro_matcher_ok(m):
+    """True when Kiro would run this matcher for every shell tool."""
+    return m in KIRO_SHELL_SELECTORS or all(kiro_hits(m, t) for t in KIRO_TOOLS)
+
+
+def kiro_timeout_ok(t):
+    # 0 disables Kiro's timeout. A missing one defaults to 60s, too short for the guard, so ours sets 120.
+    return isinstance(t, (int, float)) and not isinstance(t, bool) and (t == 0 or t >= 120)
+
+
+def kiro_live(h):
+    """True when Kiro would run this hook before a shell command and give it time to finish."""
+    if not isinstance(h, dict) or h.get("trigger") != "PreToolUse" or h.get("enabled") is False:
+        return False
+    a = h.get("action")
+    if not isinstance(a, dict) or a.get("type") != "command" or not isinstance(a.get("command"), str):
+        return False
+    return kiro_matcher_ok(h.get("matcher")) and kiro_timeout_ok(h.get("timeout"))
+
+
+def kiro_repair(h, cmd):
+    """Makes our entry runnable in place, changing only the fields that stop it and keeping every other one."""
+    h["trigger"] = "PreToolUse"
+    a = h.get("action") if isinstance(h.get("action"), dict) else {}
+    a.update({"type": "command", "command": cmd})
+    h["action"] = a
+    if h.get("enabled") is False:
+        h["enabled"] = True
+    if not kiro_matcher_ok(h.get("matcher")):
+        h["matcher"] = KIRO_MATCHER
+    if not kiro_timeout_ok(h.get("timeout")):
+        h["timeout"] = 120
+
+
+def register_kiro(lay, cmd, dry):
+    guard = guard_of(cmd)
+    data = load_json(lay["config"])
+    if data is None:
+        fail(
+            shown(lay["config"])
+            + " is not valid JSON, repeats a key, is read-only, or has an unexpected shape. It was not changed."
+        )
+        print(manual_block("kiro", lay, cmd))
+        return False
+    changed = False
+    if data.get("version") != "v1":
+        data["version"] = "v1"  # Kiro reads the versioned standalone schema
+        changed = True
+    hooks = data.setdefault("hooks", [])
+    if not isinstance(hooks, list) or not all(isinstance(h, dict) for h in hooks):
+        fail(shown(lay["config"]) + " has a hooks value with an unexpected shape. It was not changed.")
+        print(manual_block("kiro", lay, cmd))
+        return False
+    ours = [h for h in hooks if kiro_is_ours(h, cmd, guard)]
+    if not any(kiro_live(h) for h in ours):
+        if ours:
+            # Repair the first entry of ours in place so the person's own fields survive, and drop any duplicate.
+            kiro_repair(ours[0], cmd)
+            hooks[:] = [h for h in hooks if h is ours[0] or not kiro_is_ours(h, cmd, guard)]
+        else:
+            hooks.append(kiro_entry(cmd))
+        changed = True
+    if not changed:
+        ok("hook already registered in " + shown(lay["config"]))
+        return True
+    if dry:
+        print(
+            "  would write the standalone hook file "
+            + shown(lay["config"])
+            + ", keeping every other key, with a backup"
+        )
+        return True
+    write_atomic(lay["config"], json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    ok(
+        "hook added to "
+        + shown(lay["config"])
+        + " (a backup sits next to it when the file already existed)"
+    )
+    return True
+
+
+def unregister_kiro(lay, guard):
+    cmd = hook_cmd("kiro", guard)
+    data = load_json(lay["config"])
+    if data is None:
+        return False
+    hooks = data.get("hooks")
+    if not isinstance(hooks, list):
+        return True
+    kept = [h for h in hooks if not (isinstance(h, dict) and kiro_is_ours(h, cmd, guard))]
+    if len(kept) == len(hooks):
+        return True
+    if not kept and set(data) <= {"version", "hooks"}:
+        os.remove(lay["config"])
+        return True
+    data["hooks"] = kept
+    write_atomic(lay["config"], json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+    return True
+
+
+def check_kiro(lay, guard, app):
+    cmd = hook_cmd("kiro", guard)
+    data = load_json(lay["config"]) or {}
+    if data.get("version") != "v1":
+        fail("version is not \"v1\" in " + shown(lay["config"]) + ", so Kiro rejects the standalone hook file")
+    hooks = data.get("hooks") if isinstance(data.get("hooks"), list) else []
+    ours = [h for h in hooks if isinstance(h, dict) and kiro_is_ours(h, cmd, guard)]
+    live = [h for h in ours if kiro_live(h)]
+    if not live:
+        if ours:
+            fail(
+                "the hook in " + shown(lay["config"])
+                + " names the guard but would never run it. Check its trigger, matcher, action and timeout, or run install again"
+            )
+        else:
+            fail("no PreToolUse hook entry for the guard in " + shown(lay["config"]))
+        return
+    ok("hook registered in " + shown(lay["config"]))
+    prove(live[0]["action"]["command"], "kiro", "kiro", app, app)
+
+
 def unregister(tool, lay, guard):
     cmd = hook_cmd(tool, guard)
     style = SPECS[tool]["style"]
     if style == "plugin":
         for path in (lay["config"], legacy_plugin(lay)):
-            if os.path.exists(path):
+            # A symlink is removed as before. Removing a link never deletes the file it points to.
+            if owned_plugin(path) or os.path.islink(path):
                 os.remove(path)
         return True
+    if style == "kiro":
+        return unregister_kiro(lay, guard)
     if not os.path.exists(lay["config"]):
         return True
     if style == "toml":
         with open(lay["config"], encoding="utf-8", newline="") as f:
             text = f.read()
-        if KIMI_BEGIN not in text:
+        try:
+            bounds = kimi_bounds(text)
+        except ValueError:
+            fail(shown(lay["config"]) + " has incomplete or ambiguous managed hook markers. Installed files were kept.")
+            raise SystemExit(1)
+        if bounds is None:
             return True
-        m = re.search(re.escape(KIMI_BEGIN) + r".*?" + re.escape(KIMI_END) + r"(\r?\n)?", text, flags=re.S)
-        before, after = text[: m.start()], text[m.end() :]
+        start, _, _, end = bounds
+        before, after = text[:start], text[end:]
         sep_file = os.path.join(lay["hooks"], KIMI_SEP_FILE)
         try:
             with open(sep_file, encoding="utf-8") as f:
@@ -793,11 +1081,17 @@ def unregister(tool, lay, guard):
         return False
     box = data.get("hooks") if lay["wrap"] else data
     if not isinstance(box, dict):
-        return True
+        return lay["wrap"] and "hooks" not in data
     changed = False
     for ev, st in events(tool):
-        groups = box.get(ev)
-        if not isinstance(groups, list) or not ours_in(st, groups, cmd, guard):
+        if ev not in box:
+            continue
+        groups = box[ev]
+        if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
+            return False
+        if st == "nested" and any(not isinstance(g.get("hooks", []), list) for g in groups):
+            return False
+        if not ours_in(st, groups, cmd, guard):
             continue
         kept = without_ours(st, groups, cmd, guard)
         if kept:
@@ -816,28 +1110,28 @@ def unregister(tool, lay, guard):
     return True
 
 
-def read_owners():
+def read_owners(tool):
     try:
-        with open(os.path.join(skill_dir(), ".installed-by"), encoding="utf-8") as f:
+        with open(os.path.join(skill_dir(tool), ".installed-by"), encoding="utf-8") as f:
             return {line.strip() for line in f if line.strip() in TOOLS}
     except OSError:
         return set()
 
 
-def write_owners(owners):
+def write_owners(tool, owners):
     """Replaces .installed-by in one step, so a reader never sees it empty or half written."""
-    sk = skill_dir()
+    sk = skill_dir(tool)
     fd, tmp = tempfile.mkstemp(dir=sk, prefix=".asc-owners-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("\n".join(sorted(owners)) + "\n")
     os.replace(tmp, os.path.join(sk, ".installed-by"))
 
 
-def read_guards():
+def read_guards(tool):
     """Every installed guard path and its tool, so two folders of one tool each own the skill."""
     out = {}
     try:
-        with open(os.path.join(skill_dir(), ".guards"), encoding="utf-8") as f:
+        with open(os.path.join(skill_dir(tool), ".guards"), encoding="utf-8") as f:
             for line in f:
                 t, tab, path = line.rstrip("\n").partition("\t")
                 if tab and t in TOOLS and path:
@@ -847,8 +1141,8 @@ def read_guards():
     return out
 
 
-def write_guards(guards):
-    sk = skill_dir()
+def write_guards(tool, guards):
+    sk = skill_dir(tool)
     fd, tmp = tempfile.mkstemp(dir=sk, prefix=".asc-guards-")
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write("".join(guards[g] + "\t" + g + "\n" for g in sorted(guards)))
@@ -975,7 +1269,7 @@ def copy_repo_payload(lay):
 
 def copy_payload(tool, lay, guard):
     if tool != "copilot-repo":
-        sk = skill_dir()
+        sk = skill_dir(tool)
         os.makedirs(sk, exist_ok=True)
         shutil.copy2(
             os.path.join(REPO, "agent-os", "skill", "SKILL.md"),
@@ -994,8 +1288,8 @@ def copy_payload(tool, lay, guard):
                 os.path.join(sk, d),
                 ignore=shutil.ignore_patterns("__pycache__"),
             )
-        write_owners(read_owners() | {tool})
-        write_guards(dict(read_guards(), **{guard: tool}))
+        write_owners(tool, read_owners(tool) | {tool})
+        write_guards(tool, dict(read_guards(tool), **{guard: tool}))
     else:
         copy_repo_payload(lay)
     os.makedirs(lay["hooks"], exist_ok=True)
@@ -1081,6 +1375,13 @@ def payload_for(tool, style, command, cwd):
             "tool_name": "Bash",
             "tool_input": {"command": command},
         }
+    if tool == "kiro":
+        return {
+            "hook_event_name": "PreToolUse",
+            "tool_name": "execute_bash",
+            "tool_input": {"command": command},
+            "cwd": cwd,
+        }
     return {
         "hook_event_name": "PreToolUse",
         "tool_name": "Bash",
@@ -1106,13 +1407,130 @@ def sample_app():
     return d
 
 
+BACKSLASH = chr(92)
+
+WSL_INIT_FAILURE = re.compile(
+    r"WslRegisterDistribution|0x8007019e|wsl\.dll|Windows Subsystem for Linux "
+    r"(has no installed distributions|optional component is not enabled|instance has terminated)"
+    r"|error: (0x80370102|WSL 2 requires an update to its kernel component)",
+    re.I,
+)
+
+
+def _wsl_init_failed(out):
+    # wsl.exe can print UTF-16, which reads as text with a NUL after each letter
+    return bool(WSL_INIT_FAILURE.search(out.replace(chr(0), "")))
+
+
+def _norm_folder(path):
+    # one spelling per folder, so C:/repo/. and C:/repo compare equal
+    # Windows rules, so a UNC //server/share root and a C: drive survive
+    return ntpath.normpath(path.strip()).replace("\\", "/").rstrip("/")
+
+
+def _folder_key(path):
+    return _norm_folder(path).lower()
+
+
+def _is_wsl_launcher(path, environ):
+    """True only for the WSL launcher's own folders, the Windows System32 folder and
+    the per-user WindowsApps folder, never another folder that shares their name."""
+    folder = _folder_key(path).rsplit("/", 1)[0]
+    root = environ.get("SystemRoot") or environ.get("windir") or "C:\\Windows"
+    launchers = {_folder_key(root + "/System32")}
+    local = environ.get("LOCALAPPDATA")
+    if local:
+        launchers.add(_folder_key(local + "/Microsoft/WindowsApps"))
+    return folder in launchers
+
+
+def _on_windows():
+    return os.name == "nt"
+
+
+def _path_dirs(value):
+    out, cur, quoted = [], "", False
+    for ch in value:
+        if ch == '"':
+            quoted = not quoted
+        elif ch == ";" and not quoted:
+            out.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    out.append(cur)
+    return [d.strip() for d in out if d.strip()]
+
+
+def _is_git_bash_dir(folder, isfile):
+    # Git Bash by install shape, so a portable or custom Git root counts too
+    raw = _norm_folder(folder)
+    low = raw.lower()
+    if low.endswith("/usr/bin"):
+        root, other = raw[: -len("/usr/bin")], "/bin/bash.exe"
+    elif low.endswith("/bin"):
+        root, other = raw[: -len("/bin")], "/usr/bin/bash.exe"
+    else:
+        return False
+    # two markers, so one planted git.exe does not pass a project bash.exe
+    return sum(isfile(root + t) for t in (other, "/mingw64/bin/git.exe", "/cmd/git.exe")) >= 2
+
+
+def _process_cwd():
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None, hook_cwd=None):
+    """On Windows, another bash in place of the WSL launcher or a non Git Bash current-folder
+    bash.exe when one is available, else plain "bash" as before (#2445, #2457)."""
+    if (name if name is not None else os.name) != "nt":
+        return "bash"
+    which = shutil.which if which is None else which
+    isfile = os.path.isfile if isfile is None else isfile
+    environ = os.environ if environ is None else environ
+    cwds = [_process_cwd(), hook_cwd] if cwds is None else cwds
+    shadows = {
+        _folder_key(c)
+        for c in cwds
+        if c and isfile(os.path.join(c, "bash.exe")) and not _is_git_bash_dir(c, isfile)
+    }
+    found = which("bash")
+    if found and not shadows and not _is_wsl_launcher(found, environ):
+        return "bash"
+    if shadows:
+        for d in _path_dirs(environ.get("PATH") or environ.get("Path") or ""):
+            if _folder_key(d) in shadows:
+                continue
+            p = os.path.join(d, "bash.exe")
+            if isfile(p):
+                if _is_wsl_launcher(p, environ):
+                    break
+                return p
+    candidates = []
+    for var in ("ProgramFiles", "ProgramFiles(x86)"):
+        base = environ.get(var)
+        if base:
+            candidates.append(os.path.join(base, "Git", "bin", "bash.exe"))
+            candidates.append(os.path.join(base, "Git", "usr", "bin", "bash.exe"))
+    local = environ.get("LOCALAPPDATA")
+    if local:
+        candidates.append(os.path.join(local, "Programs", "Git", "bin", "bash.exe"))
+    for c in candidates:
+        if isfile(c):
+            return c
+    return "bash"
+
+
 def run_hook(cmd_line, payload, cwd, tool=None):
     env = {
         k: v
         for k, v in os.environ.items()
         if k not in ("CLAUDE_PROJECT_DIR", "GEMINI_PROJECT_DIR", "AUGMENT_PROJECT_DIR")
     }
-    argv = [cmd_line] if tool == "auggie" else ["bash", "-c", cmd_line]
+    argv = [cmd_line] if tool == "auggie" else [bash_executable(hook_cwd=cwd), "-c", cmd_line]
     try:
         r = subprocess.run(
             argv, input=json.dumps(payload), capture_output=True, text=True,
@@ -1120,7 +1538,12 @@ def run_hook(cmd_line, payload, cwd, tool=None):
         )
     except OSError as e:
         return 126, str(e)
-    return r.returncode, (r.stdout + r.stderr).strip()
+    out = (r.stdout + r.stderr).strip()
+    if r.returncode == 1 and _on_windows() and _wsl_init_failed(out):
+        # the WSL launcher failing to start is an interpreter failure (126),
+        # not a guard that let the command through with exit 1 (#2445)
+        return 126, out
+    return r.returncode, out
 
 
 def run_plugin(plugin, command, cwd):
@@ -1148,7 +1571,7 @@ def verify(tool, lay, guard, repo_dir):
         ok("guard present at " + shown(guard))
     else:
         fail("guard missing at " + shown(guard))
-    sk = repo_payload_dir(lay) if tool == "copilot-repo" else skill_dir()
+    sk = repo_payload_dir(lay) if tool == "copilot-repo" else skill_dir(tool)
     if tool == "copilot-repo":
         files = read_repo_payload(sk)
         if files is None:
@@ -1190,6 +1613,8 @@ def verify(tool, lay, guard, repo_dir):
             check_plugin(lay, app)
         elif style == "toml":
             check_kimi(lay, guard, app)
+        elif style == "kiro":
+            check_kiro(lay, guard, app)
         else:
             check_hooks(tool, lay, guard, app, repo_dir)
     finally:
@@ -1222,6 +1647,9 @@ def check_plugin(lay, app):
         if not os.path.isfile(path):
             fail("plugin missing at " + shown(path))
             return
+        if not owned_plugin(path):
+            fail("plugin at " + shown(path) + " was not created by this installer")
+            return
     result = run_plugin(lay["config"], SUBMIT, app)
     if result is None:
         note(
@@ -1246,7 +1674,12 @@ def check_kimi(lay, guard, app):
             text = f.read()
     except OSError:
         text = ""
-    if KIMI_BEGIN not in text:
+    try:
+        bounds = kimi_bounds(text)
+    except ValueError:
+        fail(shown(lay["config"]) + " has incomplete or ambiguous managed hook markers")
+        return
+    if bounds is None:
         fail("no hook block for the guard in " + shown(lay["config"]))
         return
     try:
@@ -1263,7 +1696,7 @@ def check_kimi(lay, guard, app):
     except Exception:
         fail(shown(lay["config"]) + " no longer parses as TOML")
         return
-    h = kimi_entry(text)
+    h = kimi_entry(text, bounds)
     if not kimi_live(h):
         fail(
             "the guard block in "
@@ -1332,6 +1765,7 @@ def prove(line, tool, style, app, run_dir):
             + " (exit "
             + str(rc)
             + ", expected 2)"
+            + (": " + out if out else "")
         )
     rc, out = run_hook(line, payload_for(tool, style, "ls -la", app), run_dir, tool)
     if rc == 0 and not out:
@@ -1343,6 +1777,7 @@ def prove(line, tool, style, app, run_dir):
             + " (exit "
             + str(rc)
             + ")"
+            + (": " + out if out else "")
         )
 
 
@@ -1360,7 +1795,12 @@ def prove_ps(line, tool, app, run_dir):
     if r.returncode == 2 and MANIFEST_FIXTURE_RULE in r.stdout + r.stderr:
         ok("the Windows powershell handler blocks a submit command")
     else:
-        fail("the Windows powershell handler did not block a submit command (exit " + str(r.returncode) + ")")
+        fail(
+            "the Windows powershell handler did not block a submit command (exit "
+            + str(r.returncode)
+            + ")"
+            + (": " + (r.stdout + r.stderr).strip() if (r.stdout + r.stderr).strip() else "")
+        )
 
 
 def uninstall(tool, lay, guard, dry):
@@ -1371,7 +1811,13 @@ def uninstall(tool, lay, guard, dry):
             + "."
         )
         return 0
-    done = unregister(tool, lay, guard)
+    if not unregister(tool, lay, guard):
+        print(
+            "Could not edit "
+            + shown(lay["config"])
+            + ". Installed files were kept so any existing hook can still run."
+        )
+        return 1
     for p in (guard, lay["command"]):
         if p and os.path.exists(p):
             os.remove(p)
@@ -1389,12 +1835,12 @@ def uninstall(tool, lay, guard, dry):
             note("keeping repository payload files because their ownership manifest is missing or invalid")
         print("Removed the guard, owned payload files and the hook from the repository.")
     else:
-        guards = read_guards()
+        guards = read_guards(tool)
         guards.pop(guard, None)
-        owners = (read_owners() - {tool}) | set(guards.values())
+        owners = (read_owners(tool) - {tool}) | set(guards.values())
         if owners:
-            write_owners(owners)
-            write_guards(guards)
+            write_owners(tool, owners)
+            write_guards(tool, guards)
             print(
                 "Removed the "
                 + SPECS[tool]["name"]
@@ -1403,21 +1849,12 @@ def uninstall(tool, lay, guard, dry):
                 + "."
             )
         else:
-            shutil.rmtree(skill_dir(), ignore_errors=True)
+            shutil.rmtree(skill_dir(tool), ignore_errors=True)
             print(
                 "Removed the "
                 + SPECS[tool]["name"]
                 + " guard, hook and the shared skill."
             )
-    if not done:
-        print(
-            "Could not edit "
-            + shown(lay["config"])
-            + ". Remove the "
-            + GUARD_NAME
-            + " entry by hand."
-        )
-        return 1
     return 0
 
 
@@ -1457,17 +1894,21 @@ def main(argv):
         return verify(tool, lay, guard, repo_dir)
     if mode == "uninstall":
         return uninstall(tool, lay, guard, dry)
+    if tool == "opencode":
+        for path in (lay["config"], legacy_plugin(lay)):
+            if os.path.lexists(path) and not owned_plugin(path):
+                fail("plugin at " + shown(path) + " was not created by this installer. Move it before installing.")
+                return 1
     if dry:
         print("Dry run. Nothing is written.")
         print("  would copy the guard to " + shown(guard))
         if tool != "copilot-repo":
-            print("  would copy the skill to " + shown(skill_dir()))
+            print("  would copy the skill to " + shown(skill_dir(tool)))
         else:
             print("  would copy the private repository payload to " + shown(repo_payload_dir(lay)))
         if lay["command"]:
             print("  would write the audit command to " + shown(lay["command"]))
-        register(tool, lay, guard, True)
-        return 0
+        return 0 if register(tool, lay, guard, True) else 1
     print("Installing the App Store Compliance Playbook for " + SPECS[tool]["name"])
     try:
         copy_payload(tool, lay, guard)

@@ -97,13 +97,16 @@ def trust_of(host):
 
 def fingerprint(body, url=None):
     """Hash of a page body. A soft-404 page can echo the path it was asked for (an analytics tag, a canonical link),
-    so that path and query are removed first. Without that, two identical error pages never match each other."""
+    so that path and query, Apple's omni_page meta value and numeric cache-busters on asset URLs are removed first.
+    Without that, two identical error pages never match each other."""
     if url:
         parsed = urllib.parse.urlparse(url)
         echo = parsed.path + ("?" + parsed.query if parsed.query else "")
         if len(echo) > 1:
             body = body.replace(echo.encode(), b"")
-    return hashlib.sha256(body[:200000]).hexdigest()[:16]
+    sample = re.sub(br'(<meta name="omni_page" content=")[^"]*', lambda m: m.group(1), body[:200000])
+    sample = re.sub(br"\?\d{8,}", b"", sample)
+    return hashlib.sha256(sample).hexdigest()[:16]
 
 
 def fetch_once(url):

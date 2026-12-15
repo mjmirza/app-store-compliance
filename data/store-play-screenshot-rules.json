@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-09",
   "description": "The pixel ranges and file form Google Play accepts for screenshots, each tied to Google's page and the day it was read. Unlike Apple's exact size list (store-screenshot-sizes.json), Play states ranges, so an entry holds a range and not a list of sizes. StoreGate uses them to say, before anything is uploaded, whether a screenshot's pixel size is inside a range, and never rounds, crops or converts an image. Only the phone and the Chromebook and tablet ranges are stated here: foldable, Wear OS, TV, Automotive OS and XR have their own rules on the same page, which are not read into this file, and a pixel size alone cannot say which device type a picture is for. An entry with status unverified states no range.",
   "screenshot_rules": [

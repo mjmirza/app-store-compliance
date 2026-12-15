@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-09",
   "description": "What Apple's own pages state about the public lookup that returns an app's listing, and what they do not state. StoreGate uses the lookup only when a person runs published-check, to compare the version they typed with what the store shows. The pages read document a lookup by numeric ID and nothing more: the country parameter and the app fields in the answer (version, bundle ID, release date of the current version) are not documented there. StoreGate reads them because the endpoint returned them when it was called on 2026-12-09, so every result is shown as a reference, never as a store fact, and never replaces what the person typed. An entry with status unverified states no value.",
   "lookup_facts": [

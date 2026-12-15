@@ -22,11 +22,12 @@ RUN_OUT="$OUT"
 AFTER="$(git status --porcelain)"
 REPORT="$FX/RELEASE-READINESS-REPORT.md"
 
-[ -f "$REPORT" ] && ok "report is written into the audited project" || bad "report missing from the audited project"
+if [ -f "$REPORT" ]; then ok "report is written into the audited project"; else
+  bad "report missing from the audited project (exit $RUN_RC)"; { printf '%s\n' "$OUT" | grep -E '^(FAIL|  ERROR|    [|] )'; printf '%s\n' "$OUT" | tail -n 15; } | sed 's/^/    | /'; fi
 [ "$BEFORE" = "$AFTER" ] && ok "the playbook repository is left untouched" || bad "the audit changed files in this repository"
 
 SUMMARY="$(printf '%s\n' "$OUT" | grep -E '^Summary: ' | tail -1)"
-echo "$SUMMARY" | grep -q 'critical=0 ' && ok "no critical findings on a harmless app ($SUMMARY)" || bad "unexpected criticals ($SUMMARY)"
+grep -q 'critical=0 ' <<<"$SUMMARY" && ok "no critical findings on a harmless app ($SUMMARY)" || bad "unexpected criticals ($SUMMARY)"
 
 grep -q 'BOTH-PLACEHOLDER' "$REPORT" 2>/dev/null && ok "the real placeholder finding is still reported" || bad "placeholder finding lost"
 
@@ -36,12 +37,12 @@ IDS="$(grep -oE '^\| [A-Z]+(-[A-Z0-9.]+)+ \| (CRITICAL|HIGH|MEDIUM|LOW) \|' "$RE
 
 # A target path that does not exist is an error, never a silent audit of this playbook.
 OUT="$(python3 scripts/release-audit.py "$FX/no-such-app" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "not a directory" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing target path is rejected before any scan" || bad "a missing target path is rejected before any scan (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q "not a directory" <<<"$OUT" && ! grep -q "Starting Release Readiness" <<<"$OUT" && ok "a missing target path is rejected before any scan" || bad "a missing target path is rejected before any scan (rc=$RC)"
 
 # The playbook's own tests run only with --self-check, and the reader is told how long before the wait.
-echo "$RUN_OUT" | grep -q "pass --self-check" && ! echo "$RUN_OUT" | grep -q "Checking the playbook itself" && ok "an app audit does not run the playbook's own tests" || bad "an app audit does not run the playbook's own tests"
+grep -q "pass --self-check" <<<"$RUN_OUT" && ! grep -q "Checking the playbook itself" <<<"$RUN_OUT" && ok "an app audit does not run the playbook's own tests" || bad "an app audit does not run the playbook's own tests"
 FIRST="$(sed -n '/^def self_check_playbook/,/^def main/p' scripts/release-audit.py)"
-echo "$FIRST" | grep -q "about ten in a full checkout" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
+grep -q "about ten in a full checkout" <<<"$FIRST" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
 
 # A finding whose title contains "(mandatory " is a finding. Only deadline lines, which carry a date there, are skipped.
 python3 - <<'PYT' && ok "only deadline lines are dropped from the finding list" || bad "only deadline lines are dropped from the finding list"
@@ -61,7 +62,7 @@ sys.exit(0 if fn and not fn(keep) and not fn(keep2) and all(fn(d) for d in drop)
 PYT
 
 # The harmless app above has a high placeholder finding and no listing, so it is never cleared.
-[ "$RUN_RC" -eq 2 ] && ! echo "$RUN_OUT" | grep -q "CLEAR TO SUBMIT" && grep -q 'Incomplete Checks' "$REPORT" && ok "a high finding blocks even when listing and manual checks are incomplete" || bad "a high finding blocks even when listing and manual checks are incomplete (rc=$RUN_RC)"
+[ "$RUN_RC" -eq 2 ] && ! grep -q "CLEAR TO SUBMIT" <<<"$RUN_OUT" && grep -q 'Incomplete Checks' "$REPORT" && ok "a high finding blocks even when listing and manual checks are incomplete" || bad "a high finding blocks even when listing and manual checks are incomplete (rc=$RUN_RC)"
 
 # The installed layout. scripts sit in skills/app-store-compliance and the guard sits in hooks, with no agent-os folder.
 W="$(mktemp -d)"
@@ -80,25 +81,25 @@ STUB_HIGH="$W/high.sh"; printf '#!/usr/bin/env bash\necho "  [HIGH]     BOTH-PLA
 STUB_ERR="$W/err.sh"; printf '#!/usr/bin/env bash\necho "guard crashed" >&2\nexit 2\n' > "$STUB_ERR"
 
 OUT="$(python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"
-echo "$OUT" | grep -qF "Guard. $W/c/hooks/storegate-guard.sh" && echo "$OUT" | grep -q "Scanning your app" && ! echo "$OUT" | grep -q "guard tests failed" && ok "the installed layout finds the installed guard and never needs its test file" || bad "the installed layout finds the installed guard and never needs its test file"
+grep -qF "Guard. $W/c/hooks/storegate-guard.sh" <<<"$OUT" && grep -q "Scanning your app" <<<"$OUT" && ! grep -q "guard tests failed" <<<"$OUT" && ok "the installed layout finds the installed guard and never needs its test file" || bad "the installed layout finds the installed guard and never needs its test file"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && ! grep -q 'PASSED\|CLEAR TO SUBMIT' "$CL/RELEASE-READINESS-REPORT.md" && grep -q 'NO_STATIC_FINDINGS | REVIEW_REQUIRED | 0' "$CL/RELEASE-READINESS-REPORT.md" && ok "complete clean scans leave manual review incomplete" || bad "complete clean scans leave manual review incomplete (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && ! grep -q 'PASSED\|CLEAR TO SUBMIT' "$CL/RELEASE-READINESS-REPORT.md" && grep -q 'NO_STATIC_FINDINGS | REVIEW_REQUIRED | 0' "$CL/RELEASE-READINESS-REPORT.md" && ok "complete clean scans leave manual review incomplete" || bad "complete clean scans leave manual review incomplete (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_HIGH" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Overall Status: BLOCKED" && ! echo "$OUT" | grep -q "CLEAR TO SUBMIT" && ok "a single high finding blocks the release" || bad "a single high finding blocks the release (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q "Overall Status: BLOCKED" <<<"$OUT" && ! grep -q "CLEAR TO SUBMIT" <<<"$OUT" && ok "a single high finding blocks the release" || bad "a single high finding blocks the release (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_NC" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
-[ "$RC" -ne 0 ] && ! echo "$OUT" | grep -q "Overall Status: PASSED" && ! echo "$OUT" | grep -q "CLEAR TO SUBMIT" && echo "$OUT" | grep -q "NOT CHECKED" && ok "a guard that did not check the app fails the gate" || bad "a guard that did not check the app fails the gate (rc=$RC)"
+[ "$RC" -ne 0 ] && ! grep -q "Overall Status: PASSED" <<<"$OUT" && ! grep -q "CLEAR TO SUBMIT" <<<"$OUT" && grep -q "NOT CHECKED" <<<"$OUT" && ok "a guard that did not check the app fails the gate" || bad "a guard that did not check the app fails the gate (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_ERR" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
-[ "$RC" -ne 0 ] && ! echo "$OUT" | grep -q "Overall Status: PASSED" && echo "$OUT" | grep -q "guard crashed" && ok "a guard error fails the gate and keeps its diagnostics" || bad "a guard error fails the gate and keeps its diagnostics (rc=$RC)"
+[ "$RC" -ne 0 ] && ! grep -q "Overall Status: PASSED" <<<"$OUT" && grep -q "guard crashed" <<<"$OUT" && ok "a guard error fails the gate and keeps its diagnostics" || bad "a guard error fails the gate and keeps its diagnostics (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" 2>&1)"; RC=$?
-[ "$RC" -ne 0 ] && ! echo "$OUT" | grep -q "Overall Status: PASSED" && echo "$OUT" | grep -q "Nothing was audited" && ok "a listing that was not audited fails the gate" || bad "a listing that was not audited fails the gate (rc=$RC)"
+[ "$RC" -ne 0 ] && ! grep -q "Overall Status: PASSED" <<<"$OUT" && grep -q "Nothing was audited" <<<"$OUT" && ok "a listing that was not audited fails the gate" || bad "a listing that was not audited fails the gate (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$W/no-such-guard.sh" python3 scripts/release-audit.py "$CL" 2>&1)"; RC=$?
-[ "$RC" -ne 0 ] && echo "$OUT" | grep -q "guard not found" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing guard is reported before any scan" || bad "a missing guard is reported before any scan (rc=$RC)"
+[ "$RC" -ne 0 ] && grep -q "guard not found" <<<"$OUT" && ! grep -q "Starting Release Readiness" <<<"$OUT" && ok "a missing guard is reported before any scan" || bad "a missing guard is reported before any scan (rc=$RC)"
 # The calendar never stops an app audit. A clock set to 2027-01-10 and a deadline that passed with no
 # absorbed_into fail validate.py in CI, but an app audit, with or without --self-check, still scans the app.
 FAKE="$W/clock"; mkdir -p "$FAKE"
@@ -138,11 +139,11 @@ json.dump({"deadlines": [entry]}, open(sys.argv[1], "w"))
 PYD
 DATED="env PYTHONPATH=$FAKE DEADLINES_FILE=$W/passed.json"
 OUT="$($DATED python3 "$SK/scripts/validate.py" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "2027\|passed 40 day" && ok "CI's validate.py still fails on a passed deadline with no absorbed_into" || bad "CI's validate.py still fails on a passed deadline with no absorbed_into (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q "2027\|passed 40 day" <<<"$OUT" && ok "CI's validate.py still fails on a passed deadline with no absorbed_into" || bad "CI's validate.py still fails on a passed deadline with no absorbed_into (rc=$RC)"
 OUT="$($DATED APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && ok "on 2027-01-10 an app audit is not stopped by the playbook's dated checks" || bad "on 2027-01-10 an app audit is not stopped by the playbook's dated checks (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && ok "on 2027-01-10 an app audit is not stopped by the playbook's dated checks" || bad "on 2027-01-10 an app audit is not stopped by the playbook's dated checks (rc=$RC)"
 OUT="$($DATED APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" --self-check 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && echo "$OUT" | grep -q "maintenance warning" && echo "$OUT" | grep -q "TEST-PASSED" && ok "on 2027-01-10 a self-check shows the dated check as a warning and goes on" || bad "on 2027-01-10 a self-check shows the dated check as a warning and goes on (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && grep -q "maintenance warning" <<<"$OUT" && grep -q "TEST-PASSED" <<<"$OUT" && ok "on 2027-01-10 a self-check shows the dated check as a warning and goes on" || bad "on 2027-01-10 a self-check shows the dated check as a warning and goes on (rc=$RC)"
 
 # --metadata points the listing audit at a pulled metadata folder instead of the app folder.
 MD="$W/pulled"; mkdir -p "$MD/en-US"
@@ -150,10 +151,73 @@ printf 'Lumina Studio' > "$MD/en-US/name.txt"
 printf 'A focused editor with layers and presets.' > "$MD/en-US/description.txt"
 printf '{"privacy_policy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$MD/m.json"
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" --metadata "$MD" 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && ! echo "$OUT" | grep -q "CLEAR TO SUBMIT" && grep -q 'Re-running scanners cannot complete manual review' "$NOMETA/RELEASE-READINESS-REPORT.md" && grep -q 'For a single app' "$NOMETA/RELEASE-READINESS-REPORT.md" && ok "a clean pulled listing still requires manual evidence with a single-app checklist route" || bad "a clean pulled listing still requires manual evidence with a single-app checklist route (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && ! grep -q "CLEAR TO SUBMIT" <<<"$OUT" && grep -q 'Re-running scanners cannot complete manual review' "$NOMETA/RELEASE-READINESS-REPORT.md" && grep -q 'For a single app' "$NOMETA/RELEASE-READINESS-REPORT.md" && ok "a clean pulled listing still requires manual evidence with a single-app checklist route" || bad "a clean pulled listing still requires manual evidence with a single-app checklist route (rc=$RC)"
+
+# The audit starts its Python children on the interpreter running it, never on the name python3.
+APP_STORE_GUARD_PATH="$STUB_PASS" python3 - "$NOMETA" <<'PYT' && ok "the audit starts validate.py on sys.executable" || bad "the audit starts validate.py on sys.executable"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+ra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ra)
+calls = []
+ra.run_command = lambda args, cwd=None: (calls.append(list(args)), (1, "", "stub"))[1]
+sys.argv = ["release-audit.py", sys.argv[1], "--self-check"]
+ra.main()
+sys.exit(0 if calls and calls[0][:2] == [sys.executable, "scripts/validate.py"] else 1)
+PYT
+
+# Where python3 is missing, the children find a shim that runs this interpreter.
+NOPY="$(mktemp -d)"
+NOPY_DIR="$NOPY" BASH_EXE="$(command -v bash)" python3 - <<'PYT' && ok "a missing python3 gets a shim that runs this interpreter" || bad "a missing python3 gets a shim that runs this interpreter"
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+ra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ra)
+nopy = os.environ["NOPY_DIR"]
+os.environ["PATH"] = nopy
+env = ra.child_env()
+shim_dir = env["PATH"].split(os.pathsep)[0]
+fresh = os.path.basename(shim_dir).startswith("asc-python3-") and env["PATH"].endswith(os.pathsep + nopy)
+out = subprocess.run([os.environ["BASH_EXE"], "-c", "python3 -c 'import sys; print(sys.executable)'"],
+                     capture_output=True, text=True, env=env).stdout.strip()
+sys.exit(0 if fresh and os.path.realpath(out) == os.path.realpath(sys.executable) else 1)
+PYT
+
+# An unset PATH falls back to os.defpath, which starts with "." on Windows. Neither branch may search the current folder.
+NOPY_DIR="$NOPY" PYDIR="$(dirname "$(command -v python3)")" python3 - <<'PYT' && ok "an unset PATH never adds the current folder" || bad "an unset PATH never adds the current folder"
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+ra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ra)
+os.environ.pop("PATH", None)
+ok = True
+for found in (os.environ["PYDIR"], os.environ["NOPY_DIR"]):
+    os.defpath = os.pathsep.join([".", "", found])
+    parts = ra.child_env()["PATH"].split(os.pathsep)
+    ok = ok and "." not in parts and "" not in parts and found in parts
+sys.exit(0 if ok else 1)
+PYT
+rm -rf "$NOPY"
+
+# On Windows the shim is always made, so a python3 found on PATH or in the current folder cannot replace it.
+DECOY="$(mktemp -d)"; printf '#!/bin/sh\necho decoy\n' > "$DECOY/python3"; chmod +x "$DECOY/python3"
+DECOY_DIR="$DECOY" BASH_EXE="$(command -v bash)" python3 - <<'PYT' && ok "on Windows the shim wins over another python3" || bad "on Windows the shim wins over another python3"
+import importlib.util, os, subprocess, sys
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+ra = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ra)
+os.environ["PATH"] = os.environ["DECOY_DIR"]
+os.name = "nt"
+env = ra.child_env()
+os.name = "posix"
+out = subprocess.run([os.environ["BASH_EXE"], "-c", "python3 -c 'import sys; print(sys.executable)'"],
+                     capture_output=True, text=True, env=env).stdout.strip()
+sys.exit(0 if os.path.realpath(out) == os.path.realpath(sys.executable) else 1)
+PYT
+rm -rf "$DECOY"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Overall Status: INCOMPLETE" && echo "$OUT" | grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." && ok "no listing and no --metadata is INCOMPLETE with the command to run" || bad "no listing and no --metadata is INCOMPLETE with the command to run (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." <<<"$OUT" && ok "no listing and no --metadata is INCOMPLETE with the command to run" || bad "no listing and no --metadata is INCOMPLETE with the command to run (rc=$RC)"
 
 # A React Native app folder: package.json and node_modules look like name and description fields but are no listing.
 RNAPP="$W/rnapp"; mkdir -p "$RNAPP/node_modules/pkg"
@@ -161,16 +225,16 @@ printf '{"name":"lumina","version":"1.0.0","description":"Photo editor","main":"
 printf '{"name":"pkg","description":"x"}' > "$RNAPP/node_modules/pkg/listing.json"
 printf 'export default 1\n' > "$RNAPP/App.tsx"
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$RNAPP" 2>&1)"; RC=$?
-[ "$RC" -eq 3 ] && echo "$OUT" | grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." && ok "an RN app folder gets the listing hint, not an audit of package.json" || bad "an RN app folder gets the listing hint, not an audit of package.json (rc=$RC)"
+[ "$RC" -eq 3 ] && grep -q "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>." <<<"$OUT" && ok "an RN app folder gets the listing hint, not an audit of package.json" || bad "an RN app folder gets the listing hint, not an audit of package.json (rc=$RC)"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" --metadata "$W/no-such-dir" 2>&1)"; RC=$?
-[ "$RC" -eq 1 ] && echo "$OUT" | grep -q "not a directory" && ! echo "$OUT" | grep -q "Starting Release Readiness" && ok "a missing --metadata folder is rejected before any scan" || bad "a missing --metadata folder is rejected before any scan (rc=$RC)"
+[ "$RC" -eq 1 ] && grep -q "not a directory" <<<"$OUT" && ! grep -q "Starting Release Readiness" <<<"$OUT" && ok "a missing --metadata folder is rejected before any scan" || bad "a missing --metadata folder is rejected before any scan (rc=$RC)"
 
 # An incomplete listing is not cleared by otherwise successful scans.
 MISSING="$W/incomplete-listing"; mkdir -p "$MISSING/en-US"
 printf '{"privacy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$MISSING/en-US/listing.json"
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$NOMETA" --metadata "$MISSING" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && echo "$OUT" | grep -q "Overall Status: BLOCKED" && grep -q 'BOTH-MISSING-REQUIRED-METADATA' "$NOMETA/RELEASE-READINESS-REPORT.md" && grep -q 'REVIEW_REQUIRED' "$NOMETA/RELEASE-READINESS-REPORT.md" && ok "URL-only listing blocks while manual checks remain visible" || bad "URL-only listing blocks while manual checks remain visible (rc=$RC)"
+[ "$RC" -eq 2 ] && grep -q "Overall Status: BLOCKED" <<<"$OUT" && grep -q 'BOTH-MISSING-REQUIRED-METADATA' "$NOMETA/RELEASE-READINESS-REPORT.md" && grep -q 'REVIEW_REQUIRED' "$NOMETA/RELEASE-READINESS-REPORT.md" && ok "URL-only listing blocks while manual checks remain visible" || bad "URL-only listing blocks while manual checks remain visible (rc=$RC)"
 
 # Focused report regressions: no scanner suites or real project files are changed.
 python3 - <<'PYR' && ok "status, scanner occurrences and Markdown retain incomplete checks and remediation" || bad "status, scanner occurrences and Markdown retain incomplete checks and remediation"
@@ -252,6 +316,48 @@ with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.S
 PYR
 
 rm -rf "$W"
+
+# A file that calls ImageCreator and also shows the sheet is still an affected file.
+IC="$(mktemp -d)"; mkdir -p "$IC/App"
+printf 'import ImagePlayground\nfunc a() async throws { _ = try await ImageCreator() }\nlet v = ImagePlaygroundViewController()\n' > "$IC/App/A.swift"
+printf 'import ImagePlayground\nlet v = ImagePlaygroundViewController()\n' > "$IC/App/Sheet.swift"
+R="$(IC="$IC" python3 - <<'PYT'
+import importlib.util, json, os
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+raw = json.load(open("data/rejection-patterns.json"))
+pats = raw["patterns"] if isinstance(raw, dict) else raw
+pid = "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED"
+one = {p["id"]: p for p in pats if p["id"] == pid}
+print(sorted(m.find_affected_files(os.environ["IC"], one).get(pid, [])))
+PYT
+)"
+[ "$R" = "['App/A.swift']" ] && ok "an ImageCreator call next to the sheet is listed, a sheet-only file is not" || bad "an ImageCreator call next to the sheet is listed, a sheet-only file is not (got $R)"
+rm -rf "$IC"
+
+# A longer name, a doc mention, a comment or a string is not a call. Objective-C++ source is scanned.
+IC="$(mktemp -d)"; mkdir -p "$IC/App"
+printf 'import ImagePlayground\nlet r = LegacyImageCreator()\n' > "$IC/App/Legacy.swift"
+printf 'Replace ImageCreator() with the sheet.\n' > "$IC/App/NOTES.md"
+printf 'import ImagePlayground\n// let c = ImageCreator()\nlet s = "ImageCreator()"\n/* ImageCreator.x */\n' > "$IC/App/Commented.swift"
+printf 'import ImagePlayground\nlet c = ImagePlayground.ImageCreator()\n' > "$IC/App/Qual.swift"
+printf 'auto c = ImageCreator();\n' > "$IC/App/Bridge.mm"
+R="$(IC="$IC" python3 - <<'PYT'
+import importlib.util, json, os
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+with open("data/rejection-patterns.json") as fh:
+    raw = json.load(fh)
+pats = raw["patterns"] if isinstance(raw, dict) else raw
+pid = "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED"
+one = {p["id"]: p for p in pats if p["id"] == pid}
+print(sorted(m.find_affected_files(os.environ["IC"], one).get(pid, [])))
+PYT
+)"
+[ "$R" = "['App/Bridge.mm', 'App/Qual.swift']" ] && ok "LegacyImageCreator(, a .md mention, a comment and a string are not listed" || bad "LegacyImageCreator(, a .md mention, a comment and a string are not listed (got $R)"
+rm -rf "$IC"
+
+python3 scripts/test-release-audit-area.py && ok "area status reflects coverage" || bad "area status reflects coverage"
 
 echo "release-audit-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
