@@ -1,0 +1,47 @@
+name: Desktop disk image
+
+# Builds the Launch Tower disk image (desktop/package.sh) so a person can install it without a terminal.
+# - Run by hand (workflow_dispatch): the .dmg is kept as a workflow artifact for 14 days.
+# - When the owner publishes a GitHub release: the .dmg is also attached to that release.
+# This build carries an ad-hoc signature only. No signing certificate or notary credential is stored in this
+# repository or its secrets; a Developer ID signed and notarized image is made on the owner's Mac with
+# LAUNCHTOWER_SIGN_IDENTITY and LAUNCHTOWER_NOTARY_PROFILE (desktop/package.sh) and attached by the owner.
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the disk image
+        id: package
+        run: |
+          xcodebuild -version
+          dmg="$(bash desktop/package.sh "$RUNNER_TEMP/dist")"
+          hdiutil verify "$dmg"
+          echo "dmg=$dmg" >> "$GITHUB_OUTPUT"
+
+      - name: Keep it as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: launch-tower-dmg
+          path: ${{ steps.package.outputs.dmg }}
+          retention-days: 14
+
+      - name: Attach it to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          DMG: ${{ steps.package.outputs.dmg }}
+        run: gh release upload "$TAG" "$DMG" --clobber --repo "$GITHUB_REPOSITORY"

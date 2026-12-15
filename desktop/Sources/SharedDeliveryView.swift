@@ -1458,6 +1458,7 @@ struct SharedDeliveryView: View {
             .launchTowerCheckID("list-unavailable")
         Text(reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         Text("読み込みに失敗しても、保存したデータは消していません。").foregroundStyle(Color.subtle)
+        if DeveloperToolsInstallButton.applies(to: reason) { DeveloperToolsInstallButton() }
         Button("読み込みを再試行", systemImage: "arrow.clockwise") { perform(["list"]) }
             .buttonStyle(.borderedProminent).tint(.launchTowerFill)
             .disabled(busy)

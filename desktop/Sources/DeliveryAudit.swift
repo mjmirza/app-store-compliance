@@ -153,7 +153,7 @@ enum DeliveryAudit {
         var errorDescription: String? {
             switch self {
             case .missingResource: "点検ツールが見つかりません。Launch Towerを入れ直してください。"
-            case .missingRuntime: "Python 3を起動できません。Xcodeのコマンドラインツールを確認してください。"
+            case .missingRuntime: "点検の道具を起動できません。Appleの「コマンドライン・デベロッパ・ツール」を入れてから、もう一度試してください。"
             case .invalidInput: "点検する入力の形式や長さを確認してください。"
             case .invalidRegister: "同梱の審査ルールを読み取れません。Launch Towerを入れ直してください。"
             case .invalidResponse: "点検ツールから結果を取得できませんでした。Launch Towerを入れ直してください。"
