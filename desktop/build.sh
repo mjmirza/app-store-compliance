@@ -127,6 +127,9 @@ case "${1:-}" in
     swift_build "$here/Sources/DeliveryCommandText.swift" \
       "$here/Tests/DeliveryCommandTextChecks.swift" -o "$build/DeliveryCommandTextChecks"
     "$build/DeliveryCommandTextChecks"
+    swift_build "$here/Sources/StartGuideChoices.swift" \
+      "$here/Tests/StartGuideChoicesChecks.swift" -o "$build/StartGuideChoicesChecks"
+    "$build/StartGuideChoicesChecks"
     ;;
   "")
     build_app

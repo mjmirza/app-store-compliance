@@ -24,12 +24,48 @@ struct StartGuideReport: Decodable, Sendable {
         let defaultValue: String?
         /// Stores listed beside the choices as coming soon (準備中). They are shown only and cannot be chosen.
         var comingSoon: [ComingSoon]? = nil
+        /// Boxes to tick instead of typing codes. The answer stays the comma-separated codes the engine takes.
+        var choices: [Option]? = nil
+        var multi: Bool? = nil
+        /// What the screen says instead of the typing instructions in `hint`.
+        var choiceHint: String? = nil
+        /// A choice that cannot be combined with the others ("どれもない").
+        var exclusive: [String]? = nil
+        /// Choices the app fills in itself ("regions": the countries macOS knows).
+        var choicesFrom: String? = nil
+        /// Rows entered one at a time (the in-app products).
+        var builder: ProductBuilder? = nil
 
         enum CodingKeys: String, CodingKey {
-            case key, title, hint, options
+            case key, title, hint, options, choices, multi, exclusive, builder
             case defaultValue = "default"
             case comingSoon = "coming_soon"
+            case choiceHint = "choice_hint"
+            case choicesFrom = "choices_from"
         }
+
+        /// The boxes to show, or nil when the question is typed or picked from a menu.
+        var boxes: [StartGuideChoices.Choice]? {
+            if choicesFrom == "regions" { return StartGuideChoices.regions() }
+            guard multi == true, let choices, !choices.isEmpty else { return nil }
+            return choices.map { option in
+                StartGuideChoices.Choice(value: option.value,
+                                         label: key == "locales" ? StartGuideChoices.languageName(option.value, fallback: option.label) : option.label)
+            }
+        }
+
+        /// How a saved answer reads on the screen: names, not codes.
+        func shown(_ value: String) -> String? {
+            guard let boxes else { return nil }
+            let names = StartGuideChoices.chosen(value).map { code in boxes.first { $0.value.caseInsensitiveCompare(code) == .orderedSame }?.label ?? code }
+            return names.isEmpty ? nil : names.joined(separator: "、")
+        }
+    }
+
+    struct ProductBuilder: Decodable, Sendable {
+        let types: [Option]
+        let periods: [Option]
+        let repeating: [String]
     }
 
     struct Round: Decodable, Sendable {
@@ -89,13 +125,22 @@ struct StartGuideReport: Decodable, Sendable {
         let label: String
         let evidence: [String]
         let coming_soon: [ComingSoon]?
+        var choices: [Option]? = nil
+        var multi: Bool? = nil
+        var choice_hint: String? = nil
+        var exclusive: [String]? = nil
+        var choices_from: String? = nil
 
         var question: Question {
-            Question(key: key, title: title, hint: hint, options: options, defaultValue: value, comingSoon: coming_soon)
+            Question(key: key, title: title, hint: hint, options: options, defaultValue: value, comingSoon: coming_soon,
+                     choices: choices, multi: multi, choiceHint: choice_hint, exclusive: exclusive, choicesFrom: choices_from)
         }
 
         var shown: String {
-            key == "platforms" ? value.split(separator: ",").map { platformNames[String($0)] ?? String($0) }.joined(separator: "、") : label
+            if key == "platforms" {
+                return value.split(separator: ",").map { platformNames[String($0)] ?? String($0) }.joined(separator: "、")
+            }
+            return question.shown(value) ?? label
         }
     }
 
@@ -346,6 +391,10 @@ struct StartGuidePane: View {
                     }
                 }
                 if let soon = question.comingSoon, !soon.isEmpty { comingSoon(soon) }
+            } else if let boxes = question.boxes {
+                ChoiceBoxes(title: question.title, choices: boxes, exclusive: question.exclusive ?? [], answer: answer)
+            } else if let builder = question.builder {
+                ProductRows(builder: builder, answer: answer)
             } else if question.options.isEmpty {
                 TextField(question.title, text: answer, prompt: Text(""))
                     .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
@@ -356,7 +405,7 @@ struct StartGuidePane: View {
                 }
                 .labelsHidden()
             }
-            if question.key != "platforms" { Text(question.hint).font(.caption).foregroundStyle(Color.subtle) }
+            if question.key != "platforms" { Text(question.choiceHint ?? question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }
     }
 

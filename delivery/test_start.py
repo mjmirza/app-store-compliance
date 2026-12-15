@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import start as guide
 from assets import inspect_images
-from intake import checklist, identity
+from intake import CODE_LISTS, checklist, code_list, identity
 from launchtower import apple_answers, database, execute, fetch, save_config, snapshot
 
 ROUNDS_BY_KEY = __import__("start").FIELDS
@@ -70,6 +70,28 @@ class StartTests(unittest.TestCase):
         free = [q for q in report["round"]["questions"] if q["key"] == "price_type"][0]
         self.assertIn("有料に変更できません", free["hint"])
         self.assertEqual(["free", "paid", "pending"], [o["value"] for o in free["options"]])
+
+    def test_lists_are_offered_as_boxes_and_every_box_is_an_answer_the_engine_takes(self):
+        report = self.basics_draft("android")
+        locales = [q for q in report["round"]["questions"] if q["key"] == "locales"][0]
+        self.assertTrue(locales["multi"])
+        self.assertIn("印を付けます", locales["choice_hint"])
+        codes = [choice["value"] for choice in locales["choices"]]
+        self.assertIn("ja", codes)
+        self.assertEqual(len(codes), len(set(codes)))
+        for key in ("data_types", "regulated"):
+            field = ROUNDS_BY_KEY[key]
+            self.assertTrue(field["multi"])
+            self.assertEqual(set(CODE_LISTS[key]), {choice["value"] for choice in field["choices"]})
+            self.assertTrue(all(choice["label"] and not choice["label"].isascii() for choice in field["choices"]))
+            every = ",".join(choice["value"] for choice in field["choices"] if choice["value"] != "none")
+            self.assertEqual(sorted(every.split(",")), sorted(code_list(key, every).split(",")))
+        self.assertEqual(["none"], ROUNDS_BY_KEY["regulated"]["exclusive"])
+        self.assertEqual("regions", ROUNDS_BY_KEY["distribution_countries"]["choices_from"])
+        builder = ROUNDS_BY_KEY["products"]["builder"]
+        self.assertEqual(["subscription"], builder["repeating"])
+        self.assertIn("P1M", [period["value"] for period in builder["periods"]])
+        self.assertTrue(all("（Google Playだけ）" in period["label"] for period in builder["periods"] if period["value"] in ("P4W", "P4M", "P8M")))
 
     def test_the_owner_only_steps_come_first_and_grow_when_the_app_sells(self):
         report = self.basics_draft("android,ios")

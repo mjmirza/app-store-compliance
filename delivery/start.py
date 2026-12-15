@@ -11,7 +11,7 @@ import re
 import subprocess
 
 from idrules import bundle_problem, id_rules
-from intake import APP_DECLARATIONS, CODE_LISTS, PENDING, code_list, declaration_questions, question
+from intake import APP_DECLARATIONS, CODE_LISTS, DATA_TYPE_LABELS, PENDING, code_list, declaration_questions, question
 from leadtimes import lead_times
 import contacts
 import play_account
@@ -176,6 +176,49 @@ ROUNDS = (
                       "「Example Inc.」の部分）。連絡先やURLは入力しない", group="start"), APPLE))),
 )
 FIELDS = {item["key"]: item for _, _, items in ROUNDS for item in items}
+
+
+def _locale_choices():
+    """Every listing language either store lists, in the form `start` keeps it, with the store's English name."""
+    try:
+        data = json.loads(store_locales.DATA.read_text(encoding="utf-8"))
+        table = store_locales.table()
+    except (OSError, ValueError):
+        return []
+    if table is None:
+        return []
+    seen, found = set(), []
+    for store in ("apple", "google"):
+        for item in data["stores"][store]["locales"]:
+            code = store_locales.canonical(item["code"], table)
+            if code and code not in seen:
+                seen.add(code)
+                found.append({"value": code, "label": item["name"]})
+    return found
+
+
+# Lists the Mac app shows as boxes to tick, so nobody types a code. The answer is still the same comma-separated codes
+# the CLI takes; `choice_hint` replaces the typing instructions on the screen. A "none" choice cannot be combined.
+MULTI_CHOICES = {
+    "data_types": ([{"value": code, "label": label} for code, label in DATA_TYPE_LABELS.items()],
+                   "SDKが送る分も含め、当てはまるものすべてに印を付けます。"),
+    "regulated": ([{"value": code, "label": label} for code, label in CODE_LISTS["regulated"].items()],
+                  "当てはまるものすべてに印を付けます。どれにも当てはまらなければ「どれもない」だけに印を付けます。"),
+    "locales": (_locale_choices(), "掲載文と画像を用意する言語に印を付けます。既定の言語は、印がなくても先頭に入ります。"
+                "選んだストアが扱わない言語は、保存するときに知らせます。"),
+}
+for _key, (_choices, _hint) in MULTI_CHOICES.items():
+    FIELDS[_key].update(choices=_choices, multi=True, choice_hint=_hint, exclusive=["none"] if _key == "regulated" else [])
+# Filled in by the Mac app from the system's region list (ISO 3166 two-letter codes with their Japanese names).
+FIELDS["distribution_countries"].update(choices_from="regions", multi=True,
+                                        choice_hint="配信する国に印を付けます。上の欄で名前を探せます。")
+# The products are entered one row at a time on the screen; the app writes the same "ID 種類 通貨 金額 [期間]" text.
+FIELDS["products"].update(builder={
+    "types": [{"value": code, "label": label} for code, label in products.TYPES.items()],
+    "periods": [{"value": code, "label": label + ("" if apple else "（Google Playだけ）")}
+                for code, (label, apple) in products.PERIODS.items()],
+    "repeating": ["subscription"]},
+    choice_hint="商品を1行ずつ足します。IDは保存した後に変えられず、使い回しもできません。")
 REQUIRED = ("platforms", "name", "framework", "repo", "bundle", "bundle_confirm", "version", "build")
 REQUIRED_ANDROID = ("app_type", "price_type")
 REQUIRED_ANY = ("default_language",)
