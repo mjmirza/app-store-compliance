@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Test gauntlet for storegate-guard.sh
+# Test gauntlet for launchtower-guard.sh
 # Covers positive, negative, override, fail-open, hook-mode silence, and stress cases.
 # @register: no
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-GUARD="$HERE/storegate-guard.sh"
-[ -x "$GUARD" ] || GUARD="bash $HERE/storegate-guard.sh"
+GUARD="$HERE/launchtower-guard.sh"
+[ -x "$GUARD" ] || GUARD="bash $HERE/launchtower-guard.sh"
 PASS=0; FAIL=0
 # Hermetic. The guard reads a Launch Tower workspace and a waiver ledger when the environment names them.
 GUARD_TEST_WORKSPACE="$(mktemp -d)"; export LAUNCHTOWER_WORKSPACE_DIR="$GUARD_TEST_WORKSPACE"
@@ -3479,20 +3479,20 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 rm -rf "$D"
 
 D="$(review_sdk_app 'android { defaultConfig { targetSdk = 36 } }')"; PAYLOAD="$(mktemp -d)"
-mkdir -p "$PAYLOAD/.github/hooks"; HOOK_COPY="$PAYLOAD/.github/hooks/storegate-guard.sh"; cp "$GUARD" "$HOOK_COPY"
+mkdir -p "$PAYLOAD/.github/hooks"; HOOK_COPY="$PAYLOAD/.github/hooks/launchtower-guard.sh"; cp "$GUARD" "$HOOK_COPY"
 OUT="$(bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^Coverage. incomplete' && echo "$OUT" | grep -q 'GOOGLE-TARGET-API-UNCHECKED' && ok "R04 a missing Android SDK helper is incomplete" || bad "R04 a missing Android SDK helper is incomplete (rc=$RC)"
 rm -rf "$D" "$PAYLOAD"
-D="$(mk_ios_clean)"; PAYLOAD="$(mktemp -d)"; mkdir -p "$PAYLOAD/.github/hooks"; HOOK_COPY="$PAYLOAD/.github/hooks/storegate-guard.sh"; cp "$GUARD" "$HOOK_COPY"
+D="$(mk_ios_clean)"; PAYLOAD="$(mktemp -d)"; mkdir -p "$PAYLOAD/.github/hooks"; HOOK_COPY="$PAYLOAD/.github/hooks/launchtower-guard.sh"; cp "$GUARD" "$HOOK_COPY"
 OUT="$(bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^Coverage. incomplete' && echo "$OUT" | grep -q 'APPLE-MANIFEST-VALIDATOR-UNAVAILABLE' && ok "R04 a missing privacy helper is incomplete without a HOME fallback" || bad "R04 a missing privacy helper is incomplete without a HOME fallback (rc=$RC)"
 OUT="$(printf '{"tool_input":{"command":"fastlane deliver"}}' | CLAUDE_PROJECT_DIR="$D" bash "$HOOK_COPY" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && echo "$OUT" | grep -q 'NOT CHECKED' && ok "R04 an unavailable required validator denies submission" || bad "R04 an unavailable required validator denies submission (rc=$RC)"
-mkdir -p "$PAYLOAD/.github/hooks/storegate/scripts"
-printf 'raise RuntimeError("validator failed")\n' > "$PAYLOAD/.github/hooks/storegate/scripts/validate-privacy-manifest.py"
+mkdir -p "$PAYLOAD/.github/hooks/launchtower/scripts"
+printf 'raise RuntimeError("validator failed")\n' > "$PAYLOAD/.github/hooks/launchtower/scripts/validate-privacy-manifest.py"
 OUT="$(bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^Coverage. incomplete' && ok "R04 a crashing privacy validator is incomplete" || bad "R04 a crashing privacy validator is incomplete (rc=$RC)"
-cp "$HERE/../../scripts/validate-privacy-manifest.py" "$PAYLOAD/.github/hooks/storegate/scripts/validate-privacy-manifest.py"
+cp "$HERE/../../scripts/validate-privacy-manifest.py" "$PAYLOAD/.github/hooks/launchtower/scripts/validate-privacy-manifest.py"
 printf '<plist><dict><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && echo "$OUT" | grep -q 'APPLE-MANIFEST-API-TYPES-EMPTY' && ok "R04 repository-relative privacy helper preserves validator-only critical findings" || bad "R04 repository-relative privacy helper preserves validator-only critical findings (rc=$RC)"
@@ -3500,7 +3500,7 @@ rm -rf "$D" "$PAYLOAD"
 # A copied global hook cannot borrow an unrelated HOME/scripts validator.
 D="$(mk_ios_clean)"; PRIVATE_HOME="$(mktemp -d)"
 mkdir -p "$PRIVATE_HOME/.codex/hooks" "$PRIVATE_HOME/scripts"
-HOOK_COPY="$PRIVATE_HOME/.codex/hooks/storegate-guard.sh"; cp "$GUARD" "$HOOK_COPY"
+HOOK_COPY="$PRIVATE_HOME/.codex/hooks/launchtower-guard.sh"; cp "$GUARD" "$HOOK_COPY"
 printf 'pass\n' > "$PRIVATE_HOME/scripts/validate-privacy-manifest.py"
 printf '<plist><dict><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(HOME="$PRIVATE_HOME" bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
@@ -3514,7 +3514,7 @@ OUT="$(HOME="$PRIVATE_HOME" bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && echo "$OUT" | grep -q 'APPLE-MANIFEST-API-TYPES-EMPTY' && echo "$OUT" | grep -q '^Coverage. complete' && ok "R04 an owned global guard resolves its registered shared validator" || bad "R04 an owned global guard resolves its registered shared validator (rc=$RC)"
 # CLAUDE_CONFIG_DIR may be any folder; only a matching nearby owner record permits its helper.
 mkdir -p "$PRIVATE_HOME/custom-config/hooks" "$PRIVATE_HOME/custom-config/skills/app-store-compliance/scripts"
-HOOK_COPY="$PRIVATE_HOME/custom-config/hooks/storegate-guard.sh"; cp "$GUARD" "$HOOK_COPY"
+HOOK_COPY="$PRIVATE_HOME/custom-config/hooks/launchtower-guard.sh"; cp "$GUARD" "$HOOK_COPY"
 cp "$HERE/../../scripts/validate-privacy-manifest.py" "$PRIVATE_HOME/custom-config/skills/app-store-compliance/scripts/validate-privacy-manifest.py"
 OUT="$(HOME="$PRIVATE_HOME" bash "$HOOK_COPY" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && echo "$OUT" | grep -q '^Coverage. incomplete' && ok "R04 an unregistered nearby skill cannot supply a copied guard" || bad "R04 an unregistered nearby skill cannot supply a copied guard (rc=$RC)"
@@ -3529,10 +3529,10 @@ OUT="$(printf '{"tool_input":{"command":"fastlane deliver"}}' | HOME="$PRIVATE_H
 rm -rf "$D" "$PRIVATE_HOME"
 D="$(mk_ios_clean)"
 BASE="$(bash "$GUARD" "$D" 2>&1 | sed '/^Scan time\./d')"
-mkdir -p "$D/.github/hooks/storegate/data" "$D/.github/hooks/storegate/app/src/main"
-cp "$HERE/../../data/rejection-patterns.json" "$D/.github/hooks/storegate/data/rejection-patterns.json"
-printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk=30 } }\n' > "$D/.github/hooks/storegate/app/build.gradle"
-printf '<manifest/>' > "$D/.github/hooks/storegate/app/src/main/AndroidManifest.xml"
+mkdir -p "$D/.github/hooks/launchtower/data" "$D/.github/hooks/launchtower/app/src/main"
+cp "$HERE/../../data/rejection-patterns.json" "$D/.github/hooks/launchtower/data/rejection-patterns.json"
+printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk=30 } }\n' > "$D/.github/hooks/launchtower/app/build.gradle"
+printf '<manifest/>' > "$D/.github/hooks/launchtower/app/src/main/AndroidManifest.xml"
 OUT="$(bash "$GUARD" "$D" 2>&1 | sed '/^Scan time\./d')"; RC=$?
 [ "$RC" -eq 0 ] && [ "$BASE" = "$OUT" ] && ok "R04 the repository hook payload cannot pollute app sources or app roots" || bad "R04 the repository hook payload cannot pollute app sources or app roots (rc=$RC)"
 printf 'let u="https://staging.other.net"\n' > "$D/.github/shipped.swift"
@@ -3857,9 +3857,9 @@ ga_run "$D"
 ! ga_has 'MISSING-USAGE-DESCRIPTION' && ok "A4-8 managed Expo: plugin options still count, a renamed one included" || bad "A4-8 managed Expo: plugin options still count, a renamed one included (rc=$RC)"
 rm -rf "$D"
 # without the table beside the guard the package check says it did not run
-T="$(mktemp -d)"; mkdir -p "$T/agent-os/hooks"; cp "$HERE/storegate-guard.sh" "$T/agent-os/hooks/"; cp -R "$HERE/../../scripts" "$T/scripts"
+T="$(mktemp -d)"; mkdir -p "$T/agent-os/hooks"; cp "$HERE/launchtower-guard.sh" "$T/agent-os/hooks/"; cp -R "$HERE/../../scripts" "$T/scripts"
 D="$(mk_ga_flutter geolocator "void f() {}")"
-OUT="$(bash "$T/agent-os/hooks/storegate-guard.sh" "$D" 2>&1)"; RC=$?
+OUT="$(bash "$T/agent-os/hooks/launchtower-guard.sh" "$D" 2>&1)"; RC=$?
 ga_has '^Coverage\. incomplete.*guard-purpose-strings\.json' && ok "A4-9 a missing package table makes the run incomplete" || bad "A4-9 a missing package table makes the run incomplete (rc=$RC)"
 rm -rf "$D" "$T"
 # validate.py checks the table
@@ -3947,14 +3947,41 @@ rm -rf "$D"
 # A link planted at the old fixed names /tmp/ascg.<pid> and /tmp/ascg-report.<pid> is never written through
 D="$(ga_app "$GA_ENC" 'let policy = "privacyPolicy"')"; SH="$(mktemp -d)"; TRAP="$(mktemp -d)"
 printf '#!/bin/sh\nexit 1\n' > "$SH/mktemp"; chmod +x "$SH/mktemp"
-PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/storegate-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid"; exec bash "$GA_GUARD" "$GA_D"' > /dev/null 2>&1
+PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/launchtower-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid"; exec bash "$GA_GUARD" "$GA_D"' > /dev/null 2>&1
 GA_PID="$(cat "$TRAP/pid")"
 printf '%s' '{"tool_name":"Bash","tool_input":{"command":"xcrun altool --upload-app -f a.ipa"}}' > "$TRAP/payload"
-PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/storegate-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files2" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report2" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid2"; CLAUDE_PROJECT_DIR="$GA_D" exec bash "$GA_GUARD" < "$GA_TRAP/payload"' > /dev/null 2>&1
+PATH="$SH:$PATH" GA_TRAP="$TRAP" GA_GUARD="$HERE/launchtower-guard.sh" GA_D="$D" bash -c 'ln -s "$GA_TRAP/files2" "/tmp/ascg.$$"; ln -s "$GA_TRAP/report2" "/tmp/ascg-report.$$"; echo $$ > "$GA_TRAP/pid2"; CLAUDE_PROJECT_DIR="$GA_D" exec bash "$GA_GUARD" < "$GA_TRAP/payload"' > /dev/null 2>&1
 GA_PID2="$(cat "$TRAP/pid2")"
 [ ! -e "$TRAP/files" ] && [ ! -e "$TRAP/files2" ] && [ ! -e "$TRAP/report2" ] && ok "A9-5 a link planted at the old fixed temp names is never written through" || bad "A9-5 a link planted at the old fixed temp names is never written through ($(ls "$TRAP" | tr '\n' ' '))"
 rm -f "/tmp/ascg.$GA_PID" "/tmp/ascg-report.$GA_PID" "/tmp/ascg.$GA_PID2" "/tmp/ascg-report.$GA_PID2"
 rm -rf "$D" "$SH" "$TRAP"
+
+# A10 the old name (storegate-guard.sh) stays a thin entry for checkouts, scripts and settings that still call it
+OLD_GUARD="$HERE/storegate-guard.sh"
+D="$(mk_ios_bad)"; A10="$(mktemp -d)"
+# The scan time differs from run to run, so it is left out of the comparison.
+bash "$HERE/launchtower-guard.sh" "$D" > "$A10/new.out" 2>&1; NEW_RC=$?
+bash "$OLD_GUARD" "$D" > "$A10/old.out" 2>&1; OLD_RC=$?
+[ -x "$OLD_GUARD" ] && [ "$OLD_RC" -eq "$NEW_RC" ] && [ "$OLD_RC" -eq 2 ] && [ "$(grep -v '^Scan time' "$A10/old.out")" = "$(grep -v '^Scan time' "$A10/new.out")" ] \
+  && ok "A10-1 the old guard name runs the same scan with the same output and exit code" \
+  || bad "A10-1 the old guard name runs the same scan with the same output and exit code (old rc=$OLD_RC new rc=$NEW_RC)"
+HOOK_PAYLOAD='{"tool_name":"Bash","tool_input":{"command":"fastlane deliver"}}'
+( cd "$D" && printf '%s' "$HOOK_PAYLOAD" | env -u CLAUDE_PROJECT_DIR bash "$HERE/launchtower-guard.sh" > "$A10/new-hook.out" 2>&1 ); NEW_HOOK_RC=$?
+( cd "$D" && printf '%s' "$HOOK_PAYLOAD" | env -u CLAUDE_PROJECT_DIR bash "$OLD_GUARD" > "$A10/old-hook.out" 2>&1 ); OLD_HOOK_RC=$?
+[ "$OLD_HOOK_RC" -eq "$NEW_HOOK_RC" ] && [ "$OLD_HOOK_RC" -eq 2 ] && [ "$(grep -v '^Scan time' "$A10/old-hook.out")" = "$(grep -v '^Scan time' "$A10/new-hook.out")" ] \
+  && ok "A10-2 the old guard name passes the hook payload through and blocks a submit command" \
+  || bad "A10-2 the old guard name passes the hook payload through and blocks a submit command (old rc=$OLD_HOOK_RC new rc=$NEW_HOOK_RC)"
+rm -rf "$D" "$A10"
+# A payload folder left under the old name is never scanned as the app's own source
+D="$(mk_ios_clean)"; mkdir -p "$D/.github/hooks/storegate/data"
+printf 'NSLocationAlwaysUsageDescription import Stripe https://staging.example.com\n' > "$D/.github/hooks/storegate/data/leftover.swift"
+D2="$(mk_ios_clean)"
+BASE_OUT="$(bash "$HERE/launchtower-guard.sh" "$D2" 2>&1 | grep -E '^Summary\.' )"
+LEFT_OUT="$(bash "$HERE/launchtower-guard.sh" "$D" 2>&1 | grep -E '^Summary\.' )"
+[ -n "$LEFT_OUT" ] && [ "$LEFT_OUT" = "$BASE_OUT" ] \
+  && ok "A10-3 a payload folder left under the old name is excluded from the scan" \
+  || bad "A10-3 a payload folder left under the old name is excluded from the scan ($LEFT_OUT / $BASE_OUT)"
+rm -rf "$D" "$D2"
 
 echo ""
 rm -rf "$GUARD_TEST_WORKSPACE"

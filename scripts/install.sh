@@ -9,11 +9,16 @@ if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -z "${HOME:-}" ]; then
   exit 1
 fi
 CONF="${CLAUDE_CONFIG_DIR:-${HOME:-}/.claude}"
-GUARD_NAME="storegate-guard.sh"
+GUARD_NAME="launchtower-guard.sh"
 GUARD_SRC="$REPO/agent-os/hooks/$GUARD_NAME"
 GUARD="$CONF/hooks/$GUARD_NAME"
 SKILL="$CONF/skills/app-store-compliance"
-CMD_FILE="$CONF/commands/storegate-audit.md"
+CMD_FILE="$CONF/commands/launchtower-audit.md"
+# The names this installer used before the product became Launch Tower (StoreGate). An install under them is replaced
+# by an install under the new names, and uninstall removes either.
+OLD_GUARD_NAME="storegate-guard.sh"
+OLD_GUARD="$CONF/hooks/$OLD_GUARD_NAME"
+OLD_CMD_FILE="$CONF/commands/storegate-audit.md"
 SETTINGS="$CONF/settings.json"
 PAYLOAD_DIRS="docs data references templates scripts"
 # Claude Code on Windows may run commands through PowerShell, so the hook covers both there.
@@ -28,8 +33,10 @@ if [ "$CONF" = "${HOME:-}/.claude" ]; then SHOWN='~/.claude'; else SHOWN="$CONF"
 # The hook command is run by a shell, so a custom folder is single-quoted. The default keeps an unquoted tilde.
 if [ "$CONF" = "${HOME:-}/.claude" ]; then
   HOOK_CMD="bash $SHOWN/hooks/$GUARD_NAME"
+  OLD_HOOK_CMD="bash $SHOWN/hooks/$OLD_GUARD_NAME"
 else
   HOOK_CMD="bash '$(printf '%s' "$GUARD" | sed "s/'/'\\\\''/g")'"
+  OLD_HOOK_CMD="bash '$(printf '%s' "$OLD_GUARD" | sed "s/'/'\\\\''/g")'"
 fi
 
 MODE="install"; DRY=0; TOOL="claude"; REPO_DIR=""
@@ -128,12 +135,15 @@ BLOCK
 settings_edit() {
   local action="$1"
   if have python3 -c pass; then
-    python3 - "$SETTINGS" "$HOOK_CMD" "$GUARD_NAME" "$action" "$GUARD" "$SHOWN/hooks/$GUARD_NAME" <<'PY'
+    python3 - "$SETTINGS" "$HOOK_CMD" "$GUARD_NAME" "$action" "$GUARD" "$SHOWN/hooks/$GUARD_NAME" "$OLD_HOOK_CMD" "$OLD_GUARD" "$SHOWN/hooks/$OLD_GUARD_NAME" <<'PY'
 import json, os, re, shutil, sys, tempfile, time
 
 path, cmd, name, action = sys.argv[1:5]
 spots = list(sys.argv[5:7])
 spots += [h + s[2:] for s in list(spots) if s.startswith("~/") for h in ("$HOME/", "${HOME}/")]
+old_cmd = sys.argv[7]
+old_spots = list(sys.argv[8:10])
+old_spots += [h + s[2:] for s in list(old_spots) if s.startswith("~/") for h in ("$HOME/", "${HOME}/")]
 real = os.path.realpath(path)
 exists = os.path.exists(real)
 data = {}
@@ -172,6 +182,12 @@ def ours(h):
     return c == cmd or any(c in ("bash " + s, "bash '" + s + "'", 'bash "' + s + '"') for s in spots)
 
 
+def retired(h):
+    # The earlier name of this folder's guard (StoreGate). Same rule as ours: a file of that name elsewhere is someone else's.
+    c = str(h.get("command", "")).strip() if isinstance(h, dict) else ""
+    return c == old_cmd or any(c in ("bash " + s, "bash '" + s + "'", 'bash "' + s + '"') for s in old_spots)
+
+
 TOOLS = ["Bash"] + (["PowerShell"] if "PowerShell" in os.environ.get("ASC_MATCHER", "") else [])
 
 
@@ -192,10 +208,20 @@ def fires(e, h, tools=("Bash",)):
 
 
 changed = False
+if action == "add" and any(retired(h) for e in pre for h in e.get("hooks", [])):
+    # An entry under the old name is replaced by the new one in the same write. A group only it filled goes with it.
+    kept = []
+    for e in pre:
+        had = any(retired(h) for h in e.get("hooks", []))
+        e["hooks"] = [h for h in e.get("hooks", []) if not retired(h)]
+        if e["hooks"] or not had:
+            kept.append(e)
+    pre[:] = kept
+    changed = True
 if action == "add":
     found = [h for e in pre for h in e.get("hooks", []) if fires(e, h)]
 else:
-    found = [h for e in pre for h in e.get("hooks", []) if ours(h)]
+    found = [h for e in pre for h in e.get("hooks", []) if ours(h) or retired(h)]
 if action == "add" and found and len(TOOLS) > 1:
     # On Windows an owned entry must also match PowerShell. A group holding only ours is widened in place,
     # otherwise ours moves to its own group so another hook's matcher is never changed.
@@ -229,8 +255,8 @@ if action == "add":
 elif found:
     kept = []
     for e in pre:
-        had = any(ours(h) for h in e.get("hooks", []))
-        e["hooks"] = [h for h in e.get("hooks", []) if not ours(h)]
+        had = any(ours(h) or retired(h) for h in e.get("hooks", []))
+        e["hooks"] = [h for h in e.get("hooks", []) if not (ours(h) or retired(h))]
         if e["hooks"] or not had:
             kept.append(e)
     if kept:
@@ -268,20 +294,22 @@ PY
     local present=1
     [ -n "$cur" ] && jq -e --arg m "$MATCHER" --arg hc "$HOOK_CMD" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" '[.hooks.PreToolUse[]? | select((.matcher // "") == $m or (.matcher // "") == "" or .matcher == "*") | .hooks[]? | select(type == "object" and ((.async // false) == false) and ((.type // "command") == "command") and (((.timeout // 600) | numbers) >= 120)) | .command? // "" | tostring | select(startswith("bash ") and (. as $c | $c == $hc or ([$g, $t] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\""))) and (contains("#") | not))] | length > 0' "$cur" >/dev/null 2>&1 && present=0
     if [ "$action" = "add" ]; then
+      # An entry under the old name has to go even when the new one is already there, so that case is not "nothing to do".
+      [ -n "$cur" ] && jq -e --arg oc "$OLD_HOOK_CMD" --arg g "$OLD_GUARD" --arg t "$SHOWN/hooks/$OLD_GUARD_NAME" '[.hooks.PreToolUse[]? | .hooks[]?.command? // "" | tostring | select(. as $c | $c == $oc or ([$g, $t] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\"")))] | length > 0' "$cur" >/dev/null 2>&1 && present=1
       [ "$present" -eq 0 ] && return 3
       mkdir -p "$CONF"; tmp="$(mktemp "$CONF/.settings-XXXXXX")" || return 4
       if [ -n "$cur" ]; then cp -p "$cur" "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S)"; else cur="/dev/null"; fi
       if [ "$cur" = "/dev/null" ]; then printf '{}' > "$tmp.in"; cur="$tmp.in"; fi
       # An owned entry on a narrower matcher is dropped first, so the widened one never duplicates it.
-      jq --arg c "$HOOK_CMD" --arg m "$MATCHER" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" '.hooks.PreToolUse = (((.hooks.PreToolUse // []) | map(.hooks |= map(select((.command? // "" | tostring | (. as $x | $x == $c or ([$g, $t] | any(. as $s | $x == "bash " + $s or $x == "bash \u0027" + $s + "\u0027" or $x == "bash \"" + $s + "\"")))) | not)) | select((.hooks | length) > 0))) + [{matcher: $m, hooks: [{type: "command", command: $c, timeout: 120}]}])' "$cur" > "$tmp" || { rm -f "$tmp" "$tmp.in"; return 4; }
+      jq --arg c "$HOOK_CMD" --arg m "$MATCHER" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" --arg oc "$OLD_HOOK_CMD" --arg og "$OLD_GUARD" --arg ot "$SHOWN/hooks/$OLD_GUARD_NAME" '.hooks.PreToolUse = (((.hooks.PreToolUse // []) | map(.hooks |= map(select((.command? // "" | tostring | (. as $x | $x == $c or $x == $oc or ([$g, $t, $og, $ot] | any(. as $s | $x == "bash " + $s or $x == "bash \u0027" + $s + "\u0027" or $x == "bash \"" + $s + "\"")))) | not)) | select((.hooks | length) > 0))) + [{matcher: $m, hooks: [{type: "command", command: $c, timeout: 120}]}])' "$cur" > "$tmp" || { rm -f "$tmp" "$tmp.in"; return 4; }
       rm -f "$tmp.in"; mv "$tmp" "$SETTINGS"; return 0
     fi
     # Removal owns its handler under any matcher, so an older Bash-only entry is removed too.
-    [ -n "$cur" ] && jq -e --arg hc "$HOOK_CMD" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" '[.hooks.PreToolUse[]? | .hooks[]?.command? // "" | tostring | select(. as $c | $c == $hc or ([$g, $t] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\"")))] | length > 0' "$cur" >/dev/null 2>&1 && present=0
+    [ -n "$cur" ] && jq -e --arg hc "$HOOK_CMD" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" --arg oc "$OLD_HOOK_CMD" --arg og "$OLD_GUARD" --arg ot "$SHOWN/hooks/$OLD_GUARD_NAME" '[.hooks.PreToolUse[]? | .hooks[]?.command? // "" | tostring | select(. as $c | $c == $hc or $c == $oc or ([$g, $t, $og, $ot] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\"")))] | length > 0' "$cur" >/dev/null 2>&1 && present=0
     [ "$present" -ne 0 ] && return 3
     tmp="$(mktemp "$CONF/.settings-XXXXXX")" || return 4
     cp -p "$cur" "$SETTINGS.bak-$(date +%Y%m%d-%H%M%S)"
-    jq --arg hc "$HOOK_CMD" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" '.hooks.PreToolUse |= (map(.hooks |= map(select((.command? // "" | tostring | (. as $c | $c == $hc or ([$g, $t] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\"")))) | not))) | map(select((.hooks | length) > 0)))' "$cur" > "$tmp" || { rm -f "$tmp"; return 4; }
+    jq --arg hc "$HOOK_CMD" --arg g "$GUARD" --arg t "$SHOWN/hooks/$GUARD_NAME" --arg oc "$OLD_HOOK_CMD" --arg og "$OLD_GUARD" --arg ot "$SHOWN/hooks/$OLD_GUARD_NAME" '.hooks.PreToolUse |= (map(.hooks |= map(select((.command? // "" | tostring | (. as $c | $c == $hc or $c == $oc or ([$g, $t, $og, $ot] | any(. as $s | $c == "bash " + $s or $c == "bash \u0027" + $s + "\u0027" or $c == "bash \"" + $s + "\"")))) | not))) | map(select((.hooks | length) > 0)))' "$cur" > "$tmp" || { rm -f "$tmp"; return 4; }
     mv "$tmp" "$SETTINGS"; return 0
   fi
   return 5
@@ -340,7 +368,8 @@ verify() {
     [ -e "$SKILL/$p" ] || missing="$missing $p"
   done
   if [ -z "$missing" ]; then good "skill payload complete at $SHOWN/skills/app-store-compliance"; else fail "skill payload is missing.$missing"; fi
-  if [ -f "$CMD_FILE" ]; then good "slash command /storegate-audit installed"; else fail "slash command missing at $SHOWN/commands/storegate-audit.md"; fi
+  if [ -f "$CMD_FILE" ]; then good "slash command /launchtower-audit installed"; else fail "slash command missing at $SHOWN/commands/launchtower-audit.md"; fi
+  if [ -e "$OLD_GUARD" ] || [ -e "$OLD_CMD_FILE" ]; then warn "an install under the old StoreGate names is still here ($SHOWN/hooks/$OLD_GUARD_NAME, $SHOWN/commands/storegate-audit.md). Run install.sh again to replace it."; fi
   local reg; reg="$(registered_cmd)"
   if [ -n "$reg" ]; then good "hook registered for Bash in $SHOWN/settings.json"; else fail "no working hook entry for Bash in $SHOWN/settings.json"; fi
 
@@ -385,7 +414,7 @@ verify() {
       say "Installed, but not fully verified. Install python3 and run doctor to verify Android target SDK resolution, privacy manifest validation and deadline checks."
     fi
     say "Check your app now.   bash $SHOWN/hooks/$GUARD_NAME /path/to/your/app"
-    say "Inside Claude Code.   /storegate-audit"
+    say "Inside Claude Code.   /launchtower-audit"
     say "Restart Claude Code once so it loads the hook."
     return 0
   fi
@@ -408,13 +437,36 @@ record_guard_owner() {
   mv "$registry_tmp" "$SKILL/.guards"
 }
 
+# Clears what an earlier install left under the old names. Call it only after the hook entry has been replaced, so a
+# failed settings.json edit leaves the old hook and the file it runs in place.
+retire_old_files() {
+  local canonical registry_tmp
+  if [ -f "$SETTINGS" ] && grep -qF "$OLD_GUARD_NAME" "$SETTINGS" 2>/dev/null; then
+    # An entry this installer does not own (a wrapper script, say) still names the old file. Deleting it would silently
+    # switch that hook off, so it stays until the person points the entry at the new name.
+    warn "$SHOWN/settings.json still names $OLD_GUARD_NAME in an entry this installer does not own, so the old guard file was kept. Point that entry at $GUARD_NAME, then run install.sh again."
+  elif [ -e "$OLD_GUARD" ]; then
+    rm -f "$OLD_GUARD" && good "old guard $SHOWN/hooks/$OLD_GUARD_NAME removed"
+    if [ -f "$SKILL/.guards" ] && [ ! -L "$SKILL/.guards" ]; then
+      canonical="$(cd "$CONF/hooks" && pwd -P)/$OLD_GUARD_NAME"
+      registry_tmp="$(mktemp "$SKILL/.asc-guards-XXXXXX")" && {
+        awk -F '\t' -v path="$canonical" '!(NF == 2 && $1 == "claude" && $2 == path)' "$SKILL/.guards" > "$registry_tmp" && mv "$registry_tmp" "$SKILL/.guards" || rm -f "$registry_tmp"
+      }
+    fi
+  fi
+  if [ -f "$OLD_CMD_FILE" ] && grep -q '^description: Run an enterprise pre submission compliance audit' "$OLD_CMD_FILE" 2>/dev/null; then
+    rm -f "$OLD_CMD_FILE" && good "old slash command /storegate-audit removed"
+  fi
+}
+
 do_install() {
   [ -f "$GUARD_SRC" ] || { echo "Run this from a full checkout. $GUARD_SRC is missing." >&2; exit 1; }
   if [ "$DRY" -eq 1 ]; then
     say "Dry run. Nothing is written."
     say "  would copy the guard to          $SHOWN/hooks/$GUARD_NAME"
     say "  would copy the skill to          $SHOWN/skills/app-store-compliance (SKILL.md, $PAYLOAD_DIRS, .citation-allowlist)"
-    say "  would copy the slash command to  $SHOWN/commands/storegate-audit.md"
+    say "  would copy the slash command to  $SHOWN/commands/launchtower-audit.md"
+    if [ -e "$OLD_GUARD" ] || [ -e "$OLD_CMD_FILE" ]; then say "  would replace the install under the old StoreGate names ($OLD_GUARD_NAME, storegate-audit.md and their settings.json entry)"; fi
     say "  would add one PreToolUse Bash hook entry to $SHOWN/settings.json, keeping every other key, with a backup"
     say "  would run the guard against a sample app to prove it blocks"
     exit 0
@@ -431,7 +483,7 @@ do_install() {
     cp -R "$REPO/$d" "$SKILL/$d"
   done
   rm -rf "$SKILL/scripts/__pycache__"
-  cp "$REPO/agent-os/commands/storegate-audit.md" "$CMD_FILE"
+  cp "$REPO/agent-os/commands/launchtower-audit.md" "$CMD_FILE"
   record_guard_owner || { fail "could not register this guard with its nearby skill payload"; return 1; }
   good "files copied"
 
@@ -443,6 +495,7 @@ do_install() {
     6) fail "settings.json is read-only. It was not changed."; manual_block ;;
     *) fail "neither python3 nor jq is installed, so settings.json was not edited."; manual_block ;;
   esac
+  case "$rc" in 0|3) retire_old_files ;; esac
   verify
 }
 
@@ -457,7 +510,7 @@ do_uninstall() {
     0|3) ;;
     *) say "Could not edit settings.json, so nothing was removed. Fix $SETTINGS (or remove the $GUARD_NAME entry by hand), then run uninstall again."; exit 1 ;;
   esac
-  if ! rm -f "$GUARD" "$CMD_FILE" || ! rm -rf "$SKILL"; then
+  if ! rm -f "$GUARD" "$CMD_FILE" "$OLD_GUARD" "$OLD_CMD_FILE" || ! rm -rf "$SKILL"; then
     say "Could not remove all installed files from $SHOWN."
     return 1
   fi

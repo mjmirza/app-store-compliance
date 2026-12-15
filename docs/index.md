@@ -59,7 +59,7 @@ More answers in the [full question index](questions.md) and the [Q&A discussions
 
 ```bash
 git clone https://github.com/TaigaShinohara/StoreGate ~/repositories/StoreGate
-bash ~/repositories/StoreGate/agent-os/hooks/storegate-guard.sh "/path/to/your/app"
+bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
 ```
 
 Replace `/path/to/your/app` with your app's folder. The scan does not install hooks or change your app. `BLOCKED` names critical findings to fix; `NOT CHECKED` means required checks did not finish; `CLEAR` means this static scan found no critical findings. Read high findings too, then complete the [pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md) for the listing, runtime and account checks. A clean code scan does not approve a submission.

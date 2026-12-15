@@ -23,7 +23,7 @@ Start early. A scan on a rough build costs minutes, and the same finding costs d
 
 First step: `python3 delivery/launchtower.py start`. It asks the platforms first, keeps answers as a resumable draft, and sends nothing to a store.
 
-After that, run `bash agent-os/hooks/storegate-guard.sh <app folder>` at each milestone. Run it again whenever you add a permission, an SDK, a purchase, or an AI feature.
+After that, run `bash agent-os/hooks/launchtower-guard.sh <app folder>` at each milestone. Run it again whenever you add a permission, an SDK, a purchase, or an AI feature.
 
 ## Part 2. Take the app to review (exit)
 
@@ -33,7 +33,7 @@ All gates must pass for the same build and version you intend to submit. A resul
 
 | # | Gate | Pass when | Source |
 |---|---|---|---|
-| A1 | Guard | Last line is `CLEAR.` `BLOCKED.` and `NOT CHECKED.` both fail. | `agent-os/hooks/storegate-guard.sh` |
+| A1 | Guard | Last line is `CLEAR.` `BLOCKED.` and `NOT CHECKED.` both fail. | `agent-os/hooks/launchtower-guard.sh` |
 | A2 | Findings | No `critical` or `high` finding stands. Each one is fixed, or has a recorded, reasoned decision from the person. | [AGENTS.md](../AGENTS.md) |
 | A3 | Metadata | `scripts/metadata-audit.py --check-urls` reports no blocking finding on the listing you will submit, and the support and privacy URLs are reachable. | `scripts/metadata-audit.py` |
 | A4 | Mac apps | The macOS source audit and the archive check both pass on the archive you will upload. | `scripts/macos-source-audit.py`, desktop app |

@@ -110,7 +110,7 @@ let url = "https://api.host.invalid/live"
         (self.root / "Package.swift").unlink()
         (self.root / "AndroidManifest.xml").write_text('<manifest package="test.app"/>')
         self.assertEqual(scanner.audit(self.root)["platform"], "mixed")
-        result = subprocess.run(["bash", str(ROOT / "agent-os/hooks/storegate-guard.sh"), str(self.root)],
+        result = subprocess.run(["bash", str(ROOT / "agent-os/hooks/launchtower-guard.sh"), str(self.root)],
                                 capture_output=True, text=True, timeout=30)
         self.assertIn("Coverage. incomplete", result.stdout)
         self.assertIn("android=1", result.stdout)
@@ -127,7 +127,7 @@ let url = "https://api.host.invalid/live"
         self.assertFalse(scanner.audit(self.root)["complete"])
 
     def test_guard_mac_routing(self):
-        result = subprocess.run(["bash", str(ROOT / "agent-os/hooks/storegate-guard.sh"), str(self.root)],
+        result = subprocess.run(["bash", str(ROOT / "agent-os/hooks/launchtower-guard.sh"), str(self.root)],
                                 capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("Platforms. macOS=1 iOS=0", result.stdout)

@@ -28,7 +28,7 @@ jobs:
         run: npm install --global @babel/parser@7.29.15
 
       - name: Guard test suite
-        run: bash agent-os/hooks/storegate-guard-test.sh && bash agent-os/hooks/storegate-verdicts-test.sh
+        run: bash agent-os/hooks/launchtower-guard-test.sh && bash agent-os/hooks/launchtower-verdicts-test.sh
 
       - name: Installer test suite
         run: |
@@ -128,7 +128,7 @@ jobs:
 
       - name: Guard test suite
         shell: /bin/bash -e {0}
-        run: bash agent-os/hooks/storegate-guard-test.sh && bash agent-os/hooks/storegate-verdicts-test.sh
+        run: bash agent-os/hooks/launchtower-guard-test.sh && bash agent-os/hooks/launchtower-verdicts-test.sh
 
       - name: Ruling Register
         shell: /bin/bash -e {0}

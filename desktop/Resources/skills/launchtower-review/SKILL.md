@@ -22,7 +22,7 @@ Where Launch Tower is installed from the repository, run commands from its root.
 
 1. **Scope.** `python3 delivery/launchtower.py resume [ID]` for a registered app. Note the platforms, version, build and any recorded waits. If the app is not registered yet, tell the person that registering it (`start`) saves a local draft and is their choice. Do not run it unasked. Ask the platforms and version instead and carry on.
 2. **Gate A, automated.**
-   - `bash agent-os/hooks/storegate-guard.sh <app folder>`. Only a last line of `CLEAR.` passes. `BLOCKED.` and `NOT CHECKED.` fail.
+   - `bash agent-os/hooks/launchtower-guard.sh <app folder>`. Only a last line of `CLEAR.` passes. `BLOCKED.` and `NOT CHECKED.` fail.
    - `python3 scripts/metadata-audit.py <metadata folder> --check-urls` if listing text is available. It checks that the support and privacy URLs are reachable.
    - For a Mac app, the macOS source audit and the archive check.
    - List every finding by severity. Any critical or high that stands is NO-GO unless the person recorded a reasoned decision.
