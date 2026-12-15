@@ -14,7 +14,7 @@ printf 'Launch Tower UI fixture: %s\nState: %s\n' "$qa_dir" "$workspace"
 LAUNCHTOWER_SWIFT_JOBS=1 LAUNCHTOWER_DESKTOP_BUILD_DIR="$build" bash "$here/build.sh"
 xcrun --sdk macosx swiftc -swift-version 6 -D LAUNCHTOWER_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
   -j 1 -module-cache-path "$build/ModuleCache" \
-  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" "$here/Sources/JourneyRail.swift" "$here/Sources/ReleaseListModel.swift" "$here/Sources/ReleaseRow.swift" "$here/Sources/GlassSurface.swift" \
+  "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StartGuideChoices.swift" "$here/Sources/StartGuideChoiceViews.swift" "$here/Sources/MissingQuestionsPane.swift" "$here/Sources/DeveloperToolsHelp.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" "$here/Sources/JourneyRail.swift" "$here/Sources/ReleaseListModel.swift" "$here/Sources/ReleaseRow.swift" "$here/Sources/GlassSurface.swift" \
   "$here/Sources/LaunchTowerBridge.swift" "$here/Sources/ThumbnailCache.swift" "$here/Sources/DeliveryCommandText.swift" \
   "$here/Sources/ReleaseFlow.swift" "$here/Sources/DeliveryInputs.swift" "$here/Sources/DeliveryFlow.swift" \
   "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/DeliveryStore.swift" \
