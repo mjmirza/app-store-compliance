@@ -297,7 +297,7 @@ def build_host(repo, outputs=()):
     if disk_for(scratch)[1] < BUILD_FREE_BYTES:
         raise ValueError("ビルド用の一時ディレクトリがあるボリュームの空き容量が10 GiBを下回っています。")
     path = scratch / f"storegate-build-{os.getuid()}.lock"
-    busy = BuildStopped("build_running", "StoreGateの別のビルドが実行中です。ビルドは始めていません。",
+    busy = BuildStopped("build_running", "Launch Towerの別のビルドが実行中です。ビルドは始めていません。",
                         "そのビルドが終わってから再実行してください。", wait="wait")
     with lock(path, busy):
         if disk_for(repo)[1] < BUILD_FREE_BYTES:

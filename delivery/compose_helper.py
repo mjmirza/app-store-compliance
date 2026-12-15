@@ -1,6 +1,6 @@
 """Build once, keep and run the drawing helper of `screenshot-compose` (compose_render.swift). Standard library only.
 
-The helper is compiled on this Mac the first time it is needed, with `/usr/bin/xcrun swiftc`, into the StoreGate workspace
+The helper is compiled on this Mac the first time it is needed, with `/usr/bin/xcrun swiftc`, into the Launch Tower workspace
 (`tools/compose-render-<first 16 hex of the source's SHA-256>`), so a changed source gets a new file and an old one is
 never run against a new layout. Before compiling it checks, as `build` does, that the Mac's memory pressure is normal and
 no other build is running, and never stops another process. Every call is an argument list with a timeout and no shell:

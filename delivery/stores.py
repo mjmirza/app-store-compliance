@@ -1060,7 +1060,7 @@ class Google:
         return f"/androidpublisher/v3/applications/{self.app}/edits"
 
     def discard_edit(self, edit):
-        """Throw an uncommitted edit away. StoreGate never commits an edit, so nothing it held was published.
+        """Throw an uncommitted edit away. Launch Tower never commits an edit, so nothing it held was published.
         An edit Play no longer has (expired, or replaced) is already gone."""
         if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
             raise StoreError("台帳の編集IDを確認できません。")

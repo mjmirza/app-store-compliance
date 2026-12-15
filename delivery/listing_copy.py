@@ -19,7 +19,7 @@ HINT = ("ストア掲載文（アプリ名・短い説明・詳しい説明・�
 LIMITS = {"google": {"name": 30, "short_description": 80, "description": 4000},
           "apple": {"name": 30, "subtitle": 30, "keywords": 100, "promotional_text": 170, "description": 4000}}
 # The unit of each limit: characters unless named here. Apple states the keyword limit in bytes
-# (scripts/metadata-audit.py BYTE_LIMITED); counting them as UTF-8 is StoreGate's reading, as the page names no encoding.
+# (scripts/metadata-audit.py BYTE_LIMITED); counting them as UTF-8 is Launch Tower's reading, as the page names no encoding.
 UNITS = {"apple": {"keywords": "bytes"}}
 # Where the limits were read, and the day.
 LIMIT_SOURCES = {

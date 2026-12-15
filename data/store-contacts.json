@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-06",
-  "description": "Facts about which contact email address each store screen asks for, who can see it, and when it is needed. Each fact is tied to the store operator's own page and the day it was read. An entry with status unverified states no fact: StoreGate shows it as unconfirmed with the page to check. No address is stored here or anywhere else.",
+  "description": "Facts about which contact email address each store screen asks for, who can see it, and when it is needed. Each fact is tied to the store operator's own page and the day it was read. An entry with status unverified states no fact: Launch Tower shows it as unconfirmed with the page to check. No address is stored here or anywhere else.",
   "contact_facts": [
     {
       "id": "GOOGLE-PLAY-CONTENT-RATING-EMAIL",
@@ -13,7 +13,7 @@
       "fact": "To get a content rating, the questionnaire in Play Console asks you to review the information and enter your email address. The address is used for correspondence with the International Age Rating Coalition (IARC). The rating authorities' certificate email, and any appeal link, go to it.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9859655",
       "verified_on": "2026-12-06",
-      "source_note": "Read directly from Play Console Help, the operator's own page. The page does not say whether this address is shown to users, so StoreGate does not claim either way."
+      "source_note": "Read directly from Play Console Help, the operator's own page. The page does not say whether this address is shown to users, so Launch Tower does not claim either way."
     },
     {
       "id": "GOOGLE-PLAY-STORE-SUPPORT-EMAIL",
@@ -93,7 +93,7 @@
       "audience": "store",
       "status": "unverified",
       "title": "Adding an email alias in Google Workspace",
-      "fact": "Not confirmed. The Admin console menu path and any limit on aliases have not been read from an official Admin Help page. Only community threads were seen, which StoreGate does not treat as a source.",
+      "fact": "Not confirmed. The Admin console menu path and any limit on aliases have not been read from an official Admin Help page. Only community threads were seen, which Launch Tower does not treat as a source.",
       "source_url": "https://support.google.com/a/",
       "source_note": "Entry point only. Read the Admin Help page for adding a user alias before stating menu names."
     }

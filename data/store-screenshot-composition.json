@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-14",
-  "description": "What the stores' own pages say about a screenshot that has been composed (a caption, a background and a device frame added to an app screen) and about the Google Play feature graphic, each fact tied to the operator's page and the day it was read. StoreGate's screenshot-compose reads the machine fields (a share, a list of terms, a pixel size) to check a composed picture before it is written, and shows the statements as notes. The pixel sizes of screenshots stay in store-screenshot-sizes.json and store-play-screenshot-rules.json. A term list marked terms_ja is StoreGate's own selection of Japanese words for the same idea, not a store's list, and terms_ja_note says so. An entry with status unverified states no number and no term.",
+  "description": "What the stores' own pages say about a screenshot that has been composed (a caption, a background and a device frame added to an app screen) and about the Google Play feature graphic, each fact tied to the operator's page and the day it was read. Launch Tower's screenshot-compose reads the machine fields (a share, a list of terms, a pixel size) to check a composed picture before it is written, and shows the statements as notes. The pixel sizes of screenshots stay in store-screenshot-sizes.json and store-play-screenshot-rules.json. A term list marked terms_ja is Launch Tower's own selection of Japanese words for the same idea, not a store's list, and terms_ja_note says so. An entry with status unverified states no number and no term.",
   "composition_rules": [
     {
       "id": "APPLE-2.3.3-APP-IN-USE",
@@ -12,7 +12,7 @@
       "statement": "Screenshots should show the app in use, not only title art, a login page or a splash screen. They may include text and image overlays.",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-13",
-      "source_note": "Read from the App Review Guidelines, guideline 2.3.3, the store operator's own page; primary for Apple's own rules only. The guideline's example of an overlay is a way to show input (an animated touch point, Apple Pencil); the word caption is not used. How much of a composed picture the app screen must fill is not stated, so the share screenshot-compose warns about is StoreGate's own guide and not Apple's figure."
+      "source_note": "Read from the App Review Guidelines, guideline 2.3.3, the store operator's own page; primary for Apple's own rules only. The guideline's example of an overlay is a way to show input (an animated touch point, Apple Pencil); the word caption is not used. How much of a composed picture the app screen must fill is not stated, so the share screenshot-compose warns about is Launch Tower's own guide and not Apple's figure."
     },
     {
       "id": "APPLE-2.3.7-NO-PRICES",
@@ -23,7 +23,7 @@
       "statement": "Metadata such as app names, subtitles, screenshots and previews should not include prices, terms or descriptions that are not specific to the metadata type.",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-13",
-      "source_note": "Read from the App Review Guidelines, guideline 2.3.7, the store operator's own page; primary for Apple's own rules only. The guideline names screenshots among the metadata that should not include prices. The pattern screenshot-compose uses to find a price in a caption (a currency sign or name next to a number, a percent off) is StoreGate's own reading, not Apple's."
+      "source_note": "Read from the App Review Guidelines, guideline 2.3.7, the store operator's own page; primary for Apple's own rules only. The guideline names screenshots among the metadata that should not include prices. The pattern screenshot-compose uses to find a price in a caption (a currency sign or name next to a number, a percent off) is Launch Tower's own reading, not Apple's."
     },
     {
       "id": "APPLE-2.3.10-OTHER-PLATFORMS",
@@ -57,7 +57,7 @@
       "applies_to_screenshots": "not_stated",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-14",
-      "source_note": "Read from the App Review Guidelines, guideline 2.1(a) App Completeness, the store operator's own page, through a fetch tool that returned the page text (the page's last-updated date was not seen in the text read); primary for Apple's own rules only. The guideline is about the submission as a whole and does not name screenshots. screenshot-compose only warns when a capture appears to hold such text (test, debug, lorem ipsum and similar): the words it looks for are StoreGate's own, not Apple's."
+      "source_note": "Read from the App Review Guidelines, guideline 2.1(a) App Completeness, the store operator's own page, through a fetch tool that returned the page text (the page's last-updated date was not seen in the text read); primary for Apple's own rules only. The guideline is about the submission as a whole and does not name screenshots. screenshot-compose only warns when a capture appears to hold such text (test, debug, lorem ipsum and similar): the words it looks for are Launch Tower's own, not Apple's."
     },
     {
       "id": "APPLE-2.3.9-FICTIONAL-ACCOUNT",
@@ -69,7 +69,7 @@
       "applies_to_screenshots": "yes",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "verified_on": "2026-12-14",
-      "source_note": "Read from the App Review Guidelines, guideline 2.3.9, the store operator's own page, through a fetch tool that returned the page text; primary for Apple's own rules only. No sentence of guideline 2.3 names an email address or a phone number. screenshot-compose warns when a capture appears to show one; the patterns are StoreGate's own, and a match is a place to look, not a finding that the data is real."
+      "source_note": "Read from the App Review Guidelines, guideline 2.3.9, the store operator's own page, through a fetch tool that returned the page text; primary for Apple's own rules only. No sentence of guideline 2.3 names an email address or a phone number. screenshot-compose warns when a capture appears to show one; the patterns are Launch Tower's own, and a match is a place to look, not a finding that the data is real."
     },
     {
       "id": "APPLE-MARKETING-GENERIC-DEVICE",
@@ -93,7 +93,7 @@
       "max_share": 0.2,
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
       "verified_on": "2026-12-13",
-      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The page gives 20% and does not say how the share is measured. screenshot-compose measures it as the area of the caption's lines (each line's width times the line height) over the area of the picture, which is StoreGate's reading."
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The page gives 20% and does not say how the share is measured. screenshot-compose measures it as the area of the caption's lines (each line's width times the line height) over the area of the picture, which is Launch Tower's reading."
     },
     {
       "id": "PLAY-SHOT-AVOID-TERMS",
@@ -106,7 +106,7 @@
       "terms": ["Best", "#1", "Top", "New", "Discount", "Sale", "Million Downloads"],
       "cta_terms": ["Download now", "Install now", "Play now", "Try now"],
       "terms_ja": ["ベスト", "1位", "No.1", "ナンバーワン", "ランキング", "人気", "新登場", "割引", "セール", "万ダウンロード", "今すぐダウンロード", "今すぐインストール", "今すぐプレイ", "今すぐ試"],
-      "terms_ja_note": "StoreGate's own selection of Japanese words for the same ideas. Google's page lists only the English words.",
+      "terms_ja_note": "Launch Tower's own selection of Japanese words for the same ideas. Google's page lists only the English words.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
       "verified_on": "2026-12-13",
       "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. terms and cta_terms are the page's own examples, matched as whole words without regard to case."
@@ -145,7 +145,7 @@
       "statement": "A feature graphic is a JPEG or 24-bit PNG without alpha, 1024 by 500 pixels. Key elements (brand logo, app name, slogan, main UI) stay out of the cutoff zones and the focal point stays near the center; background elements go to the edges.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
       "verified_on": "2026-12-13",
-      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The section states no file size limit, so none is recorded here (the pack's own check, delivery/assets.py, holds a feature graphic to 8 MiB, which is StoreGate's limit). The cutoff zones are not given as figures in the page's text, so none is stated; the margin screenshot-compose keeps around the text is StoreGate's own."
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The section states no file size limit, so none is recorded here (the pack's own check, delivery/assets.py, holds a feature graphic to 8 MiB, which is Launch Tower's limit). The cutoff zones are not given as figures in the page's text, so none is stated; the margin screenshot-compose keeps around the text is Launch Tower's own."
     },
     {
       "id": "PLAY-FEATURE-AVOID-TERMS",
@@ -158,7 +158,7 @@
       "terms": ["Best", "#1", "Top", "New", "Free", "Discount", "Sale", "Million Downloads"],
       "cta_terms": [],
       "terms_ja": ["ベスト", "1位", "No.1", "ナンバーワン", "ランキング", "人気", "新登場", "無料", "割引", "セール", "万ダウンロード"],
-      "terms_ja_note": "StoreGate's own selection of Japanese words for the same ideas. Google's page lists only the English words.",
+      "terms_ja_note": "Launch Tower's own selection of Japanese words for the same ideas. Google's page lists only the English words.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
       "verified_on": "2026-12-13",
       "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. Unlike the screenshot list, the feature graphic list on the page includes Free."
@@ -172,7 +172,7 @@
       "statement": "Avoid pure white, black or dark gray, which blend into Google Play's background; avoid prominent branding similar to the app icon, which duplicates the icon shown beside it; avoid device imagery, other stores' badges and fine details that will not be visible on phone screens.",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/9866151",
       "verified_on": "2026-12-13",
-      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The page gives no figure for dark gray, so the colours screenshot-compose warns about (a background close to white, black or gray) are StoreGate's reading. Because of the note on the app icon, the icon is optional in a feature graphic made by screenshot-compose and the result repeats the note when it is used."
+      "source_note": "Read directly from Play Console Help (Add preview assets to showcase your app), the store operator's own page; primary for Google Play's own rules only. The page gives no figure for dark gray, so the colours screenshot-compose warns about (a background close to white, black or gray) are Launch Tower's reading. Because of the note on the app icon, the icon is optional in a feature graphic made by screenshot-compose and the result repeats the note when it is used."
     }
   ]
 }

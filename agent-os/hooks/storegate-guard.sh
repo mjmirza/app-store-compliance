@@ -18,7 +18,7 @@ resolve_helper() {
   guard_dir="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)" || return 1
   guard_path="$guard_dir/$(basename "$0")"
   guard_alias="$(cd "$(dirname "$0")" 2>/dev/null && pwd -L)/$(basename "$0")"
-  # ../../scripts here belongs to the application, not StoreGate. Never borrow it
+  # ../../scripts here belongs to the application, not Launch Tower. Never borrow it
   # or a global install to cover up an incomplete repository hook installation.
   case "$guard_dir" in
     */.github/hooks) candidate="$guard_dir/storegate/scripts/$name" ;;
@@ -1939,7 +1939,7 @@ PBXPY
             continue
           fi
           case "$sev" in critical|high|medium) ;; *) mark_incomplete "invalid privacy validator output for $manifest"; continue ;; esac
-          # TN3181 rejects the empty array. A StoreGate profile on this machine can register this file in
+          # TN3181 rejects the empty array. A Launch Tower profile on this machine can register this file in
           # privacy_manifest_sources, the step that removes the key when the app is packaged. That is a
           # declaration, not proof, so the finding stays as a review item until a signed IPA shows it.
           LEDGER_ROW=""
@@ -1947,7 +1947,7 @@ PBXPY
             LEDGER_ROW="$(python3 "$CONTEXT_HELPER" ledger "$manifest" 2>/dev/null | awk -F '\t' '$1 == "declared" && NF == 3 { print $2 "\t" $3; exit }')"
           fi
           if [ -n "$LEDGER_ROW" ]; then
-            finding high "$id" "$msg StoreGate profile ${LEDGER_ROW%%$'\t'*} declares this key removed at packaging (${LEDGER_ROW#*$'\t'}), not yet checked in a signed IPA." "Build the signed IPA and run python3 delivery/storegate.py resume ${LEDGER_ROW%%$'\t'*} --prepare, which compares the packaged manifest with this file minus the empty key (TN3181). Reference. https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest"
+            finding high "$id" "$msg Launch Tower profile ${LEDGER_ROW%%$'\t'*} declares this key removed at packaging (${LEDGER_ROW#*$'\t'}), not yet checked in a signed IPA." "Build the signed IPA and run python3 delivery/storegate.py resume ${LEDGER_ROW%%$'\t'*} --prepare, which compares the packaged manifest with this file minus the empty key (TN3181). Reference. https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest"
             continue
           fi
           finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files"
@@ -1957,7 +1957,7 @@ MANIFEST_RESULTS
       done < <(grep '/PrivacyInfo[.]xcprivacy$' "$FILELIST")
     else
       mark_incomplete "privacy manifest validator or working python3 unavailable"
-      finding medium "APPLE-MANIFEST-VALIDATOR-UNAVAILABLE" "Privacy manifest internals were not validated because the bundled validator or working python3 is missing" "Install python3 and reinstall StoreGate with its scripts payload, then run the guard again."
+      finding medium "APPLE-MANIFEST-VALIDATOR-UNAVAILABLE" "Privacy manifest internals were not validated because the bundled validator or working python3 is missing" "Install python3 and reinstall Launch Tower with its scripts payload, then run the guard again."
     fi
   fi
   [ "$IS_UNITY" -eq 1 ] || config_declares 'ITSAppUsesNonExemptEncryption' blob || finding high "APPLE-EXPORT-COMPLIANCE-MISSING" "ITSAppUsesNonExemptEncryption not set" "Set it in Info.plist or the build stalls in Missing Compliance and never reaches review."
@@ -2131,7 +2131,7 @@ SDK_RESULTS
     fi
   else
     mark_incomplete "Android target SDK helper or working python3 unavailable"
-    finding medium "GOOGLE-TARGET-API-UNCHECKED" "Release target SDK could not be checked without the bundled helper and working python3" "Install python3 and reinstall StoreGate with its scripts payload, then run the guard again."
+    finding medium "GOOGLE-TARGET-API-UNCHECKED" "Release target SDK could not be checked without the bundled helper and working python3" "Install python3 and reinstall Launch Tower with its scripts payload, then run the guard again."
   fi
   # Android 17 (API 37) targets. contacts picker, location button scope, and local network permission (27 Jan 2027).
   if [ -n "$TSDK" ] && [ "$TSDK" -ge 37 ] 2>/dev/null; then

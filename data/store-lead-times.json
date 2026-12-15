@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-02",
-  "description": "Waiting periods a store imposes before a first release can go public. Each entry names the official page its claim was read from and the day that page was last read. An entry with status unverified states no number: StoreGate shows it as unconfirmed with the page to check.",
+  "description": "Waiting periods a store imposes before a first release can go public. Each entry names the official page its claim was read from and the day that page was last read. An entry with status unverified states no number: Launch Tower shows it as unconfirmed with the page to check.",
   "lead_times": [
     {
       "id": "GOOGLE-PLAY-PERSONAL-CLOSED-TEST",

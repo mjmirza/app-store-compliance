@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-06",
-  "description": "Facts about where the privacy policy and support page can be published, each tied to the operator's own page and the day it was read. An entry with status unverified states no fact: StoreGate shows it as unconfirmed with the page to check.",
+  "description": "Facts about where the privacy policy and support page can be published, each tied to the operator's own page and the day it was read. An entry with status unverified states no fact: Launch Tower shows it as unconfirmed with the page to check.",
   "hosting_facts": [
     {
       "id": "GITHUB-PAGES-AVAILABILITY-BY-PLAN",
@@ -41,7 +41,7 @@
       "fact": "GitHub Pages is not intended for or allowed to be used as a free web-hosting service to run an online business, e-commerce site or SaaS. A static privacy policy and support page for an app is not that, but the terms apply.",
       "source_url": "https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits",
       "verified_on": "2026-12-06",
-      "source_note": "First sentence read directly from GitHub Docs. The second sentence is StoreGate's reading, not the operator's wording."
+      "source_note": "First sentence read directly from GitHub Docs. The second sentence is Launch Tower's reading, not the operator's wording."
     },
     {
       "id": "GITHUB-CLI-AUTH-LOGIN",
@@ -50,7 +50,7 @@
       "title": "gh auth login sign-in methods and scopes",
       "fact": "Not confirmed. The sign-in methods, the scopes gh requests and the commands used here have not been read from the official gh manual by this entry.",
       "source_url": "https://cli.github.com/manual/gh_auth_login",
-      "source_note": "Entry point only. Read the manual page before stating which scopes are needed. StoreGate only tells the person to run the command themselves and never reads the token."
+      "source_note": "Entry point only. Read the manual page before stating which scopes are needed. Launch Tower only tells the person to run the command themselves and never reads the token."
     }
   ]
 }

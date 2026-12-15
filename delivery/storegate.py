@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared local StoreGate workflow for the CLI and the macOS app."""
+"""Shared local Launch Tower workflow for the CLI and the macOS app."""
 import argparse
 import hashlib
 import importlib
@@ -133,7 +133,7 @@ MANUAL = {
     "checklist": "提出前チェックリストの適用項目と指摘への対応",
     "storefront": "保存済みのビルド、掲載内容、価格、地域、公開方法の照合",
 }
-# StoreGate自身の検査ルール。変わると自動の監査（source）はやり直す。人の確認は消さず、記録の後に変わったことを
+# Launch Tower自身の検査ルール。変わると自動の監査（source）はやり直す。人の確認は消さず、記録の後に変わったことを
 # 「見直しのおすすめ」として示すだけにする（rules_update）。
 GUARD_RULES = {
     "agent-os/hooks/storegate-guard.sh": "ソース監査のガード", "scripts/fleet-sweep.py": "監査結果の読み取り",
@@ -547,7 +547,7 @@ def rule_digests():
     if missing:
         # 欠けた規則では監査も記録の照合もできない。生の OSError ではなく、何が欠けて何をすればよいかを示す。
         names = "、".join(f"{labels[name]}（{name}）" for name in missing)
-        raise ValueError(f"StoreGateの検査ルールが見つかりません: {names}。インストールが不完全です。"
+        raise ValueError(f"Launch Towerの検査ルールが見つかりません: {names}。インストールが不完全です。"
                          "アプリを入れ直すか、リポジトリから実行してください。")
     return {name: digest(ROOT / name) for name in labels}
 
@@ -556,10 +556,10 @@ def contexts(profile, target, release, source, images, artifact, *, declared=Non
     """The inputs each piece of evidence is bound to. A change to any of them turns that evidence stale.
 
     Automatic audits (source, build_preflight, metadata, qa) are cheap to run again, so they follow the whole app tree
-    and StoreGate's own rules. What a person confirmed follows only what the confirmation is about: the declarations
+    and Launch Tower's own rules. What a person confirmed follows only what the confirmation is about: the declarations
     follow the files a declaration can depend on (`declared`, builds.declaration_source) and the artifact's packaged
     privacy manifests or target SDK, not README edits, code or untracked notes; the checklist follows those, the signed
-    artifact, the listing and the release terms, not StoreGate's rules. Without `declared` the whole tree is used."""
+    artifact, the listing and the release terms, not Launch Tower's rules. Without `declared` the whole tree is used."""
     return context_keys(profile, target, release, source, images, artifact, declared=declared, rules=rules)[0]
 
 
@@ -633,7 +633,7 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
 
 def carry_forward(db, release, name, digest, previous, **extra):
     """Keep a confirmation recorded under the inputs used before (`previous`) when those inputs are still the same now.
-    The inputs used before covered the whole tree and StoreGate's rules, so their being unchanged means the narrower
+    The inputs used before covered the whole tree and Launch Tower's rules, so their being unchanged means the narrower
     inputs are unchanged too. A confirmation that is already stale under them cannot be carried: what changed since is
     not known. The row is copied once with its original time; `extra` is added to its data."""
     if previous == digest or db.execute("SELECT 1 FROM evidence WHERE release=? AND name=? AND digest=?",
@@ -648,7 +648,7 @@ def carry_forward(db, release, name, digest, previous, **extra):
 
 
 def rules_update(check, rules):
-    """A recorded checklist stays valid when StoreGate's rules change. Say so, and which rules changed, so the person can
+    """A recorded checklist stays valid when Launch Tower's rules change. Say so, and which rules changed, so the person can
     look again where it matters. The digests saved with the record are not shown."""
     recorded = check.pop("rules", None)
     if not isinstance(recorded, dict) or check["state"] not in ("pass", "blocked"):
@@ -657,7 +657,7 @@ def rules_update(check, rules):
     changed = [labels.get(name, name) for name, value in rules.items() if recorded.get(name) != value]
     if changed:
         check["rules_updated"] = {"rules": changed, "message": (
-            f"記録の後に、StoreGateの確認ルールが更新されました（{'、'.join(dict.fromkeys(changed))}）。"
+            f"記録の後に、Launch Towerの確認ルールが更新されました（{'、'.join(dict.fromkeys(changed))}）。"
             "記録は有効なままです。この版に関係する変更か、提出前チェックリストを見直してください。")}
 
 
@@ -706,7 +706,7 @@ def artifact_signature(path):
 
 
 def artifact_check_key(path, target, jdk, memo):
-    """Everything the verification reads: the artifact, the whole store target, the JDK it uses (details) and StoreGate's
+    """Everything the verification reads: the artifact, the whole store target, the JDK it uses (details) and Launch Tower's
     own verification code. Any change gives another key."""
     if "verifier" not in memo:
         memo["verifier"] = [digest(ROOT / name) for name in ARTIFACT_VERIFIER_FILES]
@@ -1300,7 +1300,7 @@ def record_store_state(db, target, release, args):
 
 
 # How long a reading of the account and the agreements stands in for the person's own confirmation of a version.
-# StoreGate's own choice, not a store rule: an agreement can lapse or need renewal, so an old reading is asked again.
+# Launch Tower's own choice, not a store rule: an agreement can lapse or need renewal, so an old reading is asked again.
 ACCOUNT_READING_DAYS = 30
 
 
@@ -1997,7 +1997,7 @@ def operation_statuses(db, release):
 
 def discard_play_edits(db, release, adapter, keep=None):
     """Throw away every uncommitted Play edit the ledger holds for the release except `keep` (a digest).
-    StoreGate never commits an edit, so this never touches what is published. Returns how many were thrown away."""
+    Launch Tower never commits an edit, so this never touches what is published. Returns how many were thrown away."""
     gone = 0
     for row in history(db, release, "play-edit"):
         if row["digest"] == keep or row["state"] == "discarded":
@@ -2955,7 +2955,7 @@ def build_parser():
     device_shot.add_argument("--platform", choices=("ios", "android"), default="ios", help="対象（既定 ios）。android は画面を1枚撮る。--language（複数可）と --recreate を付けたときだけ、エミュレータのアプリ別言語を一時的に変えて元へ戻す。変える前に、アプリのAPKにある言語を読み、無い言語は注記で名指しする（撮るのは止めない）。--clean-status-bar を付けたときだけ、エミュレータのステータスバーを撮影の間だけデモモードで固定して元へ戻す")
     device_shot.add_argument("--allow-physical", action="store_true", help="--platform android のとき、実機（エミュレータではない端末）を撮ってよいと明示する。画面に通知や個人情報が写ることがある")
     device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（iOSはUUID、Androidはシリアル）")
-    device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（StoreGateの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
+    device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（Launch Towerの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
     device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（Androidはパッケージ名）。起動はしない")
     device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す。--platform android では、エミュレータだけ、SystemUIのデモモードで時刻10:10・Wi-Fi満タン・モバイル回線の表示なし・電池100%・通知アイコンなしに固定し、撮影後にデモモードを終えて sysui_demo_allowed を元の値へ戻す（既にデモモードなら変えずに止める）")
     device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す Androidでも複数回指定でき（最大10個。en-GB のように地域も含めた言語タグで、「言語=地域」の形は使えない）、--app と --recreate が必要。アプリを再起動せず、端末のアプリ別言語を言語ごとに一時的に変えて撮り、全部撮り終えた後に元の値へ1回だけ戻す。1つなら <出力先> に、複数なら <出力先>/<言語>/ に入れる")
@@ -2982,7 +2982,7 @@ def build_parser():
     compose_render.add_argument("id", help="対象版のID（登録済みの言語・掲載原稿のフォルダ・ストアを使う。iOSとAndroid（Google Play）の対象版）")
     compose_render.add_argument("--from", dest="source", action="append", required=True, metavar="[枠=]フォルダ", help="`device-capture shot` の --out のフォルダ（NN.png、または言語フォルダ/NN.png）。複数回指定可。先頭に掲載枠を付けると（例 iphone=フォルダ、tablet-7=フォルダ）、その種類の寸法だけを描き、取り込みもその枠に入る")
     compose_render.add_argument("--template", required=True, help="加工のテンプレート（JSON。例 templates/screenshot-compose.example.json）")
-    compose_render.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。<幅>x<高さ>/<言語>/NN.png として書く")
+    compose_render.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。Launch Towerの作業領域・リポジトリ・素材パックの外）。<幅>x<高さ>/<言語>/NN.png として書く")
     compose_render.add_argument("--locale", help="言語フォルダのない撮影フォルダの言語（対象版の言語コード）")
     compose_render.add_argument("--locale-map", action="append", metavar="言語フォルダ=言語コード", help="言語フォルダを対象版のどの言語にするか（例 fr=fr-FR）。複数回指定可")
     compose_render.add_argument("--pick", nargs="+", metavar="NN", help="加工する画像の番号（01 03 のように）。省略すると、すべて")
@@ -2991,13 +2991,13 @@ def build_parser():
     compose_feature = compose_actions.add_parser("feature", help="Google Playのフィーチャーグラフィック（1024×500）を、掲載原稿のアプリ名（name.txt）と、本人が書いたキャッチコピー（screenshot_captions.json の feature.catchphrase）と、指定したアイコンから作る。文面・コントラスト・文字の大きさを確かめ、止まる理由があれば何も書かない")
     compose_feature.add_argument("id", help="対象版のID（Google Play（Android）の対象版）")
     compose_feature.add_argument("--template", required=True, help="フィーチャーグラフィックのテンプレート（JSON。例 templates/feature-graphic.example.json）")
-    compose_feature.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域・リポジトリ・素材パックの外）。1024x500/<言語>/01.png として書く")
+    compose_feature.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。Launch Towerの作業領域・リポジトリ・素材パックの外）。1024x500/<言語>/01.png として書く")
     compose_feature.add_argument("--icon", help="入れるアプリのアイコン（正方形のPNG）。省略するとアイコンなし")
     compose_feature.add_argument("--locale", action="append", help="作る言語（対象版の言語コード）。複数回指定可。省略すると対象版のすべての言語")
     compose_feature.add_argument("--font", help="使うフォントファイル（.ttf・.otf・.ttc・.otc。本人が持っているもの）。省略するとmacOSのシステムフォント")
     pages_draft = commands.add_parser("pages-draft", help="保存済みの申告から、プライバシーポリシーとサポートページの下書きHTML（日本語・英語）を、指定したフォルダに書き出す。固定の文を回答で選ぶだけで、AIは書かない。メールは環境変数 STOREGATE_PAGES_CONTACT_EMAIL で渡し、HTML以外には書かない")
     pages_draft.add_argument("id", help="対象版のID（申告はアプリごとに共通）")
-    pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。StoreGateの作業領域とリポジトリの外）")
+    pages_draft.add_argument("--out", required=True, help="書き出すフォルダ（新規か空。Launch Towerの作業領域とリポジトリの外）")
     pages_draft.add_argument("--approved", action="store_true", help="本人が内容を読んで承認した後だけ付ける。下書きの帯と印を付けずに出力する")
     checked = commands.add_parser("pages-check", help="ポリシー・サポートページの置き場所を、ネットワークで確認する（明示したときだけ。URLは保存しない）")
     checked.add_argument("--repo", help="アプリのフォルダ。GitHubリモートがあれば、リポジトリが公開かを確認する")
@@ -3705,7 +3705,7 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("--discard-edit はGoogle Playの版で使います。")
             gone = discard_play_edits(db, release, Google(target))
             return {"state": "edits_discarded", "discarded": gone,
-                    "note": "未確定の編集だけを捨てました。StoreGateは編集をcommitしないため、公開中の内容は変わりません。"}
+                    "note": "未確定の編集だけを捨てました。Launch Towerは編集をcommitしないため、公開中の内容は変わりません。"}
         if command == "draft" and android and (not target.get("play_staging") or release["track"] == "production"):
             require_ready(state, {item["name"] for item in state["checks"]} - {"screenshots", "metadata"})
             return {"state": "console_required", "console": state["console"], "images": state["images"],

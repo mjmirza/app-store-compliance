@@ -12,7 +12,7 @@ preprocess <filelist> <root> <outdir>
     (Apple QA1937 asks about the APIs the app and its libraries use).
 
 ledger <manifest>
-    Prints "declared<TAB>profile<TAB>packaged resource" when a StoreGate profile on this
+    Prints "declared<TAB>profile<TAB>packaged resource" when a Launch Tower profile on this
     machine registers <manifest> in privacy_manifest_sources (removed at packaging,
     desktop/README.md), the manifest's NSPrivacyAccessedAPITypes is an empty array, and
     removing that key leaves no other validator finding. Read only. Prints nothing when

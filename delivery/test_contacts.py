@@ -100,7 +100,7 @@ class ContactTests(unittest.TestCase):
         self.assertIn("ストア画面に入力する前", text)
         steps = "\n".join(step["text"] for step in report["procedures"])
         self.assertIn("サインイン・2段階認証・パスキーはあなたが行います", steps)
-        self.assertIn("StoreGateの資料では未確認", steps)
+        self.assertIn("Launch Towerの資料では未確認", steps)
         ready = self.start({"contact_ready": "ready"})
         self.assertFalse(any("アドレスがまだありません" in note for note in ready["notes"]))
 

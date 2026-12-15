@@ -1,6 +1,6 @@
 # Go/No-Go criteria
 
-When to start using StoreGate on an app, and when that app may be taken to App Review or Play review. These criteria do not replace the [pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md). They say which of its results decide the verdict, and who decides.
+When to start using Launch Tower on an app, and when that app may be taken to App Review or Play review. These criteria do not replace the [pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md). They say which of its results decide the verdict, and who decides.
 
 ## Verdicts
 
@@ -12,7 +12,7 @@ When to start using StoreGate on an app, and when that app may be taken to App R
 
 A gate with no evidence is not a pass. An unchecked item counts as a failure, and so does an N/A with no reason.
 
-## Part 1. Start using StoreGate (entry)
+## Part 1. Start using Launch Tower (entry)
 
 Start early. A scan on a rough build costs minutes, and the same finding costs days once it comes back as a rejection. All four hold:
 
@@ -46,8 +46,8 @@ All gates must pass for the same build and version you intend to submit. A resul
 |---|---|---|
 | B1 | Two start checks | A demo account works today against the live backend, and the privacy declaration matches what the app and every SDK collect at runtime. |
 | B2 | Privacy policy | A privacy policy URL is published, reachable, and opens from inside the app. B1 and B2 can never be marked N/A. The place was decided at `start`; a production release stays NO-GO while `resume` still shows `public_pages`. |
-| B2a | Testers | The test plan is decided (A: own account only, B: others too) and, for a Play personal account that goes to production, 12 or more testers are opted in for 14 days. The plan was asked at `start`; `resume` shows `testers` as an owner step until it is decided and the addresses are ready. Addresses are never stored by StoreGate; they are given at the store step. |
-| B2b | Store contact email | Each store screen that asks for a contact email has an address: the ones shown to users (Play support email and developer profile, the Apple support page) and the ones only reviewers see (Play content rating questionnaire, shared with IARC; App Review contact). The policy was asked at `start` (app-specific, shared, or personal); `resume` shows `contacts` as an owner step, with the screen it stops and before which step, until the kind is decided and the address exists. A personal address on a public screen is warned. Addresses are never stored by StoreGate; they are given at the store step. |
+| B2a | Testers | The test plan is decided (A: own account only, B: others too) and, for a Play personal account that goes to production, 12 or more testers are opted in for 14 days. The plan was asked at `start`; `resume` shows `testers` as an owner step until it is decided and the addresses are ready. Addresses are never stored by Launch Tower; they are given at the store step. |
+| B2b | Store contact email | Each store screen that asks for a contact email has an address: the ones shown to users (Play support email and developer profile, the Apple support page) and the ones only reviewers see (Play content rating questionnaire, shared with IARC; App Review contact). The policy was asked at `start` (app-specific, shared, or personal); `resume` shows `contacts` as an owner step, with the screen it stops and before which step, until the kind is decided and the address exists. A personal address on a public screen is warned. Addresses are never stored by Launch Tower; they are given at the store step. |
 | B2c | Listing text | Someone is decided to write the store listing text (a draft from the app's own README, source and documents, or the person). A draft is read and confirmed by the person before it is treated as approved, passes `scripts/metadata-audit.py`, and holds no price, ranking, other store or app, unimplemented-feature promise, emoji or ALL CAPS. `resume` shows `listing_copy` as an owner step. |
 | B3 | Every other item | Each box in [the checklist](PRE-SUBMISSION-CHECKLIST.md) for your platforms is checked, or N/A with a one-line reason. Sections headed "if" that do not match the app are skipped. |
 | B4 | Items no script can see | Review-notes screen recording from a physical device, screenshots showing real use, and consent and AI notices as users see them, are confirmed by a person. |
@@ -88,4 +88,4 @@ A GO lowers the chance of a known rejection. It does not guarantee approval, and
 
 ## Using this with an assistant
 
-The Mac app ships a skill, `StoreGate Review`, that walks a person through these gates and writes the verdict with its evidence. It lives at `desktop/Resources/skills/storegate-review/SKILL.md`, and the build copies it into the app bundle.
+The Mac app ships a skill, `Launch Tower Review`, that walks a person through these gates and writes the verdict with its evidence. It lives at `desktop/Resources/skills/storegate-review/SKILL.md`, and the build copies it into the app bundle.

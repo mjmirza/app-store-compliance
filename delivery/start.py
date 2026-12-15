@@ -220,7 +220,7 @@ def id_from(name, bundle):
 
 
 def app_id(values):
-    """The internal ID StoreGate files the app under. It never reaches a store. It is the one chosen with `start --id`,
+    """The internal ID Launch Tower files the app under. It never reaches a store. It is the one chosen with `start --id`,
     or comes from the name when the name has a Latin letter, otherwise from the last part of the Bundle ID, so a
     name written only in Japanese is accepted."""
     if values.get("app_id"):
@@ -261,7 +261,7 @@ def listing_locales(chosen, values):
     """The typed listing languages in the form they are kept in, refusing one a chosen store does not list."""
     data = store_locales.table()
     if data is None:
-        raise ValueError("言語の一覧（data/store-locales.json）を読み込めません。StoreGateのファイルが揃っているか確認してください。")
+        raise ValueError("言語の一覧（data/store-locales.json）を読み込めません。Launch Towerのファイルが揃っているか確認してください。")
     kept = []
     for code in chosen:
         found = store_locales.canonical(code, data)
@@ -406,7 +406,7 @@ def accepted_language(code, values):
 
 
 def proposal(draft):
-    """The recommended answers still open for this draft: what the app folder shows, then StoreGate's own defaults.
+    """The recommended answers still open for this draft: what the app folder shows, then Launch Tower's own defaults.
     Each value passed the same check as a typed answer, so one a chosen store refuses is left out."""
     values = dict(draft.get("answers", {}))
     repo = values.get("repo")
@@ -414,7 +414,7 @@ def proposal(draft):
         return []
     found = repo_hints.find(repo)
     for key, value in (("distribution", regions.DEFAULT), ("pages_place", recommended_pages(FIELDS["pages_place"], values)["default"])):
-        found[key] = {"value": value, "evidence": ["StoreGateの既定"], "partial": False}
+        found[key] = {"value": value, "evidence": ["Launch Towerの既定"], "partial": False}
     rows = []
     for key in sorted(found, key=answer_order):
         if values.get(key, PENDING) != PENDING:
@@ -522,7 +522,7 @@ def confirmation(values):
          "note": ("Google Playでは後から変更できます。" if play else "")
          + ("App Storeでは審査に提出するまで編集でき、その後は新しい版を作るときに変更できます（公式）。" if apple else ""),
          "source_url": APPLE_INFO if apple else PLAY_CREATE},
-        {"key": "app_id", "title": "内部のID（StoreGateだけで使う。ストアには出ません）", "value": app_id(values) or "未定",
+        {"key": "app_id", "title": "内部のID（Launch Towerだけで使う。ストアには出ません）", "value": app_id(values) or "未定",
          "change": "changeable", "note": "アプリ名に英数字があればそこから、なければBundle IDの末尾から作ります。", "source_url": ""},
     ]
     shared = values.get("bundle", PENDING)
@@ -690,7 +690,7 @@ def procedures(values):
     if plan in (testers.PLAN_SELF, testers.PLAN_OTHERS) and {"android", "ios"} & set(platforms):
         who = "自分のアカウントだけ" if plan == testers.PLAN_SELF else "自分と知人・協力者"
         steps.append((PERSON, f"テスター（{who}）のメールアドレスを、ストア画面に入力する直前に、あなたから受け取る。"
-                      "アドレスはファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+                      "アドレスはファイル・ログ・コミット・PRに書かず、Launch Towerにも保存しない", ""))
         if "android" in platforms:
             steps.append((BROWSER, "Play Console のテスト画面で、テスター用のメーリング リストを作る（名前は "
                           f"`{testers.list_name(app_id(values) or 'app')}` を使う）。受け取ったアドレスだけを入力し、"
@@ -705,7 +705,7 @@ def procedures(values):
             for item in contacts.create_steps(chosen_contacts):
                 steps.append((PERSON, item["text"], ""))
         steps.append((PERSON, "連絡先メールのアドレスを、ストア画面に入力する直前に、あなたから受け取る。"
-                      "アドレスはファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+                      "アドレスはファイル・ログ・コミット・PRに書かず、Launch Towerにも保存しない", ""))
         if "android" in platforms:
             steps.append((BROWSER, "Play Console のコンテンツのレーティング質問票に、受け取った連絡先を入力する（IARCとの連絡に使われる）。"
                           "入力後は、アドレスを記録せず、保存できたことだけを読み戻す", PLAY_RATING))
@@ -716,7 +716,7 @@ def procedures(values):
                           "`draft` と `review-contact` がAPIで保存して読み戻す（値は保存しない）", APPLE_REVIEW))
     if values.get("app_access") == "required":
         steps.append((PERSON, "審査用のアカウントを用意する（審査中に失効しないもの。2段階認証を審査で避けられること）。"
-                      "ユーザー名とパスワードは、質問票・ファイル・ログ・コミット・PRに書かず、StoreGateにも保存しない", ""))
+                      "ユーザー名とパスワードは、質問票・ファイル・ログ・コミット・PRに書かず、Launch Towerにも保存しない", ""))
         if {"ios", "macos"} & set(platforms):
             steps.append((BROWSER, "App Store Connect の App Review 情報の Sign-in required に、審査用アカウントを入れる。"
                           "認証ランナーから STOREGATE_REVIEW_SIGNIN_NAME・STOREGATE_REVIEW_SIGNIN_PASSWORD を渡せば、"
@@ -918,7 +918,7 @@ def report(draft, screen=False):
         result["suggestions"] = found
         result["dependencies"] = dependencies.scan(repo)
     rows = proposal(draft) if repo not in (None, PENDING) and draft.get("reviewed") != repo else []
-    if any("StoreGateの既定" not in row["evidence"] for row in rows):
+    if any("Launch Towerの既定" not in row["evidence"] for row in rows):
         shown = {row["key"] for row in rows}
         result.pop("confirmation", None)
         result.pop("confirmation_table", None)

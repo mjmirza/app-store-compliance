@@ -127,7 +127,7 @@ def create_steps(chosen=None):
                                   "サインイン・2段階認証・パスキーはあなたが行います"},
         {"who": "person", "text": "受信できる専用のアドレスを作る（既存のユーザーにエイリアスとして追加するなど）。"
                                   "メニューの名前と手順は、管理画面で確認してください"
-                                  + ("（StoreGateの資料では未確認: " + entry["source_url"] + "）" if entry and entry.get("status") != "verified" else "")},
+                                  + ("（Launch Towerの資料では未確認: " + entry["source_url"] + "）" if entry and entry.get("status") != "verified" else "")},
         {"who": "person", "text": "作ったアドレスで受信できることを確かめる（テストメールを自分宛てに送る）"},
         {"who": "person", "text": "ストア画面に入力する直前に、使うアドレスをエージェントに伝える（ファイル・ログ・コミット・PRには書かない）"},
     ]

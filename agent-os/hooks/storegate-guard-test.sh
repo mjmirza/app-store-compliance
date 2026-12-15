@@ -8,7 +8,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 GUARD="$HERE/storegate-guard.sh"
 [ -x "$GUARD" ] || GUARD="bash $HERE/storegate-guard.sh"
 PASS=0; FAIL=0
-# Hermetic. The guard reads a StoreGate workspace and a waiver ledger when the environment names them.
+# Hermetic. The guard reads a Launch Tower workspace and a waiver ledger when the environment names them.
 GUARD_TEST_WORKSPACE="$(mktemp -d)"; export STOREGATE_WORKSPACE_DIR="$GUARD_TEST_WORKSPACE"
 unset STOREGATE_WAIVERS STOREGATE_WAIVER_APP
 ok()   { PASS=$((PASS+1)); printf 'PASS  %s\n' "$1"; }
@@ -3628,7 +3628,7 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"
 echo "$OUT" | grep -q 'Location used without' && bad "R05 a Podfile define rules out plugin code outside the Podfile folder" || ok "R05 a Podfile define rules out plugin code outside the Podfile folder"
 rm -rf "$D"
 
-# An empty NSPrivacyAccessedAPITypes stays critical, unless a StoreGate profile registers its removal at packaging
+# An empty NSPrivacyAccessedAPITypes stays critical, unless a Launch Tower profile registers its removal at packaging
 D="$(mk_ios_clean)"; printf '%s' "$PLIST_API_EMPTY" > "$D/App/PrivacyInfo.xcprivacy"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 echo "$OUT" | grep -qE '^[[:space:]]+\[CRITICAL\][[:space:]]+APPLE-MANIFEST-API-TYPES-EMPTY' && [ "$RC" -eq 2 ] && ok "R05 an empty API types array with no ledger entry blocks" || bad "R05 an empty API types array with no ledger entry blocks (rc=$RC)"

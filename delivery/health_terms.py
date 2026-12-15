@@ -1,6 +1,6 @@
 """Candidate Play Health apps declaration categories found in an app's source, assets and strings.
 
-A hit is a candidate, never a decision: the words are StoreGate's own selection from Google's category definitions
+A hit is a candidate, never a decision: the words are Launch Tower's own selection from Google's category definitions
 (data/health-declaration-terms.json), and finding nothing proves nothing. Each hit names the file and line; the line's text
 is not returned."""
 import json
@@ -20,7 +20,7 @@ IGNORED = ("package-lock.json", "pubspec.lock", "yarn.lock", ".g.dart", ".min.js
 LIMIT = 1024 * 1024
 FILES = 4000
 PER_CATEGORY = 5
-NOTE = ("候補であり判定ではありません。語はStoreGateがGoogleの区分の定義から選んだもので、Googleの一覧ではありません。"
+NOTE = ("候補であり判定ではありません。語はLaunch TowerがGoogleの区分の定義から選んだもので、Googleの一覧ではありません。"
         "見つからなかったことは「健康機能がない」の根拠になりません。ヘルスアプリ申告は、画面の選択肢を読んで本人が決めます。")
 
 

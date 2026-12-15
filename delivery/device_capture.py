@@ -20,8 +20,8 @@ listed there is refused), every value that came from outside (a device ID, an ap
 pattern first, and every call has a timeout. What a shot can change on the device, the status bar and the running app,
 is put back in a `finally`; when that fails the result says how to put it back by hand.
 
-The pictures go only to the folder given with --out, which is outside the StoreGate workspace and repository and is not
-a store pack (07_submission, 02_images). Nothing is saved in StoreGate: the result names paths, sizes and hashes, and
+The pictures go only to the folder given with --out, which is outside the Launch Tower workspace and repository and is not
+a store pack (07_submission, 02_images). Nothing is saved in Launch Tower: the result names paths, sizes and hashes, and
 nothing is stored or sent."""
 import hashlib
 import json
@@ -579,10 +579,10 @@ def launch_app(udid, app, language=None, locale=None):
 
 
 def keep_out_of_guarded(resolved, workspace, root):
-    """Refuse a folder inside the StoreGate workspace, the playbook, or a store pack."""
+    """Refuse a folder inside the Launch Tower workspace, the playbook, or a store pack."""
     for guarded in (Path(workspace).resolve(), Path(root).resolve()):
         if resolved == guarded or guarded in resolved.parents:
-            raise ValueError("出力先は、StoreGateの作業領域とリポジトリの外のフォルダにしてください。")
+            raise ValueError("出力先は、Launch Towerの作業領域とリポジトリの外のフォルダにしてください。")
     if any(part in PACK_FOLDERS for part in resolved.parts):
         raise ValueError("出力先は、素材パック（07_submission・02_images）の中には指定できません。"
                          "撮影した画像は、確認してから自分でパックへ入れてください。")

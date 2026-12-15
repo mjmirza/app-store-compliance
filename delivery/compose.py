@@ -4,17 +4,17 @@
 What it reads: the capture folder (`NN.png`, or one folder per language), a template (JSON, docs/SCREENSHOT-COMPOSE.md),
 the caption copy in the listing folder (`listing/<platform>/<locale>/screenshot_captions.json`) and, when given, a font
 file and a frame picture of the person's own. What it writes: new PNG files in a new or empty `--out` folder, outside the
-StoreGate workspace, the repository and any store pack, as `<out>/<width>x<height>/<locale>/NN.png`. The capture pictures
+Launch Tower workspace, the repository and any store pack, as `<out>/<width>x<height>/<locale>/NN.png`. The capture pictures
 are never changed, nothing goes into a pack, and nothing is sent anywhere.
 
 What stops a run before anything is written:
   - a language whose caption copy is missing, or a picture with no headline (nothing is filled in or translated);
   - a caption the wording rules of scripts/metadata-audit.py mark high (rankings, prices, other platforms, placeholders,
-    profanity), or a price (StoreGate's reading of Apple 2.3.7 and Google Play's Metadata policy);
+    profanity), or a price (Launch Tower's reading of Apple 2.3.7 and Google Play's Metadata policy);
   - a caption that does not fit at the smallest size the template allows (it is never cut short and gets no ellipsis);
   - a character the font cannot draw;
   - text whose contrast with the background is below WCAG 2.1's 4.5:1 (3:1 for large text), or text smaller than
-    StoreGate's floor (both are StoreGate's own readability criteria, not store rules);
+    Launch Tower's floor (both are Launch Tower's own readability criteria, not store rules);
   - on Google Play, captions that cover more than the share of the picture Google's page allows;
   - an output size the store does not list (Apple) or that falls outside its ranges (Google Play), a source of another
     kind of device than the output (Apple), or a PNG over the 8 MiB the pack check accepts.
@@ -73,13 +73,13 @@ SIDECAR_SUFFIX = ".compose.json"
 SHEET_FORMAT = "storegate-screenshot-compose"
 SHEET_LIMIT = 8 * 1024 * 1024
 OUTPUT_NAME = re.compile(r"([1-9]\d{1,4})x([1-9]\d{1,4})/([A-Za-z0-9][A-Za-z0-9_-]*)/(\d{2})\.png")
-# StoreGate's own guide for Apple 2.3.3 (screenshots show the app in use): below this share of the picture the app's screen
+# Launch Tower's own guide for Apple 2.3.3 (screenshots show the app in use): below this share of the picture the app's screen
 # is small next to the background and the caption. A warning only; neither store states a number.
 APP_IN_USE_SHARE = 0.35
 # Pack folders a sheet may name that `device-capture import --slot` does not offer for a capture: the feature graphic is
 # made only by `screenshot-compose feature`.
 SHEET_ONLY_SLOTS = {"ios": [], "android": ["feature"]}
-# What the helper's `scan` looks for in each capture before it is framed. The patterns are StoreGate's own: Apple asks for
+# What the helper's `scan` looks for in each capture before it is framed. The patterns are Launch Tower's own: Apple asks for
 # placeholder text to be scrubbed before submission (2.1) and for fictional account information instead of a real person's
 # data in screenshots (2.3.9), and neither page lists words or patterns (data/store-screenshot-composition.json). Only the
 # kind and the box of a match come back from the helper; the text it read is never returned, written, shown or logged.
@@ -104,7 +104,7 @@ SCAN_SHOWN = 10
 # corner's arc (past the arc's anti-aliased edge), or when the frame picture's pixel over it is at least HIDDEN_ALPHA
 # opaque. The hidden pixels are grouped by where they are in the capture (a 3 x 3 grid), and in each group a pixel holds
 # something when one of its channels differs from the group's most common colour by more than HIDDEN_TOLERANCE; a group
-# with fewer than HIDDEN_MIN_PIXELS such pixels is not reported. All of this is StoreGate's own: no store states it.
+# with fewer than HIDDEN_MIN_PIXELS such pixels is not reported. All of this is Launch Tower's own: no store states it.
 HIDDEN_MARGIN = 0.5
 HIDDEN_ALPHA = 128
 HIDDEN_TOLERANCE = 48
@@ -120,7 +120,7 @@ HIDDEN_ADVICE = {
 INPUT_LABEL = {"source": "撮影画像", "captions": "キャプション", "template": "テンプレート", "frame": "枠の画像", "font": "フォント",
                "icon": "アイコン", "name": "アプリ名", "catchphrase": "キャッチコピー"}
 
-# StoreGate's own readability criteria, not store rules. Sizes are shares of the picture's shorter side: on a phone
+# Launch Tower's own readability criteria, not store rules. Sizes are shares of the picture's shorter side: on a phone
 # picture the shorter side is the screen's width, so 0.042 of it is about 18 pt on a 430 pt wide screen, WCAG 2.1's "large
 # text" size, and 0.033 about 14 pt, its size for large bold text.
 FLOOR = {"headline": 0.045, "subtitle": 0.032}
@@ -153,7 +153,7 @@ FRAME_KEYS = {"generated": {"type", "color", "bezel", "radius", "screen_radius",
 # instead of the frame's own. An iPad's screen corners are far smaller next to its width than an iPhone's, so the phone's
 # screen corner cuts the status bar on an iPad. Without `frame.tablet` in the template these defaults apply; a key left
 # out of a `frame.tablet` that is written takes the frame's own value, so `"tablet": {}` draws tablets like phones.
-# The numbers are StoreGate's own, chosen so that the example template's iPad screen corner comes out near an iPad's
+# The numbers are Launch Tower's own, chosen so that the example template's iPad screen corner comes out near an iPad's
 # (about 40 pixels of a 2064 pixel wide capture) and the device corner stays round around it; no store states them.
 TABLET_KEYS = {"generated": ("bezel", "radius", "screen_radius"), "none": ("radius",)}
 TABLET_DEFAULTS = {"generated": {"radius": 0.035, "screen_radius": 0.013}, "none": {"radius": 0.013}}
@@ -166,7 +166,7 @@ APPLE_FRAME_NOTE = ("生成した枠は、角の丸い板と画面だけを描�
                     "Appleのマーケティングのガイドラインは、Apple製品を模した画像を認めず、汎用の端末にはApple固有の細部を入れないよう求めています。"
                     "App Storeのスクリーンショットに当てはまるかはそのページに書かれていないため、本人が判断してください。")
 IMAGE_FRAME_NOTE = ("枠の画像は本人が用意したものです。その画像を使う権利（端末メーカーの製品画像の利用条件を含む）の確認は、本人の責任です。"
-                    "StoreGateは端末メーカーの画像を同梱も取得もしません。")
+                    "Launch Towerは端末メーカーの画像を同梱も取得もしません。")
 PLAY_FRAME_NOTE = ("Google Playのページは、スクリーンショットで避ける要素に端末の画像を挙げています（Wear OSでは端末の枠を付けないよう求めています）。"
                    "枠なし（frame の type を none）も選べます。")
 
@@ -298,7 +298,7 @@ def load_caption_style(caption):
         size = share(part["size"], f"caption.{kind}.size", 0.01, 0.3)
         floor = share(part["min_size"], f"caption.{kind}.min_size", 0.01, 0.3)
         if floor < FLOOR[kind]:
-            raise ValueError(f"テンプレートの caption.{kind}.min_size（{floor}）が、StoreGateの読みやすさの下限 {FLOOR[kind]}"
+            raise ValueError(f"テンプレートの caption.{kind}.min_size（{floor}）が、Launch Towerの読みやすさの下限 {FLOOR[kind]}"
                              "（画像の短い辺に対する割合）を下回ります。下限以上にしてください。")
         if size < floor:
             raise ValueError(f"テンプレートの caption.{kind}.size が min_size より小さくなっています。")
@@ -470,7 +470,7 @@ def audit_module():
     return _AUDIT
 
 
-# A price or a price promotion in the picture. StoreGate's own pattern for Apple 2.3.7 ("Screenshots should not include
+# A price or a price promotion in the picture. Launch Tower's own pattern for Apple 2.3.7 ("Screenshots should not include
 # prices") and Google Play's Metadata policy (no price promotion); it reads the text after NFKC normalization.
 PRICE = re.compile(
     r"[¥$€£₩]\s?\d|\d[\d,.]*\s?(?:円|ドル|ユーロ|ウォン|yen\b|dollars?\b|euros?\b|usd\b|eur\b|jpy\b)"
@@ -520,7 +520,7 @@ def text_checks(fields, platform, rules, applies_to="screenshot"):
         hits = term_hits(text, words)
         if hits:
             where = ("Google Playのページが避けるよう挙げている語" if not apple else
-                     "検証できない主張に当たりうる語（Apple 2.3.14。語はStoreGateがGoogle Playの挙げる語から選んだ目安）")
+                     "検証できない主張に当たりうる語（Apple 2.3.14。語はLaunch TowerがGoogle Playの挙げる語から選んだ目安）")
             warnings.append({"severity": "medium", "rule": avoid["id"] if not apple else "APPLE-2.3.14-CREATIVE-ASSETS",
                              "field": label, "message": f"{where}があります: {'、'.join(hits)}",
                              "fix": "順位・新しさ・割引・行動の呼びかけの語を外し、アプリでできることを書いてください。",
@@ -668,7 +668,7 @@ def fits_canvas(platform, slot, source, canvas, classes, play_rules):
 
 def output_slot(platform, slot, canvas, classes):
     """The pack folder an output goes to. For the App Store a folder named `iphone` or `iphone-medium` with --from stands
-    for the iPhone captures, and each output size goes to the folder StoreGate's convention gives that size
+    for the iPhone captures, and each output size goes to the folder Launch Tower's convention gives that size
     (device_import.SLOT_OF_CLASS); a size the convention does not place keeps the folder that was named."""
     if platform != "ios" or slot not in ("iphone", "iphone-medium"):
         return slot
@@ -859,7 +859,7 @@ def contrast_report(boxes, template, style, canvas, label):
     if ratio < need:
         raise ValueError(f"{label}の{'見出し' if kind == 'headline' else '補足'}の文字色と背景のコントラストが {ratio:.2f}:1 です。"
                          f"WCAG 2.1 の {need:g}:1（{'大きい文字' if need == CONTRAST_LARGE else '通常の文字'}）に届きません"
-                         "（StoreGate独自の読みやすさの基準で、ストアの規則ではありません）。文字色か背景色を変えてください。")
+                         "（Launch Tower独自の読みやすさの基準で、ストアの規則ではありません）。文字色か背景色を変えてください。")
     return {"ratio": round(ratio, 2), "required": need}
 
 
@@ -1161,7 +1161,7 @@ def run(release_id, platform, locales, metadata, source, template_path, out, wor
             cited = (f"Appleは、スクリーンショットでアプリを使っている様子を見せるよう求めています（2.3.3、{rule['source_url']}、"
                      f"{rule['verified_on']}確認）。" if platform == "ios" and rule else "")
             picture_warnings.append(f"アプリの画面が画像の{APP_IN_USE_SHARE * 100:.0f}%未満です: {'、'.join(small)}。{cited}"
-                                    "この割合はStoreGate独自の目安で、ストアの数値ではありません。背景や文字に比べて画面が小さすぎないか確かめてください。")
+                                    "この割合はLaunch Tower独自の目安で、ストアの数値ではありません。背景や文字に比べて画面が小さすぎないか確かめてください。")
         if blank:
             picture_warnings.append(f"元の画像が、ほぼ1色（同じ1色が全体の{device_capture.NEARLY_ONE_COLOR * 100:g}%以上）でした: {'、'.join(blank)}。"
                                     "起動画面や、描画の前に撮った画面かもしれません。アプリを使っている画面か確かめてください。")
@@ -1234,7 +1234,7 @@ def scan_warnings(scanned, platform, rules):
                 if rule and kinds & wanted:
                     cited.append(f"Appleは、{label}、{rule['source_url']}、{rule['verified_on']}確認）。")
         lines.append(f"元の画像 {name} に、{places}{more}が写っています（位置は元の画像の画素。文字列そのものは表示しません）。"
-                     + "".join(cited) + "文字の種類と位置はStoreGate独自の読み取りの目安で、誤検出もあります。開いて確かめ、実在の人のデータや"
+                     + "".join(cited) + "文字の種類と位置はLaunch Tower独自の読み取りの目安で、誤検出もあります。開いて確かめ、実在の人のデータや"
                      "仮の文言なら、架空のデータで撮り直してください。")
     return lines
 
@@ -1367,7 +1367,7 @@ def hidden_warnings(written, frame):
         lines.append(f"{item['file']}（元の画像 {item['source']}）で、{cause}が元の画像の中身を隠しています: {places}。"
                      "位置は元の画像の画素で、隠れた部分のうち、その場所で最も多い色と違う画素の範囲です。時刻や電池などの表示が欠けていないか、"
                      "開いて確かめてください。" + HIDDEN_ADVICE[frame["type"]] + "写真や模様が角まで広がる画面なら、隠れても差し支えないことがあります。"
-                     "この判定はStoreGate独自の目安で、ストアの規則ではありません。")
+                     "この判定はLaunch Tower独自の目安で、ストアの規則ではありません。")
     return lines
 
 

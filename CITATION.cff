@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-title: StoreGate
-message: If you use StoreGate in your work, please cite it.
+title: Launch Tower
+message: If you use Launch Tower in your work, please cite it.
 type: software
 authors:
   - alias: TaigaShinohara
@@ -12,7 +12,7 @@ date-released: '2026-12-03'
 repository-code: https://github.com/TaigaShinohara/StoreGate
 url: https://github.com/TaigaShinohara/StoreGate
 abstract: >-
-  StoreGate is a forked and customized App Store and Google Play compliance
+  Launch Tower is a forked and customized App Store and Google Play compliance
   reference and automated pre-submission guard, derived from App Store
   Compliance Playbook.
 keywords:

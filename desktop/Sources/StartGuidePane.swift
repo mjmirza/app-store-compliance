@@ -78,7 +78,7 @@ struct StartGuideReport: Decodable, Sendable {
         }
     }
 
-    /// A recommended answer read from the app folder (or StoreGate's own default), with what it came from.
+    /// A recommended answer read from the app folder (or Launch Tower's own default), with what it came from.
     struct Proposal: Decodable, Identifiable, Sendable {
         var id: String { key }
         let key: String
@@ -365,7 +365,7 @@ struct StartGuidePane: View {
     }
 
     /// Stores and devices that are on the way, by kind. They sit with the choices so the person knows they are planned,
-    /// but are drawn smaller, stay off and cannot be switched on until StoreGate supports them.
+    /// but are drawn smaller, stay off and cannot be switched on until Launch Tower supports them.
     private func comingSoon(_ stores: [StartGuideReport.ComingSoon]) -> some View {
         let groups = stores.reduce(into: [ComingSoonGroup]()) { groups, store in
             let kind = store.group ?? ""

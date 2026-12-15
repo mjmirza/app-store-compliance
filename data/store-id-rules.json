@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
   "updated": "2026-12-06",
-  "description": "Rules for the IDs and names a person types while creating an app in a store, each tied to the official page it was read from. StoreGate shows them before the first ID is chosen, because an ID can be fixed for good once the app exists. An entry with status unverified states no format: StoreGate shows it as unconfirmed with the page to check.",
+  "description": "Rules for the IDs and names a person types while creating an app in a store, each tied to the official page it was read from. Launch Tower shows them before the first ID is chosen, because an ID can be fixed for good once the app exists. An entry with status unverified states no format: Launch Tower shows it as unconfirmed with the page to check.",
   "id_rules": [
     {
       "id": "APPLE-BUNDLE-ID-CHARACTERS",
@@ -13,7 +13,7 @@
       "pattern": "[A-Za-z0-9.-]+",
       "source_url": "https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleidentifier",
       "verified_on": "2026-12-02",
-      "source_note": "Read directly from Apple Developer Documentation (CFBundleIdentifier), the store operator's own page. AGENTS.md does not list store operators in its trust hierarchy; treated as primary for Apple's own rules only. The two-segment requirement StoreGate also applies is a house rule, not Apple's."
+      "source_note": "Read directly from Apple Developer Documentation (CFBundleIdentifier), the store operator's own page. AGENTS.md does not list store operators in its trust hierarchy; treated as primary for Apple's own rules only. The two-segment requirement Launch Tower also applies is a house rule, not Apple's."
     },
     {
       "id": "ANDROID-APPLICATION-ID-FORMAT",

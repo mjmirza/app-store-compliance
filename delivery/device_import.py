@@ -74,7 +74,7 @@ def slot_limit(platform, slot):
     return PER_SLOT
 SCREENSHOTS = "02_images/screenshots/apple"
 APPLE_SLOTS = sorted(set(SLOTS["ios"].values()))
-# StoreGate's own convention for the two iPhone folders (not a value from Apple): `iphone` holds the Dynamic Island large
+# Launch Tower's own convention for the two iPhone folders (not a value from Apple): `iphone` holds the Dynamic Island large
 # display sizes and `iphone-medium` the medium ones, as in templates/delivery-profile.example.json. A size that no
 # Dynamic Island entry lists is not placed by guessing: the person names the folder with `slot`.
 SLOT_OF_CLASS = {"APPLE-SHOT-IPHONE-DYNAMIC-ISLAND-LARGE": "iphone",

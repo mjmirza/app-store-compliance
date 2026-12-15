@@ -1,4 +1,4 @@
-"""Offline JSON adapter for the StoreGate desktop app's bundled audit tools."""
+"""Offline JSON adapter for the Launch Tower desktop app's bundled audit tools."""
 
 import datetime as dt
 import importlib.util

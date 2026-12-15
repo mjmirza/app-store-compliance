@@ -19,8 +19,8 @@ device serial, a package name or a list of language tags is checked against a pa
 because adb refuses to guess among several devices. A phone (a serial that is not `emulator-<port>`) is used only when the person
 says so with --allow-physical, and its language and its status bar are never changed.
 
-The pictures go only to the folder given with --out, which is outside the StoreGate workspace and repository and is not a store
-pack. A file is never replaced. Nothing is saved in StoreGate: the result names paths, sizes and hashes, and nothing is stored
+The pictures go only to the folder given with --out, which is outside the Launch Tower workspace and repository and is not a store
+pack. A file is never replaced. Nothing is saved in Launch Tower: the result names paths, sizes and hashes, and nothing is stored
 or sent."""
 import hashlib
 import os

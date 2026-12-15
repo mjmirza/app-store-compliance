@@ -5,7 +5,7 @@ description: Every answered question, fix recipe, guide and deadline from the Ap
 
 # App Store and Google Play compliance questions
 
-An index of 1302 answered discussions on App Store and Google Play rejections, privacy manifests, Data safety, payments, account deletion and regulatory deadlines. Each link opens the full answer in the discussions of the upstream project, [mjmirza/app-store-compliance](https://github.com/mjmirza/app-store-compliance), which StoreGate is forked from. StoreGate itself has no discussions.
+An index of 1302 answered discussions on App Store and Google Play rejections, privacy manifests, Data safety, payments, account deletion and regulatory deadlines. Each link opens the full answer in the discussions of the upstream project, [mjmirza/app-store-compliance](https://github.com/mjmirza/app-store-compliance), which Launch Tower is forked from. Launch Tower itself has no discussions.
 
 ## Questions and answers (712)
 
