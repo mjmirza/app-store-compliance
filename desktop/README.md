@@ -1,6 +1,6 @@
 # Launch Tower Desktop
 
-旧称は StoreGate です。CLI は `delivery/launchtower.py` で、環境変数は `LAUNCHTOWER_` で始まります。旧名の `delivery/storegate.py` と `STOREGATE_` の変数も、新しい名前が未設定のあいだは同じ意味で動きます。フック、保存先、リポジトリの名前は、段階的に改名するまで `storegate` のままです。
+旧称は StoreGate です。CLI は `delivery/launchtower.py` で、環境変数は `LAUNCHTOWER_` で始まります。旧名の `delivery/storegate.py` と `STOREGATE_` の変数も、新しい名前が未設定のあいだは同じ意味で動きます。保存先は `~/Library/Application Support/LaunchTower` になりました（下の「保存先の移行」）。リポジトリの名前は、段階的に改名するまで `StoreGate` のままです。
 
 案件の上部の発射台は、確認が取れた系統（機体・搭載物・管制・試験）からロケットが組み上がります。打ち上げの表示は、予定地域での公開を確認した版だけです。
 
@@ -31,7 +31,7 @@ bash desktop/run-ui-check.sh "$qa_dir/build/Launch Tower.app" "$qa_dir/workspace
 
 アプリ一覧には「このアプリは、審査に出せる状態ですか？」のカードがあります。審査に出してよい基準は[Go/No-Go基準](../docs/GO-NO-GO.md)で、同梱の `skills/launchtower-review/SKILL.md` をAIアシスタントに読み込ませると、その基準でGO・NO-GO・HOLDを答えます。カードの「スキルのファイルをFinderで表示」はファイルを示すだけで、何も実行せず、ストアへは何も送りません。
 
-確認済みの工程は一覧から開いて点検記録を見返せます。従来のMac案件は `~/Library/Application Support/StoreGate/delivery-workspace.json` に保存されます。読込に失敗した場合、再読込や、元ファイルを別名に保管してから直前のバックアップを復元できます。サンプルの保存先は別です。
+確認済みの工程は一覧から開いて点検記録を見返せます。従来のMac案件は、保存先の `delivery-workspace.json` に保存されます。保存先は `~/Library/Application Support/LaunchTower` です。改名前の `~/Library/Application Support/StoreGate` に記録があるあいだは、そちらをそのまま使います。読込に失敗した場合、再読込や、元ファイルを別名に保管してから直前のバックアップを復元できます。サンプルの保存先は別です。
 
 保存が競合した場合は「保存を再試行」で別案件への変更を反映できます。同じ案件で競合した場合は「変更を控えに保存して読み直す」で未保存の内容を別のJSONファイルに残し、最新の案件を開けます。アップロード後に別のアーカイブを使う場合は、Xcodeでビルド番号を更新してから再照合します。
 
@@ -46,6 +46,21 @@ Macソース監査は `python3 scripts/macos-source-audit.py "/path/to/mac-app"`
 「適用ルールと実機」はソース監査・適用ルール・手動確認、「掲載情報と審査メモ」は掲載原稿・審査メモ・ストアとの照合を切り替えて使います。補助情報と保存済みの記録は見出しから開けます。[画面の情報整理と検証記録](INFORMATION-DESIGN.md)に比較結果と未確認の範囲を記載しています。
 
 案件のない初回起動では、できること・対応ストア・アプリの追加の3ページを案内します。スキップで通常画面へ進めます。案件一覧の「使い方」から再表示と試し操作を選べます。進み具合は案件とは別の `onboarding-state.json` に保存します。[オンボーディングのページ地図と検証記録](ONBOARDING.md)を参照してください。
+
+## 保存先の移行（StoreGate から LaunchTower へ）
+
+保存先は `~/Library/Application Support/LaunchTower` で、バンドル ID は `io.github.taigashinohara.launchtower` です。改名前の保存先 `~/Library/Application Support/StoreGate` に記録（台帳・案件一覧・導入案内の状態）があり、新しい保存先に記録が無いあいだは、アプリもエンジンもそのまま旧保存先を使います。自動では移しません。
+
+移すときは、Launch Tower を終了してから次を実行します。予行は何も書かず、移す件数、旧保存先を使っているプログラム、空き容量、台帳の中で書き換わる箇所の数を出します。
+
+```bash
+python3 delivery/launchtower.py migrate-workspace
+python3 delivery/launchtower.py migrate-workspace --apply
+```
+
+`--apply` は、同じボリュームの作業フォルダへコピーし、全ファイルの中身と台帳の全行を旧保存先と突き合わせ、一致したときだけ1回の rename で新しい保存先を出します。台帳の中に入っている旧保存先の絶対パスは、コピーの側だけ新しい保存先のパスに書き換わります。確認記録の指紋は原稿の内容から作られるので、移しても「再確認が必要」にはなりません。途中で止まったときは作りかけを片付けるだけで、新しい保存先は現れず、旧保存先は1バイトも変わりません。旧保存先を消す操作はありません。新しい保存先で一覧と確認記録が前と同じことを確かめてから、利用者が消すかどうかを決めます。
+
+訓練モードの記録（`StoreGate Prototype`）も `LaunchTower Prototype` へ移ります（`--skip-sample` で外せます）。設定は、新しいバンドル ID で初めて起動したときに、旧バンドル ID の設定から並べ替えと進行表示の2つだけを1回引き継ぎます。ウインドウの位置と大きさは引き継ぎません。バンドル ID が変わるため、macOS がフォルダへのアクセス許可をもう一度尋ねることがあります。
 
 ## 複数アプリの配信案件
 

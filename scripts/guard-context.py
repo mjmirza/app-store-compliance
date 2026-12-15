@@ -330,8 +330,17 @@ def preprocess(filelist, root, outdir):
 # ----- ledger -----
 
 def workspace():
+    """delivery/workspace_location.py と同じ規則。環境変数、新しい保存先に記録があればそれ、旧保存先に記録があればそれ、どちらも無ければ新しい保存先。"""
     configured = os.environ.get("LAUNCHTOWER_WORKSPACE_DIR") or os.environ.get("STOREGATE_WORKSPACE_DIR")  # 旧名も読む
-    return Path(configured or Path.home() / "Library/Application Support/StoreGate")
+    if configured and configured.strip():
+        return Path(configured)
+    support = Path.home() / "Library/Application Support"
+    new, old = support / "LaunchTower", support / "StoreGate"
+    marks = ("delivery.sqlite3", "delivery-workspace.json", "onboarding-state.json", "list-order.json", ".migrated-from-storegate.json")
+    for folder in (new, old):
+        if folder.is_dir() and any((folder / name).exists() for name in marks):
+            return folder
+    return new
 
 
 def ledger(manifest):

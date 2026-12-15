@@ -66,7 +66,7 @@ build_app() {
   build_icon
   sync_file "$here/Resources/audit_bridge.py" "$resources/audit_bridge.py"
   sync_files_to_dir "$resources/delivery" \
-    "$repo/delivery/"{launchtower,storegate,envnames,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text,compose,compose_helper,compose_layout,compose_feature,osg_texts}.py
+    "$repo/delivery/"{launchtower,storegate,envnames,workspace_location,workspace_migration,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text,compose,compose_helper,compose_layout,compose_feature,osg_texts}.py
   sync_file "$repo/delivery/compose_render.swift" "$resources/delivery/compose_render.swift"
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
@@ -127,6 +127,9 @@ case "${1:-}" in
     swift_build "$here/Sources/DeliveryCommandText.swift" \
       "$here/Tests/DeliveryCommandTextChecks.swift" -o "$build/DeliveryCommandTextChecks"
     "$build/DeliveryCommandTextChecks"
+    swift_build "$here/Sources/WorkspaceLocation.swift" \
+      "$here/Tests/WorkspaceLocationChecks.swift" -o "$build/WorkspaceLocationChecks"
+    "$build/WorkspaceLocationChecks"
     ;;
   "")
     build_app

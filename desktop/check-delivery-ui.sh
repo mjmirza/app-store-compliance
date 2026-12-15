@@ -22,7 +22,7 @@ xcrun --sdk macosx swiftc -swift-version 6 -D LAUNCHTOWER_UI_CHECK -target "$(un
 tools="$bundle/Contents/Resources/LaunchTowerTools/delivery"
 mv "$tools/launchtower.py" "$tools/launchtower_engine.py"
 cp "$here/Tests/journey_fixture_engine.py" "$tools/launchtower.py"
-/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.storegate.delivery-ui-check' "$bundle/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.taigashinohara.launchtower.delivery-ui-check' "$bundle/Contents/Info.plist"
 /usr/bin/codesign --force --sign - "$bundle"
 
 mkdir -p "$qa_dir/bin"

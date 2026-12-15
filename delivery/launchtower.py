@@ -32,6 +32,7 @@ from preflight import (TOOL_NEXT, auth_checks, build_inputs, build_outputs, buil
                        tool_checks)
 import privacy_text
 import storestate
+import workspace_location
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -77,6 +78,7 @@ glob = _LazyModule("glob")
 plistlib = _LazyModule("plistlib")
 traceback = _LazyModule("traceback")
 app_preview = _LazyModule("app_preview")
+workspace_migration = _LazyModule("workspace_migration")
 apple_results = _LazyModule("apple_results")
 creative_assets = _LazyModule("creative_assets")
 android_capture = _LazyModule("android_capture")
@@ -163,7 +165,7 @@ def fingerprint(value):
 
 
 def workspace():
-    return Path(envnames.get("LAUNCHTOWER_WORKSPACE_DIR") or Path.home() / "Library/Application Support/StoreGate")
+    return workspace_location.resolve(envnames.get("LAUNCHTOWER_WORKSPACE_DIR"))
 
 
 def token(value):
@@ -2889,6 +2891,12 @@ def build_parser():
     commands.add_parser("list")
     commands.add_parser("worker", help="macOSアプリが使う常駐の配信エンジン。1行のJSON要求ごとに1行のJSONで答え、標準入力が閉じると終わる")
     commands.add_parser("migrate")
+    migration = commands.add_parser("migrate-workspace", help="改名前（StoreGate）の保存先を、新しい保存先（LaunchTower）へ引き継ぐ。"
+                                    "既定は予行で何も書かない。--apply でコピー・比較・切替までを行い、旧保存先には触れない")
+    migration.add_argument("--apply", action="store_true", help="予行ではなく、実際にコピー・比較・切替を行う")
+    migration.add_argument("--from", dest="source", type=Path, help="移行元。既定は旧保存先")
+    migration.add_argument("--to", dest="dest", type=Path, help="移行先。既定は新しい保存先")
+    migration.add_argument("--skip-sample", action="store_true", help="訓練モードの記録（StoreGate Prototype）を移さない")
     commands.add_parser("legacy").add_argument("legacy_id")
     commands.add_parser("register").add_argument("file", type=Path)
     commands.add_parser("release").add_argument("file", type=Path)
@@ -3843,6 +3851,17 @@ def execute(folder, db, args, *, already_locked=False):
                               save_approval=bool(deferred), use_approval=getattr(args, "use_approval", False))
 
 
+def run_migration(args):
+    try:
+        return 0, workspace_migration.run(args)
+    except workspace_migration.MigrationStopped as exc:
+        return 1, {"error": str(exc)}
+    except (sqlite3.Error, OSError) as exc:
+        # 旧保存先には書いていない。作りかけの移行先は片付け済みで、新しい保存先は現れていない。
+        detail = f" 対象：{exc.filename}" if isinstance(exc, OSError) and exc.filename else ""
+        return 1, {"error": "移行を止めました。旧保存先も新しい保存先も変わっていません。権限と空き容量を確認してください。" + detail}
+
+
 def run_parsed(args):
     try:
         with database(args.workspace.resolve()) as db:
@@ -4022,7 +4041,11 @@ def main():
     if args.command == "worker":
         requests, answers = isolate_worker_streams()
         return serve_worker(args.workspace.resolve(), requests, answers)
-    code, payload = run_parsed(args)
+    if args.command == "migrate-workspace":
+        # 新しい保存先を台帳ごと作ってしまわないよう、run_parsed（台帳を開く）を通さない。
+        code, payload = run_migration(args)
+    else:
+        code, payload = run_parsed(args)
     print(response_line(payload))
     return code
 
