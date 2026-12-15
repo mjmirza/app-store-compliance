@@ -1,7 +1,9 @@
 """Check App Preview video files against what Apple's page states, before anything is uploaded.
 
 The values are the ones read from Apple's page (data/store-app-preview-specs.json). Only what a file's header states is
-checked: extension, file size, length, pixel size and the video codec. What the video shows (a device frame, the whole
+checked: extension, file size, length, pixel size and the video codec, and for each sound track its codec, channel
+layout and sample rate. A file with no sound track, and a track that is not enabled, are warnings: the page lists
+stereo audio and asks for every track to be enabled, but does not say a preview without audio is refused. What the video shows (a device frame, the whole
 screen) is not looked at and stays a manual check. Nothing is saved and nothing is sent."""
 import json
 from datetime import datetime, timezone
@@ -14,7 +16,10 @@ STALE_DAYS = 180
 KINDS = ("iphone", "ipad", "mac", "tv", "vision")
 UNREADABLE = "App Previewの仕様の資料を読み込めません。仕様は未確認です。公式ページで確認してください。"
 MANUAL = ["動画がアプリを端末の枠で囲まず、画面全体で見せているかは、この検査では見ていません。目で確認してください。",
-          "ビットレート、フレームレート、H.264のプロファイルとレベル、音声、ポスターフレームは、この検査の対象外です。"]
+          "ビットレート（映像・音声）、フレームレート、H.264のプロファイルとレベル、PCMのビット深度、ポスターフレームは、"
+          "この検査の対象外です。"]
+NO_AUDIO = ("音声トラックがありません。Appleのページは音声をステレオと定めていますが、音声の無い動画を受け付けるかは"
+            "書いていません。無音でもよいので、ステレオの音声を入れて書き出すと確実です。")
 
 
 def read_day(entry, today):
@@ -56,6 +61,18 @@ def specs(today=None, path=DATA):
             if not isinstance(code, str) or len(code) != 4:
                 raise ValueError()
             result["codecs"][code] = {"title": entry["title"], "extensions": [str(item).lower() for item in entry["extensions"]]}
+        except (ValueError, KeyError, TypeError):
+            continue
+    result["audio"] = {}
+    for entry in raw.get("audio") if isinstance(raw.get("audio"), list) else []:
+        try:
+            stale |= read_day(entry, today)
+            code, codecs = entry["video_fourcc"], [str(item) for item in entry["codecs"]]
+            rates = [whole(item) for item in entry["sample_rates"]]
+            layouts = [sorted(whole(item) for item in layout) for layout in entry["channel_layouts"]]
+            if not isinstance(code, str) or len(code) != 4 or not codecs or not rates or not all(layouts):
+                raise ValueError()
+            result["audio"][code] = {"title": entry["title"], "codecs": codecs, "sample_rates": rates, "layouts": layouts}
         except (ValueError, KeyError, TypeError):
             continue
     for entry in raw.get("resolutions") if isinstance(raw.get("resolutions"), list) else []:
@@ -146,9 +163,61 @@ def check_file(path, kind=None, spec=None, size=None):
                                                f"（このファイルは {extension}）。", fourcc=video["codec"]))
     else:
         checks.append(row("codec", "accepted", f"映像コーデックは {codec['title']} です。", fourcc=video["codec"]))
+    checks += audio_checks(video, spec.get("audio", {}))
+    # A warning row is shown but does not change the file's state.
     states = {item["state"] for item in checks}
     state = "rejected" if "rejected" in states else "unverified" if "unverified" in states else "accepted"
     return {**result, "state": state, "checks": checks}
+
+
+def audio_checks(video, rules):
+    """The rows for the sound tracks: their codec, sample rate and stereo layout against the page's audio entry for the
+    video's codec, and a warning for no sound track or a track that is not enabled."""
+    rows = []
+    sounds = video.get("audio", [])
+    if video.get("disabled_tracks"):
+        rows.append(row("tracks", "warning", f"有効になっていないトラックが {video['disabled_tracks']} 本あります。"
+                                             "Appleのページは、すべてのトラックを有効にするよう求めています。",
+                        disabled=video["disabled_tracks"]))
+    if not sounds:
+        return rows + [row("audio", "warning", NO_AUDIO, tracks=0)]
+    rule = rules.get(video["codec"])
+    if not rule:
+        return rows + [row("audio", "unverified", f"映像コーデック {video['codec']} の動画の音声の仕様は未確認です。"
+                                                  "公式ページで確認してください。", tracks=len(sounds))]
+    codecs = [item["codec"] for item in sounds]
+    unknown = [code or "（読めません）" for code in codecs if code not in rule["codecs"]]
+    listed = "、".join(rule["codecs"])
+    if not unknown:
+        rows.append(row("audio_codec", "accepted", f"音声コーデック {'、'.join(codecs)} は受け付けられます。", codecs=codecs))
+    elif video["codec"] == "avc1" and all(codecs):
+        # The page gives H.264 previews one audio codec, AAC, so any other code is not it.
+        rows.append(row("audio_codec", "rejected", f"音声コーデック {'、'.join(unknown)} は受け付けられません。"
+                                                   f"{rule['title']} の音声は AAC（{listed}）にしてください。", codecs=codecs))
+    else:
+        rows.append(row("audio_codec", "unverified", f"音声コーデック {'、'.join(unknown)} が {rule['title']} で使えるかは"
+                                                     f"未確認です（確認済みは {listed}）。", codecs=codecs))
+    rates = [item["sample_rate"] for item in sounds]
+    allowed = "・".join(f"{rate / 1000:g}kHz" for rate in rule["sample_rates"])
+    if None in rates:
+        rows.append(row("audio_rate", "unverified", "音声のサンプルレートを読み取れません。", sample_rates=rates))
+    elif all(rate in rule["sample_rates"] for rate in rates):
+        rows.append(row("audio_rate", "accepted", f"音声のサンプルレートは {allowed} のいずれかです。", sample_rates=rates))
+    else:
+        shown = "、".join(f"{rate / 1000:g}kHz" for rate in rates)
+        rows.append(row("audio_rate", "rejected", f"音声のサンプルレート {shown} は受け付けられません。{allowed} にしてください。",
+                        sample_rates=rates))
+    channels = [item["channels"] for item in sounds]
+    if None in channels:
+        rows.append(row("audio_layout", "unverified", "音声のチャンネル数を読み取れません。", channels=channels))
+    elif sorted(channels) in rule["layouts"]:
+        rows.append(row("audio_layout", "accepted", "音声はAppleのページのステレオの組み方に合っています。", channels=channels))
+    else:
+        shown = "＋".join(f"{count}ch" for count in channels)
+        rows.append(row("audio_layout", "rejected", f"音声トラックの組み方（{shown}）は、Appleのページのステレオの組み方"
+                                                    "（2チャンネルのトラック1本、または1チャンネルのトラック2本）に合いません。",
+                        channels=channels))
+    return rows
 
 
 def check(target, kind=None, spec=None):
