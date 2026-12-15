@@ -1673,6 +1673,40 @@ class CommandTests(unittest.TestCase):
             with patch("compose_helper.Helper", return_value=FakeHelper()), database(self.folder) as db:
                 execute(self.folder, db, argparse.Namespace(**{**vars(args), "out": str(self.root / "other"), "locale": "fr"}))
 
+    def test_resume_reports_the_text_of_tiger_pictures(self):
+        """The text tiger_screen_shot declares on its pictures (osg.texts) goes through the listing wording rules."""
+        (self.repo / "README.md").write_text("timer\n")
+        for argv in (["init", "-q"], ["add", "."],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false",
+                      "-c", "core.hooksPath=/dev/null", "commit", "-qm", "first"]):
+            subprocess.run(["git", *argv], cwd=self.repo, check=True, capture_output=True)
+
+        def screenshots():
+            with database(self.folder) as db:
+                release = fetch(db, "releases", self.release)
+                state, _ = snapshot(db, fetch(db, "profiles", release["app"]), release)
+            return release, next(check for check in state["checks"] if check["name"] == "screenshots")
+
+        release, before = screenshots()
+        self.assertNotIn("osg_texts", before)
+        manifest = Path(release["pack"]) / MANIFEST
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+
+        def picture_entry(locale, language, texts):
+            return {"file": f"02_images/screenshots/apple/iphone/{locale}/{locale}_01_board.png", "width": 1320,
+                    "height": 2868, "bytes": 1, "sha256": "0" * 64, "locale": locale, "order": 1,
+                    "osg": {"board": 1, "baseLocale": "ja", "language": language, "texts": texts}}
+
+        manifest.write_text(json.dumps({"images": [
+            picture_entry("ja", "ja", [{"id": "t1", "text": "今だけ半額", "fontFamily": "Noto Sans JP"}]),
+            picture_entry("en-US", "en", [{"id": "t1", "text": "今だけ半額", "fontFamily": "Noto Sans JP", "inherited": True}]),
+        ]}, ensure_ascii=False), encoding="utf-8")
+        _, check = screenshots()
+        self.assertEqual("blocked", check["state"])
+        self.assertEqual(2, check["osg_texts"]["checked"])
+        self.assertIn("提出を止める表現", check["message"])
+        self.assertIn("OSG-TEXTS-UNTRANSLATED", [row["rule"] for row in check["osg_texts"]["warnings"]])
+
     def test_resume_names_an_imported_picture_whose_caption_changed(self):
         (self.repo / "README.md").write_text("timer\n")
         for argv in (["init", "-q"], ["add", "."],

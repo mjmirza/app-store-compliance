@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-15",
   "description": "What App Store Connect accepts for an app preview video, each fact tied to Apple's page and the day it was read. StoreGate checks a video file against these before anything is uploaded, reading only the file's header. Only what the header states is checked: extension, file size, length, pixel size and the video codec. For each sound track the codec, the channel layout, the sample rate and whether the track is enabled are checked too (the audio entries). Bit rate, frame rate, H.264 profile and level, progressive scan, the audio bit rate and bit depth and the poster frame are on Apple's page but are not checked, and whether the video shows the app full screen without a device frame stays a manual check. The page states that app previews are not supported for the iPhone with Home Button (3.5\" display) or for iMessage apps, so no entry lists a size for them. An entry with status unverified states no value.",
   "limits": {

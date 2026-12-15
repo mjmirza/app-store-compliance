@@ -20,12 +20,22 @@ OUTPUT_FILE = os.environ.get(
 )
 
 
+def use_utf8_streams():
+    # Deadline names, jurisdictions and paths are not always ASCII. Run only as a script,
+    # so an importer keeps its own stream encoding.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors=stream.errors)
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def load_deadlines():
     if not os.path.exists(DEADLINES_FILE):
         print(f"Error: Deadlines database not found at {DEADLINES_FILE}", file=sys.stderr)
         return []
     try:
-        with open(DEADLINES_FILE, "r") as f:
+        with open(DEADLINES_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
             return data.get("deadlines", [])
     except Exception as e:
@@ -166,7 +176,7 @@ def main():
         md_lines.append("")
 
     os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)
-    with open(OUTPUT_FILE, "w") as f:
+    with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
         f.write("\n".join(md_lines))
 
     print(f"Compiled {len(parsed_items)} deadlines to {OUTPUT_FILE}")
@@ -174,4 +184,5 @@ def main():
 
 
 if __name__ == "__main__":
+    use_utf8_streams()
     sys.exit(main())

@@ -34,7 +34,7 @@ bash ~/.claude/hooks/storegate-guard.sh <project-path>
 
 4. Produce a ranked findings table. The pattern id, the platform, the cited guideline, the severity, the concrete fix, and the file or setting to change. Order by severity. Mark every critical and high finding as a release blocker. Keep unresolved scan failures and missing evidence visible beside known blockers.
 
-5. If the app was already rejected, find the matching pattern in `~/.claude/skills/app-store-compliance/data/rejection-patterns.json`, apply the fix, then follow the appeal playbook in the docs. Never resubmit an unchanged build.
+5. If the app was already rejected, find the matching pattern in `~/.claude/skills/app-store-compliance/data/rejection-patterns.json`, apply the fix, then follow the appeal playbook in `~/.claude/skills/app-store-compliance/docs/MISTAKE-PATTERNS.md`. Never resubmit an unchanged build.
 
 6. Give a verdict: BLOCKED while any critical or high finding stands; otherwise INCOMPLETE while a required scan, listing or manual verification lacks evidence. Name what remains and how to verify it. A code scan's CLEAR means no critical findings in that scan; it is not submission approval. Only report clear to submit after all applicable checklist items have current evidence, with a reason for every not-applicable item. Do not infer confirmation from silence or from a missing finding.
 

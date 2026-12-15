@@ -1,6 +1,6 @@
 # Rules. Google Play specific
 
-37 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+39 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## ANDROID-HEALTH-PERMISSIONS
 
@@ -122,8 +122,8 @@ grep -rn 'ACCESS_BACKGROUND_LOCATION' --include='AndroidManifest.xml' .
 - Platform. google
 - Guideline or policy. Permissions and APIs
 - Severity. critical
-- What triggers it. READ_SMS, SEND_SMS, RECEIVE_SMS, READ_CALL_LOG, or WRITE_CALL_LOG declared without an approved use case. From 26 August 2026 account verification via phone call is no longer a permitted use case for READ_CALL_LOG. Use the Digital Credentials API or the SMS Retriever API instead.
-- How to fix it. Use the permissions declaration form for an approved core use case, or drop the permission.
+- What triggers it. READ_SMS, SEND_SMS, RECEIVE_SMS, READ_CALL_LOG, or WRITE_CALL_LOG declared without an approved use case. From 27 January 2027 account verification via phone call is no longer a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Until that date the exceptions table still lists it. Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API.
+- How to fix it. Use the permissions declaration form for an approved core use case, or drop the permission. From 27 January 2027, phone-call account verification is not a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API.
 - Detection signals. READ_SMS, SEND_SMS, RECEIVE_SMS, READ_CALL_LOG, WRITE_CALL_LOG
 
 How to detect.
@@ -138,14 +138,14 @@ grep -rnE 'permission.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LO
 - Platform. google
 - Guideline or policy. Target API level
 - Severity. critical
-- What triggers it. targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher.
+- What triggers it. targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher. The guard also reads the `targetSdkVersion(35)` method form, but only when no `targetSdk = 35` form exists, only inside the `android { }` block and never as a call on another object, skipping it inside comments, strings and string templates, reading a Groovy leading-zero number as octal, and only when `python3` is available. The grep recipe below does none of that, so check each hit by eye.
 - How to fix it. Build against the current required Android target API level. From 31 August 2026 that is API 36 or higher. Submissions below the threshold are rejected automatically.
 - Detection signals. targetSdkVersion, targetSdk
 
 How to detect.
 
 ```bash
-grep -rnE 'targetSdk(Version)?[ =]+[0-9]+' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
+grep -rnE 'targetSdk(Version)?[ =]+[0-9]+|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*[0-9]+[[:space:]]*[)]' --include='*.gradle' --include='*.kts' .   # must be 36 or higher from 31 Aug 2026
 ```
 
 ## GOOGLE-ORG-REGISTRATION-REQUIRED
@@ -396,7 +396,7 @@ grep -rn 'opencollective.com\|ko-fi.com\|patreon.com\|buymeacoffee.com\|github.c
 How to detect.
 
 ```bash
-grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'ACTION_PICK\|ContactPicker' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
+grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9][[:space:]]*[)]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'ACTION_PICK\|ContactPicker' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
 ```
 
 ## GOOGLE-LOCATION-BUTTON-SCOPE
@@ -413,7 +413,7 @@ grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' 
 How to detect.
 
 ```bash
-grep -rqn 'ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'onlyForLocationButton' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
+grep -rqn 'ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' . && grep -rqE 'targetSdk(Version)?[[:space:]=]+3[7-9]|(^|[{;])[[:space:]]*targetSdkVersion[[:space:]]*[(][[:space:]]*3[7-9][[:space:]]*[)]' --include='*.gradle' --include='*.kts' . && ! grep -rqn 'onlyForLocationButton' --include='*.kt' --include='*.java' --include='*.xml' --include='*.gradle' --include='*.kts' .
 ```
 
 ## GOOGLE-FGS-GEOFENCE-REMOVED
@@ -498,6 +498,22 @@ How to detect.
 
 ```bash
 grep -rn 'abiFilters' --include='*.gradle' --include='*.kts' . | grep armeabi-v7a | grep -v arm64-v8a
+```
+
+## GOOGLE-AGENTIC-DIGITAL-PURCHASE
+
+- Title. Digital purchase through an AI or agent outside Play Billing
+- Platform. google
+- Guideline or policy. Payments policy clarification of 29 October 2026 (Play Console Help answers 18100766, 10281818, and 9858738)
+- Severity. high
+- What triggers it. An in-app AI assistant, chat agent, or third-party embedded experience or plugin buys or initiates a purchase of digital content, credits, a subscription, or a feature. The 29 October 2026 announcement (https://support.google.com/googleplay/android-developer/answer/18100766) places this under clarifications and says enforcement standards and practices remain the same. It says: Payments: We're providing additional guidance on how our Payments policy applies to Google Play apps that facilitate digital purchases through AI or agentic experiences. The linked guidance (https://support.google.com/googleplay/android-developer/answer/10281818#AI_agentic_experience), read 26 November 2026, answers: Yes, if a Play-managed app facilitates the purchase of digital goods, services, content, features, or functionality, it must comply with Google Play's Payments policy. This applies across all implementations, including but not limited to, when the transaction is initiated within a chat agent or inside a third-party embedded app experience or plugin. The Payments policy page (https://support.google.com/googleplay/android-developer/answer/9858738), read the same day, has no AI or agentic section. Sections 1 and 2 require Google Play's billing system for paid downloads and for in-app digital goods and services. Section 4 bars leading the user to another payment method. Section 3 keeps physical goods and physical services, and the other cases it lists, outside Play Billing. Sections 8 and 9 are the enrolled alternative billing program and the enrolled program for leading the user outside the app. A digital purchase completed on a web checkout the user was not led to under section 8 or 9 is the same violation as any other digital purchase. Checked by hand. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.
+- How to fix it. Route the purchase through Google Play's billing system, or through an alternative billing system inside the app (section 8) or an outside-the-app flow (section 9) that the app is enrolled in. Do not complete a digital purchase on a web checkout the user was not led to under those programs. Physical goods and services stay outside Play Billing under section 3. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.
+- Detection signals. chat agent, agentic
+
+How to detect.
+
+```bash
+echo 'manual. if an in-app AI assistant, chat agent, or embedded experience buys digital content, credits, a subscription, or a feature, confirm the purchase uses Google Play billing or an enrolled Payments policy section 8 or 9 program, and is not completed on a web checkout outside those programs. Content only consumed outside any Play app, such as web-only content, is exempt'
 ```
 
 ## ANDROID-ACCESSIBILITY-FONTSCALING
@@ -596,4 +612,21 @@ How to detect.
 
 ```bash
 ! grep -rqE '(isMinifyEnabled|minifyEnabled)[[:space:]=]+true' --include='*.gradle' --include='*.kts' .
+```
+
+## GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK
+
+- Title. Fixed orientation or resize opt-out on a foldable
+- Platform. google
+- Guideline or policy. Android adaptive app quality Tier 3, Config_Changes, tests T-Config_Orientation and T-Config_State (developer.android.com/docs/quality-guidelines/adaptive-app-quality/tier-3). Required on Google Play for foldables from April 2027 (Android Developers Blog, 18 November 2026).
+- Severity. medium
+- What triggers it. From April 2027 (exact day not published) an app must meet Tier 3 (Adaptive ready) on foldables or it will no longer be able to publish or update, and it may have reduced visibility. Existing un-updated apps remain downloadable. Tier 3 requires the app to fill the display without letterboxing or compatibility mode, keep scroll position, text input, and media playback across rotation, folding, and resizing, and support multi-window. On a large screen (sw >= 600dp), including the 1:1 and 4:3 foldable emulators, the device supports every orientation regardless of android:screenOrientation and multi-window even when android:resizeableActivity is false. A manifest that sets resizeableActivity to false, or sets a fixed screenOrientation on an activity (portrait, landscape, sensorPortrait, sensorLandscape, reversePortrait, reverseLandscape, userPortrait, userLandscape, nosensor, locked), is the static opt-out. unspecified, user, fullSensor, sensor, fullUser, and behind are not locks. A value that appears only inside an XML comment does not count. This is a manual check. The guard prints an advisory note, never a finding, and only from a merged release manifest (build/intermediates/merged_manifests/<variant>/AndroidManifest.xml or build/intermediates/merged_manifest/<variant>/), never from source manifests, because a flavor, build type, or library manifest can override the value set in src/main. It reads only modules whose build.gradle or build.gradle.kts certainly applies com.android.application, since a library merged manifest carries its own target SDK. Plugin ids are read only from the top-level plugins block and top-level apply plugin lines after comments are removed, and an alias(libs.plugins.X) is resolved through gradle/libs.versions.toml. A string expression, an apply call, apply false, an unresolved alias, or any other statement in that block leaves the module unclassified, and so do a plugin argument that is not a literal string, any other apply or plugins use, a triple-quoted string, a merged manifest path holding more than one build folder, a backslash outside strings, any control flow left after comments and quoted strings are removed (if, else, when, for, while, do, try, catch, switch, return, throw, assert, break, continue, a question mark, and, or or), a top-level apply line that is not exactly apply plugin with a literal or apply(plugin = literal) on its own line outside brackets and not continuing an expression, another Android plugin beside the application plugin, and any slash or dollar left in a Groovy build.gradle after comments and quoted strings are removed, since it may open a slashy string. The catalog is read only from gradle/libs.versions.toml at the settings root, and not when settings redefines versionCatalogs. A module that cannot be classified with certainty is skipped. It judges enabled direct launcher activities (MAIN plus LAUNCHER) using the targetSdkVersion in the merged uses-sdk element. Values are trimmed and booleans read case-insensitively, as AAPT2 does. It stays silent when no merged release manifest exists, when a deciding value is a resource, theme reference, or placeholder, and for games. At target SDK 35 and below a lock is reported. At target SDK 36 the platform ignores these restrictions on screens at least sw600dp, so a lock is reported only when the activity or application sets the android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY property to true, which keeps the app in compatibility mode (Android 16 behavior changes). Android reads the application property first, so an application value of true applies even when the activity sets false (AppCompatResizeOverrides). At target SDK 37 that opt-out no longer applies, so nothing is reported. supportsPictureInPicture true frees a resizeableActivity false lock. Games meet a separate Tier 3 (Ready) bar from August 2027 and may render in their supported orientation and letterbox in-engine when rotated to an unsupported one.
+- How to fix it. Remove the orientation lock and the resizeableActivity opt-out, keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators.
+- Detection signals. android:resizeableActivity="false", android:screenOrientation="portrait", android:screenOrientation="landscape", android:screenOrientation="sensorPortrait", android:screenOrientation="sensorLandscape", android:screenOrientation="reversePortrait", android:screenOrientation="reverseLandscape", android:screenOrientation="userPortrait", android:screenOrientation="userLandscape", android:screenOrientation="nosensor", android:screenOrientation="locked"
+- Present means handled. android:screenOrientation="unspecified", android:screenOrientation="user", android:screenOrientation="fullSensor", android:screenOrientation="sensor", android:screenOrientation="fullUser", android:screenOrientation="behind"
+
+How to detect.
+
+```bash
+grep -rnE 'android:(resizeableActivity="false"|screenOrientation="(portrait|landscape|sensorPortrait|sensorLandscape|reversePortrait|reverseLandscape|userPortrait|userLandscape|nosensor|locked)")' --include='AndroidManifest.xml' .   # a lead only. the guard reads only build/intermediates/merged_manifest(s)/<release variant>/AndroidManifest.xml, since a variant or library manifest can override it
 ```

@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-06",
   "description": "Facts about which contact email address each store screen asks for, who can see it, and when it is needed. Each fact is tied to the store operator's own page and the day it was read. An entry with status unverified states no fact: StoreGate shows it as unconfirmed with the page to check. No address is stored here or anywhere else.",
   "contact_facts": [

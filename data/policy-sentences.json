@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-09",
   "description": "The fixed sentences StoreGate uses to draft the privacy policy and support page, each tied to the answer that makes it appear, in Japanese and English. A sentence is never written by an AI and never says more than its answer says: a cause names the one answer that selects it, and a sentence with no answer behind it is not here. No sentence states an absolute (the lists in forbidden are checked here, in scripts/validate.py and on every page that is drawn), makes a promise nobody gave (a deletion time, that requests are accepted, a service name), or cites a law. The draft is a starting point, not legal advice, and stays marked as a draft until the person has read it. requirements are what the store operators' own pages say a privacy policy must be and cover; they are the review list for the person, not something the draft claims to satisfy.",
   "forbidden": {

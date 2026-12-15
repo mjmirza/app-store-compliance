@@ -7,8 +7,8 @@ description: How to avoid common App Store and Google Play rejections. Rejection
 
 **The short answer.** Many rejections trace back to a few documented causes. A demo account that does not work, a privacy declaration that does not match what the app and its SDKs really collect, missing in-app account deletion, digital goods sold outside in-app purchase, and an incomplete or placeholder build. This playbook maps documented rejection patterns to the rule behind each one and the fix, and ships a guard that flags selected risks in your project before you submit.
 
-- **123 rejection patterns** with the guideline, how to detect it in your code, and the fix.
-- **107 tracked deadlines** across 30 jurisdictions and platform scopes, including the EU AI Act, the Digital Services Act, COPPA and US state age laws.
+- **128 rejection patterns** with the guideline, how to detect it in your code, and the fix.
+- **118 tracked deadlines** across 34 jurisdictions and platform scopes, including the EU AI Act, the Digital Services Act, COPPA and US state age laws.
 - **A pre-submission guard** that runs locally or inside AI coding tools like Claude Code, Codex and Cursor.
 - Free to read. Source on [GitHub](https://github.com/TaigaShinohara/StoreGate).
 

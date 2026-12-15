@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-08",
   "description": "Countries and regions where distributing an app takes extra procedures, and the condition under which each applies. `start` offers worldwide distribution without them by default. An entry removes a country only when its action is exclude, its status is verified and the app is known to meet the condition. Every other entry is shown for the person to check. Entries cite the store operator's own page for that store's requirement; where only a law is at stake and no official legal text was read, the entry stays unverified. This list is not complete: a country that is not here was not found to need a procedure, which is not the same as needing none.",
   "region_rules": [

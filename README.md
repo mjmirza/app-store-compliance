@@ -4,7 +4,7 @@
 
 Get your release ready like a rocket on the pad. The Mac app was formerly called StoreGate; the CLI, hooks, data folder and repository keep the `storegate` name.
 
-Stop getting your iOS and Android apps rejected. The enterprise reference and automated guard that turns App Store and Google Play rejection into a designed out failure mode.
+Catch App Store and Google Play rejection causes before the reviewer does. A reference and a pre-submission guard for iOS and Android apps that is plain about what a scan can prove and what still needs a person. It does not guarantee approval.
 
 > Forked and customized from [mjmirza/app-store-compliance](https://github.com/mjmirza/app-store-compliance) (OpenRoots Agent License 2.3).
 
@@ -90,6 +90,7 @@ bash ~/repositories/StoreGate/scripts/install.sh --tool all
 | Grok | `install.sh --tool grok` | Hook, skill | Start a new Grok session |
 | Qwen Code | `install.sh --tool qwen` | Hook, skill, in `$QWEN_HOME` when it is set | Restart Qwen Code |
 | Kimi Code | `install.sh --tool kimi` | Hook, skill | Restart Kimi Code |
+| Kiro | `install.sh --tool kiro` | Hook, skill | Start a new Kiro CLI session, or restart Kiro. The global hook in `~/.kiro/hooks/` needs Kiro CLI V3 |
 | Factory Droid | `install.sh --tool droid` | Hook, skill | Start a new Droid session |
 | Augment Auggie | `install.sh --tool auggie` | Hook, skill | Start a new Auggie session |
 | Windsurf | `install.sh --tool windsurf` | Hook, skill | Restart Windsurf |
@@ -99,10 +100,11 @@ Every run ends with `Install verified.` only after it has checked the installed 
 What it writes, so you can check it.
 
 - The guard, into that tool's own folder, for example `~/.codex/hooks/` or `~/.gemini/hooks/`.
-- The skill. Claude Code reads it from `~/.claude/skills/`. Other user-level installs share `~/.agents/skills/`. The Copilot repository install keeps its required scripts and data under `.github/hooks/storegate/` in the app repository, with no HOME installation. Commit that payload together with the hook; the scanner excludes its own payload from app source checks.
+- The skill. Claude Code reads it from `~/.claude/skills/` and Kiro from `~/.kiro/skills/`. Other user-level installs share `~/.agents/skills/`. The Copilot repository install keeps its required scripts and data under `.github/hooks/storegate/` in the app repository, with no HOME installation. Commit that payload together with the hook; the scanner excludes its own payload from app source checks.
 - One hook entry in that tool's config (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.cursor/hooks.json`, `~/.copilot/hooks/` or `$COPILOT_HOME/hooks/`), or for OpenCode one plugin file in `~/.config/opencode/plugins/`. Every other setting is kept, and a dated backup sits next to a file that already existed. A config that is not valid JSON or repeats a key is never rewritten. You get the exact block to paste instead.
 - For Gemini CLI it also turns on `tools.enableHooks`, which Gemini needs before version 0.26 to run any hook.
 - For Kimi Code it appends one marked `[[hooks]]` block to `~/.kimi-code/config.toml` (or `$KIMI_CODE_HOME/config.toml`) and never rewrites or prints the rest of that file, which can hold API keys. Uninstall removes exactly that block.
+- For Kiro it writes one standalone `v1` hook file at `~/.kiro/hooks/app-store-compliance.json`, keeping any other hook already in it, with a `PreToolUse` matcher that covers Kiro's `shell`, `execute_bash`, `execute_pwsh` and `execute_cmd` tools. A matcher you change to another form that still covers them, such as `shell` or `@builtin`, is kept, and so is a `timeout` of 0. Kiro reads a global hook from `~/.kiro/hooks/` only on CLI V3.
 - For Factory Droid it writes to `~/.factory/settings.json` when your hooks already live there, because Droid ignores them once `~/.factory/hooks.json` exists.
 
 #### Tools the installer does not wire, and what to do instead
@@ -111,7 +113,6 @@ Each of these was checked against its own documentation. Where a tool can block 
 
 | Tool | What to do |
 |---|---|
-| Kiro CLI | Kiro sends the event as JSON on stdin and blocks the tool when a `PreToolUse` command hook exits non-zero, and the guard reads Kiro's `shell`, `execute_bash`, `execute_pwsh` and `execute_cmd` payloads. The installer does not wire it yet. After `install.sh`, add `.kiro/hooks/app-store-compliance.json` to the project with `{"version":"v1","hooks":[{"name":"app-store-compliance","trigger":"PreToolUse","matcher":"^(shell\|execute_bash\|execute_pwsh\|execute_cmd)$","action":{"type":"command","command":"bash ~/.claude/hooks/storegate-guard.sh"}}]}`. Not yet tested against a live Kiro |
 | Cline | Hooks run on macOS and Linux only, from an executable file `~/.cline/hooks/PreToolUse` that answers `{"cancel":true}`. Wire it by hand from the guard's exit code, then turn hooks on in Cline's settings |
 | Amp | Blocking needs a TypeScript plugin in `~/.config/amp/plugins/`. Not installed automatically yet. Run the guard by hand before a submit |
 | Goose, Crush | Both can block, and their file layout could not be confirmed. Run the guard by hand before a submit |
@@ -129,8 +130,8 @@ Set up the App Store Compliance Playbook from https://github.com/TaigaShinohara/
 
 Steps:
 1. Clone https://github.com/TaigaShinohara/StoreGate into ~/repositories/StoreGate.
-2. Find out which AI coding tool you are (Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Factory Droid, Auggie, or Windsurf) and run the installer for it, showing me the full output.
-   bash ~/repositories/StoreGate/scripts/install.sh --tool <claude|codex|gemini|opencode|cursor|copilot|grok|qwen|kimi|droid|auggie|windsurf>
+2. Find out which AI coding tool you are (Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Kiro, Factory Droid, Auggie, or Windsurf) and run the installer for it, showing me the full output.
+   bash ~/repositories/StoreGate/scripts/install.sh --tool <claude|codex|gemini|opencode|cursor|copilot|grok|qwen|kimi|kiro|droid|auggie|windsurf>
    It must end with "Install verified." If it ends with "Installed, but not fully verified.", install the named missing runtime and run doctor. If it prints a FAIL line, fix that line and run the same command with doctor added.
    If you are none of these, tell me so and stop. Do not wire the hook by hand.
 3. Tell me the one thing the installer says to do after, such as approving the hook in Codex or restarting the tool.
@@ -417,7 +418,7 @@ Start with `python3 delivery/storegate.py update` before building or editing the
 | `docs/MOBILE-SECURITY-2026.md` | Mobile security requirements playbook (secure storage, backup exposure, deep link hijacking, and the checks each maps to) |
 | `AGENTS.md` | Release review guidelines for AI agents, plus the source trust hierarchy and verification rules every monitor script follows before citing a claim as fact. A monitor's corroboration is keyword based, so read the cited official source before acting |
 | `data/rejection-patterns.json` | Machine readable taxonomy of rejection patterns with detection signals and fixes. Drives the guard |
-| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (107 of 114), generated into `references/`. The other seven are store listing and account checks done by hand |
+| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (117 of 128), generated into `references/`. The other eleven are store listing and account checks done by hand |
 | `data/regulatory-deadlines.json` | Global regulatory deadline database (jurisdiction, law, effective/grace/mandatory/enforcement dates), read by `scripts/deadline-checker.py` |
 | `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit |
 | `agent-os/hooks/storegate-guard.sh` | The tested pre submission guard, usable standalone or as an agent hook |
@@ -436,7 +437,7 @@ Start with `python3 delivery/storegate.py update` before building or editing the
 | `scripts/validate.py` | Validates that `data/rejection-patterns.json`, `data/detection-recipes.json`, and `data/regulatory-deadlines.json` stay internally consistent. Runs in CI. `--user-audit` (used by `release-audit.py --self-check`) reports a passed deadline with no `absorbed_into` as a warning instead of an error |
 | `scripts/generate-references.py` | Regenerates `references/` from the pattern and recipe data, so the reference tree never drifts from the taxonomy |
 | `scripts/metadata-audit.py` | Audits the live store listing (name, subtitle, keywords, description, URLs) against the metadata rejection rules, with a propose and re validate loop. Every locale folder is audited on its own, filled from a fastlane `default/` folder and parent folders like fastlane does, and each finding names its locale. `--platform google` applies the Google Play limits and rules, and a fastlane `android` folder gets them automatically. It checks that every URL is a real http or https address, that an Apple listing has a support URL, and that a Google listing has a contact email. A large share of rejections live in the listing, not the code. It also lists the counts a listing or a screenshot manuscript (`--claims-from`) states, to check against the source. The words it looks for, in English and Japanese, are in `data/listing-vocabulary.json` with the store pages they come from, and are matched after NFKC, so full-width text counts. Apple keywords are counted in bytes (100, UTF-8). Given an app folder it reads only listing-shaped files, never `package.json` or dependency and build folders. Exit 2 on a critical or high finding, 1 when nothing was audited |
-| `scripts/install.sh` | One command install for Claude Code, and with `--tool` for Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Factory Droid, Auggie and Windsurf. `doctor` proves the hook blocks a submit command, `uninstall` removes it, `--version` prints the version |
+| `scripts/install.sh` | One command install for Claude Code, and with `--tool` for Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Kiro, Factory Droid, Auggie and Windsurf. `doctor` proves the hook blocks a submit command, `uninstall` removes it, `--version` prints the version |
 | `scripts/install_harness.py` | The part of the install for the tools other than Claude Code. Merges each tool's own config file and writes the OpenCode plugin |
 | `scripts/pull-metadata.sh` | Pulls the live App Store Connect listing into a metadata directory via the asc CLI, with the Play API path documented |
 | `references/` | A structured, AI loadable reference tree. Rules by category (metadata, privacy, payments, design, performance, entitlements, safety, Android) and guidelines by app type, each with a detection command, generated from the taxonomy. Load the slices that match the task |

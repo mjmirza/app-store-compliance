@@ -23,6 +23,10 @@ jobs:
       - name: Check approaching and overdue regulatory deadlines
         run: python3 scripts/deadline-checker.py
 
+      - name: Babel parser for the guard's JS and TS string tests
+        # The guard loads it from BABEL_PARSER_DIR or the global npm root, never from the scanned app.
+        run: npm install --global @babel/parser@7.29.15
+
       - name: Guard test suite
         run: bash agent-os/hooks/storegate-guard-test.sh && bash agent-os/hooks/storegate-verdicts-test.sh
 
@@ -44,6 +48,8 @@ jobs:
 
       - name: Commit attribution script test (the check itself is not run on pull requests)
         run: bash scripts/no-ai-attribution-test.sh
+      - name: Store metadata pull test
+        run: bash scripts/pull-metadata-test.sh
 
       - name: Accessibility audit test suite
         run: bash scripts/accessibility-audit-test.sh
@@ -66,7 +72,9 @@ jobs:
           bash scripts/ruling-register-test.sh
 
       - name: Eval scorecard
-        run: python3 scripts/eval-scorecard.py
+        run: |
+          python3 scripts/test-eval-scorecard.py
+          python3 scripts/eval-scorecard.py
 
       - name: Privacy manifest validator and citation verifier tests
         run: |
