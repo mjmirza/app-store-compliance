@@ -173,7 +173,7 @@ struct WorkspaceShell: View {
     /// It runs nothing and sends nothing to a store.
     private var reviewReadinessCard: some View {
         let skill = Bundle.main.resourceURL?
-            .appendingPathComponent("skills/storegate-review/SKILL.md")
+            .appendingPathComponent("skills/launchtower-review/SKILL.md")
         let available = skill.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
         return VStack(alignment: .leading, spacing: 8) {
             Text("このアプリは、審査に出せる状態ですか？")

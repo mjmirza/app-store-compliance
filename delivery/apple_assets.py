@@ -7,6 +7,10 @@ from urllib.request import Request
 
 from stores import StoreError, get_one, object_data, ref
 
+# App Store Connect の Asset Library に残る予約名。旧名で予約した画像は、新旧どちらの名前でも見つけて使い回す。
+REFERENCE_PREFIX = "LaunchTower "
+LEGACY_REFERENCE_PREFIX = "StoreGate "
+
 
 def placements(client, localization, group):
     return list(client.elements(f"/v1/appStoreVersionLocalizations/{localization}/placements",
@@ -22,8 +26,11 @@ def upload(client, library, image):
     data = Path(image["path"]).read_bytes()
     if hashlib.sha256(data).hexdigest() != image["sha256"]:
         raise StoreError("掲載画像が確認後に変更されました。")
-    reference = "StoreGate " + image["sha256"]
-    matches = list(client.elements(f"/v1/appAssetLibraries/{library}/images", {"filter[referenceName]": reference}))
+    reference = REFERENCE_PREFIX + image["sha256"]
+    # 旧名で予約済みの画像も同じ画像として扱う。新旧どちらかに1件だけあればそれを使い、2件以上なら止める。
+    matches = []
+    for name in (reference, LEGACY_REFERENCE_PREFIX + image["sha256"]):
+        matches += client.elements(f"/v1/appAssetLibraries/{library}/images", {"filter[referenceName]": name})
     if len(matches) > 1:
         raise StoreError("同一画像の予約が複数あります。Asset Libraryで確認してください。")
     if matches:

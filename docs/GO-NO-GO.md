@@ -88,4 +88,4 @@ A GO lowers the chance of a known rejection. It does not guarantee approval, and
 
 ## Using this with an assistant
 
-The Mac app ships a skill, `Launch Tower Review`, that walks a person through these gates and writes the verdict with its evidence. It lives at `desktop/Resources/skills/storegate-review/SKILL.md`, and the build copies it into the app bundle.
+The Mac app ships a skill, `Launch Tower Review`, that walks a person through these gates and writes the verdict with its evidence. It lives at `desktop/Resources/skills/launchtower-review/SKILL.md`, and the build copies it into the app bundle.

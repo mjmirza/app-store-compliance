@@ -1,5 +1,5 @@
 ---
-name: storegate-review
+name: launchtower-review
 description: Walk the person through Launch Tower's Go/No-Go review of their own app before App Store or Google Play submission, and write a GO, NO-GO or HOLD verdict with evidence. Use when they ask whether the app can go to review, to run the pre-submission check, or to resume a delivery.
 ---
 

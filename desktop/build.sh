@@ -59,7 +59,8 @@ build_app() {
   swift_build ${swift_flags[@]+"${swift_flags[@]}"} "$here/Sources/"*.swift -o "$build/LaunchTower"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
   # 旧名（StoreGate）で作った実行ファイル・アイコン・同梱フォルダが既存の .app に残っていれば取り除く。
-  rm -rf "$bundle/Contents/MacOS/StoreGate" "$bundle/Contents/Resources/StoreGate.icns" "$bundle/Contents/Resources/StoreGateTools"
+  rm -rf "$bundle/Contents/MacOS/StoreGate" "$bundle/Contents/Resources/StoreGate.icns" "$bundle/Contents/Resources/StoreGateTools" \
+    "$bundle/Contents/Resources/skills/storegate-review"
   resources="$bundle/Contents/Resources/LaunchTowerTools"
   mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
   build_icon
@@ -76,8 +77,8 @@ build_app() {
     fi
     cp "$here/Resources/PrivacyInfo.xcprivacy" "$privacy_dst"
   fi
-  mkdir -p "$bundle/Contents/Resources/skills/storegate-review"
-  sync_file "$here/Resources/skills/storegate-review/SKILL.md" "$bundle/Contents/Resources/skills/storegate-review/SKILL.md"
+  mkdir -p "$bundle/Contents/Resources/skills/launchtower-review"
+  sync_file "$here/Resources/skills/launchtower-review/SKILL.md" "$bundle/Contents/Resources/skills/launchtower-review/SKILL.md"
   mkdir -p "$resources/docs"
   sync_files_to_dir "$resources/docs" "$repo/docs/"{GO-NO-GO,PRE-SUBMISSION-CHECKLIST,EU-REGULATORY-2026,GLOBAL-REGULATORY-2026}.md
   sync_file "$repo/agent-os/hooks/storegate-guard.sh" "$resources/agent-os/hooks/storegate-guard.sh"
