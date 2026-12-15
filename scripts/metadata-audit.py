@@ -58,6 +58,7 @@ import os
 import sys
 import re
 import json
+import glob
 import unicodedata
 from urllib.parse import urlparse
 
@@ -134,6 +135,12 @@ def normalized(text):
     return unicodedata.normalize("NFKC", text or "").lower()
 
 
+def nfkc(text):
+    """NFKC with the case kept, the form text is matched in: lowering can change a string's length (Turkish İ), and a
+    change of case is what separates words written without a space (PDFfree, FreeToUse, AndroidTV)."""
+    return unicodedata.normalize("NFKC", text or "")
+
+
 def load_vocabulary(path=None):
     """The word groups of data/listing-vocabulary.json, each a tuple of normalized words. Raises VocabularyError."""
     path = path or VOCABULARY_FILE
@@ -162,10 +169,19 @@ def vocabulary():
 
 _TERM_RES = {}
 
+# Names of platforms and services match wherever they are written (Androidgeräte, AndroidTV).
+BRAND_GROUPS = ("other_platforms",)
+# These only widen a rule to another wording, so they match whole words only.
+STRICT_GROUPS = ("subscription", "terms_words")
+# Brand names that also sit inside an everyday phrase ("display store"), so they need a word break before them.
+NEEDS_BREAK_BEFORE = ("play store", "playstore", "playストア")
+# A word this long also matches its inflections and attached forms (future releases, Placeholdertext).
+LONG_TERM = 8
+
 
 def term_re(term):
-    """An ASCII letter or digit at either end of the word must not touch another one, so 'play store' does not
-    match 'display store'. A Japanese word may sit inside a longer phrase."""
+    """An ASCII letter or digit at either end of the word must not touch another one. A Japanese word may sit inside
+    a longer phrase."""
     found = _TERM_RES.get(term)
     if found is None:
         head = r"(?<![a-z0-9])" if term[:1].isascii() and term[:1].isalnum() else ""
@@ -174,10 +190,58 @@ def term_re(term):
     return found
 
 
+def _breaks(outside, inside):
+    """True when the characters on the two sides of a match's edge belong to different words: the outer one is not an
+    ASCII letter, or the case changes between them."""
+    if not (outside.isascii() and outside.isalpha()):
+        return True
+    return outside.isupper() != inside.isupper()
+
+
+def mentions(text, term, brand=False):
+    """True when text says term. Short everyday words (free, top app) must stand alone, where a change of case also
+    ends a word; long words and brand names match inside a longer one. A number never matches part of a longer number
+    ("0円" is not in "100円", "#1" is not in "#10")."""
+    raw = nfkc(text)
+    loose = brand or len(term) >= LONG_TERM
+    first, last = term[:1], term[-1:]
+    for m in re.finditer(re.escape(term), raw, re.IGNORECASE):
+        i, j = m.start(), m.end()
+        before, after = raw[i - 1:i], raw[j:j + 1]
+        if first.isascii() and first.isalnum() and (not loose or term in NEEDS_BREAK_BEFORE):
+            if first.isdigit():
+                if before.isdigit():
+                    continue
+            elif not _breaks(before, raw[i]):
+                continue
+        if last.isascii() and last.isdigit() and after.isdigit():
+            continue
+        if last.isascii() and last.isalpha() and not loose and not _breaks(after, raw[j - 1]):
+            continue
+        return True
+    return False
+
+
+def has_todo(text, field):
+    """An upper-case TODO is a leftover wherever it stands (TODO123, TODOreplace). In lower or mixed case it counts
+    only at the start of a line, so 'Todos los usuarios' and a to-do list app are not flagged."""
+    raw = nfkc(text)
+    for m in re.finditer("TODO", raw):
+        i, j = m.start(), m.end()
+        if _breaks(raw[i - 1:i], "T") and _breaks(raw[j:j + 1], "O"):
+            return True
+    if field == "review_notes":
+        return bool(re.search(r"(?m)^[ \t]*todo\b", raw.lower()))
+    return bool(re.search(r"(?m)^[ \t]*todo(?:[ \t]*[:.!-].*)?[ \t]*$", raw.lower()))
+
+
 def find_terms(text, group):
     """The words of one vocabulary group found in text, in the list's order."""
-    t = normalized(text)
-    return [term for term in vocabulary()[group] if term_re(term).search(t)]
+    words = vocabulary()[group]
+    if group in STRICT_GROUPS:
+        low = normalized(text)
+        return [term for term in words if term_re(term).search(low)]
+    return [term for term in words if mentions(text, term, brand=group in BRAND_GROUPS)]
 
 
 NEGATIVE_APPLE = ["ios bug", "apple bug", "broken on ios", "fix for ios bug"]
@@ -305,6 +369,72 @@ def lc(s):
     return (s or "").lower()
 
 
+_KEYWORD_MARKS_RE = re.compile(r"[\u0307\u0640\u064b-\u065f\u0670\u06d6-\u06ed]")
+
+
+def _norm_kw_text(s):
+    return _KEYWORD_MARKS_RE.sub("", unicodedata.normalize("NFC", (s or "").lower()))
+
+
+def _char_script(ch):
+    if not ch.isalpha():
+        return None
+    if ch.isascii():
+        return "LATIN"
+    o = ord(ch)
+    if (
+        0x3040 <= o <= 0x30FF
+        or 0x31F0 <= o <= 0x31FF
+        or 0x3400 <= o <= 0x4DBF
+        or 0x4E00 <= o <= 0x9FFF
+        or 0xF900 <= o <= 0xFAFF
+        or 0xFF66 <= o <= 0xFF9F
+        or 0xAC00 <= o <= 0xD7AF
+        or 0x1100 <= o <= 0x11FF
+        or 0x3130 <= o <= 0x318F
+        or 0xFFA0 <= o <= 0xFFDC
+        or 0x20000 <= o <= 0x323AF
+        or o in (0x3005, 0x3006)
+    ):
+        return "CJK"
+    name = unicodedata.name(ch, "")
+    if name.startswith(("LATIN ", "FULLWIDTH LATIN ")):
+        return "LATIN"
+    return name.split(" ", 1)[0] or "OTHER"
+
+
+def _name_words(s):
+    """Extract 3+ letter tokens from name/subtitle, splitting at script boundaries (e.g. PDF阅读器, PDFリーダー)."""
+    words = set()
+    buf = []
+    letters = 0
+    prev_script = None
+    for ch in _norm_kw_text(s):
+        sc = _char_script(ch)
+        if sc is None:
+            if buf and unicodedata.category(ch).startswith("M"):
+                buf.append(ch)
+                continue
+            if letters >= 3:
+                words.add("".join(buf))
+            buf = []
+            letters = 0
+            prev_script = None
+        elif sc == prev_script or prev_script is None:
+            buf.append(ch)
+            letters += 1
+            prev_script = sc
+        else:
+            if letters >= 3:
+                words.add("".join(buf))
+            buf = [ch]
+            letters = 1
+            prev_script = sc
+    if letters >= 3:
+        words.add("".join(buf))
+    return words
+
+
 def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
     """The wording rules every listing text goes through, appended to findings in a fixed order: decoration (emoji,
     ranking or price words, ALL CAPS) in the `decorated` fields, then, on Apple, other platforms, future functionality
@@ -373,7 +503,7 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
     # negative apple sentiment
     for f, v in fields.items() if apple else ():
         for term in NEGATIVE_APPLE:
-            if term in lc(v):
+            if mentions(v, term):
                 add(
                     findings,
                     "medium",
@@ -386,14 +516,8 @@ def text_findings(findings, fields, apple=True, decorated=("name", "subtitle")):
     # placeholder / test
     for f, v in fields.items():
         for term in PLACEHOLDER:
-            text = lc(v)
-            if term == "todo" and f == "review_notes":
-                match = re.search(r"(?m)^[ \t]*todo\b", text)
-            elif term == "todo":
-                match = re.search(r"(?m)^[ \t]*todo(?:[ \t]*[:.!-].*)?[ \t]*$", text)
-            else:
-                match = re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text)
-            if match:
+            found = has_todo(v, f) if term == "todo" else mentions(v, term)
+            if found:
                 add(
                     findings,
                     "high",
@@ -481,8 +605,9 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
     text_findings(findings, fields, apple)
 
     # keywords formatting (Apple only, Google Play has no keywords field)
+    # App Store Connect accepts ASCII (,) and Chinese/fullwidth (，) commas as separators.
     if keywords and apple:
-        if ", " in keywords:
+        if re.search(r"[,\uff0c]\s", keywords):
             add(
                 findings,
                 "low",
@@ -491,8 +616,12 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
                 "keywords field has spaces after commas, which wastes the 100 byte budget",
                 "Use commas with no spaces between keywords",
             )
-        kw = set(w for w in re.split(r"[,\s]+", lc(keywords)) if w)
-        dup = kw & set(re.findall(r"[a-z]{3,}", lc(name + " " + subtitle)))
+        kw = set(
+            w
+            for w in re.split(r"[,\uff0c\s]+", _norm_kw_text(keywords))
+            if w
+        )
+        dup = kw & _name_words(name + " " + subtitle)
         if dup:
             add(
                 findings,
@@ -580,9 +709,9 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
 
     # china AI references (advisory, storefront dependent, Apple only)
     for f in ("name", "subtitle", "keywords", "description") if apple else ():
-        v = lc(fields.get(f, ""))
+        v = fields.get(f, "")
         for term in CHINA_AI:
-            if term in v:
+            if mentions(v, term, brand=True):
                 add(
                     findings,
                     "medium",
@@ -991,7 +1120,6 @@ def main():
         unit = audit_fields(fields, check_urls=check_urls, platform=plat, require_listing=bool(d),
                             require_review_notes=needs_notes)
         seen = {(f["severity"], f["rule"], f["field"], f["message"]) for f in unit}
-        # Every combination of the conflicting values is audited, so no pairing across fields hides a rejection risk.
         options = {}
         for canon, a, b, alt in clash:
             options.setdefault(canon, [fields.get(canon)])
@@ -1001,13 +1129,23 @@ def main():
         total = 1
         for n in names:
             total *= len(options[n])
-        for combo in itertools.islice(itertools.product(*(options[n] for n in names)), 1, 4096):
-            for f in audit_fields({**fields, **dict(zip(names, combo))}, check_urls=check_urls, platform=plat,
+
+        def audit_variant(values):
+            for f in audit_fields({**fields, **values}, check_urls=check_urls, platform=plat,
                                   require_listing=bool(d), require_review_notes=needs_notes):
                 key = (f["severity"], f["rule"], f["field"], f["message"])
                 if key not in seen:
                     seen.add(key)
                     unit.append(f)
+
+        # A capped Cartesian prefix can omit every alternate of an earlier field.
+        # Ensure each value gets a pass, then retain the bounded cross-field audit.
+        if total > 4096:
+            for name in names:
+                for alternate in options[name][1:]:
+                    audit_variant({name: alternate})
+        for combo in itertools.islice(itertools.product(*(options[n] for n in names)), 1, 4096):
+            audit_variant(dict(zip(names, combo)))
         for canon, a, b, alt in clash:
             add(
                 unit,
@@ -1015,7 +1153,7 @@ def main():
                 "BOTH-METADATA-DECORATION",
                 canon,
                 f"{canon} has conflicting values in {a} and {b}, both were audited"
-                + ("" if total <= 4096 else f" (the first 4096 of {total} value combinations)"),
+                + ("" if total <= 4096 else f" (each value and the first 4096 of {total} combinations)"),
                 f"Keep one file for {canon} so the store gets the value you audited",
             )
         if position == 0:

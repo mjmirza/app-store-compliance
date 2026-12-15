@@ -83,6 +83,7 @@ device_capture = _LazyModule("device_capture")
 device_import = _LazyModule("device_import")
 composer = _LazyModule("compose")
 feature_composer = _LazyModule("compose_feature")
+osg_texts = _LazyModule("osg_texts")
 policy_pages = _LazyModule("policy_pages")
 store_lookup = _LazyModule("store_lookup")
 fixplan = _LazyModule("fixplan")
@@ -1546,6 +1547,12 @@ def snapshot(db, profile, release, *, rules=None, memo=None):
     # 素材パックが未登録なのは未着手。登録した内容の不備だけを要対応にする。
     composed = composer.composed_report(release.get("pack"))
     notes = notes + composer.composed_lines(composed)
+    # tiger_screen_shot が書いた各画像の文字（osg.texts）。強い表現は止め、翻訳漏れなどは確かめる点として添える。
+    texts = osg_texts.osg_report(release.get("pack"), target["platform"])
+    text_stops, text_notes = osg_texts.osg_lines(texts)
+    if problems != [EMPTY_PACK]:
+        problems = problems + text_stops
+    notes = notes + text_notes
     shots = ("pending" if not release.get("pack") or problems == [EMPTY_PACK] else "blocked" if problems
              else "stale" if composed.get("stale") else "pass")
     stages = [finding("screenshots", shots,
@@ -1553,7 +1560,8 @@ def snapshot(db, profile, release, *, rules=None, memo=None):
                       "\n".join([f"{len(images)} 枚の掲載画像を照合しました。", *notes]),
                       **apple_size_classes(target["platform"], images),
                       **({"required_sizes": required} if required else {}),
-                      **({"composed": composed} if composed else {})), artifact]
+                      **({"composed": composed} if composed else {}),
+                      **({"osg_texts": texts} if texts else {})), artifact]
     if target.get("preflight"):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))

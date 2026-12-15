@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-06",
   "description": "Facts about where the privacy policy and support page can be published, each tied to the operator's own page and the day it was read. An entry with status unverified states no fact: StoreGate shows it as unconfirmed with the page to check.",
   "hosting_facts": [
