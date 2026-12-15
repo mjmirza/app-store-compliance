@@ -307,7 +307,8 @@ struct SharedDeliveryUIChecks {
 
         try await click("release-\(ios)", in: window)
         _ = try await anchor("release-detail-\(ios)")
-        _ = try await anchor("launch-tower-\(ios)#test")
+        // 本番の版は、テスト配信に手を付けるまで本番配信の工程で開く（delivery/workflow.py の default_phase）。
+        _ = try await anchor("launch-tower-\(ios)#production")
         let unsaved = try cli(workspace, ["intake", ios])["intake"] as? [String: Any]
         guard unsaved?["saved_at"] is NSNull else { throw Failure(description: "既存案件に開始時の案内がありません") }
         try await click("intake-edit", in: window)

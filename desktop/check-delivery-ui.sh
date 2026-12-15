@@ -2,7 +2,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-repo="$(dirname "$here")"
 state_root="$(cd "${TMPDIR:-/private/tmp}" && pwd -P)"
 qa_dir="$(mktemp -d "${LAUNCHTOWER_UI_BUILD_ROOT:-$state_root}/storegate-delivery-ui.XXXXXX")"
 workspace="$(mktemp -d "$state_root/storegate-delivery-state.XXXXXX")"
@@ -38,7 +37,20 @@ SH
 chmod +x "$qa_dir/bin/xcrun"
 export PATH="$qa_dir/bin:$PATH"
 export PYTHONDONTWRITEBYTECODE=1
-python3 - "$repo" "$workspace" <<'PY'
+# 検査対象のアプリのソースは、この検査専用の小さなGit管理下のフォルダにする。エンジンはソースがGit管理下
+# （HEAD のコミットがある）ことを前提に確認票などを作る。この検査を流す場所（`git archive` の写しなど）の
+# 状態に左右されないよう、流す場所のリポジトリを使わない。利用者の設定は読まない。
+app_repo="$qa_dir/app"
+mkdir -p "$app_repo"
+printf 'StoreGate UI fixture app\n' > "$app_repo/README.md"
+isolated_git() {
+    GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null git -C "$app_repo" \
+        -c user.name=fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"
+}
+isolated_git init -q
+isolated_git add README.md
+isolated_git commit -q -m fixture
+python3 - "$app_repo" "$workspace" <<'PY'
 import json
 from pathlib import Path
 import sys
