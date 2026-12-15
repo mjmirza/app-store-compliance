@@ -336,7 +336,8 @@ def production_steps(release, state, receipt):
         if check["state"] == "pass" or name == "publication":
             continue
         args = None
-        status = "waiting" if check["state"] == "pending" else "blocked"
+        # 要対応は観測した問題（blocked）だけ。未確認・古い記録・監査できなかったものは、発射台と同じく「未確認」として待つ。
+        status = "blocked" if check["state"] == "blocked" else "waiting"
         owner = {"device": "tester", "intake_production": "owner", "conditions": "owner",
                  "account_setup": "owner", "child_law_attestation": "owner", "public_pages": "owner", "contacts": "owner", "play_account": "owner", "listing_copy": "owner"}.get(name, "operator")
         has_metadata = release.get("metadata") and Path(release["metadata"]).is_dir()
@@ -360,6 +361,9 @@ def production_steps(release, state, receipt):
                                    "Play Consoleで製品版アクセスと、適用される場合はクローズドテストの参加実績を再照会する。")
         task["check_category"] = check.get("category", "required")
         (followups if task["check_category"] in NON_GATING else tasks).append(task)
+    if matches and remote_state in REVIEW_APPROVED and not rejected:
+        # ストアが承認した版は、公開の本人確認が先頭に立つ。手元に残った確認は後ろに並べ、公開の判断材料として見せる。
+        return [publish_approval(identifier), *tasks, *followups]
     if review_wait:
         waiting = step("review", "ストアの審査・配信処理待ち", "store", "waiting", f"最新のストア状態は {remote_state} です。",
                        "ストアの処理が進んだあとに対象版を再照会する。",
@@ -382,12 +386,15 @@ def production_steps(release, state, receipt):
         return [step("store_state", "対象版のストア状態を確認", "operator", "waiting",
                      f"最新の状態は {remote_state} です。",
                      "公式画面で対象版の状態と次の操作を確認する。"), *followups]
-    action = "publish" if remote_state in REVIEW_APPROVED else "submit"
+    return [publish_approval(identifier, "publish" if remote_state in REVIEW_APPROVED else "submit"), *followups]
+
+
+def publish_approval(identifier, action="publish"):
     label = "本番公開" if action == "publish" else "審査送信"
-    return [step("approval", f"{label}の本人確認", "owner", "waiting",
-                 "対象版と操作内容を本人が確認する段階です。",
-                 f"{label}用の確認票を確認し、対象版と今回の操作を個別に承認する。",
-                 args=["approval-packet", identifier, "--action", action]), *followups]
+    return step("approval", f"{label}の本人確認", "owner", "waiting",
+                "対象版と操作内容を本人が確認する段階です。",
+                f"{label}用の確認票を確認し、対象版と今回の操作を個別に承認する。",
+                args=["approval-packet", identifier, "--action", action])
 
 
 IMPACTS = {
@@ -580,11 +587,12 @@ def workflows(release, state, readbacks):
         decorate_steps(release, state, phase, steps)
     audits = pending_audits(release, state, ("pending", "stale", "not_checked"))
     intake = state.get("intake")
-    intake_pending = bool(intake) and not intake.get("saved_at")
+    published = bool(state.get("published_record"))
+    # 公開を確認した版に「最初の質問に答える」は出さない。発射台が打ち上げ成功と言う版の現在地を、計画へ戻さない。
+    intake_pending = bool(intake) and not intake.get("saved_at") and not published
     journeys = {phase: journey(phase, steps + test_prerequisites(release, state, steps, audits)
                                if phase == "test" else steps, NON_GATING, intake_pending)
                 for phase, steps in phases.items()}
-    published = bool(state.get("published_record"))
     testing = state.get("testing") or {}
     flown = (any(row["outcome"] == "pass" for row in testing.get("stages", {}).get("installation", []))
              and not held_operations(testing))

@@ -22,8 +22,9 @@ CODES = {
     "publish": ("publication", "complete"),
 }
 STAGE_OF = {code: stage for stage, codes in CODES.items() for code in codes}
-# ストアが対象版を持っている間は、手元で残った確認があっても現在地を戻さない。
-IN_STORE = {"review", "publication"}
+# ストアが対象版を持っている間（審査中・審査結果への対応・公開の本人確認・公開の確認）は、ストアの工程が先頭に立つ。
+# 手元で残った確認や未回答の質問があっても、現在地をそれより前へ戻さない。発射台（flight.py）も同じ先頭の工程で判定する。
+IN_STORE = {"review", "review_feedback", "approval", "publication"}
 OTHERS = {"store", "tester"}
 # 開始時の確認リストが未回答の間は、何より先にそれを答える。画面の「次にすること」と同じ一手。
 INTAKE = {"code": "intake", "title": "最初の質問に答える", "owner": "owner", "state": "ready",
@@ -58,11 +59,20 @@ def journey(phase, steps, non_gating, intake_pending=False):
             if item["state"] != "complete" and item.get("check_category") not in non_gating:
                 remaining.setdefault(stage_of(phase, item), []).append(item)
     current, chosen = order[-1], None
-    if intake_pending and not finished:
+    lead = steps[0]
+    in_store = lead["code"] in IN_STORE and lead["state"] != "complete"
+    if intake_pending and not finished and not in_store:
         current, chosen = "setup", INTAKE
     elif remaining:
-        held = stage_of(phase, steps[0]) if steps[0]["code"] in IN_STORE else None
-        current = held or next(key for key in order if key in remaining)
+        earliest = next(key for key in order if key in remaining)
+        if lead["code"] == "review_feedback":
+            # 却下は、手前の段階に止まっている工程（指摘に関係しうる観測済みの問題）があればそこへ戻し、なければ審査に置く。
+            current = next((key for key in order if any(item["state"] == "blocked" for item in remaining.get(key, []))),
+                           stage_of(phase, lead))
+        else:
+            current = stage_of(phase, lead) if in_store else earliest
+        if current not in remaining:
+            current = earliest
         chosen = min(remaining[current], key=priority)
     owner = chosen["owner"] if chosen else "none"
     position = ("done" if not chosen else "attention" if chosen["state"] == "blocked"

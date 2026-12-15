@@ -75,6 +75,23 @@ class JourneyTest(unittest.TestCase):
         done = journey("production", [step("complete", "none", "complete")], NON_GATING, True)
         self.assertEqual((done["current"], done["next"]), ("publish", None))
 
+    def test_store_result_comes_before_the_unanswered_intake(self):
+        # ストアが版を持っている間は、発射台と同じ先頭の工程が現在地になる（試運転で「審査中なのに最初の質問」と出た不具合）。
+        cases = ((step("review", "store"), "review", "waiting"),
+                 (step("approval", "owner", command=["approval-packet", "x", "--action", "publish"]), "publish", "current"),
+                 (step("publication", "ai", "ready"), "publish", "current"),
+                 (step("review_feedback", state="blocked"), "review", "attention"))
+        for lead, stage, position in cases:
+            result = journey("production", [lead, step("metadata"), step("source", "ai", "ready")], NON_GATING, True)
+            self.assertEqual((result["current"], result["next"]["code"]), (stage, lead["code"]), lead["code"])
+            self.assertEqual(next(item["state"] for item in result["stages"] if item["key"] == stage), position, lead["code"])
+
+    def test_rejection_stays_at_review_when_earlier_work_is_only_unconfirmed(self):
+        # 発射台は却下を NO-GO と言う。手前の段階に止まっている工程がなければ、現在地も審査の要対応に置く。
+        result = journey("production", [step("review_feedback", state="blocked"), step("screenshots"),
+                                        step("source", "ai", "ready")], NON_GATING)
+        self.check(result, "review", "operator", "review_feedback", "done done done done skipped attention upcoming")
+
     def test_next_carries_what_the_screen_needs(self):
         chosen = step("qa", "tester", "blocked", reason="r", resume_when="w", device="Pixel", command=["qa", "x"])
         self.assertEqual(journey("test", [chosen], NON_GATING)["next"],
