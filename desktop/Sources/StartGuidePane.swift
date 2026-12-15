@@ -144,6 +144,7 @@ struct StartGuidePane: View {
             if let error {
                 Text(error).foregroundStyle(Color.danger).font(.callout.bold()).textSelection(.enabled)
                     .accessibilityLabel(error)
+                if DeveloperToolsInstallButton.applies(to: error) { DeveloperToolsInstallButton() }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {

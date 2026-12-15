@@ -71,7 +71,7 @@ final class LaunchTowerBridge: @unchecked Sendable {
     static let interruptedMessage = unknownOutcomeMessage(.interrupted, arguments: [])
 
     /// 配信エンジンを起動できなかったとき。起動していないので、処理は実行されていない。
-    static let launchFailureMessage = "配信エンジンを起動できませんでした。処理は実行していません。Xcodeのコマンドラインツール（/usr/bin/python3）を起動できるか確認してください。"
+    static let launchFailureMessage = "配信エンジンを起動できませんでした。処理は実行していません。Appleの「コマンドライン・デベロッパ・ツール」が入っていないと、この表示になります。「コマンドライン・デベロッパ・ツールを入れる」を押し、入れ終わったらもう一度試してください。"
 
     /// 応答の上限時間。配信エンジン側の上限（ビルド・登録したテスト・撮影は7200秒、Transporterの送信は3600秒）が
     /// 先に切れて結果を記録できるよう、後始末の5分を足す。`resume --run` は、ビルド・テスト・送信を続けて行うことがある。

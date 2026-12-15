@@ -29,6 +29,7 @@ Pick one row. The time shown is for that first step.
 |---|---|---|
 | About to submit, and you can open a terminal | Run the two commands below | 2 minutes |
 | Already rejected | Open [the appeal playbook](docs/MISTAKE-PATTERNS.md#the-appeal-playbook) | 10 minutes |
+| On a Mac and you have never opened a terminal | Download the disk image and follow [the install guide](desktop/INSTALL.md) (Japanese). No terminal, no git | 5 minutes |
 | Not a developer | Open [the checklist](docs/PRE-SUBMISSION-CHECKLIST.md) and do its first two checks | 5 minutes |
 | Using an AI coding tool (Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, Grok, Qwen, Kimi and more), and want this on every submit | Go to [the install](#install-it-into-your-ai-coding-tool) | 1 minute |
 
