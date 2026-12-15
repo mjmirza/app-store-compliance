@@ -19,7 +19,7 @@ import device_capture
 import device_import
 import no_alpha
 from assets import inspect_png
-from storegate import database, execute
+from launchtower import database, execute
 from test_android_capture import ADB, APP, BASE, EMULATOR, OUT, ROOMY, TOOL, FakeAdb, Folders, running_server
 
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -526,10 +526,10 @@ class CommandTests(Folders):
 class CliTests(unittest.TestCase):
     def run_cli(self, *args):
         with tempfile.TemporaryDirectory() as directory:
-            env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
+            env = {**os.environ, "LAUNCHTOWER_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
                    "ANDROID_SDK_ROOT": "", "HOME": directory}
             args = [str(Path(directory) / "out") if arg == OUT else arg for arg in args]
-            done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("storegate.py")), "device-capture", *args],
+            done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("launchtower.py")), "device-capture", *args],
                                   capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, done.stdout + done.stderr
 

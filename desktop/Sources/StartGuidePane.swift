@@ -307,21 +307,21 @@ struct StartGuidePane: View {
         switch report.state {
         case "in_progress" where report.round?.questions.contains(where: { $0.key == "repo" }) == true:
             Button("アプリのフォルダを選ぶ…") { chooseFolder() }
-                .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+                .buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
         case "in_progress":
             Button("保存して次へ") { run(["--answers-json", encodedAnswers()]) }
-                .buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy || encodedAnswers() == "{}")
+                .buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy || encodedAnswers() == "{}")
         case "review":
             Button("この内容で進める") {
                 let changed = encodedAnswers()
                 run(["--adopt-proposal"] + (changed == "{}" ? [] : ["--answers-json", changed]))
             }
-            .buttonStyle(.borderedProminent).tint(.storeGateFill)
+            .buttonStyle(.borderedProminent).tint(.launchTowerFill)
             .disabled(busy || !StartGuideAnswers.blanked(answers, keys: (report.proposal ?? []).map(\.key)).isEmpty)
         case "ready":
-            Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+            Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
         case "files_ready":
-            Button("このMacに追加") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.storeGateFill).disabled(busy)
+            Button("このMacに追加") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
         default:
             EmptyView()
         }
@@ -423,7 +423,7 @@ struct StartGuidePane: View {
         busy = true
         error = nil
         let script = Bundle.main.resourceURL?
-            .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
+            .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
         let folder = workspace.path
         Task {
             defer { busy = false }
@@ -432,7 +432,7 @@ struct StartGuidePane: View {
             do {
                 data = try await Task.detached { try Self.call(script, folder, command) }.value
             } catch {
-                self.error = StoreGateBridge.launchFailureMessage
+                self.error = LaunchTowerBridge.launchFailureMessage
                 return
             }
             do {
@@ -450,12 +450,12 @@ struct StartGuidePane: View {
                 editing = []
                 if value.state == "registered" { finished() }
             } catch {
-                self.error = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: command)
+                self.error = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: command)
             }
         }
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String]) throws -> Data {
-        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments)
+        try LaunchTowerBridge.shared.call(script: script, workspace: folder, arguments: arguments)
     }
 }

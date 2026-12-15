@@ -1259,22 +1259,25 @@ donation_link_location() {
 }
 
 # A finding someone reviewed can be held until a date with a Fleet Sweep waiver (docs/FLEET-SWEEP.md). The ledger is
-# named by STOREGATE_WAIVERS, the app by STOREGATE_WAIVER_APP (the project folder's name by default), and
+# named by LAUNCHTOWER_WAIVERS, the app by LAUNCHTOWER_WAIVER_APP (the project folder's name by default), and
 # scripts/guard-context.py applies Fleet Sweep's own rules: every field filled in, at most 180 days, two waivers for
 # one finding cancel out. A waiver matches the severity, id and file. line exactly, so a moved or changed finding
 # is reported again. A held finding is listed, never counted, and never makes an incomplete scan complete.
 WAIVER_ROWS=""; WAIVER_USED=""; F_WAIVED=()
+# The earlier names STOREGATE_WAIVERS and STOREGATE_WAIVER_APP still work while LAUNCHTOWER_* is unset or empty.
 load_waivers() {
-  [ -n "${STOREGATE_WAIVERS:-}" ] || return 0
-  local helper rows app="${STOREGATE_WAIVER_APP:-${PROJECT_ROOT##*/}}"
+  LAUNCHTOWER_WAIVERS="${LAUNCHTOWER_WAIVERS:-${STOREGATE_WAIVERS:-}}"
+  LAUNCHTOWER_WAIVER_APP="${LAUNCHTOWER_WAIVER_APP:-${STOREGATE_WAIVER_APP:-}}"
+  [ -n "${LAUNCHTOWER_WAIVERS:-}" ] || return 0
+  local helper rows app="${LAUNCHTOWER_WAIVER_APP:-${PROJECT_ROOT##*/}}"
   helper="$(resolve_helper guard-context.py || true)"
   if [ -z "$helper" ] || ! tool_ok python3 -c pass; then
-    echo "Waivers. $STOREGATE_WAIVERS was not read, scripts/guard-context.py or Python 3 is missing, so no finding is held."
+    echo "Waivers. $LAUNCHTOWER_WAIVERS was not read, scripts/guard-context.py or Python 3 is missing, so no finding is held."
     return 0
   fi
-  rows="$(python3 "$helper" waivers "$STOREGATE_WAIVERS" "$app" 2>/dev/null)"
+  rows="$(python3 "$helper" waivers "$LAUNCHTOWER_WAIVERS" "$app" 2>/dev/null)"
   WAIVER_ROWS="$(awk -F '\t' '$1 == "ok" && NF == 6' <<< "$rows")"
-  echo "Waivers. $(grep -c . <<< "$WAIVER_ROWS") usable for app $app in $STOREGATE_WAIVERS"
+  echo "Waivers. $(grep -c . <<< "$WAIVER_ROWS") usable for app $app in $LAUNCHTOWER_WAIVERS"
   awk -F '\t' '$1 == "problem" { print "Waiver not applied. " $2 }' <<< "$rows"
 }
 waived() {  # waived severity id file. 0 and the hold recorded when a usable waiver names exactly this finding
@@ -1947,7 +1950,7 @@ PBXPY
             LEDGER_ROW="$(python3 "$CONTEXT_HELPER" ledger "$manifest" 2>/dev/null | awk -F '\t' '$1 == "declared" && NF == 3 { print $2 "\t" $3; exit }')"
           fi
           if [ -n "$LEDGER_ROW" ]; then
-            finding high "$id" "$msg Launch Tower profile ${LEDGER_ROW%%$'\t'*} declares this key removed at packaging (${LEDGER_ROW#*$'\t'}), not yet checked in a signed IPA." "Build the signed IPA and run python3 delivery/storegate.py resume ${LEDGER_ROW%%$'\t'*} --prepare, which compares the packaged manifest with this file minus the empty key (TN3181). Reference. https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest"
+            finding high "$id" "$msg Launch Tower profile ${LEDGER_ROW%%$'\t'*} declares this key removed at packaging (${LEDGER_ROW#*$'\t'}), not yet checked in a signed IPA." "Build the signed IPA and run python3 delivery/launchtower.py resume ${LEDGER_ROW%%$'\t'*} --prepare, which compares the packaged manifest with this file minus the empty key (TN3181). Reference. https://developer.apple.com/documentation/technotes/tn3181-debugging-invalid-privacy-manifest"
             continue
           fi
           finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files"

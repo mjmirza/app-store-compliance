@@ -11,7 +11,7 @@ import play_account
 import start
 from intake import REGULATED
 
-CLI = str(Path(__file__).with_name("storegate.py"))
+CLI = str(Path(__file__).with_name("launchtower.py"))
 
 
 class AssessTests(unittest.TestCase):

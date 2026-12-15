@@ -23,7 +23,7 @@ import device_capture
 import play_sizes
 from android_capture import allowed_shape, valid_package, valid_serial
 from assets import inspect_images
-from storegate import database, execute
+from launchtower import database, execute
 
 PNG = b"\x89PNG\r\n\x1a\n"
 ADB = "/fake/sdk/platform-tools/adb"
@@ -2522,10 +2522,10 @@ class CliTests(unittest.TestCase):
     """The real command line, with adb left alone: every case here stops before adb is called."""
     def run_cli(self, *args):
         with tempfile.TemporaryDirectory() as directory:
-            env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
+            env = {**os.environ, "LAUNCHTOWER_WORKSPACE_DIR": str(Path(directory) / "ws"), "ANDROID_HOME": str(Path(directory) / "none"),
                    "ANDROID_SDK_ROOT": "", "HOME": directory}
             args = [str(Path(directory) / "out") if arg == OUT else arg for arg in args]
-            done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("storegate.py")), "device-capture", *args],
+            done = subprocess.run([sys.executable, str(Path(android_capture.__file__).with_name("launchtower.py")), "device-capture", *args],
                                   capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, done.stdout + done.stderr
 

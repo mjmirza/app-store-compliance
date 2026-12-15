@@ -12,7 +12,7 @@ from unittest.mock import patch
 import start as guide
 from assets import inspect_images
 from intake import checklist, identity
-from storegate import apple_answers, database, execute, fetch, save_config, snapshot
+from launchtower import apple_answers, database, execute, fetch, save_config, snapshot
 
 ROUNDS_BY_KEY = __import__("start").FIELDS
 
@@ -25,7 +25,7 @@ class StartTests(unittest.TestCase):
         self.folder = root / "workspace"
         self.repo = root / "app"
         self.repo.mkdir()
-        for name in ("storegate.device_inventory",):
+        for name in ("launchtower.device_inventory",):
             patcher = patch(name, return_value=None)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -475,13 +475,13 @@ class StartTests(unittest.TestCase):
 
     def test_a_review_sign_in_gets_a_route_per_store_and_no_value_is_asked(self):
         plain = " ".join(step["text"] for step in self.answer_all()["procedures"])
-        self.assertNotIn("STOREGATE_REVIEW_SIGNIN_NAME", plain)
-        self.assertNotIn("STOREGATE_REVIEW_CONTACT_FIRST_NAME", plain)
+        self.assertNotIn("LAUNCHTOWER_REVIEW_SIGNIN_NAME", plain)
+        self.assertNotIn("LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME", plain)
         report = self.answer_all(app_access="required", contact_public="shared", contact_private="same", contact_ready="ready")
-        self.assertTrue(any("STOREGATE_REVIEW_CONTACT_FIRST_NAME" in step["text"] for step in report["procedures"]))
+        self.assertTrue(any("LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME" in step["text"] for step in report["procedures"]))
         steps = report["procedures"]
         self.assertTrue(any(step["who"] == "person" and "審査用のアカウントを用意" in step["text"] for step in steps))
-        apple = next(step for step in steps if "STOREGATE_REVIEW_SIGNIN_NAME" in step["text"])
+        apple = next(step for step in steps if "LAUNCHTOWER_REVIEW_SIGNIN_NAME" in step["text"])
         self.assertIn("パスワードは送るだけで読み戻さない", apple["text"])
         play = next(step for step in steps if "Sign-in details" in step["text"])
         self.assertEqual(("browser", "https://support.google.com/googleplay/android-developer/answer/15748846"),
@@ -558,7 +558,7 @@ class StartTests(unittest.TestCase):
                                             ("simple-timer/ios/1.0.0/1/production",)).fetchone()["data"])
             profile = json.loads(db.execute("SELECT data FROM profiles").fetchone()["data"])
             self.assertEqual(str((folder / "listing/ios").resolve()), release["metadata"])
-            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
+            with patch("launchtower.git_source", return_value="src"), patch("launchtower.declaration_source", return_value="src"):
                 checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
         self.assertEqual("pending", checks["screenshots"]["state"])
         self.assertIn("image-manifest.json", checks["screenshots"]["message"])
@@ -591,7 +591,7 @@ class StartTests(unittest.TestCase):
                 release["intake"] = {"identity": identity(target), "answers": answers, "submitted": answers}
             images, problems = inspect_images(release["pack"], platform, target["locales"], target["locales"][0],
                                               target.get("slots", {}))
-            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
+            with patch("launchtower.git_source", return_value="src"), patch("launchtower.declaration_source", return_value="src"):
                 check = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}["screenshots"]
         return images, problems, check
 
@@ -679,7 +679,7 @@ class StartTests(unittest.TestCase):
             fields = {item["key"]: item for item in checklist(release, target)["fields"]}
             self.assertEqual(("no", "prefilled"), (fields["ads"]["value"], fields["ads"]["state"]))
             self.assertEqual("missing", fields["ugc"]["state"])
-            with patch("storegate.git_source", return_value="src"), patch("storegate.declaration_source", return_value="src"):
+            with patch("launchtower.git_source", return_value="src"), patch("launchtower.declaration_source", return_value="src"):
                 checks = {item["name"]: item for item in snapshot(db, profile, release)[0]["checks"]}
             self.assertIn("ユーザーが投稿・共有する内容", checks["intake_production"]["message"])
             self.assertNotIn("広告", checks["intake_production"]["message"])

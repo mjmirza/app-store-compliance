@@ -712,14 +712,14 @@ def procedures(values):
             steps.append((BROWSER, "Play Console の Store settings > Store listing contact details に、サポートメールを入力する（ストアに表示される）", PLAY_SUPPORT))
         if {"ios", "macos"} & set(platforms):
             steps.append((BROWSER, "App Store Connect の App Review 情報に、連絡先の氏名・メール・電話（+国番号つき）を入力する。審査提出の前。"
-                          "認証ランナーから STOREGATE_REVIEW_CONTACT_FIRST_NAME・LAST_NAME・PHONE・EMAIL を渡せば、"
+                          "認証ランナーから LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME・LAST_NAME・PHONE・EMAIL を渡せば、"
                           "`draft` と `review-contact` がAPIで保存して読み戻す（値は保存しない）", APPLE_REVIEW))
     if values.get("app_access") == "required":
         steps.append((PERSON, "審査用のアカウントを用意する（審査中に失効しないもの。2段階認証を審査で避けられること）。"
                       "ユーザー名とパスワードは、質問票・ファイル・ログ・コミット・PRに書かず、Launch Towerにも保存しない", ""))
         if {"ios", "macos"} & set(platforms):
             steps.append((BROWSER, "App Store Connect の App Review 情報の Sign-in required に、審査用アカウントを入れる。"
-                          "認証ランナーから STOREGATE_REVIEW_SIGNIN_NAME・STOREGATE_REVIEW_SIGNIN_PASSWORD を渡せば、"
+                          "認証ランナーから LAUNCHTOWER_REVIEW_SIGNIN_NAME・LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD を渡せば、"
                           "`draft` と `review-signin` がAPIで保存する（ユーザー名は読み戻す。パスワードは送るだけで読み戻さない）", APPLE_REVIEW))
         if "android" in platforms:
             steps.append((BROWSER, "Play Console の App content > App access の Sign-in details に、審査用アカウントと英語の手順を入力する"

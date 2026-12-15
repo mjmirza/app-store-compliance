@@ -2,7 +2,8 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-build="${STOREGATE_DESKTOP_BUILD_DIR:-$here/.build}"
+# 旧名 STOREGATE_DESKTOP_BUILD_DIR・STOREGATE_SWIFT_JOBS も、新しい名前が未設定のあいだは読む。
+build="${LAUNCHTOWER_DESKTOP_BUILD_DIR:-${STOREGATE_DESKTOP_BUILD_DIR:-$here/.build}}"
 bundle="$build/Launch Tower.app"
 repo="$(dirname "$here")"
 mkdir -p "$build/ModuleCache"
@@ -10,7 +11,7 @@ sdk="$(xcrun --sdk macosx --show-sdk-path)"
 arch="$(uname -m)"
 
 swift_build() {
-  local jobs="${STOREGATE_SWIFT_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
+  local jobs="${LAUNCHTOWER_SWIFT_JOBS:-${STOREGATE_SWIFT_JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || echo 4)}}"
   xcrun --sdk macosx swiftc -j "$jobs" \
     -swift-version 6 -target "$arch-apple-macosx14.0" -sdk "$sdk" \
     -module-cache-path "$build/ModuleCache" "$@"
@@ -32,12 +33,12 @@ sync_files_to_dir() {
 }
 
 build_icon() {
-  local icns="$bundle/Contents/Resources/StoreGate.icns"
+  local icns="$bundle/Contents/Resources/LaunchTower.icns"
   local source="$here/Resources/AppIcon.png"
   if [[ -f "$icns" && "$icns" -nt "$source" ]]; then
     return 0
   fi
-  local iconset="$build/StoreGate.iconset"
+  local iconset="$build/LaunchTower.iconset"
   local size retina
   mkdir -p "$iconset"
   for size in 16 32 128 256 512; do
@@ -55,14 +56,16 @@ build_app() {
   if [[ "${1:-}" == "--release" ]]; then
     swift_flags=(-O -whole-module-optimization)
   fi
-  swift_build ${swift_flags[@]+"${swift_flags[@]}"} "$here/Sources/"*.swift -o "$build/StoreGate"
+  swift_build ${swift_flags[@]+"${swift_flags[@]}"} "$here/Sources/"*.swift -o "$build/LaunchTower"
   mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
-  resources="$bundle/Contents/Resources/StoreGateTools"
+  # 旧名（StoreGate）で作った実行ファイル・アイコン・同梱フォルダが既存の .app に残っていれば取り除く。
+  rm -rf "$bundle/Contents/MacOS/StoreGate" "$bundle/Contents/Resources/StoreGate.icns" "$bundle/Contents/Resources/StoreGateTools"
+  resources="$bundle/Contents/Resources/LaunchTowerTools"
   mkdir -p "$resources/scripts" "$resources/data" "$resources/delivery" "$resources/agent-os/hooks"
   build_icon
   sync_file "$here/Resources/audit_bridge.py" "$resources/audit_bridge.py"
   sync_files_to_dir "$resources/delivery" \
-    "$repo/delivery/"{storegate,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text,compose,compose_helper,compose_layout,compose_feature,osg_texts}.py
+    "$repo/delivery/"{launchtower,storegate,envnames,assets,builds,stores,apple_assets,apple_results,testing,jdk,preflight,workflow,readback,approval,intake,adb_inventory,requirements,leadtimes,idrules,start,fixplan,appleauth,flight,journey,update,pages,uploads,testers,contacts,listing_copy,regions,products,suggest,screenshot_sizes,app_preview,video_probe,store_lookup,creative_assets,policy_pages,device_capture,png_pixels,store_locales,android_capture,play_sizes,device_import,no_alpha,play_account,health_terms,dependencies,storestate,source_version,locale_check,repo_hints,buildlog,privacy_text,compose,compose_helper,compose_layout,compose_feature,osg_texts}.py
   sync_file "$repo/delivery/compose_render.swift" "$resources/delivery/compose_render.swift"
   local privacy_dst="$bundle/Contents/Resources/PrivacyInfo.xcprivacy"
   if [[ ! -f "$privacy_dst" || "$here/Resources/PrivacyInfo.xcprivacy" -nt "$privacy_dst" ]]; then
@@ -96,7 +99,7 @@ build_app() {
     /usr/bin/plutil -lint "$here/Info.plist"
     cp "$here/Info.plist" "$plist_dst"
   fi
-  mv -f "$build/StoreGate" "$bundle/Contents/MacOS/StoreGate"
+  mv -f "$build/LaunchTower" "$bundle/Contents/MacOS/LaunchTower"
   /usr/bin/codesign --force --sign - "$bundle"
   printf '%s\n' "$bundle"
 }
@@ -117,7 +120,7 @@ case "${1:-}" in
       "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/ReleaseListModel.swift" \
       "$here/Tests/ReleaseListChecks.swift" -o "$build/ReleaseListChecks"
     "$build/ReleaseListChecks"
-    swift_build "$here/Sources/StoreGateBridge.swift" "$here/Sources/ThumbnailCache.swift" \
+    swift_build "$here/Sources/LaunchTowerBridge.swift" "$here/Sources/ThumbnailCache.swift" \
       "$here/Tests/BridgeAndThumbnailChecks.swift" -o "$build/BridgeAndThumbnailChecks"
     "$build/BridgeAndThumbnailChecks"
     swift_build "$here/Sources/DeliveryCommandText.swift" \

@@ -11,7 +11,7 @@ from unittest.mock import patch
 import builds
 import preflight
 from buildlog import BuildLog, KEEP_LOGS, encoded, excerpt, redact, secret_values
-from storegate import database, execute, save_config
+from launchtower import database, execute, save_config
 
 SIGNING_VALUE = "hunter2-signing-value"
 ENV_VALUE = "env-only-value-9f3a"
@@ -209,7 +209,7 @@ class PreflightFailureTests(unittest.TestCase):
 
     def test_a_command_that_cannot_start_or_does_not_finish_is_recorded(self):
         import json
-        from storegate import audit_build_preflight
+        from launchtower import audit_build_preflight
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             profile = {"id": "a", "repo": str(root), "targets": {"ios": {"bundle": "com.example.a", "platform": "ios",
@@ -224,7 +224,7 @@ class PreflightFailureTests(unittest.TestCase):
                                      (subprocess.TimeoutExpired(["./check.sh"], 120, output=f"half {SIGNING_VALUE}".encode()),
                                       "時間内")):
                     with self.subTest(error=type(error).__name__), \
-                         patch("storegate.build_tool_problems", return_value=[]), patch("storegate.run", side_effect=error), \
+                         patch("launchtower.build_tool_problems", return_value=[]), patch("launchtower.run", side_effect=error), \
                          patch.dict(os.environ, {"MY_SIGNING_PASSWORD": SIGNING_VALUE}):
                         audit_build_preflight(db, profile, release, target, "k-" + words, root / "ws")
                         row = db.execute("SELECT state, data FROM evidence WHERE release=? AND name='build_preflight' AND digest=?",
@@ -292,7 +292,7 @@ class BuildFlowTests(unittest.TestCase):
                         "artifact": str(self.repo / "app.aab")}
         self.save()
         jdk = argparse.Namespace(environment=lambda: dict(os.environ))
-        for item in (patch("storegate.resolve_jdk", return_value=jdk),
+        for item in (patch("launchtower.resolve_jdk", return_value=jdk),
                      patch("builds.memory_problem", return_value=None),
                      patch("builds.running_build_problem", return_value=None),
                      patch("preflight.memory_problem", return_value=None),

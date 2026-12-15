@@ -319,7 +319,7 @@ struct SharedDeliveryView: View {
     /// 保存した承認で送る前の確認。
     @State private var storedApproval: StoredApprovalConfirmation?
     /// 実行中の呼び出しを「中止」で止めるための手がかり。
-    @State private var runningControl: StoreGateCallControl?
+    @State private var runningControl: LaunchTowerCallControl?
     @State private var cancelling = false
     /// 実行中に来た一覧の読み直しの予約。
     @State private var listQueue = ListReloadQueue()
@@ -505,7 +505,7 @@ struct SharedDeliveryView: View {
             .buttonStyle(.plain)
             .tag(release.id)
             .contextMenu { rowMenu(id: id, app: release.app) }
-            .storeGateCheckID("release-\(release.id)")
+            .launchTowerCheckID("release-\(release.id)")
         case .project(let project):
             Button { openMac(project.id) } label: {
                 row(id: id, app: project.name, detail: detail(project),
@@ -628,7 +628,7 @@ struct SharedDeliveryView: View {
                 Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
                     .buttonStyle(.borderless)
                     .tint(.secondary)
-                    .storeGateCheckID("journey-toggle")
+                    .launchTowerCheckID("journey-toggle")
                     .frame(maxWidth: .infinity, alignment: .trailing)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 8)
@@ -649,7 +649,7 @@ struct SharedDeliveryView: View {
                                 }
                                 .disabled(cancelling)
                                 .help("実行中の処理を止めます。止めた処理の結果は不明として扱います。")
-                                .storeGateCheckID("operation-cancel")
+                                .launchTowerCheckID("operation-cancel")
                             }
                         }
                     }
@@ -669,7 +669,7 @@ struct SharedDeliveryView: View {
                             listUnavailable(reason)
                         case .empty:
                             Text("発射台は、まだ空いています").font(.title2.bold())
-                                .storeGateCheckID("list-empty")
+                                .launchTowerCheckID("list-empty")
                             Text("アプリを追加すると、乗組員であるあなたのアプリを乗せたロケットが発射台に立ちます。いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
                                 .foregroundStyle(Color.subtle)
                             LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
@@ -772,7 +772,7 @@ struct SharedDeliveryView: View {
                     Button("この内容で実行") {
                         pending = nil
                         perform(item.arguments + ["--approve", item.digest])
-                    }.buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    }.buttonStyle(.borderedProminent).tint(.launchTowerFill)
                 }
             }
             .padding(22)
@@ -807,7 +807,7 @@ struct SharedDeliveryView: View {
                         perform(["attest", selectedID, evidenceCheck, "--note=\(evidenceNote)"] + scope)
                         showEvidence = false
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(evidenceNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
@@ -840,7 +840,7 @@ struct SharedDeliveryView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .storeGateCheckID("preflight-content")
+                    .launchTowerCheckID("preflight-content")
                 }
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("確認中") }
                 if let error = preflightError { Text(error).foregroundStyle(Color.danger) }
@@ -852,7 +852,7 @@ struct SharedDeliveryView: View {
                     }
                     Spacer()
                     Button("閉じる") { showPreflight = false }.keyboardShortcut(.cancelAction)
-                        .storeGateCheckID("release-sheet-close")
+                        .launchTowerCheckID("release-sheet-close")
                 }
             }
             .padding(22)
@@ -886,7 +886,7 @@ struct SharedDeliveryView: View {
                                      "--version=\(appVersion)", "--build=\(appBuild)", "--note=\(appEvidence)"])
                         }
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(([deviceAlias] + (deviceMode == "connected" ? [deviceIdentifier] : [appVersion, appBuild, appEvidence]))
                         .contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
@@ -914,7 +914,7 @@ struct SharedDeliveryView: View {
                         perform(["review-finding", item.release, item.id, "--outcome", findingOutcome,
                                  "--note=\(findingReason)", "--evidence=\(findingEvidence)"])
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled([findingOutcome, findingReason, findingEvidence].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                 }
             }
@@ -939,16 +939,16 @@ struct SharedDeliveryView: View {
                         VStack(alignment: .leading, spacing: 12) { ApprovalPacketBody(packet: packetReport) }
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .storeGateCheckID("packet-content")
+                    .launchTowerCheckID("packet-content")
                 }
                 if let packetError { Text(packetError).foregroundStyle(Color.danger) }
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("確認票を作成中") }
                 HStack {
                     Button("次回と比べるために今の内容を保存") { loadPacket(baseline: true) }
                         .disabled(busy || packetReport == nil)
-                        .storeGateCheckID("packet-baseline")
+                        .launchTowerCheckID("packet-baseline")
                     Spacer()
-                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).storeGateCheckID("release-sheet-close")
+                    Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).launchTowerCheckID("release-sheet-close")
                 }
             }
             .padding(22)
@@ -1017,7 +1017,7 @@ struct SharedDeliveryView: View {
     @ViewBuilder private func details(_ release: SharedRelease) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(aliases[release.id] ?? release.app).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                .storeGateCheckID("release-detail-\(release.id)")
+                .launchTowerCheckID("release-detail-\(release.id)")
             Button("別名を付ける…", systemImage: "pencil") { aliasTarget = AliasTarget(id: release.id, name: release.app) }
                 .labelStyle(SquareIconLabel()).buttonStyle(.borderless).help("別名を付ける")
         }
@@ -1041,7 +1041,7 @@ struct SharedDeliveryView: View {
         nextAction(release, phase: phase, step: nextStep, askIntake: askIntake)
             .jumpHighlight(highlighted == "section-next")
             .id("section-next")
-            .storeGateCheckID("section-next")
+            .launchTowerCheckID("section-next")
         DisclosureGroup("詳細と操作", isExpanded: $showDetails) {
             VStack(alignment: .leading, spacing: 18) {
                 moreDetails(release, phase: phase, steps: steps)
@@ -1049,7 +1049,7 @@ struct SharedDeliveryView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 12)
         }
-        .storeGateCheckID("release-details")
+        .launchTowerCheckID("release-details")
     }
 
     /// The one thing to do now. Everything else lives under 詳細と操作.
@@ -1059,15 +1059,15 @@ struct SharedDeliveryView: View {
         WorkCard(title: finished ? "状況" : "次にすること") {
             if finished {
                 Text(phase == "production" ? "本番配信は完了しています" : "テスト配信は完了しています").font(.title3.bold())
-                    .storeGateCheckID("next-finished")
+                    .launchTowerCheckID("next-finished")
             } else if askIntake, let intake = release.intake {
                 Text("最初の質問に答える").font(.title3.bold())
                 Button("質問に答える…") { openIntake(intake, release: release) }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill).controlSize(.large)
-                    .storeGateCheckID("intake-edit")
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill).controlSize(.large)
+                    .launchTowerCheckID("intake-edit")
             } else if let step {
                 Text([stepTitle(step), step.device].compactMap { $0 }.joined(separator: " · ")).font(.title3.bold())
-                    .storeGateCheckID("next-title-\(step.id)")
+                    .launchTowerCheckID("next-title-\(step.id)")
                 Text(step.reason).foregroundStyle(Color.subtle).textSelection(.enabled)
                     .lineLimit(showFullReason ? nil : 3)
                 if step.reason.count > 120 || step.reason.split(separator: "\n").count > 3 {
@@ -1111,14 +1111,14 @@ struct SharedDeliveryView: View {
                 Button("内容を確認…") { openPacket(release, action: command.last ?? "submit") }
             } else if ["source", "metadata", "screenshots", "artifact", "build_preflight", "conditions", "local_audits"].contains(step.code) {
                 Button("自動チェックを実行") { perform(["prepare", release.id]) }
-                    .storeGateCheckID("resume-run")
+                    .launchTowerCheckID("resume-run")
             } else if ["account", "device", "declarations", "checklist", "storefront"].contains(step.code) {
                 Button("確認結果を記録…") { openEvidence(step.code) }
             } else if step.code == "publication", !release.publicationRegions.isEmpty {
                 Button("確認結果を記録…") { openEvidence("publication") }
             } else if phase == "test", let stage = TestStage(rawValue: step.code), stage != .distribution, release.testing != nil {
                 Button("結果を記録…") { testEntry = TestEntryTarget(release: release.id, stage: stage, device: step.device) }
-                    .storeGateCheckID("next-record")
+                    .launchTowerCheckID("next-record")
             } else if let phase, ["device_identity", "device_mismatch", "running_app_mismatch"].contains(step.code), release.platform != "macos" {
                 Button("端末のバージョンを確認…") {
                     openDeviceRead(release, phase: phase, device: step.device ?? "",
@@ -1137,7 +1137,7 @@ struct SharedDeliveryView: View {
                 Button("詳細と操作を開く") { showDetails = true }
             }
         }
-        .buttonStyle(.borderedProminent).tint(.storeGateFill)
+        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
         .controlSize(.large)
     }
 
@@ -1195,7 +1195,7 @@ struct SharedDeliveryView: View {
                 .id(release.id)
                 .jumpHighlight(highlighted == "section-test")
                 .id("section-test")
-                .storeGateCheckID("section-test")
+                .launchTowerCheckID("section-test")
         }
         Divider()
         detailSection("ストアと端末の状態", id: "section-store") {
@@ -1208,7 +1208,7 @@ struct SharedDeliveryView: View {
                 Button("アプリをビルド") { perform(["build", release.id]) }
                 if release.track == "production" {
                     Button("本番の確認票…") { openPacket(release, action: "submit") }
-                        .storeGateCheckID("approval-packet")
+                        .launchTowerCheckID("approval-packet")
                 }
                 releaseMenu(release)
             }
@@ -1226,7 +1226,7 @@ struct SharedDeliveryView: View {
             HStack {
                 if let intake = release.intake, intake.saved_at != nil {
                     Button("最初の質問の回答を編集…") { openIntake(intake, release: release) }
-                        .storeGateCheckID("intake-edit")
+                        .launchTowerCheckID("intake-edit")
                 }
                 Button("ストア側のIDを登録…") {
                     if let app = release.id.split(separator: "/").first { storeIdsApp = StoreIdsTarget(id: String(app)) }
@@ -1244,7 +1244,7 @@ struct SharedDeliveryView: View {
                 Button("自動チェックをやり直す") { perform(["prepare", release.id]) }
                 Button("確認結果を記録…") { openEvidence("account") }
                 Button("始める前の確認…") { openPreflight(release) }
-                    .storeGateCheckID("preflight-open")
+                    .launchTowerCheckID("preflight-open")
             }
             .disabled(busy)
             let earlyChecks = (release.start_checks ?? []).filter {
@@ -1286,7 +1286,7 @@ struct SharedDeliveryView: View {
     private func detailSection(_ title: String, id: String? = nil, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let id {
-                Text(title).font(.headline).accessibilityAddTraits(.isHeader).id(id).storeGateCheckID(id)
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader).id(id).launchTowerCheckID(id)
             } else {
                 Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             }
@@ -1417,7 +1417,7 @@ struct SharedDeliveryView: View {
                 }
             }
         }
-        .storeGateCheckID("store-conditions")
+        .launchTowerCheckID("store-conditions")
     }
 
     private func conditionRow(_ title: String, _ value: String, _ source: URL?, _ date: String?, _ unavailable: String?) -> some View {
@@ -1455,13 +1455,13 @@ struct SharedDeliveryView: View {
         Label("アプリ一覧を読み込めません", systemImage: "exclamationmark.triangle")
             .font(.title2.bold())
             .accessibilityAddTraits(.isHeader)
-            .storeGateCheckID("list-unavailable")
+            .launchTowerCheckID("list-unavailable")
         Text(reason).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         Text("読み込みに失敗しても、保存したデータは消していません。").foregroundStyle(Color.subtle)
         Button("読み込みを再試行", systemImage: "arrow.clockwise") { perform(["list"]) }
-            .buttonStyle(.borderedProminent).tint(.storeGateFill)
+            .buttonStyle(.borderedProminent).tint(.launchTowerFill)
             .disabled(busy)
-            .storeGateCheckID("list-retry")
+            .launchTowerCheckID("list-retry")
     }
 
     /// 一覧の読み込みに失敗した。案件が手元にあれば残して知らせ、なければ理由は中央の表示だけに出す。
@@ -1482,7 +1482,7 @@ struct SharedDeliveryView: View {
         busy = true
         message = nil
         buildLog = nil
-        let control = StoreGateCallControl()
+        let control = LaunchTowerCallControl()
         runningControl = control
         cancelling = false
         var running = JourneyActivity(arguments: arguments)
@@ -1495,7 +1495,7 @@ struct SharedDeliveryView: View {
         if checkingPreflight { preflightError = nil }
         if checkingPacket { packetError = nil }
         let script = Bundle.main.resourceURL?
-            .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
+            .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
         let folder = workspace.path
         Task {
             // 途中で抜けた場合も含め、成否が分からないままの「実行中」を残さない。
@@ -1613,7 +1613,7 @@ struct SharedDeliveryView: View {
                         listedStamp = WorkspaceDatabaseStamp.read(workspace: workspace)
                     } else {
                         listFailed(decoded.error
-                            ?? StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: arguments))
+                            ?? LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: arguments))
                     }
                 } else if oneRelease,
                           let index = releases.firstIndex(where: { $0.id == arguments[1] }),
@@ -1664,8 +1664,8 @@ struct SharedDeliveryView: View {
                 outcome = .failed
                 // 起動できなかった（実行していない）のか、動いたが応答を読めなかった（結果が分からない）のかを分けて伝える。
                 let error = (error as? EngineFailure) == .launch
-                    ? StoreGateBridge.launchFailureMessage
-                    : StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: arguments)
+                    ? LaunchTowerBridge.launchFailureMessage
+                    : LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: arguments)
                 if savingIntake {
                     intakeError = error
                 } else if checkingPreflight {
@@ -1695,7 +1695,7 @@ struct SharedDeliveryView: View {
         }
         busy = true
         let script = Bundle.main.resourceURL?
-            .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
+            .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
         let folder = workspace.path
         Task {
             defer {
@@ -1735,8 +1735,8 @@ struct SharedDeliveryView: View {
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String],
-                                         control: StoreGateCallControl? = nil) throws -> Data {
-        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control)
+                                         control: LaunchTowerCallControl? = nil) throws -> Data {
+        try LaunchTowerBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control)
     }
 
     private struct ListFailure: Error {
@@ -1747,12 +1747,12 @@ struct SharedDeliveryView: View {
     private nonisolated static func readList(_ script: String, _ folder: String) async -> Result<[SharedRelease], ListFailure> {
         await Task.detached { () -> Result<[SharedRelease], ListFailure> in
             guard let data = try? call(script, folder, ["list"]) else {
-                return .failure(ListFailure(reason: StoreGateBridge.launchFailureMessage))
+                return .failure(ListFailure(reason: LaunchTowerBridge.launchFailureMessage))
             }
             let response = try? JSONDecoder().decode(SharedResponse.self, from: data)
             if let response, response.error == nil, let releases = response.releases { return .success(releases) }
             return .failure(ListFailure(reason: response?.error
-                ?? StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])))
+                ?? LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])))
         }.value
     }
 }

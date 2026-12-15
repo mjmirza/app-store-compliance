@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import update as updating
-from storegate import database, execute, fetch
+from launchtower import database, execute, fetch
 
 PLIST = "<plist><dict>{}</dict></plist>"
 HEALTH = "<key>NSHealthShareUsageDescription</key><string>a</string>"
@@ -29,7 +29,7 @@ class UpdateTests(unittest.TestCase):
         self.git("init", "-q")
         self.commit("published")
         self.git("tag", "v1.0")
-        for name, replacement in (("storegate.device_inventory", None), ("storegate.audit", None)):
+        for name, replacement in (("launchtower.device_inventory", None), ("launchtower.audit", None)):
             patcher = patch(name, return_value=replacement)
             self.audit = patcher.start()
             self.addCleanup(patcher.stop)
@@ -157,7 +157,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_all_items_resolved_passes_and_a_source_change_reopens_source_items(self):
         report = self.adopt(published_ref=None)
-        with patch("storegate.artifact_status", return_value={"name": "artifact", "state": "pass", "sha256": "a" * 64,
+        with patch("launchtower.artifact_status", return_value={"name": "artifact", "state": "pass", "sha256": "a" * 64,
                                                             "message": "ok", "sdk": None}):
             for identifier in self.rows(report):
                 if identifier == "store.listing_text":

@@ -13,7 +13,7 @@ from unittest.mock import call, patch
 
 import device_capture
 from device_capture import TIDY, XCRUN, booted_devices, check_out, next_name, shot, simctl, status_bar_is_clear
-from storegate import database, execute
+from launchtower import database, execute
 
 PNG = b"\x89PNG\r\n\x1a\n"
 UDID = "0A1B2C3D-4E5F-6789-ABCD-EF0123456789"
@@ -2347,8 +2347,8 @@ class CliTests(unittest.TestCase):
         import os
         import sys
         with tempfile.TemporaryDirectory() as directory:
-            env = {**os.environ, "STOREGATE_WORKSPACE_DIR": str(Path(directory) / "ws")}
-            done = subprocess.run([sys.executable, str(Path(device_capture.__file__).with_name("storegate.py")), "device-capture", "shot",
+            env = {**os.environ, "LAUNCHTOWER_WORKSPACE_DIR": str(Path(directory) / "ws")}
+            done = subprocess.run([sys.executable, str(Path(device_capture.__file__).with_name("launchtower.py")), "device-capture", "shot",
                                    "--device", UDID, "--out", str(Path(directory) / "out"), *args],
                                   capture_output=True, encoding="utf-8", env=env, timeout=60, stdin=subprocess.DEVNULL)
         return done.returncode, done.stdout + done.stderr

@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 from builds import declaration_source, git_source
 from readback import android_app, device_readback
-from storegate import (GUARD_RULES, ROOT, audit_metadata, context_keys, database, execute, observe, record, rule_digests,
+from launchtower import (GUARD_RULES, ROOT, audit_metadata, context_keys, database, execute, observe, record, rule_digests,
                        save_config, save_operation, snapshot, submit_with_saved_approval)
 from stores import Apple
 
@@ -63,14 +63,14 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(self.resume(release)["state"], "complete")
         result = {"source": "adb", "outcome": "mismatch", "version": "1.0.11", "build": "107",
                   "message": "Wrong version"}
-        with patch("storegate.device_readback", return_value=result) as inspect:
+        with patch("launchtower.device_readback", return_value=result) as inspect:
             resumed = self.resume(release, device="Phone", device_id="fixture-serial")
             inspect.assert_called_once_with(self.profile["targets"]["android"], release, "fixture-serial")
         self.assertEqual(resumed["steps"][0]["code"], "device_mismatch")
         self.assertNotIn("fixture-serial", json.dumps(resumed))
         self.assertIn("observed_at", resumed["readbacks"]["devices"]["Phone"])
         failure = {"source": "adb", "outcome": "unconfirmed", "message": "Disconnected"}
-        with patch("storegate.device_readback", return_value=failure):
+        with patch("launchtower.device_readback", return_value=failure):
             retry = self.resume(release, device="Phone", device_id="fixture-serial")
         self.assertEqual(retry["steps"][0]["code"], "device_mismatch")
         self.assertEqual(retry["readbacks"]["history"][0]["outcome"], "unconfirmed")
@@ -79,11 +79,11 @@ class ResumeTests(unittest.TestCase):
 
     def test_resume_continues_after_failed_store_and_local_checks(self):
         release = self.release(metadata=str(self.folder))
-        with patch("storegate.store_readback", return_value={"source": "app_store_connect_api", "outcome": "unconfirmed",
+        with patch("launchtower.store_readback", return_value={"source": "app_store_connect_api", "outcome": "unconfirmed",
                                                              "message": "denied"}), \
-             patch("storegate.device_readback", return_value={"source": "devicectl", "outcome": "matches"}), \
-             patch("storegate.audit_source", side_effect=subprocess.TimeoutExpired("fixture", 10)) as source, \
-             patch("storegate.audit_metadata") as metadata, patch("storegate.audit") as project:
+             patch("launchtower.device_readback", return_value={"source": "devicectl", "outcome": "matches"}), \
+             patch("launchtower.audit_source", side_effect=subprocess.TimeoutExpired("fixture", 10)) as source, \
+             patch("launchtower.audit_metadata") as metadata, patch("launchtower.audit") as project:
             resumed = self.resume(release, store=True, prepare=True, device="Phone", device_id="fixture-a")
         self.assertEqual([(item["check"], item["outcome"]) for item in resumed["progress"]],
                          [("store", "unconfirmed"), ("device", "matches"), ("source", "unconfirmed"), ("metadata", "checked")])
@@ -98,7 +98,7 @@ class ResumeTests(unittest.TestCase):
         save_config(self.db, "profiles", self.profile)
         release = self.release("android", "internal")
         receipt = {"source": "play_api", "outcome": "observed", "state": "RELEASE_LIFECYCLE_STATE_PUBLISHED"}
-        with patch("storegate.store_readback", return_value=receipt):
+        with patch("launchtower.store_readback", return_value=receipt):
             result = self.resume(release, store=True, prepare=True)
         self.assertTrue(result["local_issue"])
         self.assertEqual(result["steps"][0]["code"], "participation")
@@ -108,7 +108,7 @@ class ResumeTests(unittest.TestCase):
     def test_production_can_prepare_while_store_review_waits(self):
         release = self.release(metadata=str(self.folder))
         review = {"source": "app_store_connect_api", "outcome": "observed", "state": "IN_REVIEW", "build": "108"}
-        with patch("storegate.store_readback", return_value=review):
+        with patch("launchtower.store_readback", return_value=review):
             plan = self.resume(release, phase="production", store=True)
         self.assertEqual(plan["steps"][0]["code"], "review")
         self.assertEqual(len(plan["runnable"]), 1)
@@ -125,11 +125,11 @@ class ResumeTests(unittest.TestCase):
              patch.object(Apple, "apply") as write:
             client.request.return_value = row
             client.elements.return_value = [item]
-            with patch("storegate.store_readback", return_value={**receipt, "build": "110"}):
+            with patch("launchtower.store_readback", return_value={**receipt, "build": "110"}):
                 self.resume(release, phase="production", store=True)
             client.request.assert_not_called()
             self.assertEqual(self.db.execute("SELECT state FROM operations WHERE action='submit'").fetchone()[0], "unknown")
-            with patch("storegate.store_readback", return_value=receipt):
+            with patch("launchtower.store_readback", return_value=receipt):
                 result = self.resume(release, phase="production", store=True)
         write.assert_not_called()
         self.assertEqual(self.db.execute("SELECT state FROM operations WHERE action='submit'").fetchone()[0], "received")
@@ -137,13 +137,13 @@ class ResumeTests(unittest.TestCase):
 
     def test_failed_audit_can_be_retried_explicitly_without_automatic_retry_loop(self):
         release = self.release("android", "internal")
-        with patch("storegate.audit_source", side_effect=subprocess.TimeoutExpired("fixture", 10)):
+        with patch("launchtower.audit_source", side_effect=subprocess.TimeoutExpired("fixture", 10)):
             first = self.resume(release, prepare=True)
         self.assertEqual(next(check["state"] for check in first["checks"] if check["name"] == "source"), "not_checked")
         plan = self.resume(release)
         self.assertEqual(plan["workflow"]["pending_audits"], ["source"])
         self.assertEqual(plan["runnable"], [])
-        with patch("storegate.audit_source") as restored:
+        with patch("launchtower.audit_source") as restored:
             self.assertEqual(self.resume(release, prepare=True)["progress"], [{"check": "source", "outcome": "checked"}])
             restored.assert_called_once()
 
@@ -156,7 +156,7 @@ class ResumeTests(unittest.TestCase):
         self.assertEqual(self.resume(release)["steps"][0]["code"], "device_identity")
         result = {"source": "adb", "outcome": "matches", "version": "1.0.12", "build": "108",
                   "message": "Verified installed build"}
-        with patch("storegate.device_readback", return_value=result):
+        with patch("launchtower.device_readback", return_value=result):
             self.assertEqual(self.resume(release, device="Phone", device_id="fixture")["state"], "complete")
 
     def test_approval_packet_compares_content_without_granting_approval(self):
@@ -168,7 +168,7 @@ class ResumeTests(unittest.TestCase):
         outside.write_text("outside fixture")
         (current / "name.txt").symlink_to(outside)
         release = self.release(metadata=str(metadata), price="free", publication="manual")
-        with patch("storegate.store_readback") as store:
+        with patch("launchtower.store_readback") as store:
             original = self.call("approval-packet", release, action="submit", baseline=True)["approval_packet"]
             self.assertTrue(original["baseline_at"])
             self.assertNotIn("private fixture", json.dumps(original))
@@ -264,7 +264,7 @@ class ResumeTests(unittest.TestCase):
         self.observe(release, "participation")
         self.observe(release, "availability", outcome="waiting", note="Opted in; delivery not yet available")
         artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
-        with patch("storegate.artifact_status", return_value=artifact), patch("storegate.audit_source") as audit,              patch("storegate.run", return_value=Mock(returncode=0)) as run, patch("storegate.store_readback") as store:
+        with patch("launchtower.artifact_status", return_value=artifact), patch("launchtower.audit_source") as audit,              patch("launchtower.run", return_value=Mock(returncode=0)) as run, patch("launchtower.store_readback") as store:
             result = self.resume(release, run=True)
             audit.assert_called_once()
             run.assert_called_once()
@@ -282,8 +282,8 @@ class ResumeTests(unittest.TestCase):
         record(self.db, release, "account", keys["account"], "pass", {"message": "fixture"})
         observed = {"app": "42", "version_id": "version-record", "state": "PREPARE_FOR_SUBMISSION",
                     "build": None, "source": "app_store_connect_api", "outcome": "observed"}
-        with patch.dict("os.environ", {"FIXTURE_ASC": "fixture"}), patch("storegate.artifact_status", return_value=artifact), \
-             patch("storegate.store_readback", return_value=observed):
+        with patch.dict("os.environ", {"FIXTURE_ASC": "fixture"}), patch("launchtower.artifact_status", return_value=artifact), \
+             patch("launchtower.store_readback", return_value=observed):
             result = self.resume(release, phase="production", store=True)
         self.assertIn("upload_build", {step["code"] for step in result["runnable"]})
         self.assertNotIn("apple_draft", {step["code"] for step in result["runnable"]})
@@ -294,9 +294,9 @@ class ResumeTests(unittest.TestCase):
         submitted = {"check": "submit", "outcome": "received"}
         ios = self.release(metadata=str(self.folder))
         android = self.release("android", "production", metadata=str(self.folder))
-        with patch("storegate.store_readback", return_value=observed), patch("storegate.audit_source"), \
-             patch("storegate.audit_metadata"), patch("storegate.audit_build_preflight"), \
-             patch("storegate.submit_with_saved_approval", return_value=submitted) as submit:
+        with patch("launchtower.store_readback", return_value=observed), patch("launchtower.audit_source"), \
+             patch("launchtower.audit_metadata"), patch("launchtower.audit_build_preflight"), \
+             patch("launchtower.submit_with_saved_approval", return_value=submitted) as submit:
             self.resume(ios, phase="production", run=True, store=True)
             submit.assert_not_called()
             result = self.resume(ios, phase="production", run=True, store=True, submit=True)
@@ -309,14 +309,14 @@ class ResumeTests(unittest.TestCase):
 
     def test_submit_flag_needs_a_single_release_with_run_and_store(self):
         ios = self.release(metadata=str(self.folder))
-        with patch("storegate.submit_with_saved_approval") as submit:
+        with patch("launchtower.submit_with_saved_approval") as submit:
             for options in ({"run": False, "store": False}, {"run": True, "store": False}, {"run": False, "store": True}):
                 with self.assertRaisesRegex(ValueError, "審査送信"):
                     self.resume(ios, phase="production", submit=True, **options)
             submit.assert_not_called()
 
     def test_saved_approval_submission_never_saves_or_publishes(self):
-        with patch("storegate.execute") as run:
+        with patch("launchtower.execute") as run:
             run.return_value = {"state": "received", "remote": {}}
             self.assertEqual(submit_with_saved_approval(self.folder, self.db, {"id": "fixture"}),
                              {"check": "submit", "outcome": "received"})
@@ -358,8 +358,8 @@ class ResumeTests(unittest.TestCase):
         save_config(self.db, "profiles", self.profile)
         release = self.release()
         artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
-        with patch("storegate.artifact_status", return_value=artifact), \
-             patch("storegate.run", side_effect=subprocess.TimeoutExpired("fixture", 10)):
+        with patch("launchtower.artifact_status", return_value=artifact), \
+             patch("launchtower.run", side_effect=subprocess.TimeoutExpired("fixture", 10)):
             status = self.call("qa", release)
         row = next(item for item in status["checks"] if item["name"] == "qa")
         self.assertEqual((row["state"], row["category"]), ("not_checked", "unverified_risk"))
@@ -383,7 +383,7 @@ class ResumeTests(unittest.TestCase):
         release = self.release(metadata=str(listing))
         target = self.profile["targets"]["ios"]
         _, keys = snapshot(self.db, self.profile, release)
-        with patch("storegate.run", return_value=Mock(returncode=3, stdout=b"URL reachability could not be verified")) as runner:
+        with patch("launchtower.run", return_value=Mock(returncode=3, stdout=b"URL reachability could not be verified")) as runner:
             audit_metadata(self.db, release, target, keys["metadata"])
         self.assertIn("--release-check", runner.call_args.args[0])
         metadata = next(check for check in self.call("status", release)["checks"] if check["name"] == "metadata")
@@ -395,8 +395,8 @@ class ResumeTests(unittest.TestCase):
         save_config(self.db, "profiles", self.profile)
         release = self.release()
         artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
-        with patch("storegate.artifact_status", return_value=artifact), \
-             patch("storegate.run", return_value=Mock(returncode=2)):
+        with patch("launchtower.artifact_status", return_value=artifact), \
+             patch("launchtower.run", return_value=Mock(returncode=2)):
             status = self.call("qa", release)
         row = next(item for item in status["checks"] if item["name"] == "qa")
         self.assertEqual((row["state"], row["category"]), ("not_checked", "required"))
@@ -407,8 +407,8 @@ class ResumeTests(unittest.TestCase):
         save_config(self.db, "profiles", self.profile)
         release = self.release()
         artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
-        with patch("storegate.artifact_status", return_value=artifact), \
-             patch("storegate.run", side_effect=[Mock(returncode=0), Mock(returncode=1), Mock(returncode=0)]):
+        with patch("launchtower.artifact_status", return_value=artifact), \
+             patch("launchtower.run", side_effect=[Mock(returncode=0), Mock(returncode=1), Mock(returncode=0)]):
             self.call("qa", release)
             failed = self.call("qa", release)
             passed = self.call("qa", release)
@@ -431,7 +431,7 @@ class ResumeTests(unittest.TestCase):
         self.call("record-readback", alpha, surface="device", device="Phone", version="1.0.12", build="110",
                   note="Updated and verified", source=None, state=None)
         artifact = {"name": "artifact", "state": "pass", "sha256": "c" * 64}
-        with patch("storegate.artifact_status", return_value=artifact), self.assertRaisesRegex(ValueError, "再検証"):
+        with patch("launchtower.artifact_status", return_value=artifact), self.assertRaisesRegex(ValueError, "再検証"):
             self.call("defer-test-qa", alpha, device="Phone", operation="Open PDF", note="Owner deferred")
         self.observe(alpha, "qa", operation="Open PDF", note="Retest passed")
         self.assertNotIn("test_regressions", {row["name"] for row in self.call("status", production)["checks"]})
@@ -440,7 +440,7 @@ class ResumeTests(unittest.TestCase):
         release = self.release(test_plan={"iPad": ["Largest text size"]})
         self.observe(release, "distribution", device=None, source="store")
         artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
-        with patch("storegate.artifact_status", return_value=artifact):
+        with patch("launchtower.artifact_status", return_value=artifact):
             response = self.call("defer-test-qa", release, device="iPad", operation="Largest text size",
                                  note="Owner deferred; physical iPad at largest text size remains unverified.")
             self.assertEqual(response["testing"]["stages"]["qa"], [])
@@ -454,7 +454,7 @@ class ResumeTests(unittest.TestCase):
         artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
         findings = [{"id": "FIXTURE-AUDIT", "severity": "high", "title": title, "file": "fixture.swift", "fix": "Verify"}
                     for title in ("Dormant capability", "Actual defect")]
-        with patch("storegate.artifact_status", return_value=artifact):
+        with patch("launchtower.artifact_status", return_value=artifact):
             _, keys = snapshot(self.db, self.profile, release)
             record(self.db, release, "source", keys["source"], "blocked",
                    {"message": "fixture", "findings": findings, "audit_complete": True})
@@ -499,7 +499,7 @@ class ResumeTests(unittest.TestCase):
         artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
         finding = {"id": "FIXTURE-AUDIT", "severity": "high", "title": "SDK manifest", "file": "fixture.xcprivacy",
                    "fix": "Verify", "resolution": {"artifact_sha256": artifact["sha256"], "packaged_manifest": "SDK.xcprivacy"}}
-        with patch("storegate.artifact_status", return_value=artifact):
+        with patch("launchtower.artifact_status", return_value=artifact):
             _, keys = snapshot(self.db, self.profile, release)
             record(self.db, release, "source", keys["source"], "pass", {"message": "fixture", "findings": [finding], "audit_complete": True})
             source = next(item for item in self.call("status", release)["checks"] if item["name"] == "source")
@@ -567,7 +567,7 @@ class EvidenceScopeTests(unittest.TestCase):
                         "version": "1.0.12", "build": "108", "track": "production", "regions": ["JP"]}
         save_config(self.db, "releases", self.release)
         self.artifact = {"name": "artifact", "state": "pass", "sha256": "a" * 64}
-        artifact = patch("storegate.artifact_status", side_effect=lambda target, release, db=None, memo=None: dict(self.artifact))
+        artifact = patch("launchtower.artifact_status", side_effect=lambda target, release, db=None, memo=None: dict(self.artifact))
         artifact.start()
         self.addCleanup(artifact.stop)
 
@@ -615,7 +615,7 @@ class EvidenceScopeTests(unittest.TestCase):
         self.confirm()
         self.audited()
         updated = {**rule_digests(), "data/regulatory-deadlines.json": "0" * 64}
-        with patch("storegate.rule_digests", return_value=updated):
+        with patch("launchtower.rule_digests", return_value=updated):
             states, checks, state = self.states()
             self.assertEqual(states.pop("source"), "stale")
             self.assertEqual(set(states.values()), {"pass"})
@@ -745,7 +745,7 @@ class EvidenceScopeTests(unittest.TestCase):
         self.assertEqual(next(item for item in result["checks"] if item["name"] == "source")["state"], "pass")
         (self.app / "README.md").write_text("Edited.\n")
         updated = {**rule_digests(), "agent-os/hooks/storegate-guard.sh": "0" * 64}
-        with patch("storegate.rule_digests", return_value=updated):
+        with patch("launchtower.rule_digests", return_value=updated):
             # 監査をやり直して同じ指摘が出れば、判定はそのまま使える。
             _, keys = snapshot(self.db, self.profile, self.release)
             record(self.db, self.release, "source", keys["source"], "blocked", report)

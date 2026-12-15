@@ -167,7 +167,7 @@ struct ResumePane: View {
             .focused($focused, equals: step.id)
             .accessibilityFocused($spoken, equals: step.id)
             .id(Self.anchor(step.id))
-            .storeGateCheckID(Self.anchor(step.id))
+            .launchTowerCheckID(Self.anchor(step.id))
     }
 
     static func anchor(_ id: String) -> String { "resume-step-\(id)" }
@@ -215,7 +215,7 @@ struct ApprovalPacketBody: View {
                     } label: {
                         LabeledContent(change.title, value: change.labels.joined(separator: "、"))
                     }
-                    .storeGateCheckID("packet-change-\(change.id)")
+                    .launchTowerCheckID("packet-change-\(change.id)")
                 }
             }
         }
@@ -249,8 +249,8 @@ private func displayTime(_ date: String) -> String {
 }
 
 extension View {
-    @ViewBuilder func storeGateCheckID(_ id: String) -> some View {
-        #if STOREGATE_UI_CHECK
+    @ViewBuilder func launchTowerCheckID(_ id: String) -> some View {
+        #if LAUNCHTOWER_UI_CHECK
         accessibilityIdentifier(id)
             .background { DeliveryCheckAnchor(id: id).allowsHitTesting(false) }
         #else
@@ -259,7 +259,7 @@ extension View {
     }
 }
 
-#if STOREGATE_UI_CHECK
+#if LAUNCHTOWER_UI_CHECK
 @MainActor
 struct DeliveryCheckAnchor: NSViewRepresentable {
     private struct Entry { weak var view: Anchor? }

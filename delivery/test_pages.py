@@ -7,7 +7,7 @@ import unittest
 
 import pages
 import start as guide
-from storegate import ROOT, database, execute, save_config
+from launchtower import ROOT, database, execute, save_config
 
 
 def git(folder, *argv):
@@ -334,7 +334,7 @@ class ResumeShowsPagesTests(unittest.TestCase):
         self.assertEqual([], self.pages_step(self.resume()))
 
     def test_a_value_outside_the_choices_is_refused(self):
-        from storegate import profile_from
+        from launchtower import profile_from
         profile = {"id": "fixture", "name": "Fixture", "repo": str(ROOT), "targets": {"android": {
             "bundle": "org.example.fixture", "build_method": "ci", "public_pages": "somewhere"}}}
         path = self.folder / "profile.json"

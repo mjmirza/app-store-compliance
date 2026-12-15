@@ -32,7 +32,7 @@ struct ArchivePane: View {
                     Button(project.archive == nil && differences.isEmpty && error == nil ? "アーカイブを選ぶ…" : "アーカイブを選び直す…") {
                         choosingArchive = true
                     }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(inspecting)
                     .help("Finderからこのカードへドラッグしても照合できます。")
                     WorkDetails(title: "パスを貼り付けて照合") {

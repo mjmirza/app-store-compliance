@@ -2,7 +2,7 @@
 
 配信準備を打ち上げ準備として見せる言葉と、誰が見ても分かるふつうの言葉の対応表です。画面・発射台・案内文はこの表に合わせます。見た目と動きは [アート方針](../desktop/ART-DIRECTION.md)、画面の情報整理は [情報設計](../desktop/INFORMATION-DESIGN.md) を参照してください。
 
-CLI のサブコマンド名と JSON のキーは変えません（`register`、`release` など）。`storegate` の名前（CLI のファイル、フック、保存先）は、段階的に Launch Tower へ移します。この表は人が読む文言だけに使います。
+CLI のサブコマンド名と JSON のキーは変えません（`register`、`release` など）。CLI は `delivery/launchtower.py`、環境変数は `LAUNCHTOWER_` で始まる名前に移しました。旧名の `delivery/storegate.py` と `STOREGATE_` の変数は、旧名のまま使っている手順のために残しています（新しい名前が未設定のあいだ読みます）。`storegate` の名前が残るフック、保存先は、段階的に Launch Tower へ移します。この表は人が読む文言だけに使います。
 
 ## 見立て
 

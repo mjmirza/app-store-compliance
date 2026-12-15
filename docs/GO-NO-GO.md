@@ -21,7 +21,7 @@ Start early. A scan on a rough build costs minutes, and the same finding costs d
 - You know whether the app has purchases, login, AI features, location or other sensitive permissions, tracking or advertising SDKs, or user-generated content.
 - You know the type of developer account (for Google Play, personal or organization).
 
-First step: `python3 delivery/storegate.py start`. It asks the platforms first, keeps answers as a resumable draft, and sends nothing to a store.
+First step: `python3 delivery/launchtower.py start`. It asks the platforms first, keeps answers as a resumable draft, and sends nothing to a store.
 
 After that, run `bash agent-os/hooks/storegate-guard.sh <app folder>` at each milestone. Run it again whenever you add a permission, an SDK, a purchase, or an AI feature.
 

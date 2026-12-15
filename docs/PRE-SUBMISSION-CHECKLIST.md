@@ -176,7 +176,7 @@ Cross-cutting.
 
 ## Updating a published app (skip for a first release)
 
-`python3 delivery/storegate.py update` tracks these per version and blocks review preparation until they are resolved. See `data/update-checks.json`.
+`python3 delivery/launchtower.py update` tracks these per version and blocks review preparation until they are resolved. See `data/update-checks.json`.
 
 - [ ] Listing text, screenshots, review contact and review notes were read from the store screen and none is left over from the previous version.
 - [ ] Screenshot slots that are required today were confirmed before capturing, and the previous images were replaced slot by slot.

@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from builds import BUILD_FREE_BYTES
 from preflight import device_inventory
-from storegate import database, execute, fetch, snapshot
+from launchtower import database, execute, fetch, snapshot
 from stores import StoreError
 
 
@@ -35,7 +35,7 @@ class IntakeTests(unittest.TestCase):
                             "build_method": "ci"},
             }}))
         self.call("register", file=self.profile_file)
-        inventory = patch("storegate.device_inventory", return_value=None)
+        inventory = patch("launchtower.device_inventory", return_value=None)
         inventory.start()
         self.addCleanup(inventory.stop)
         self.register()
@@ -55,8 +55,8 @@ class IntakeTests(unittest.TestCase):
         return self.call("intake", answers_json=None, revision=None)["intake"]
 
     def save(self, answers, **kwargs):
-        with patch("storegate.audit_source"), patch("storegate.audit_build_preflight"), \
-             patch("storegate.store_readback") as store:
+        with patch("launchtower.audit_source"), patch("launchtower.audit_build_preflight"), \
+             patch("launchtower.store_readback") as store:
             result = self.call("intake", answers_json=json.dumps(answers), **({"revision": None} | kwargs))
             store.assert_not_called()
         return result
@@ -204,7 +204,7 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(device_inventory(target)["outcome"], "unconfirmed")
 
     def test_review_signin_follows_the_access_answer_and_takes_values_only_from_the_environment(self):
-        names = ("STOREGATE_REVIEW_SIGNIN_NAME", "STOREGATE_REVIEW_SIGNIN_PASSWORD")
+        names = ("LAUNCHTOWER_REVIEW_SIGNIN_NAME", "LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD")
         with self.assertRaisesRegex(ValueError, "未定"):
             self.call("review-signin")
         self.save({"app_access": "na"})
@@ -288,7 +288,7 @@ class IntakeTests(unittest.TestCase):
 
     def test_ordinary_apple_draft_and_play_activation_have_distinct_boundaries(self):
         self.save({"age": "pending", "account_setup": "agreement"})
-        with patch("storegate.require_ready") as requirements, patch("stores.Apple") as adapter:
+        with patch("launchtower.require_ready") as requirements, patch("stores.Apple") as adapter:
             adapter.return_value.sync_draft.return_value = {"state": "draft_verified"}
             self.assertEqual(self.call("draft")["state"], "draft_verified")
             self.assertIn("intake_production", requirements.call_args.args[1])
@@ -303,7 +303,7 @@ class IntakeTests(unittest.TestCase):
 
         self.settings.update(platform="android", track="alpha")
         self.register()
-        with patch("storegate.store_readback", return_value={"source": "play_api", "outcome": "observed",
+        with patch("launchtower.store_readback", return_value={"source": "play_api", "outcome": "observed",
                    "state": "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW", "versionCode": "108"}), \
              patch("stores.Google") as api:
             plan = self.call("resume", phase="test", prepare=False, store=True, device=None, device_id=None)["resume"]
@@ -319,7 +319,7 @@ class IntakeTests(unittest.TestCase):
         self.settings.pop("price")
         self.settings.pop("publication")
         self.register()
-        with patch("storegate.audit_source"), patch("storegate.audit_build_preflight"):
+        with patch("launchtower.audit_source"), patch("launchtower.audit_build_preflight"):
             report = self.call("intake", answers_json=None, revision=None, reuse_from=earlier,
                                reuse=["price", "publication"])["intake"]
         fields = self.fields(report)
@@ -390,7 +390,7 @@ class IntakeTests(unittest.TestCase):
         self.save({"tester_group": "closed", "delivery_method": "direct"})
         self.settings.update(track="production", build="109")
         self.register()
-        with patch("storegate.probe_store") as store:
+        with patch("launchtower.probe_store") as store:
             result = self.call("kickoff", ids=[alpha, ios, ios], store=False)
         store.assert_not_called()
         self.assertEqual(result["platforms"], ["android", "ios"])
@@ -408,7 +408,7 @@ class IntakeTests(unittest.TestCase):
         profile["targets"]["ios"]["store_id"] = "999"
         self.profile_file.write_text(json.dumps(profile))
         self.call("register", file=self.profile_file)
-        with patch("storegate.probe_store") as adapter:
+        with patch("launchtower.probe_store") as adapter:
             row = self.call("kickoff", ids=[self.release_id], store=True)["releases"][0]
         adapter.assert_not_called()
         self.assertIn("再登録", row["preflight"]["error"])

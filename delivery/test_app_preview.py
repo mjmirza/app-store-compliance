@@ -8,7 +8,7 @@ import unittest
 
 import app_preview
 from app_preview import check, check_file, specs
-from storegate import database, execute
+from launchtower import database, execute
 from video_probe import ProbeError, probe
 
 IDENTITY = (0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)

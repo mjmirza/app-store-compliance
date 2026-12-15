@@ -4,7 +4,7 @@ import Darwin
 import Foundation
 import ImageIO
 
-/// StoreGateBridge と ThumbnailCache の確認。ブリッジは、失敗の仕方を決めた偽ワーカーと、本物の配信エンジンの両方で確かめる。
+/// LaunchTowerBridge と ThumbnailCache の確認。ブリッジは、失敗の仕方を決めた偽ワーカーと、本物の配信エンジンの両方で確かめる。
 @main
 struct BridgeAndThumbnailChecks {
     nonisolated(unsafe) static var failures = 0
@@ -79,7 +79,7 @@ struct BridgeAndThumbnailChecks {
         answers.flush()
         time.sleep(30)
         sys.exit(0)
-    answers.write(json.dumps({"worker": "storegate", "protocol": 1}) + "\n")
+    answers.write(json.dumps({"worker": "launchtower", "protocol": 1}) + "\n")
     answers.flush()
     if mode == "closed":
         os.close(0)
@@ -126,7 +126,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkReuse(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("reuse", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         var pids: Set<Int> = []
         for index in 0..<3 {
@@ -141,7 +141,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkParallelCalls(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("parallel", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let group = DispatchGroup()
         let script = fakes.good
@@ -169,10 +169,10 @@ struct BridgeAndThumbnailChecks {
 
     static func checkCrashAfterReceiptIsNotRunAgain(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("crash", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let answer = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["crash"]))
-        expect(answer["error"] as? String == StoreGateBridge.interruptedMessage, "crash: reported as interrupted (\(answer))")
+        expect(answer["error"] as? String == LaunchTowerBridge.interruptedMessage, "crash: reported as interrupted (\(answer))")
         let executed = runs(workspace)
         expect(executed.count == 1, "crash: the delivered request is not run again (\(executed))")
         let next = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["after-crash"]))
@@ -181,7 +181,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkWorkerKilledWhileIdle(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("killed", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let first = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["first"]))
         guard let pid = first["pid"] as? Int else { return expect(false, "killed: no pid") }
@@ -194,7 +194,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkStopAnswerThenNextRequest(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("stop", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let stopped = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["stop"]))
         expect(stopped["error"] as? String == "stopped", "stop: the stop answer is returned")
@@ -209,9 +209,9 @@ struct BridgeAndThumbnailChecks {
     static func checkNoHandshakeFallsBackToOneShot(_ fakes: Fakes, _ root: URL) throws {
         for script in [fakes.silent, fakes.badhello] {
             let workspace = try temporaryFolder("handshake", in: root)
-            var settings = StoreGateBridge.Settings()
+            var settings = LaunchTowerBridge.Settings()
             settings.handshakeTimeout = 1
-            let bridge = StoreGateBridge(settings: settings)
+            let bridge = LaunchTowerBridge(settings: settings)
             defer { bridge.shutdownAll() }
             let started = Date()
             let first = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["a"]))
@@ -228,7 +228,7 @@ struct BridgeAndThumbnailChecks {
     static func checkClosedInputDoesNotKillTheApp(_ fakes: Fakes, _ root: URL) throws {
         // 合図の後すぐに入力を閉じるワーカーには書き込めない（SIGPIPE ではなく EPIPE）。届いていないので単発で実行する。
         let workspace = try temporaryFolder("closed", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let answer = try object(bridge.call(script: fakes.closed, workspace: workspace.path, arguments: ["x"]))
         expect(answer["mode"] as? String == "oneshot", "closed: answered by a one-shot run (\(answer))")
@@ -238,9 +238,9 @@ struct BridgeAndThumbnailChecks {
 
     static func checkEmptyOneShotAnswer(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("empty", in: root)
-        var settings = StoreGateBridge.Settings()
+        var settings = LaunchTowerBridge.Settings()
         settings.handshakeTimeout = 2
-        let bridge = StoreGateBridge(settings: settings)
+        let bridge = LaunchTowerBridge(settings: settings)
         defer { bridge.shutdownAll() }
         let answer = try object(bridge.call(script: fakes.empty, workspace: workspace.path, arguments: ["x"]))
         let message = answer["error"] as? String ?? ""
@@ -252,7 +252,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkLargeAndUnusualAnswers(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("large", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let big = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["big", "3000000"]))
         expect((big["data"] as? String)?.count == 3_000_000, "large: a 3 MB answer arrives whole")
@@ -264,7 +264,7 @@ struct BridgeAndThumbnailChecks {
 
     static func checkShutdownAndIdleLifetime(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("shutdown", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         let first = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["one"]))
         bridge.shutdownAll()
         expect(waitUntilGone(first["pid"] as? Int ?? -1), "shutdown: the waiting worker ends after its input closes")
@@ -272,9 +272,9 @@ struct BridgeAndThumbnailChecks {
         expect(again["ok"] as? Bool == true, "shutdown: later calls start a new worker")
         bridge.shutdownAll()
 
-        var settings = StoreGateBridge.Settings()
+        var settings = LaunchTowerBridge.Settings()
         settings.idleLifetime = 1
-        let short = StoreGateBridge(settings: settings)
+        let short = LaunchTowerBridge(settings: settings)
         let idle = try object(short.call(script: fakes.good, workspace: workspace.path, arguments: ["three"]))
         expect(waitUntilGone(idle["pid"] as? Int ?? -1, seconds: 6), "idle lifetime: an unused worker is closed")
         expect(short.snapshot().idle == 0, "idle lifetime: nothing waits")
@@ -283,9 +283,9 @@ struct BridgeAndThumbnailChecks {
     /// 上限時間を過ぎた処理は止め、結果不明として返す。やり直さず、止めたワーカーは使い回さない。
     static func checkTimeLimitStopsTheWorker(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("limit", in: root)
-        var settings = StoreGateBridge.Settings()
+        var settings = LaunchTowerBridge.Settings()
         settings.timeLimitOverride = 2
-        let bridge = StoreGateBridge(settings: settings)
+        let bridge = LaunchTowerBridge(settings: settings)
         defer { bridge.shutdownAll() }
         let warm = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["warm"]))
         let started = Date()
@@ -303,9 +303,9 @@ struct BridgeAndThumbnailChecks {
     /// 「中止」は処理を止め、結果不明として返す。ストアに書くコマンドでは、やり直しではなく照会を勧める。
     static func checkCancelReportsUnknown(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("cancel", in: root)
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
-        let control = StoreGateCallControl()
+        let control = LaunchTowerCallControl()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.7) { control.cancel() }
         let started = Date()
         let arguments = ["submit", "app/ios/1.0/1/production", "--use-approval", "--fake-sleep", "10"]
@@ -326,17 +326,17 @@ struct BridgeAndThumbnailChecks {
     /// 合図が来ずに単発で起動した場合も、上限時間と中止で止まる。
     static func checkOneShotTimeLimitAndCancel(_ fakes: Fakes, _ root: URL) throws {
         let workspace = try temporaryFolder("oneshot-limit", in: root)
-        var settings = StoreGateBridge.Settings()
+        var settings = LaunchTowerBridge.Settings()
         settings.handshakeTimeout = 1
         settings.timeLimitOverride = 3
-        let bridge = StoreGateBridge(settings: settings)
+        let bridge = LaunchTowerBridge(settings: settings)
         defer { bridge.shutdownAll() }
         let started = Date()
         let late = try object(bridge.call(script: fakes.badhello, workspace: workspace.path, arguments: ["a", "--fake-sleep", "10"]))
         expect(late["outcome"] as? String == "unknown" && (late["error"] as? String ?? "").contains("上限時間"),
                "one-shot limit: reported as unknown (\(late))")
         expect(Date().timeIntervalSince(started) < 7, "one-shot limit: gave up on time")
-        let control = StoreGateCallControl()
+        let control = LaunchTowerCallControl()
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { control.cancel() }
         let cancelled = try object(bridge.call(script: fakes.badhello, workspace: workspace.path,
                                                arguments: ["b", "--fake-sleep", "10"], control: control))
@@ -349,55 +349,55 @@ struct BridgeAndThumbnailChecks {
 
     /// コマンドごとの上限時間と、ストアに書くコマンドの区別。
     static func checkLimitsAndStoreWrites() {
-        expect(StoreGateBridge.timeLimit(for: ["build", "x"]) > 7200, "limits: a build outlasts the engine's 7200 s")
-        expect(StoreGateBridge.timeLimit(for: ["qa", "x"]) > 7200 && StoreGateBridge.timeLimit(for: ["capture", "x"]) > 7200,
+        expect(LaunchTowerBridge.timeLimit(for: ["build", "x"]) > 7200, "limits: a build outlasts the engine's 7200 s")
+        expect(LaunchTowerBridge.timeLimit(for: ["qa", "x"]) > 7200 && LaunchTowerBridge.timeLimit(for: ["capture", "x"]) > 7200,
                "limits: QA and capture outlast the engine's 7200 s")
-        expect(StoreGateBridge.timeLimit(for: ["upload-build", "x"]) > 3600, "limits: an upload outlasts Transporter's 3600 s")
-        expect(StoreGateBridge.timeLimit(for: ["resume", "x", "--phase", "test", "--run"]) > 7200 + 3600,
+        expect(LaunchTowerBridge.timeLimit(for: ["upload-build", "x"]) > 3600, "limits: an upload outlasts Transporter's 3600 s")
+        expect(LaunchTowerBridge.timeLimit(for: ["resume", "x", "--phase", "test", "--run"]) > 7200 + 3600,
                "limits: resume --run may build, test and upload in a row")
-        expect(StoreGateBridge.timeLimit(for: ["list"]) <= 300, "limits: a list does not wait for long")
-        expect(StoreGateBridge.timeLimit(for: ["prepare"]) > StoreGateBridge.timeLimit(for: ["prepare", "x"]),
+        expect(LaunchTowerBridge.timeLimit(for: ["list"]) <= 300, "limits: a list does not wait for long")
+        expect(LaunchTowerBridge.timeLimit(for: ["prepare"]) > LaunchTowerBridge.timeLimit(for: ["prepare", "x"]),
                "limits: preparing every app waits longer than one app")
         for command in [["submit", "x"], ["publish", "x", "--use-approval"], ["upload-build", "x"], ["draft", "x"],
                         ["review-draft", "x"], ["review-signin", "x"], ["review-contact", "x"],
                         ["data-safety", "x", "--send"], ["resume", "x", "--phase", "test", "--run"]] {
-            expect(StoreGateBridge.writesToStore(command), "store writes: \(command)")
+            expect(LaunchTowerBridge.writesToStore(command), "store writes: \(command)")
         }
         for command in [["list"], ["status", "x"], ["store-status", "x"], ["data-safety", "x"], ["prepare", "x"],
                         ["resume", "x", "--phase", "test", "--store"], ["verify-publication", "x"], ["start", "--screen"]] {
-            expect(!StoreGateBridge.writesToStore(command), "not a store write: \(command)")
+            expect(!LaunchTowerBridge.writesToStore(command), "not a store write: \(command)")
         }
-        let store = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["upload-build", "x"])
+        let store = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: ["upload-build", "x"])
         expect(store.contains("読み取れません") && store.contains("結果不明") && store.contains("照会") && !store.contains("実行し直して"),
                "unreadable store write: unknown, check the status (\(store))")
-        let local = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["prepare", "x"])
+        let local = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: ["prepare", "x"])
         expect(local.contains("読み取れません") && local.contains("実行し直して") && !local.contains("結果不明"),
                "unreadable local command: read the list again (\(local))")
-        let list = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])
+        let list = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: ["list"])
         expect(list == "配信エンジンの応答を読み取れませんでした。", "unreadable list: only says what was seen (\(list))")
-        expect(StoreGateBridge.launchFailureMessage.contains("起動できません") && StoreGateBridge.launchFailureMessage.contains("実行していません"),
+        expect(LaunchTowerBridge.launchFailureMessage.contains("起動できません") && LaunchTowerBridge.launchFailureMessage.contains("実行していません"),
                "launch failure: says nothing ran")
-        expect(!StoreGateBridge.launchFailureMessage.contains("同梱") && !StoreGateBridge.launchFailureMessage.contains("保存先"),
+        expect(!LaunchTowerBridge.launchFailureMessage.contains("同梱") && !LaunchTowerBridge.launchFailureMessage.contains("保存先"),
                "launch failure: names only what a launch depends on")
-        expect(StoreGateBridge.interruptedMessage.hasPrefix("配信エンジンの応答が途中で途切れました。"), "interrupted: message kept")
+        expect(LaunchTowerBridge.interruptedMessage.hasPrefix("配信エンジンの応答が途中で途切れました。"), "interrupted: message kept")
     }
 
     /// PATH ではなくシステムの Python を使い、Python や子のシェルに別のコードを読ませる変数だけを外す。
     static func checkLauncherAndEnvironment() {
-        let launcher = StoreGateBridge.Settings().launcher
+        let launcher = LaunchTowerBridge.Settings().launcher
         expect(launcher.first == "/usr/bin/python3", "launcher: the system Python (\(launcher))")
         expect(launcher.contains("-E") && launcher.contains("-s") && launcher.contains("-B"), "launcher: isolated flags (\(launcher))")
-        expect(!launcher.contains("-I"), "launcher: -I would hide storegate.py's own modules")
+        expect(!launcher.contains("-I"), "launcher: -I would hide launchtower.py's own modules")
         let inherited = [
             "PATH": "/opt/tools/bin:/usr/bin:/bin", "HOME": "/Users/example", "JAVA_HOME": "/opt/jdk",
-            "ANDROID_HOME": "/opt/android", "STOREGATE_REVIEW_CONTACT_EMAIL": "review@example.com",
+            "ANDROID_HOME": "/opt/android", "LAUNCHTOWER_REVIEW_CONTACT_EMAIL": "review@example.com",
             "PLAY_SERVICE_ACCOUNT_JSON": "/secure/key-path", "APP_STORE_CONNECT_API_KEY_ID": "ABC123",
             "PYTHONPATH": "/tmp/shadow", "PYTHONHOME": "/nowhere", "PYTHONSTARTUP": "/tmp/start.py", "PYTHONINSPECT": "1",
             "DYLD_INSERT_LIBRARIES": "/tmp/x.dylib", "BASH_ENV": "/tmp/env.sh", "ENV": "/tmp/env.sh",
             "VIRTUAL_ENV": "/tmp/venv", "__PYVENV_LAUNCHER__": "/tmp/venv/bin/python",
         ]
-        let environment = StoreGateBridge.environment(from: inherited)
-        for kept in ["PATH", "HOME", "JAVA_HOME", "ANDROID_HOME", "STOREGATE_REVIEW_CONTACT_EMAIL", "PLAY_SERVICE_ACCOUNT_JSON",
+        let environment = LaunchTowerBridge.environment(from: inherited)
+        for kept in ["PATH", "HOME", "JAVA_HOME", "ANDROID_HOME", "LAUNCHTOWER_REVIEW_CONTACT_EMAIL", "PLAY_SERVICE_ACCOUNT_JSON",
                      "APP_STORE_CONNECT_API_KEY_ID"] {
             expect(environment[kept] == inherited[kept], "environment: \(kept) is kept")
         }
@@ -411,7 +411,7 @@ struct BridgeAndThumbnailChecks {
     static func checkRealEngine(_ root: URL) throws {
         let repository = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent()
-        let script = repository.appendingPathComponent("delivery/storegate.py").path
+        let script = repository.appendingPathComponent("delivery/launchtower.py").path
         guard FileManager.default.fileExists(atPath: script) else { return expect(false, "real: \(script) not found") }
         let workspace = try temporaryFolder("real", in: root)
         // 起動したシェルの Python の設定は届かない。届けば、偽の assets.py で import が壊れ、PYTHONHOME で起動もできない。
@@ -423,7 +423,7 @@ struct BridgeAndThumbnailChecks {
             unsetenv("PYTHONPATH")
             unsetenv("PYTHONHOME")
         }
-        let bridge = StoreGateBridge()
+        let bridge = LaunchTowerBridge()
         defer { bridge.shutdownAll() }
         let listed = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["list"]))
         expect((listed["releases"] as? [Any])?.isEmpty == true, "real: empty list")

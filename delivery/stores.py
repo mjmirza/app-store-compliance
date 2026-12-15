@@ -12,6 +12,7 @@ from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 import appleauth
+import envnames
 
 
 class StoreError(ValueError):
@@ -249,15 +250,15 @@ def get_one(items, message):
 
 
 REVIEW_CONTACT_ENV = {
-    "contactFirstName": "STOREGATE_REVIEW_CONTACT_FIRST_NAME",
-    "contactLastName": "STOREGATE_REVIEW_CONTACT_LAST_NAME",
-    "contactPhone": "STOREGATE_REVIEW_CONTACT_PHONE",
-    "contactEmail": "STOREGATE_REVIEW_CONTACT_EMAIL",
+    "contactFirstName": "LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME",
+    "contactLastName": "LAUNCHTOWER_REVIEW_CONTACT_LAST_NAME",
+    "contactPhone": "LAUNCHTOWER_REVIEW_CONTACT_PHONE",
+    "contactEmail": "LAUNCHTOWER_REVIEW_CONTACT_EMAIL",
 }
 
 
 def review_contact_from_env():
-    contact = {field: os.environ.get(variable, "").strip() for field, variable in REVIEW_CONTACT_ENV.items()}
+    contact = {field: envnames.get(variable).strip() for field, variable in REVIEW_CONTACT_ENV.items()}
     if any(not value or not value.isprintable() or value.startswith("op://") for value in contact.values()):
         raise StoreError("審査連絡先4項目を認証ランナー経由で環境変数に渡してください。")
     if not re.fullmatch(r"\+[1-9][0-9]{1,14}", contact["contactPhone"]):
@@ -268,15 +269,15 @@ def review_contact_from_env():
 
 
 REVIEW_SIGNIN_ENV = {
-    "demoAccountName": "STOREGATE_REVIEW_SIGNIN_NAME",
-    "demoAccountPassword": "STOREGATE_REVIEW_SIGNIN_PASSWORD",
+    "demoAccountName": "LAUNCHTOWER_REVIEW_SIGNIN_NAME",
+    "demoAccountPassword": "LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD",
 }
 REVIEW_SIGNIN_LIMIT = 500
 
 
 def review_signin_from_env():
     """The review sign-in for App Review, read from the environment only. The values never reach an error message."""
-    signin = {field: os.environ.get(variable, "") for field, variable in REVIEW_SIGNIN_ENV.items()}
+    signin = {field: envnames.get(variable) for field, variable in REVIEW_SIGNIN_ENV.items()}
     if any(not value.strip() or not value.isprintable() or value.strip().startswith("op://") or len(value) > REVIEW_SIGNIN_LIMIT
            for value in signin.values()):
         raise StoreError("審査用アカウントのユーザー名とパスワードを認証ランナー経由で環境変数に渡してください。")
@@ -953,9 +954,9 @@ PLAY_IMAGE_TYPES = {"phone": "phoneScreenshots", "tablet-7": "sevenInchScreensho
 PLAY_RELEASE_NOTES_FILE = "release_notes.txt"
 PLAY_RELEASE_NOTES_LIMIT = 500
 PLAY_CONTACT_ENV = {
-    "contactEmail": "STOREGATE_PLAY_CONTACT_EMAIL",
-    "contactPhone": "STOREGATE_PLAY_CONTACT_PHONE",
-    "contactWebsite": "STOREGATE_PLAY_CONTACT_WEBSITE",
+    "contactEmail": "LAUNCHTOWER_PLAY_CONTACT_EMAIL",
+    "contactPhone": "LAUNCHTOWER_PLAY_CONTACT_PHONE",
+    "contactWebsite": "LAUNCHTOWER_PLAY_CONTACT_WEBSITE",
 }
 PLAY_CONTACT_FORMAT = {
     "contactEmail": r"[^@\s]+@[^@\s]+", "contactPhone": r"\+?[0-9][0-9 ()-]{3,30}", "contactWebsite": r"https://[^\s]+",
@@ -969,7 +970,7 @@ PLAY_SAFETY_REQUIREMENTS = {"OPTIONAL", "REQUIRED", "MULTIPLE_CHOICE", "SINGLE_C
 def play_contact_from_env():
     """The contact details Google Play shows to users, read from the environment only. Each one is optional here:
     a variable that is not set is left untouched on the store. No value ever reaches an error message."""
-    contact = {field: os.environ.get(variable, "").strip() for field, variable in PLAY_CONTACT_ENV.items()}
+    contact = {field: envnames.get(variable).strip() for field, variable in PLAY_CONTACT_ENV.items()}
     contact = {field: value for field, value in contact.items() if value}
     for field, value in contact.items():
         if (not value.isprintable() or value.startswith("op://") or len(value) > 500

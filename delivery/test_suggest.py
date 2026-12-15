@@ -9,7 +9,7 @@ import start
 from intake import checklist, save_answers
 from suggest import suggestions
 
-CLI = str(Path(__file__).with_name("storegate.py"))
+CLI = str(Path(__file__).with_name("launchtower.py"))
 
 
 class SuggestTests(unittest.TestCase):

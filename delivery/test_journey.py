@@ -123,7 +123,7 @@ class ListedJourneyTest(unittest.TestCase):
                 subprocess.run(["git", "-C", folder, *command], check=True, capture_output=True)
 
             def run(*args):
-                command = [sys.executable, str(Path(__file__).with_name("storegate.py")), "--workspace",
+                command = [sys.executable, str(Path(__file__).with_name("launchtower.py")), "--workspace",
                            str(root / "w"), *args]
                 return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
 

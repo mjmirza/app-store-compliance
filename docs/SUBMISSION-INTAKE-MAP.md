@@ -42,7 +42,7 @@ description: App Store Connect と Google Play Console で審査提出までに�
 
 1. 認証情報と連絡先は、質問票の回答として平文で保存しません。今の `start` と `intake` が連絡先・URL・認証情報らしい文字列を拒否する動作は維持します。
 2. 公開URLは秘密ではないので M に置きます。今も `support_url.txt` などは M にあります。`start` はURLを受け取らないままにし、M に書く手順を案内します。
-3. 審査用ログイン情報は S です。Apple の審査連絡先が今 `STOREGATE_REVIEW_CONTACT_*` の環境変数で渡されているのと同じ形にそろえます。
+3. 審査用ログイン情報は S です。Apple の審査連絡先が今 `LAUNCHTOWER_REVIEW_CONTACT_*` の環境変数で渡されているのと同じ形にそろえます。
 4. D は Apple と Play で共通の1枚にし、ストアごとの形式（Apple の年齢質問、Play の Data safety）への変換は反映側が行います。今の `apple_declarations.json` は D に吸収します。
 
 ## 3. 点検で確かめた現状
@@ -52,17 +52,17 @@ description: App Store Connect と Google Play Console で審査提出までに�
 | 点検結果 | 確認 | 根拠 |
 |---|---|---|
 | 質問は `start`、`intake`、原稿フォルダ、環境変数、`store-ids` に分かれている | そのとおり。ただし `start` の質問は 15 問ではなく、10 回に分けた 27 問（条件で出ないものを含む） | `delivery/start.py` の `ROUNDS` |
-| `intake` の広告・データ・年齢・権利・審査アクセスはストアに反映されない | そのとおり。再確認の判定（指紋）と承認前の一覧にだけ使われる | `delivery/storegate.py` の `contexts`（`DECLARATIONS` を指紋に足すだけ） |
+| `intake` の広告・データ・年齢・権利・審査アクセスはストアに反映されない | そのとおり。再確認の判定（指紋）と承認前の一覧にだけ使われる | `delivery/launchtower.py` の `contexts`（`DECLARATIONS` を指紋に足すだけ） |
 | 年齢と暗号化は `apple_declarations.json` に二重入力 | そのとおりだった（7 章の 2 で、当てはまる内容がない場合は申告の回答から作るようにした）。`intake` の `age`・`encryption` とは別に、このファイルの `ageRating`・`usesNonExemptEncryption` を読む。雛形と説明はない | `delivery/stores.py` の `apple_declarations_from_pack` |
-| 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおりだった（7 章の 2 で、保存前でも指摘するようにした）。`saved_at` があるときだけ未回答を数える | `delivery/storegate.py` の `snapshot` |
+| 申告の未回答は `intake` を一度保存するまで指摘されない | そのとおりだった（7 章の 2 で、保存前でも指摘するようにした）。`saved_at` があるときだけ未回答を数える | `delivery/launchtower.py` の `snapshot` |
 | `start` が作る版の設定に `metadata` と `pack` がない | そのとおりだった。7 章の 1 で対応済み | `delivery/start.py` の `files` |
-| `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/storegate.py` |
+| `metadata` がないと `sync_apple_terms` / `sync_apple_pack` は何もしない | そのとおりだった。7 章の 1 で、設定しなかった項目と理由を `skipped` で返すようにした | `delivery/launchtower.py` |
 | 審査用ログイン情報の保存先も反映処理もない | そのとおりだった。2026-12-07 に対応（7 章の 3）。値は保存せず、環境変数から Apple へ反映する | `delivery/stores.py`、出典 AA |
 | Apple の反映はアプリ名・サブタイトル・プライバシーURL・カテゴリを送らない | そのとおりだった。2026-12-07 に対応（7 章の 5）。`draft` がアプリ情報として送る | `delivery/stores.py` の `sync_draft` |
 | 有料の価格は設定しない | そのとおり。無料だけ設定し、有料は公式画面へ案内する | `delivery/stores.py` の `sync_free_price` |
 | 日本語だけのアプリ名を `start` が拒否する | そのとおりだった。2026-12-07 に対応（7 章の 4）。内部の ID は名前か Bundle ID の末尾から作る | `delivery/start.py` の `slug` と `clean` |
 | Bundle ID は全ストア共通の1つ | そのとおりだった。2026-12-07 に対応（7 章の 4）。両方のストアを選ぶと Android のパッケージ名を別に聞く | `delivery/start.py` の `files` |
-| 掲載言語の既定は `ja` | そのとおりだった。2026-12-07 に対応（7 章の 4）。`start` が掲載する言語を聞き、ストアごとのコードで `locales` に入れる | `delivery/storegate.py` の `locales` |
+| 掲載言語の既定は `ja` | そのとおりだった。2026-12-07 に対応（7 章の 4）。`start` が掲載する言語を聞き、ストアごとのコードで `locales` に入れる | `delivery/launchtower.py` の `locales` |
 
 追加で分かったこと:
 
@@ -296,7 +296,7 @@ F は `data/store-submission-facts.json` です。項目ごとに、読んだペ
    - 対応済み（2026-12-07）。`start` が申告を 4 回（10 問）で聞き、プロファイルの `declarations` に保存します。版の確認リストには最初から入り、未回答は保存前でも `resume` が指摘します。Apple の年齢制限と暗号化は、当てはまる内容がない場合に申告の回答から作ります（属性の名前と型は出典 AA）。
    - 残り: ソースからの下書きはまだありません。当てはまる内容がある場合、利用者の投稿がある場合、子ども向けの場合の Apple の年齢制限は、今も `apple_declarations.json` に手で書きます。保存先は 2 章の D（原稿フォルダの 1 枚）ではなく、既存の回答と同じプロファイルにしました。App Privacy と Play 側の申告（Data safety、レーティング、対象年齢、広告）への反映は 6 と 7 で扱います。データの種類と用途、SDK の質問もまだありません。
 3. **審査用ログイン情報の経路を作る。** 要否を D に、値を S（環境変数の名前か、パスワード管理の項目名）に置き、Apple は API、Play はブラウザで反映する。ログインが要るアプリでは、これがないと審査で止まります。審査連絡先も同じ経路にそろえ、`start` の連絡先の方針とつなぐ。
-   - 対応済み（2026-12-07）。要否は申告の「審査での特別なアクセス」（`app_access`）です。値は環境変数 `STOREGATE_REVIEW_SIGNIN_NAME` と `STOREGATE_REVIEW_SIGNIN_PASSWORD` から読み、どこにも保存しません。Apple は `review-signin <ID>` と `draft` が API で反映します（不要なら `demoAccountRequired` を false にするだけで、環境変数は要りません）。Play は書き込む API がないので、`review-signin` が App access の手順と出典（G7）を返し、ブラウザで入力します。審査連絡先も `draft` が同じ経路（`STOREGATE_REVIEW_CONTACT_*`）で反映し、渡されていない値は変数名つきで `skipped` に出ます。`start` の手順には、連絡先の方針が決まった時点と、ログインが要ると答えた時点で、この渡し方が出ます。
+   - 対応済み（2026-12-07）。要否は申告の「審査での特別なアクセス」（`app_access`）です。値は環境変数 `LAUNCHTOWER_REVIEW_SIGNIN_NAME` と `LAUNCHTOWER_REVIEW_SIGNIN_PASSWORD` から読み、どこにも保存しません。Apple は `review-signin <ID>` と `draft` が API で反映します（不要なら `demoAccountRequired` を false にするだけで、環境変数は要りません）。Play は書き込む API がないので、`review-signin` が App access の手順と出典（G7）を返し、ブラウザで入力します。審査連絡先も `draft` が同じ経路（`LAUNCHTOWER_REVIEW_CONTACT_*`）で反映し、渡されていない値は変数名つきで `skipped` に出ます。`start` の手順には、連絡先の方針が決まった時点と、ログインが要ると答えた時点で、この渡し方が出ます。
    - 残り: パスワードは送るだけで、読み戻して照合しません（API が返すかを確認していないため）。結果には `password: sent_not_read_back` と出ます。ユーザー名と要否は読み戻します。パスワード管理の項目名を保存する方式は入れていません（`op run` などの認証ランナーで環境変数に渡す前提です）。連絡先の氏名と電話は質問せず、環境変数で受け取るだけです。Play の Sign-in details の入力と読み戻しは自動化していません。Apple の添付ファイルは未確認のままです。
 4. **掲載言語、アプリ名、ID の制約を外す。** 掲載する言語を聞いて `locales` に入れる。ストアに出す名前（日本語可）と内部の ID を分ける。Bundle ID とパッケージ名をストアごとに指定できるようにする。SKU を聞く。既定の言語は、Apple ではいつでも変更できると案内を直す。
    - 対応済み（2026-12-07）。アプリ名は日本語だけでも受け付けます（30 文字まで。App Store を選ぶと 2 文字以上）。内部の ID は、名前に英字があればそこから、なければ Bundle ID の末尾から作り、確認表に出します（2026-12-14 変更。数字だけでは「よるの1まい」が `1` になるため）。両方のストアを選ぶと、Android のパッケージ名を別に聞きます（同じなら `same`）。分けた場合、上の欄は Apple の規則だけで検査します。Apple を選ぶと SKU を聞きます（英数字・ハイフン・ピリオド・アンダースコア、先頭は英数字）。掲載する言語を聞き、既定の言語を先頭にして `locales` に入れ、原稿フォルダも言語ごとに作ります。Google Play の日本語は `ja-JP` として登録します（出典 G10）。既定の言語は、App Store Connect ではいつでも変更できると案内します。Apple の規則 4 件（名前の長さ、SKU、Bundle ID の変更、既定の言語）は A2 を原文で読み直し、`data/store-id-rules.json` に確認済みとして記録しました。
@@ -305,7 +305,7 @@ F は `data/store-submission-facts.json` です。項目ごとに、読んだペ
    - 対応済み（2026-12-07）。本番の `draft` が、言語ごとの `name.txt`、`subtitle.txt`、`privacy_url.txt` をアプリ情報（`AppInfoLocalization`）へ送り、読み戻します。Apple 側にまだない掲載言語は追加します（名前が要ります）。カテゴリは `start` の最後の回「App Storeのカテゴリと著作権表示」で ID を聞き（主・副の 2 つまで）、反映するときに `/v1/appCategories` が返す一覧と照合してから送ります。第三者コンテンツの申告は、申告の `rights` から決めます（自作・該当なしは使わない、第三者の許諾ありは使う）。著作権表示は、聞いた権利者名に反映時の年を付けます。`apple_declarations.json` の `copyright` があればそちらが優先です。送らなかった項目は `skipped` に理由つきで出ます。属性とエンドポイントは出典 AA を 2026-12-07 に読んで確認しました。
    - 残り: カテゴリの ID の一覧は API のリファレンスに載っておらず、質問の時点では形式だけ検査します（一覧との照合は反映のとき）。README からのカテゴリの提案、サブカテゴリ（ゲームとステッカー）、tvOS のプライバシーポリシー本文、`privacyChoicesUrl` は扱っていません。既定の言語（`primaryLocale`）の変更は送りません。実際の App Store Connect への送信は試しておらず、検証はモックです。
 6. **Play の反映に、足りない項目を足す。** 連絡先（メール、電話、サイト）、リリースノート、タブレットなどのスクリーンショット枠。Data safety は API の形式を確かめてから、API か CSV の取り込みかを決める。
-   - 対応済み（2026-12-07）。連絡先は環境変数 `STOREGATE_PLAY_CONTACT_EMAIL`、`_PHONE`、`_WEBSITE` から読み、`edits.details` へ送って読み戻します（値は保存せず、結果には項目名だけを出します）。渡していない項目は変えずに `skipped` に出します。リリースノートは言語ごとの `release_notes.txt`（500 文字まで）をトラックの下書きに付けて読み戻します。タブレットは素材パックの `screenshots/google-play/tablet-7`、`tablet-10` を、プロファイルの `slots` で枚数を指定した場合に送ります（各辺 1080〜7680px、最大 8 枚）。Data safety は API の形式を確かめ（`safetyLabels` に CSV ファイルの中身）、API で送る方式にしました。`data-safety <ID>` が `data_safety.csv`（Play Console の書き出し形式）の形を検査し、`--send` を付けたときだけ送ります。出典は [edits.details](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details)、[edits.tracks](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks)、[AppImageType](https://developers.google.com/android-publisher/api-ref/rest/v3/AppImageType)、[applications.dataSafety](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety)、G2、G9、G18（2026-12-07 に読んで確認）。
+   - 対応済み（2026-12-07）。連絡先は環境変数 `LAUNCHTOWER_PLAY_CONTACT_EMAIL`、`_PHONE`、`_WEBSITE` から読み、`edits.details` へ送って読み戻します（値は保存せず、結果には項目名だけを出します）。渡していない項目は変えずに `skipped` に出します。リリースノートは言語ごとの `release_notes.txt`（500 文字まで）をトラックの下書きに付けて読み戻します。タブレットは素材パックの `screenshots/google-play/tablet-7`、`tablet-10` を、プロファイルの `slots` で枚数を指定した場合に送ります（各辺 1080〜7680px、最大 8 枚）。Data safety は API の形式を確かめ（`safetyLabels` に CSV ファイルの中身）、API で送る方式にしました。`data-safety <ID>` が `data_safety.csv`（Play Console の書き出し形式）の形を検査し、`--send` を付けたときだけ送ります。出典は [edits.details](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.details)、[edits.tracks](https://developers.google.com/android-publisher/api-ref/rest/v3/edits.tracks)、[AppImageType](https://developers.google.com/android-publisher/api-ref/rest/v3/AppImageType)、[applications.dataSafety](https://developers.google.com/android-publisher/api-ref/rest/v3/applications/dataSafety)、G2、G9、G18（2026-12-07 に読んで確認）。
    - 残り: `draft` が API で送るのは、`play_staging` を有効にしたテストトラックだけです（本番は今もブラウザ）。作った編集は検証まで行い、commit しないので、ストアにはまだ反映されません。Data safety の回答（CSV）は本人が Play Console から書き出して埋めます。申告の回答からの自動作成はありません。送ったあとは読み戻せないので、Play Console で確認します。折りたたみ、Chromebook、TV、Wear などの画像枠、掲載動画は扱っていません。実際の Play への送信は試しておらず、検証はモックです。
 7. **API がない Play の申告を、D からブラウザ入力の台本にする。** レーティング質問票、対象年齢、広告、ログイン情報、カテゴリ、配信国、アカウント削除の URL。画面ごとに D のどの回答を入れるかを `docs/BROWSER-PROCEDURES.md` に書き、入力後に読み戻す。
    - 対応済み（2026-12-07）。`play-script <ID>` が、保存済みの回答から画面ごとの台本を返します（プライバシーポリシー、広告、ログイン情報、対象年齢、レーティング、Data safety とアカウント削除の URL、カテゴリ、配信国）。各画面に、メニューの場所、公式ページ、入力する値、本人が決めること、読み戻す内容が出ます。アカウント削除の URL は原稿フォルダの `account_deletion_url.txt` から読みます。手順は `docs/BROWSER-PROCEDURES.md` に追記しました。画面名は G1、G3、G4、G5、G12 と[カテゴリとタグ](https://support.google.com/googleplay/android-developer/answer/9859673)を 2026-12-07 に読んで確認しました。

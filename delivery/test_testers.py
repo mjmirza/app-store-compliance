@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import start as guide
 import testers
-from storegate import database, execute
+from launchtower import database, execute
 
 ADDRESS_A, ADDRESS_B = "alice.tester@example.com", "bob.tester@example.com"
 SAMPLE = f"{ADDRESS_A}, {ADDRESS_B}\n{ADDRESS_A.upper()} not-an-address"
@@ -23,7 +23,7 @@ class TesterTests(unittest.TestCase):
         root = Path(temporary.name)
         self.folder, self.repo = root / "workspace", root / "app"
         self.repo.mkdir()
-        patcher = patch("storegate.device_inventory", return_value=None)
+        patcher = patch("launchtower.device_inventory", return_value=None)
         patcher.start()
         self.addCleanup(patcher.stop)
 

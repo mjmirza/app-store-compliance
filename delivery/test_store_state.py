@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from storegate import ROOT, database, execute, save_config
+from launchtower import ROOT, database, execute, save_config
 
 CONSOLE = "https://play.google.com/console/u/0/developers/111/app/222/app-dashboard"
 

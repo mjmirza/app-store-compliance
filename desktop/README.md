@@ -1,6 +1,6 @@
 # Launch Tower Desktop
 
-旧称は StoreGate です。CLI（`delivery/storegate.py`）、フック、保存先、リポジトリの名前は、段階的に改名するまで `storegate` のままです。
+旧称は StoreGate です。CLI は `delivery/launchtower.py` で、環境変数は `LAUNCHTOWER_` で始まります。旧名の `delivery/storegate.py` と `STOREGATE_` の変数も、新しい名前が未設定のあいだは同じ意味で動きます。フック、保存先、リポジトリの名前は、段階的に改名するまで `storegate` のままです。
 
 案件の上部の発射台は、確認が取れた系統（機体・搭載物・管制・試験）からロケットが組み上がります。打ち上げの表示は、予定地域での公開を確認した版だけです。
 
@@ -19,7 +19,7 @@ bash desktop/build.sh --test
 ```bash
 qa_dir=$(mktemp -d "${TMPDIR:-/private/tmp}/storegate-ui.XXXXXX")
 mkdir -p "$qa_dir/workspace"
-STOREGATE_DESKTOP_BUILD_DIR="$qa_dir/build" bash desktop/build.sh
+LAUNCHTOWER_DESKTOP_BUILD_DIR="$qa_dir/build" bash desktop/build.sh
 bash desktop/run-ui-check.sh "$qa_dir/build/Launch Tower.app" "$qa_dir/workspace"
 ```
 
@@ -49,11 +49,11 @@ Macソース監査は `python3 scripts/macos-source-audit.py "/path/to/mac-app"`
 
 ## 複数アプリの配信案件
 
-起動後の「アプリ一覧」に、すべてのアプリが1つの一覧で並びます。「アプリを追加」で質問に答えて追加します。一覧を読み込めないときは、空の発射台ではなく「アプリ一覧を読み込めません」と理由を出し、「読み込みを再試行」で読み直します。保存したデータは消しません。一覧は検索でき、状況順・名前順・バージョン順に切り替えられます。「自分で並べた順」ではドラッグか右クリックで移動します。設定ファイル（JSON）の読み込み、Mac専用の手順、サンプルは「その他」にあります。案件の画面は、状態、次にすること（ボタン1つ）、折りたたまれた「詳細と操作」の順に表示します。「詳細と操作」は、作業の一覧、テスト配信、ストアと端末の状態、ビルドと提出、登録内容、チェック結果、掲載画像の見出しに分かれます。iOSとGoogle Playの版では、掲載画像の見出しに 撮影 → 加工 → 目視 → 取り込み の4つの手順と、それぞれのコマンドの例（表示だけで、画面からは実行しません）を出します。どこから始めるかは素材パックの照合（`screenshots` のチェック）だけから読み、未着手なら撮影から、加工した画像の元が変わっていれば加工から、と示します。次の一手が掲載画像のときは、右の「現在地」の積み込みの下にも同じ4つを出します。テストの記録は次の1項目を表示し、ほかは折りたたみます。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `STOREGATE_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
+起動後の「アプリ一覧」に、すべてのアプリが1つの一覧で並びます。「アプリを追加」で質問に答えて追加します。一覧を読み込めないときは、空の発射台ではなく「アプリ一覧を読み込めません」と理由を出し、「読み込みを再試行」で読み直します。保存したデータは消しません。一覧は検索でき、状況順・名前順・バージョン順に切り替えられます。「自分で並べた順」ではドラッグか右クリックで移動します。設定ファイル（JSON）の読み込み、Mac専用の手順、サンプルは「その他」にあります。案件の画面は、状態、次にすること（ボタン1つ）、折りたたまれた「詳細と操作」の順に表示します。「詳細と操作」は、作業の一覧、テスト配信、ストアと端末の状態、ビルドと提出、登録内容、チェック結果、掲載画像の見出しに分かれます。iOSとGoogle Playの版では、掲載画像の見出しに 撮影 → 加工 → 目視 → 取り込み の4つの手順と、それぞれのコマンドの例（表示だけで、画面からは実行しません）を出します。どこから始めるかは素材パックの照合（`screenshots` のチェック）だけから読み、未着手なら撮影から、加工した画像の元が変わっていれば加工から、と示します。次の一手が掲載画像のときは、右の「現在地」の積み込みの下にも同じ4つを出します。テストの記録は次の1項目を表示し、ほかは折りたたみます。GUIとCLIは同じSQLiteを使います。保存先は既定で `~/Library/Application Support/StoreGate/delivery.sqlite3` です。検証時は `LAUNCHTOWER_WORKSPACE_DIR` で別フォルダを指定できます。従来のMac案件は初回表示で既存JSONの履歴を取り込み、元の案件画面は「Mac App Storeの従来の案件」から開けます。
 
-アプリは呼ぶたびにPythonを起動せず、`delivery/storegate.py worker` を保存先ごとに常駐させて使い回します（1行目が起動の合図、1つの要求に1行の応答）。要求を渡した後に応答が途切れたときは、提出や公開を二重に実行しないよう自動ではやり直さず、そう表示します。一覧を読み直して状態を確かめてから、必要なら実行し直してください。要求を渡せなかったと確かなとき（書き込めなかった、起動の合図が来なかった）だけ、別のワーカーか単発の起動で実行します。合図が来なかった後の60秒間は単発の起動で動きます。
+アプリは呼ぶたびにPythonを起動せず、`delivery/launchtower.py worker` を保存先ごとに常駐させて使い回します（1行目が起動の合図、1つの要求に1行の応答）。要求を渡した後に応答が途切れたときは、提出や公開を二重に実行しないよう自動ではやり直さず、そう表示します。一覧を読み直して状態を確かめてから、必要なら実行し直してください。要求を渡せなかったと確かなとき（書き込めなかった、起動の合図が来なかった）だけ、別のワーカーか単発の起動で実行します。合図が来なかった後の60秒間は単発の起動で動きます。
 
-Pythonは PATH から選ばず、Xcodeコマンドラインツールの `/usr/bin/python3` を `-E -s -B -u` で起動します。PYTHONPATH などのPythonの環境変数、`DYLD_*`、`BASH_ENV`・`ENV`、仮想環境の指定は渡しません。PATH、道具の場所（JAVA_HOMEなど）、`STOREGATE_*`、認証ランナーが渡す変数（`auth_env` に登録した名前など）はそのまま渡します。応答はコマンドごとの上限時間まで待ちます（ビルド・登録したテスト・撮影は配信エンジンの上限7200秒、ビルドのアップロードはTransporterの上限3600秒に、後始末の時間を足した長さ）。実行中は画面の「中止」で止められます。上限を過ぎた処理と中止した処理は止め、結果不明として表示します。ストアに書くコマンド（審査送信、公開、ビルドのアップロード、下書きの保存、審査の下書き、審査用ログイン・連絡先の保存、Data safetyの送信、自動でできる作業のまとめ実行）の結果が分からないときは、やり直さずに「審査と公開の状況を取得」かストアの管理画面で状況を照会してください。保存した承認で審査に送る・公開する操作は、アプリ名・バージョン・送信先を示す確認を1回挟みます。
+Pythonは PATH から選ばず、Xcodeコマンドラインツールの `/usr/bin/python3` を `-E -s -B -u` で起動します。PYTHONPATH などのPythonの環境変数、`DYLD_*`、`BASH_ENV`・`ENV`、仮想環境の指定は渡しません。PATH、道具の場所（JAVA_HOMEなど）、`LAUNCHTOWER_*`、認証ランナーが渡す変数（`auth_env` に登録した名前など）はそのまま渡します。応答はコマンドごとの上限時間まで待ちます（ビルド・登録したテスト・撮影は配信エンジンの上限7200秒、ビルドのアップロードはTransporterの上限3600秒に、後始末の時間を足した長さ）。実行中は画面の「中止」で止められます。上限を過ぎた処理と中止した処理は止め、結果不明として表示します。ストアに書くコマンド（審査送信、公開、ビルドのアップロード、下書きの保存、審査の下書き、審査用ログイン・連絡先の保存、Data safetyの送信、自動でできる作業のまとめ実行）の結果が分からないときは、やり直さずに「審査と公開の状況を取得」かストアの管理画面で状況を照会してください。保存した承認で審査に送る・公開する操作は、アプリ名・バージョン・送信先を示す確認を1回挟みます。
 
 一覧と状態の表示では、署名済み成果物の検査結果を、ファイルの属性・対象の設定・JDK・検査コードが変わらない間だけ24時間まで再利用します。提出や公開などを判断する検査は、毎回成果物を検査し直します。
 
@@ -63,7 +63,7 @@ Pythonは PATH から選ばず、Xcodeコマンドラインツールの `/usr/bi
 
 保存すると、ローカルで未実施・再確認の配布設定、ソース、原稿を検査します。未定の申告が残っていても原稿と素材を準備できます。「端末なし」や「シミュレータのみ」は実機QAの待機理由として表示されます。画面と基本操作のシミュレータ証拠と、ストア入手・実機操作の証拠は個別に記録します。初回の本人確認・規約同意、審査送信、テスト配信開始、公開は各操作の対象版と影響を確認します。
 
-配信地域に「全世界」を入力すると、ストアで利用できる全地域を配信する方針を記録します。`python3 delivery/storegate.py defaults --regions worldwide` で、このワークスペースの新規本番案件の既定値にできます。版の設定で `regions` を省略すると既定値を使い、国コードを指定するとその版の設定を優先します。既定値は `defaults` で表示し、`defaults --regions unset` で解除できます。
+配信地域に「全世界」を入力すると、ストアで利用できる全地域を配信する方針を記録します。`python3 delivery/launchtower.py defaults --regions worldwide` で、このワークスペースの新規本番案件の既定値にできます。版の設定で `regions` を省略すると既定値を使い、国コードを指定するとその版の設定を優先します。既定値は `defaults` で表示し、`defaults --regions unset` で解除できます。
 
 全世界が選ばれた案件では、ストアで照合した対象地域を版の設定の `regions` に列挙し、`region_scope` に `worldwide` を指定して対象版を登録します。確認票に全世界の方針と地域一覧が表示されます。地域一覧の照合は本番の配信条件に含まれます。公開方式やテストトラックの地域は案件ごとに設定します。
 
@@ -74,10 +74,10 @@ Pythonは PATH から選ばず、Xcodeコマンドラインツールの `/usr/bi
 [プロファイルの例](../templates/delivery-profile.example.json)と[版の設定例](../templates/delivery-release.example.json)をローカルにコピーし、アプリに合わせて編集してください。設定内のパスは設定ファイルからの相対パスまたは絶対パスです。ビルドコマンド内のプロジェクト相対パスはリポジトリが基準です。ビルド、QA、再撮影のコマンドには、実行内容を確認したアプリの手順を登録してください。トークンや鍵は設定に入れず、`auth_env` に認証ランナーが発行する環境変数の名前を設定します。Google Playでは、その環境変数にサービスアカウント鍵のJSON（1Passwordから `op run` で渡す中身、またはファイルの場所）を渡すと、Launch Towerが実行のたびにメモリ上でアクセストークンを作ります。Play Consoleでサービスアカウントの権限は対象アプリと必要な操作に絞り、鍵は定期的に入れ替えてください。
 
 ```bash
-python3 delivery/storegate.py register /path/to/profile.json
-python3 delivery/storegate.py release /path/to/release.json
-python3 delivery/storegate.py prepare example/ios/1.0.0/1/production
-python3 delivery/storegate.py status example/ios/1.0.0/1/production
+python3 delivery/launchtower.py register /path/to/profile.json
+python3 delivery/launchtower.py release /path/to/release.json
+python3 delivery/launchtower.py prepare example/ios/1.0.0/1/production
+python3 delivery/launchtower.py status example/ios/1.0.0/1/production
 ```
 
 - `prepare` はポリシーガードと原稿の監査、素材・成果物の照合を実行します。IDの省略時は登録済みの各版を監査します。原稿は既存のmetadata-auditと同じディレクトリ形式です。撮影済みパックの画像は `07_submission/image-manifest.json` を使い、端末枠・言語・順序と実寸・形式・ハッシュを照合します。
@@ -94,7 +94,7 @@ python3 delivery/storegate.py status example/ios/1.0.0/1/production
 - `device-capture shot` は、`--language` を複数回指定すると（最大10個）、言語ごとに「再起動 → 待つ → 撮る」を順に行い、1回の実行で全部撮ります（第3段階）。画像は `<出力先>/<言語>/01.png` に入り、最後にアプリを言語の指定なしで1回だけ起動し直します。ステータスバーは、最初に1回整え、最後に1回戻します。`--wait` は言語ごとの待ち時間です。最初の変更の前に、すべての言語を検査します（言語の形、綴り違いを含む重複、10個の上限、アプリがすべての言語を持っているか。足りない言語は、まとめて名前を挙げます）。出力先の中の言語フォルダがリンク・ファイル・99枚満杯のときは、素材パックへ書き込まれることのないよう、呼び出し前に拒否します。`--locale` は複数の言語では使えず、`ja-JP` のように地域まで書いた言語から、言語ごとに自動で作ります。途中の言語で失敗したときや中断したときも、アプリを1回だけ起動し直し、ステータスバーを戻します。撮れた画像は削除せずに残し、メッセージに言語と残した画像を載せます。結果は、複数の言語では `files` と `languages`、1つの言語（`--language` を1回だけ指定した場合を含む）では従来どおり `file` と `language` です。言語が違うのに同じ画像になったもの（言語の指定が効かなかったときの形）、同じ言語フォルダから表示される言語、言語ごとに画像の寸法が違うことを、注意として結果に載せます。`simctl` の呼び出しの形もサブコマンドも増えていません。実際のシミュレータでの動作は未確認です（`docs/DEVICE-CAPTURE.md`）。何も保存・送信しません。
 - `device-capture import <対象版のID> --from <撮影のフォルダ> [--locale <言語>] [--locale-map <言語フォルダ=言語コード>] [--slot <枠>] [--pick <番号>…]` は、`shot` で撮った画像を、登録済みのiOSの対象版の素材パックと画像マニフェストへ取り込みます（第4段階）。素材パックと掲載言語は、登録済みのものを使います。`--reviewed` なしの実行は読み取りだけで、何も書かず、各画像の元のパスとハッシュ・寸法とAppleの画面サイズ・入れる枠と言語と順序・書き出すファイル・アルファチャンネルを外すか、を計画として表示します。画像の中身（撮りたい画面か、空白や起動画面でないか、個人情報が写っていないか）は判定しません。自分で開いて確かめた後に、計画の確認値を `--reviewed` に付けて実行したときだけ書きます。確認値は、元の画像のハッシュ・書き出すファイル・素材パック・対象版から作るため、確認後に画像や素材パックが変わると合わず、何も書きません。書くのはコピーだけです。撮影フォルダは変えず、素材パックの既存のファイルは上書きせず（排他的に作成し、使用済みの名前と順序は飛ばします。1つの言語・枠に10枚まで）、`02_images/screenshots/apple/<枠>/<言語>/shot-NN.png` と、`07_submission/image-manifest.json` の項目（`locale`・`order` つき）を足します。元のマニフェストは `image-manifest.json.<ハッシュ12桁>.bak` として隣に残し、読み込めないマニフェストと、素材パック内のリンクは、辿らず拒否します。書いた後に既存の検査（`inspect_images`）を通し、取り込んだ画像が計画どおりに受理されなければ、すべて元に戻します（中断したときも）。結果には、素材パックの検査の問題、`size_classes`、`required_sizes` を情報として載せます。寸法はAppleの公式ページに載っているものだけを受け付け、丸め・拡縮・推測はしません（近い公式サイズは案内します）。入れる枠は寸法から決め（Dynamic Islandの大型は `iphone`、中型は `iphone-medium`、iPadは `ipad`。これはLaunch Towerの取り決めで、Appleの値ではありません）、決められない寸法は `--slot` で指定したときだけ取り込みます。言語フォルダは `data/store-locales.json` で対象版の言語へ対応づけ（`ja-JP`→`ja`）、表にない言語（`fr` など）は `--locale-map fr=fr-FR` と指定したときだけ取り込みます。シミュレータの画像は全画素が不透明なRGBAで、Appleは画像にアルファチャンネルや透明を含められないとしている（2026-12-09に確認）ため、全画素が不透明なときだけ、色はそのままでアルファチャンネルだけを外した複製を置きます。透明・半透明の画素が1つでもあれば拒否し、背景は作りません。実機（iPhone 18 Pro Max）の画像で、取り込みと検査の受理、色の一致（3,785,760画素）を確認しました（`docs/DEVICE-CAPTURE.md`）。ストアへは何も送りません。
 - `device-capture shot --language ... --relaunch --open-url <リンク> [--open-wait <秒>]` は、言語ごとの再起動の後にリンクを開いてから撮るので、アプリの深い画面を、その場にいなくても全部の言語で撮れます（第5段階）。リンクは、インストール済みのアプリが自分のInfo.plist（`CFBundleURLTypes`）に宣言した独自スキームのものだけです。`http`・`https`・`file` などは、誰が宣言していても開きません。宣言のないスキームは、宣言されているスキームを示して止めます。`--language` が必要で、1回の実行に1つです。リンクの「?」と「#」以降は結果に出しません。リンクで画面が開いたか、アプリが前面にあるかは確認しません（結果の注記にそう書きます）。リンクを開くのはアプリの中で操作を1回行うのと同じで、データを変えるリンクは元に戻せません。画面を見せるだけのリンクを選んでください。
-- `pages-draft <ID> --out <書き出すフォルダ>` は、保存済みの申告から、プライバシーポリシーとサポートページの下書きを、静的なHTML（日本語・英語。言語は対象のロケールに従い、それ以外の言語は出しません）で書き出します。文は `data/policy-sentences.json` の固定文で、申告の回答（データの扱い・送るデータの種類・広告・トラッキング・アカウント作成・対象年齢・課金・生成AI・投稿）と、掲載原稿フォルダの `listing/policy/answers.json` の回答（提供者名・利用サービス名・利用目的・依頼の受付・削除までの日数）だけで選びます。AIは文を書かず、回答のない文は出ません。未回答の申告があると、何が未回答かを示して止まり、「なし」とは扱いません。回答どうしが食い違うときも止まります。断定する語や法令の引用は、固定文にも書き出したページにも入りません。削除までの日数は、日数と「依頼を受け付ける」の両方を答えたときだけ書きます。書き出したページには下書きの帯と印が付きます。内容を読んで承認したら `--approved` を付けて出し直すと外れます。結果の `gaps` には、回答にないためページに書いていない、AppleとGoogleの公式ページが求める項目（利用目的、サービス名など）を載せます。これは法的助言ではありません。サポート用のメールアドレスは、引数ではなく環境変数 `STOREGATE_PAGES_CONTACT_EMAIL` で渡します。HTMLにだけ書き、登録情報・結果・ログ・承認票には書きません。書き出し先は新規か空のフォルダで、Launch Towerの作業領域とリポジトリの外に限ります。上書きせず、通信もしません。公開は本人が行います（`pages-connect` を参照）。
+- `pages-draft <ID> --out <書き出すフォルダ>` は、保存済みの申告から、プライバシーポリシーとサポートページの下書きを、静的なHTML（日本語・英語。言語は対象のロケールに従い、それ以外の言語は出しません）で書き出します。文は `data/policy-sentences.json` の固定文で、申告の回答（データの扱い・送るデータの種類・広告・トラッキング・アカウント作成・対象年齢・課金・生成AI・投稿）と、掲載原稿フォルダの `listing/policy/answers.json` の回答（提供者名・利用サービス名・利用目的・依頼の受付・削除までの日数）だけで選びます。AIは文を書かず、回答のない文は出ません。未回答の申告があると、何が未回答かを示して止まり、「なし」とは扱いません。回答どうしが食い違うときも止まります。断定する語や法令の引用は、固定文にも書き出したページにも入りません。削除までの日数は、日数と「依頼を受け付ける」の両方を答えたときだけ書きます。書き出したページには下書きの帯と印が付きます。内容を読んで承認したら `--approved` を付けて出し直すと外れます。結果の `gaps` には、回答にないためページに書いていない、AppleとGoogleの公式ページが求める項目（利用目的、サービス名など）を載せます。これは法的助言ではありません。サポート用のメールアドレスは、引数ではなく環境変数 `LAUNCHTOWER_PAGES_CONTACT_EMAIL` で渡します。HTMLにだけ書き、登録情報・結果・ログ・承認票には書きません。書き出し先は新規か空のフォルダで、Launch Towerの作業領域とリポジトリの外に限ります。上書きせず、通信もしません。公開は本人が行います（`pages-connect` を参照）。
 - `creative-check <素材パックのフォルダ>` は、`02_images/creative/header`・`search`・`universal` に置かれたApp Storeのヘッダー、検索アート、共通の1枚を、拡張子・寸法・縦横比・アルファチャンネルについて `data/store-creative-assets.json`（Appleの公式ページを確認した値）と照合します。3つとも任意なので、置かれていないことは問題にしません。ヘッダーと共通の1枚はPNGのみ・寸法は完全一致です。安全領域（文字やロゴが切れないか）は目で確認する案内として出すだけで、判定しません。端末ごとの切れ方はAppleが公開していないため扱いません。読み取りだけで、何も保存・送信しません。
 - `preview-check <ファイルまたはフォルダ>` はApp Preview動画のヘッダーを読み、拡張子・容量・長さ・解像度・映像コーデックと、音声トラックのコーデック・サンプルレート・ステレオの組み方を `data/store-app-preview-specs.json` と照合します。音声トラックが無い動画と、有効になっていないトラックは、警告として示すだけで合否を変えません（Appleのページは音声をステレオと定めていますが、音声の無い動画を受け付けるかは書いていないため）。`--kind` に `iphone`、`ipad`、`mac`、`tv`、`vision` のいずれかを渡すと、その種類の解像度だけを受け付けます。読み取りだけで、何も保存・送信しません。ヘッダーを読めないファイルは合格にせず「読み取れない」と返します。端末の枠で囲んでいないかなどの見た目は、目で確認してください。
 - `published-check --store-id <数字のアプリID> --country <国コード>` は、`update` に手入力する公開中の版とBundle IDを、Appleの公開情報と照合します。`--published-version` と `--bundle` を渡すと照合し、食い違いを警告します。通信するのはこのコマンドを実行したときだけで、読み取りだけです。何も保存せず、手入力の値も書き換えません。URLとアプリ名は受け取りません。結果は参考です。公開情報は国で違い、新しい版の反映が遅れることがあります。Appleの資料に載っているのはIDによる問い合わせだけで、版の項目は載っていません（`data/store-lookup-facts.json`）。Google Playには同等の公開の窓口がないため対象外です。
@@ -109,17 +109,17 @@ python3 delivery/storegate.py status example/ios/1.0.0/1/production
 名・姓・電話番号・メールは、リポジトリの外にある案件専用の `.env` から渡します。たとえば `~/.config/storegate/<アプリID>/.env` を用意し、ファイルの権限を `0600` にします。1Passwordで管理している連絡先は `op://` の参照を使えます。公開マニュアル、チャット、Git、案件の確認票には変数名だけを記録します。
 
 ```dotenv
-STOREGATE_REVIEW_CONTACT_FIRST_NAME=""
-STOREGATE_REVIEW_CONTACT_LAST_NAME=""
-STOREGATE_REVIEW_CONTACT_PHONE=""
-STOREGATE_REVIEW_CONTACT_EMAIL=""
+LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME=""
+LAUNCHTOWER_REVIEW_CONTACT_LAST_NAME=""
+LAUNCHTOWER_REVIEW_CONTACT_PHONE=""
+LAUNCHTOWER_REVIEW_CONTACT_EMAIL=""
 ```
 
 電話番号は `+` と国番号から始め、数字を続けます。Launch TowerのAppleターゲットに `auth_env` を登録し、承認済みの認証ランナーから対応するApp Store Connect APIトークンを渡します。対象の版とビルドを指定して次を実行します。
 
 ```sh
 op run --env-file="$HOME/.config/storegate/<アプリID>/.env" -- \
-  python3 delivery/storegate.py review-contact '<対象版ID>'
+  python3 delivery/launchtower.py review-contact '<対象版ID>'
 ```
 
 対象のApp Storeアプリ・版・有効なビルドと編集可能な下書きを照合してから、審査連絡先を保存します。保存結果を読み戻せた場合は `review_contact_verified` が返ります。値はCLI出力や案件DBに記録されません。審査への送信と公開は、それぞれ対象版の確認を経て実行します。[Appleの審査連絡先](https://developer.apple.com/documentation/appstoreconnectapi/app-store-review-details)
@@ -136,11 +136,11 @@ CLIはGUIと同じ記録を読み書きします。以下はGoogle Playの内部
 
 ~~~bash
 release_id=example/android/1.0.0/1/internal
-python3 delivery/storegate.py test-link "$release_id" --url https://play.google.com/apps/testing/org.example.app
-python3 delivery/storegate.py record-test "$release_id" availability --device 'テスト端末' --source tester --outcome blocked --note '参加済み。配布ページでアイテムが見つからない'
-python3 delivery/storegate.py record-test "$release_id" installation --device 'テスト端末' --os 'Android 16' --version 1.0.0 --build 1 --build-source store --source tester --outcome pass --note 'Playの配布ページから入手。端末で版を確認'
-python3 delivery/storegate.py record-test "$release_id" qa --device 'テスト端末' --operation 'PDFを取り込む' --source tester --outcome pass --note '合成PDFを追加し、ライブラリから開けた'
-python3 delivery/storegate.py test-status "$release_id"
+python3 delivery/launchtower.py test-link "$release_id" --url https://play.google.com/apps/testing/org.example.app
+python3 delivery/launchtower.py record-test "$release_id" availability --device 'テスト端末' --source tester --outcome blocked --note '参加済み。配布ページでアイテムが見つからない'
+python3 delivery/launchtower.py record-test "$release_id" installation --device 'テスト端末' --os 'Android 16' --version 1.0.0 --build 1 --build-source store --source tester --outcome pass --note 'Playの配布ページから入手。端末で版を確認'
+python3 delivery/launchtower.py record-test "$release_id" qa --device 'テスト端末' --operation 'PDFを取り込む' --source tester --outcome pass --note '合成PDFを追加し、ライブラリから開けた'
+python3 delivery/launchtower.py test-status "$release_id"
 ~~~
 
 ### 配信作業の再開と確認票
@@ -148,24 +148,24 @@ python3 delivery/storegate.py test-status "$release_id"
 案件を開くと、選択中の工程の担当、止まっている理由、再開条件が上に出ます。iOSではテスト配信と本番配信を切り替えられます。テストの計画は配信設定の `test_plan` に端末名と操作名の配列で登録します。指定端末で対象版とビルドを照合し、計画した操作の結果と保留した追加QAの理由を記録します。
 
 ~~~bash
-python3 delivery/storegate.py intake "$release_id"
-python3 delivery/storegate.py intake "$release_id" --answers-json '{"price":"free","regions":"JP","ipad":"none"}'
-python3 delivery/storegate.py resume
-python3 delivery/storegate.py resume "$release_id" --phase test --prepare --store
-python3 delivery/storegate.py resume "$release_id" --phase test --device 'テスト端末' --device-id '<端末ID>'
-python3 delivery/storegate.py approval-packet example/ios/1.0.0/1/production --action submit
+python3 delivery/launchtower.py intake "$release_id"
+python3 delivery/launchtower.py intake "$release_id" --answers-json '{"price":"free","regions":"JP","ipad":"none"}'
+python3 delivery/launchtower.py resume
+python3 delivery/launchtower.py resume "$release_id" --phase test --prepare --store
+python3 delivery/launchtower.py resume "$release_id" --phase test --device 'テスト端末' --device-id '<端末ID>'
+python3 delivery/launchtower.py approval-packet example/ios/1.0.0/1/production --action submit
 ~~~
 
 - `intake` の回答は項目の `key` と選択肢の `value` を使います。未定は `pending`、表示された項目の該当なしは `na` です。テスト計画は「端末名: 操作, 操作」を改行で区切ります。編集競合を検出するには、取得した `revision` を `--revision` で渡します。
-- アプリ一覧の上にある「アプリを追加」は、最初にアプリのソースのフォルダを選びます（必須）。フォルダから読み取った推奨値（対象ストア、アプリ名、識別子、版、言語、申告の一部）を根拠のファイルつきで一覧にし、直したい行だけ「変更」して「この内容で進める」と保存します。残りの質問（アカウント、公開ページなど）を少しずつ聞き、途中で閉じても続きから再開できます。内部では `storegate.py start` を呼び、登録はこの Mac だけに行い、ストアには何も送りません。URL・メール・鍵は入力しません。
-- 案件の詳細にある「ストア側のIDを登録…」は、ストアでアプリを作った後に分かるID（Apple ID、チームID、Play ConsoleのIDなど）の不足項目と確認場所を表示し、入力したIDだけを `storegate.py store-ids` で登録します。鍵・パスワード・認証用ファイルの中身は入力せず、登録済みのIDは変更できません。
+- アプリ一覧の上にある「アプリを追加」は、最初にアプリのソースのフォルダを選びます（必須）。フォルダから読み取った推奨値（対象ストア、アプリ名、識別子、版、言語、申告の一部）を根拠のファイルつきで一覧にし、直したい行だけ「変更」して「この内容で進める」と保存します。残りの質問（アカウント、公開ページなど）を少しずつ聞き、途中で閉じても続きから再開できます。内部では `launchtower.py start` を呼び、登録はこの Mac だけに行い、ストアには何も送りません。URL・メール・鍵は入力しません。
+- 案件の詳細にある「ストア側のIDを登録…」は、ストアでアプリを作った後に分かるID（Apple ID、チームID、Play ConsoleのIDなど）の不足項目と確認場所を表示し、入力したIDだけを `launchtower.py store-ids` で登録します。鍵・パスワード・認証用ファイルの中身は入力せず、登録済みのIDは変更できません。
 - 複数ストアを対象にする場合は、本人が確認した版のIDだけを `kickoff` にまとめて渡します。`platforms` に対象、各版の `open_questions` に未解決・変更された質問が表示されます。登録済みの回答や読み取れた事実は `intake` と `store_conditions` で参照します。`--store` は読み取りを許可された場合にだけ追加します。
 - `resume` の手順には、対象のアプリ・版・ビルド・トラック、実行担当、影響、再開条件が含まれます。Play APIの編集検証、Play Consoleのレビューでの下書き保存、テスト配信開始はそれぞれ公式画面での効果を照合します。Appleの審査用下書きへの追加は下書きの照合として扱います。
 - `resume` のJSONには工程別の `steps`、着手できる `runnable`、実行した確認の `progress` が出ます。IDを省くと登録済みの全案件を照合します。`--prepare` は未確認または再確認になったソース・掲載原稿の監査と、登録済みのアプリ固有の配布設定の検査を進めます。登録されたビルドやアプリ固有のコマンドは、それぞれの操作から実行します。照会できない項目があっても、後続の確認や他の案件へ進みます。
 - `--store` は指定の工程・ビルドを読み取り照会します。端末照合は指定した端末で対象アプリの版とビルドを読み取り、確認元と時刻を保存します。参加・入手経路・操作結果の記録はテスト工程で確認します。端末IDは実行時の指定に使い、保存する履歴には端末名を使います。 [TestFlightのビルド状態](https://developer.apple.com/documentation/appstoreconnectapi/internalbetastate) · [Playのトラック配信API](https://developers.google.com/android-publisher/api-ref/rest/v3/applications.tracks.releases)
 - 本番の確認票には対象版、配信条件、ローカル原稿、掲載画像の順序とハッシュ、申告・QA、ストアの読み取り結果が表示されます。Google Playでは同じアプリ・版・ビルドのテストトラックの記録も表示します。「比較基準を保存」または `--baseline` で記録した内容と次回との差分を表示します。審査送信と本番公開は、対象版と操作内容を確認して個別に承認します。
 
-macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-ui.sh` を使います。合成案件で参加案内のコピー、入手不可からの再試行、QAの再記録、確認票の比較基準の保存を操作し、CLIで読み戻します。右の「現在地」パネルは `Tests/Fixtures/journey-*.json` の架空の段階を重ねて、段階の表示と移動、次の一手がパネルに出ないこと、次の一手が掲載画像のときだけ掲載画像の手順が出て押すと中央の手順へ移ること、実行中の表示、開閉を確かめます。ビルド先を別ボリュームにする場合は `STOREGATE_UI_BUILD_ROOT` にそのフォルダを指定できます。
+macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-ui.sh` を使います。合成案件で参加案内のコピー、入手不可からの再試行、QAの再記録、確認票の比較基準の保存を操作し、CLIで読み戻します。右の「現在地」パネルは `Tests/Fixtures/journey-*.json` の架空の段階を重ねて、段階の表示と移動、次の一手がパネルに出ないこと、次の一手が掲載画像のときだけ掲載画像の手順が出て押すと中央の手順へ移ること、実行中の表示、開閉を確かめます。ビルド先を別ボリュームにする場合は `LAUNCHTOWER_UI_BUILD_ROOT` にそのフォルダを指定できます。
 
 ### 配信条件・承認と判断の引継ぎ
 
@@ -182,11 +182,11 @@ macOSでGUIの回帰確認を実行する場合は `bash desktop/check-delivery-
 - ストアの配信版、端末のインストール情報、起動中アプリの画面に表示された版は別の照合結果です。表示された状態は `record-readback` で確認元とともに保存できます。不一致が見つかった端末の旧QAは履歴に残し、対象ビルドに揃った後の操作だけを新しい結果として扱います。端末での入手可否は「ストアの反映待ち」にして、対象アカウントから参加リンクを開き直した結果を追記できます。確認済みの宛先へのメールは、対象ビルド番号を含む案内をコピーし、送信承認に従います。
 
 ~~~bash
-python3 delivery/storegate.py kickoff "$ios_release_id" "$android_release_id" --store
-python3 delivery/storegate.py record-store-conditions "$release_id" \
+python3 delivery/launchtower.py kickoff "$ios_release_id" "$android_release_id" --store
+python3 delivery/launchtower.py record-store-conditions "$release_id" \
   --source https://play.google.com/console/developers/123/app/456/app-dashboard \
   --values-json '{"production_access":"closed_test_required","minimum_testers":12,"minimum_days":14,"opted_in_testers":0}'
-python3 delivery/storegate.py intake "$release_id" --reuse-from '<同一ストア・トラックの過去版ID>' --reuse price --reuse publication
-python3 delivery/storegate.py record-readback "$release_id" running_app --device 'テスト端末' --version 1.0.0 --build 1 --note '設定画面のバージョン表示'
-python3 delivery/storegate.py defer-test-qa "$release_id" --device 'タブレット' --operation '最大文字サイズでの閲覧' --note '本人が初回配信後の追加確認を選択。実機の最大文字サイズでの表示は未確認'
+python3 delivery/launchtower.py intake "$release_id" --reuse-from '<同一ストア・トラックの過去版ID>' --reuse price --reuse publication
+python3 delivery/launchtower.py record-readback "$release_id" running_app --device 'テスト端末' --version 1.0.0 --build 1 --note '設定画面のバージョン表示'
+python3 delivery/launchtower.py defer-test-qa "$release_id" --device 'タブレット' --operation '最大文字サイズでの閲覧' --note '本人が初回配信後の追加確認を選択。実機の最大文字サイズでの表示は未確認'
 ~~~

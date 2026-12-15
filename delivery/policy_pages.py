@@ -16,8 +16,10 @@ import re
 from datetime import date
 from pathlib import Path
 
+import envnames
+
 DATA = Path(__file__).resolve().parent.parent / "data" / "policy-sentences.json"
-ENV_EMAIL = "STOREGATE_PAGES_CONTACT_EMAIL"
+ENV_EMAIL = "LAUNCHTOWER_PAGES_CONTACT_EMAIL"
 ANSWERS_FILE = Path("listing") / "policy" / "answers.json"
 EXTRA_FILE = "extra.{lang}.txt"
 UNREADABLE = "ポリシー文の資料を読み込めません。文面は未確認です。"
@@ -121,7 +123,7 @@ def read_extra(repo, lang):
 
 def email_from_env(environ=None):
     """The support address for this run, from the environment only. It is never stored, and no message repeats it."""
-    value = (environ if environ is not None else os.environ).get(ENV_EMAIL, "").strip()
+    value = envnames.get(ENV_EMAIL, environ=environ).strip()
     if not value:
         raise ValueError(f"サポートページに載せるメールアドレスを、環境変数 {ENV_EMAIL} で渡してください"
                          "（引数では受け取りません。このアドレスはHTMLにだけ書きます）。")

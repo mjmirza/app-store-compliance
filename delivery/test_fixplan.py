@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 from fixplan import proposals
-from storegate import database, execute
+from launchtower import database, execute
 
 
 def tree_hash(root):

@@ -15,7 +15,7 @@ import time
 
 argv = sys.argv[1:]
 workspace = Path(argv[argv.index("--workspace") + 1])
-real = Path(__file__).with_name("storegate_engine.py")
+real = Path(__file__).with_name("launchtower_engine.py")
 fixture = workspace / "journey-fixture.json"
 list_fault = workspace / "list-fault.json"
 
@@ -61,7 +61,7 @@ def one_line(output):
 
 if argv[argv.index("--workspace") + 2:] == ["worker"]:
     answers = sys.stdout.buffer
-    answers.write(b'{"worker": "storegate", "protocol": 1}\n')
+    answers.write(b'{"worker": "launchtower", "protocol": 1}\n')
     answers.flush()
     for raw in sys.stdin.buffer:
         if not raw.endswith(b"\n"):

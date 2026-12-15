@@ -75,7 +75,7 @@ struct StoreIdsPane: View {
                 Spacer()
                 Button("閉じる", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("保存") { save() }
-                    .buttonStyle(.borderedProminent).tint(.storeGateFill)
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
                     .disabled(busy || given().isEmpty)
             }
         }
@@ -130,7 +130,7 @@ struct StoreIdsPane: View {
         error = nil
         saved = false
         let script = Bundle.main.resourceURL?
-            .appendingPathComponent("StoreGateTools/delivery/storegate.py").path ?? ""
+            .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
         let folder = workspace.path
         let app = app
         Task {
@@ -140,7 +140,7 @@ struct StoreIdsPane: View {
             do {
                 data = try await Task.detached { try Self.call(script, folder, command) }.value
             } catch {
-                self.error = StoreGateBridge.launchFailureMessage
+                self.error = LaunchTowerBridge.launchFailureMessage
                 return
             }
             do {
@@ -160,12 +160,12 @@ struct StoreIdsPane: View {
                     finished()
                 }
             } catch {
-                self.error = StoreGateBridge.unknownOutcomeMessage(.unreadable, arguments: command)
+                self.error = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: command)
             }
         }
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String]) throws -> Data {
-        try StoreGateBridge.shared.call(script: script, workspace: folder, arguments: arguments)
+        try LaunchTowerBridge.shared.call(script: script, workspace: folder, arguments: arguments)
     }
 }

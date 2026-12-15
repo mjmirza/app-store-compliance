@@ -176,11 +176,11 @@ EOF
 # The sweep applies its own ledger, so a guard-side ledger in the environment never reaches the guard.
 cat > "$T/envguard.sh" <<'EOF'
 #!/usr/bin/env bash
-[ -n "${STOREGATE_WAIVERS:-}${STOREGATE_WAIVER_APP:-}" ] && exit 9
+[ -n "${LAUNCHTOWER_WAIVERS:-}${LAUNCHTOWER_WAIVER_APP:-}" ] && exit 9
 cat "$1/report.txt"; exit 0
 EOF
 app clean 0 "$CLEAN"; fleet clean
-STOREGATE_WAIVERS="$T/w.json" STOREGATE_WAIVER_APP=clean FLEET_SWEEP_GUARD="$T/envguard.sh" python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
+LAUNCHTOWER_WAIVERS="$T/w.json" LAUNCHTOWER_WAIVER_APP=clean FLEET_SWEEP_GUARD="$T/envguard.sh" python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
 [ "$rc" = 0 ] && has "Fleet verdict. READY" && ok || bad "the guard runs without the guard-side waiver variables (rc=$rc)"
 
 # Real guard, end to end. An empty folder must never be READY.

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import locale_check
 import source_version
-from storegate import database, execute, fetch, save_config
+from launchtower import database, execute, fetch, save_config
 from test_start import StartTests
 
 
