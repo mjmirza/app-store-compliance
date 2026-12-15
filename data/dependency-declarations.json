@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-12",
   "description": "Which dependency (Gradle, version catalog, pubspec, package.json, manifest permission) changes which store declaration. Each rule names the pattern StoreGate looks for, the declaration answers it points to, and the operator pages it was read from with the day. Only what a page states is written as a fact. The Play data category for a collected item is StoreGate's reading of Google's own list, because the SDK pages tell the developer to map items to categories with Android's data types guide. A hit is evidence that a declaration may be needed; finding nothing proves nothing.",
   "rules": [

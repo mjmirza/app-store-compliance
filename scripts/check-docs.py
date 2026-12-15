@@ -4,6 +4,7 @@ heading anchor, image, repo path, script and flag named in a Markdown file must 
 
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -135,17 +136,29 @@ def main():
     files = markdown_files()
     for path in files:
         problems.extend(check_file(path))
-    syntax = subprocess.run(
-        ["bash", "-n", os.path.join(ROOT, "scripts", "install.sh")], capture_output=True
-    )
-    if (
-        os.path.exists(os.path.join(ROOT, "scripts", "install.sh"))
-        and syntax.returncode != 0
-    ):
-        problems.append("scripts/install.sh does not parse")
+    # Bash cannot open an absolute Windows path, so feed it the bytes on stdin. Only CRLF
+    # is folded, so a bare CR or a non-UTF-8 byte reaches bash exactly as it is on disk.
+    install_sh = os.path.join(ROOT, "scripts", "install.sh")
+    bash = shutil.which("bash")
+    skipped = []
+    if os.path.exists(install_sh) and bash is None:
+        skipped.append(
+            "bash not found on PATH; skipped the scripts/install.sh syntax check"
+        )
+    elif os.path.exists(install_sh):
+        with open(install_sh, "rb") as f:
+            source = f.read().replace(b"\r\n", b"\n")
+        syntax = subprocess.run([bash, "-n"], input=source, capture_output=True)
+        if syntax.returncode != 0:
+            problems.append("scripts/install.sh does not parse")
     for problem in problems:
         print(problem)
-    print(f"check-docs. {len(files)} files, {len(problems)} problem(s)")
+    for note in skipped:
+        print(note)
+    summary = f"check-docs. {len(files)} files, {len(problems)} problem(s)"
+    if skipped:
+        summary += f", {len(skipped)} check(s) skipped"
+    print(summary)
     return 1 if problems else 0
 
 

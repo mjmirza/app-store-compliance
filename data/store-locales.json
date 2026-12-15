@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-09",
   "description": "The listing languages each store accepts and the code each one uses, read from the store operator's own page. StoreGate takes a language a person types in either store's code, writes each store's own code into that store's target, and refuses a language a chosen store does not list. The pairs say which Apple code and which Google code StoreGate treats as the same language: neither store states this, so a pair is StoreGate's reading of the two pages, made only where the language names match (same_name) or differ only in wording (name_alias: Bengali and Bangla, which share bn-BD; English (U.K.) and English (United Kingdom); English (U.S.) and English (United States); French and French (France)). A language listed by one store with no pair, such as Spanish (Mexico) on Apple or Spanish (Latin America) on Google, is not matched to anything.",
   "stores": {

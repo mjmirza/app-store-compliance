@@ -1,6 +1,6 @@
 # Rules. Performance and completeness
 
-34 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+35 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## APPLE-2.1-CLOUD-NOT-IN-PRODUCTION
 
@@ -221,12 +221,12 @@ grep -rn 'UserDefaults.standard.set\|getSharedPreferences' . | grep -i 'token\|p
 - What triggers it. Relying on custom URL schemes for sensitive routing, navigation, or passing tokens, without strict input validation.
 - How to fix it. Use Universal Links (iOS) and App Links (Android) for secure domain-validated link routing, and sanitize all deep link parameters.
 - Detection signals. CFBundleURLSchemes, android:scheme
-- Present means handled. apple-app-site-association, assetlinks.json
+- Present means handled. apple-app-site-association, applinks: in the associated domains entitlement that the Release build of the iOS app target owning the scheme Info.plist signs with, assetlinks.json
 
 How to detect.
 
 ```bash
-grep -rn 'CFBundleURLSchemes\|android:scheme' . && ! grep -rn 'apple-app-site-association\|assetlinks.json' .
+{ grep -rln 'CFBundleURLSchemes' . && ! grep -rlq 'apple-app-site-association' . && ! { find . -name project.pbxproj -not -path '*/Pods/*' | while IFS= read -r p; do r="$(dirname "$(dirname "$p")")"; { cat "$p"; find "$r" -name '*.xcconfig' -not -path '*/Pods/*' -exec cat {} +; } | grep -oE '"?CODE_SIGN_ENTITLEMENTS(\[sdk=iphoneos\*\])?"? *= *[^;]+' | grep -iv debug | sed -E 's/^"?CODE_SIGN_ENTITLEMENTS(\[[^]]*\])?"? *= *"?//; s/ *\/\/.*$//; s/"? *$//; s/^\$.(PROJECT_DIR|SRCROOT|SOURCE_ROOT).\///' | while IFS= read -r e; do case "$e" in /*) echo "$e" ;; *) echo "$r/$e" ;; esac; done; done | sort -u | while IFS= read -r e; do /usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "$e" 2>/dev/null; done | grep -E '^ *applinks:' | grep -qv 'mode=developer'; }; } || { grep -rln 'android:scheme' . && ! grep -rlq 'assetlinks.json' .; }   # approximates the guard. paths resolve against the folder holding each .xcodeproj (SRCROOT). the guard also matches the app target that owns the scheme Info.plist, follows the xcconfig chain, and requires every Release-like configuration
 ```
 
 ## RN-OTA-UNDECLARED
@@ -361,6 +361,22 @@ How to detect.
 
 ```bash
 grep -rn 'NSBundleResourceRequest\|OnDemandResources\|on-demand-resource' --include='*.swift' --include='*.m' --include='*.plist' --include='*.entitlements' --include='*.pbxproj' .
+```
+
+## APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED
+
+- Title. ImageCreator call will stop working on iOS 27
+- Platform. apple
+- Guideline or policy. ImageCreator discontinuation (Apple Developer news dz9wvq0r, 11 June 2026)
+- Severity. high
+- What triggers it. Apple is discontinuing the ImageCreator class. It will no longer work in iOS 27, iPadOS 27, macOS 27, and visionOS 27 or later (Apple Developer news, 11 June 2026, https://developer.apple.com/news/?id=dz9wvq0r). Apple included the class so an app could generate images programmatically with the on-device image generation model. On a beta OS the code still compiles and Xcode warns, TestFlight builds do not function, and the call causes a runtime error. On a public OS the code does not compile, and features that use ImageCreator do not work. The class page marks ImageCreator Deprecated on iOS 18.4-27.0, iPadOS 18.4-27.0, Mac Catalyst 18.4-27.0, macOS 15.4-27.0, and visionOS 2.4-27.0, and says to use ImagePlaygroundViewController or imagePlaygroundSheet (https://developer.apple.com/documentation/imageplayground/imagecreator). Apple also says to present the Image Playground sheet, or to integrate another image generation service. ImageCreator is a Swift-only API, so the guard reports ImageCreator( and ImageCreator. only in a Swift file that imports ImagePlayground, or in any Swift file when the app re-exports it with @_exported. A comment, a string, only the sheet, an app type of the same name, or code that only runs below version 27 (under #unavailable(iOS 27) or in the else of #available(iOS 27)) does not match. Code after if #available(iOS 27) { return } counts as running below 27 too. A file that uses both the call and the sheet still matches.
+- How to fix it. Before the public release of iOS 27, iPadOS 27, macOS 27, and visionOS 27, stop calling ImageCreator. Present the Image Playground sheet with ImagePlaygroundViewController or imagePlaygroundSheet, or integrate another image generation service.
+- Detection signals. ImageCreator(, ImageCreator.
+
+How to detect.
+
+```bash
+grep -rlE '(^|;)[[:space:]]*((@[A-Za-z_]+|public|internal|package|private|fileprivate)[[:space:]]+)*import[[:space:]]+ImagePlayground' --include='*.swift' --null . | xargs -0 grep -HnE '(^|[^A-Za-z0-9_])ImageCreator[[:space:]]*[(.]'   # ImageCreator is Swift-only, so only a Swift file that imports ImagePlayground can call it. The guard also skips comments, strings, app types of the same name, code that only runs below version 27, and the DEBUG branch of an #if. A branch under a custom build flag it cannot evaluate, such as #if PRO, is reported
 ```
 
 ## APPLE-MACOS-ROSETTA-SUNSET

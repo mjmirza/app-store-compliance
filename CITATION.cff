@@ -7,8 +7,8 @@ authors:
     name: Taiga Shinohara
   - alias: mjmirza
     name: Mirza Iqbal
-version: 2.4.0
-date-released: '2026-11-15'
+version: 2.5.7
+date-released: '2026-12-03'
 repository-code: https://github.com/TaigaShinohara/StoreGate
 url: https://github.com/TaigaShinohara/StoreGate
 abstract: >-

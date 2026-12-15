@@ -1,5 +1,5 @@
 {
-  "version": "2.4.0",
+  "version": "2.5.7",
   "updated": "2026-12-06",
   "description": "Rules for the IDs and names a person types while creating an app in a store, each tied to the official page it was read from. StoreGate shows them before the first ID is chosen, because an ID can be fixed for good once the app exists. An entry with status unverified states no format: StoreGate shows it as unconfirmed with the page to check.",
   "id_rules": [

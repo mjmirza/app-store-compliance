@@ -1,6 +1,6 @@
 {
-  "version": "2.4.0",
-  "updated": "2026-12-10",
+  "version": "2.5.7",
+  "updated": "2026-12-15",
   "description": "Machine readable taxonomy of App Store and Google Play rejection patterns. Drives the pre submission guard. Each pattern carries a platform, the cited guideline or policy, a severity, an automatable detection signal, and the fix.",
   "sources": [
     "https://developer.apple.com/app-store/review/guidelines/",
@@ -491,6 +491,40 @@
       "fix": "Show the actual amount the user will be charged at least as prominently as any per month figure. Source. truongduy2611 misleading_pricing rule."
     },
     {
+      "id": "APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS",
+      "platform": "apple",
+      "guideline": "3.1.2(c) and Apple Developer Program License Agreement Schedule 2 section 3.8(b)",
+      "title": "Auto-renewable subscription without a Terms of Use link in the app",
+      "severity": "medium",
+      "detection": "Best-effort, and it leans toward silence. The iOS app (native, Flutter or React Native) sells an auto-renewable subscription and no Terms of Use or EULA evidence appears in its code or strings files. Any plausible terms evidence clears it. A RevenueCatUI paywall clears it too when the same file imports RevenueCatUI, react-native-purchases-ui, purchases_ui_flutter or @revenuecat/purchases-capacitor-ui (an @_exported import of RevenueCatUI covers the whole module), because it shows the terms links set in the RevenueCat dashboard, just as SubscriptionStoreView shows the ones Apple configures. RevenueCat used only to make purchases, with no RevenueCatUI paywall, does not count, and neither does an own PaywallView in a file that does not import RevenueCatUI. That is a whole string literal that is a terms label (Terms, Terms and Privacy, T&C, Subscription Terms, Legal Info, ToS, AGB, or a localized word such as Regulamin, Villkor, Ketentuan, Condiciones or Voorwaarden), a terms word of any case inside a UI label (a Link, Button, Text, Label or href argument, a .text or .title assignment, setTitle, or JSX text, also across lines), where a lowercase word counts in a label of up to four words, a URL whose host or path segment holds terms or legal, whose host is tos, or whose path segment is tou, tos, eula, agb, cgu or cgv, an identifier named for the terms (termsURL, Strings.termsOfUse, Config.eulaURL) passed to a UI, link or URL call, a markdown link to the terms, a string with a terms phrase that the code shows through a UI call or a .text or .title property, or a strings-file value that is a terms label, holds a terms phrase or a markdown terms link, or has a terms word under a key that names the terms. Because any of these clears it, the check can miss an app whose only terms-like text is unrelated, such as a strings-file terms key, a broad path segment, a lone capitalized word or an API path that holds terms or legal. A terms phrase in a print, log or analytics call, a comment, an identifier outside a UI or link call, /terms-of-sale, an image or font file, and a lowercase terms word in a longer sentence such as Your search terms returned nothing do not count, and a subscription API named only in a comment or a string does not trigger the check. Guideline 3.1.2(c) points to Schedule 2 of the Apple Developer Program License Agreement, whose section 3.8(b) says links to the Privacy Policy and the Terms of Use must be accessible within the app.",
+      "signals": [
+        "subscriptionPeriod",
+        ".autoRenewable",
+        "getSubscriptions(",
+        "requestSubscription("
+      ],
+      "counterSignals": [
+        "SubscriptionStoreView, unless storeButton(.hidden, for: .policies)",
+        "a RevenueCatUI paywall (PaywallView, PaywallFooterView, presentPaywall, presentPaywallIfNeeded or paywallFooter, the Objective-C RCPaywallViewController and RCPaywallFooterViewController, or RevenueCatUI.presentPaywall and the Paywall component on React Native, Flutter and Capacitor) in a file that imports RevenueCatUI, react-native-purchases-ui, purchases_ui_flutter or @revenuecat/purchases-capacitor-ui, or anywhere when one file has @_exported import RevenueCatUI",
+        "Terms of Use",
+        "Terms of Service",
+        "Terms and Conditions",
+        "EULA",
+        "End User License",
+        "stdeula",
+        "Nutzungsbedingungen",
+        "a URL path segment that holds terms or is tou, tos, eula, legal, agb, cgu, cgv or user-agreement, including a .pdf or .html document",
+        "a whole string literal such as Terms, Terms and Privacy, Subscription Terms, License Agreement, Legal Info, ToS or AGB",
+        "T&C or T&Cs",
+        "a lowercase terms word in a short UI label, such as view terms, read our terms or see legal",
+        "a localized terms word such as Regulamin, Warunki, Villkor, Ketentuan, Syarat, Condiciones, Condizioni or Voorwaarden",
+        "a URL host that holds terms or legal, or is tos",
+        "an identifier named for the terms, such as termsURL or Config.eulaURL, passed to a UI, link or URL call"
+      ],
+      "fix": "Link the Terms of Use, your own or Apple's standard EULA at https://www.apple.com/legal/internet-services/itunes/dev/stdeula/, and the Privacy Policy from inside the app, for example on the subscription screen.",
+      "added": "2026-11-25"
+    },
+    {
       "id": "APPLE-4.0-SIWA-UX",
       "platform": "apple",
       "guideline": "4.0",
@@ -532,12 +566,15 @@
       "signals": [
         "FacebookLogin",
         "GoogleSignIn",
+        "GoogleSignin.signIn(",
         "GIDSignIn",
         "LoginWithFacebook"
       ],
       "counterSignals": [
         "SignInWithApple",
-        "ASAuthorizationAppleIDProvider"
+        "ASAuthorizationAppleIDProvider",
+        "AppleAuthentication.signInAsync(",
+        "appleAuth.performRequest( with appleAuth.Operation.LOGIN"
       ],
       "fix": "Add Sign in with Apple or an equal login that limits data to name and email and allows a private email."
     },
@@ -1035,6 +1072,7 @@
       ],
       "counterSignals": [
         "apple-app-site-association",
+        "applinks: in the associated domains entitlement that the Release build of the iOS app target owning the scheme Info.plist signs with",
         "assetlinks.json"
       ],
       "fix": "Use Universal Links (iOS) and App Links (Android) for secure domain-validated link routing, and sanitize all deep link parameters."
@@ -1190,7 +1228,7 @@
       "guideline": "Permissions and APIs",
       "title": "SMS or Call Log without an approved core use case",
       "severity": "critical",
-      "detection": "READ_SMS, SEND_SMS, RECEIVE_SMS, READ_CALL_LOG, or WRITE_CALL_LOG declared without an approved use case. From 26 August 2026 account verification via phone call is no longer a permitted use case for READ_CALL_LOG. Use the Digital Credentials API or the SMS Retriever API instead.",
+      "detection": "READ_SMS, SEND_SMS, RECEIVE_SMS, READ_CALL_LOG, or WRITE_CALL_LOG declared without an approved use case. From 27 January 2027 account verification via phone call is no longer a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Until that date the exceptions table still lists it. Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API.",
       "signals": [
         "READ_SMS",
         "SEND_SMS",
@@ -1198,7 +1236,7 @@
         "READ_CALL_LOG",
         "WRITE_CALL_LOG"
       ],
-      "fix": "Use the permissions declaration form for an approved core use case, or drop the permission."
+      "fix": "Use the permissions declaration form for an approved core use case, or drop the permission. From 27 January 2027, phone-call account verification is not a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API."
     },
     {
       "id": "GOOGLE-PLAY-AGE-SIGNALS-MISUSE",
@@ -1235,7 +1273,7 @@
         "Play Billing",
         "com.android.billingclient"
       ],
-      "fix": "Use Play Billing for in app digital goods, with regional alternatives only where Google permits."
+      "fix": "Use Play Billing for in app digital goods, with regional alternatives only where Google permits. In South Korea, from 31 December 2026 the published Play fee schedule (Play Console Help answer 16954621) prices an external web link as well as in-app billing. The Korea alternative billing page (answer 11222040) still required, when read on 4 December 2026, program enrollment, the alternative billing APIs, reporting within 24 hours, and an embedded webview for an outlink, so confirm in Play Console which program applies before you ship the link. See docs/GLOBAL-REGULATORY-2026.md section 3.5."
     },
     {
       "id": "GOOGLE-TARGET-API",
@@ -1243,7 +1281,7 @@
       "guideline": "Target API level",
       "title": "App does not target the current required API level",
       "severity": "critical",
-      "detection": "targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher.",
+      "detection": "targetSdkVersion in build.gradle is below the current Google Play requirement. From 31 August 2026, new apps and updates must target Android 16, API level 36, or higher. A Play Console extension to 1 November 2026 is available. Wear OS and Automotive OS must target API 35 or higher, TV and XR API 34 or higher. The guard also reads the `targetSdkVersion(35)` method form, but only when no `targetSdk = 35` form exists, only inside the `android { }` block and never as a call on another object, skipping it inside comments, strings and string templates, reading a Groovy leading-zero number as octal, and only when `python3` is available. The grep recipe below does none of that, so check each hit by eye.",
       "signals": [
         "targetSdkVersion",
         "targetSdk"
@@ -1643,6 +1681,20 @@
       "added": "2026-09-05"
     },
     {
+      "id": "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED",
+      "platform": "apple",
+      "guideline": "ImageCreator discontinuation (Apple Developer news dz9wvq0r, 11 June 2026)",
+      "title": "ImageCreator call will stop working on iOS 27",
+      "severity": "high",
+      "detection": "Apple is discontinuing the ImageCreator class. It will no longer work in iOS 27, iPadOS 27, macOS 27, and visionOS 27 or later (Apple Developer news, 11 June 2026, https://developer.apple.com/news/?id=dz9wvq0r). Apple included the class so an app could generate images programmatically with the on-device image generation model. On a beta OS the code still compiles and Xcode warns, TestFlight builds do not function, and the call causes a runtime error. On a public OS the code does not compile, and features that use ImageCreator do not work. The class page marks ImageCreator Deprecated on iOS 18.4-27.0, iPadOS 18.4-27.0, Mac Catalyst 18.4-27.0, macOS 15.4-27.0, and visionOS 2.4-27.0, and says to use ImagePlaygroundViewController or imagePlaygroundSheet (https://developer.apple.com/documentation/imageplayground/imagecreator). Apple also says to present the Image Playground sheet, or to integrate another image generation service. ImageCreator is a Swift-only API, so the guard reports ImageCreator( and ImageCreator. only in a Swift file that imports ImagePlayground, or in any Swift file when the app re-exports it with @_exported. A comment, a string, only the sheet, an app type of the same name, or code that only runs below version 27 (under #unavailable(iOS 27) or in the else of #available(iOS 27)) does not match. Code after if #available(iOS 27) { return } counts as running below 27 too. A file that uses both the call and the sheet still matches.",
+      "signals": [
+        "ImageCreator(",
+        "ImageCreator."
+      ],
+      "fix": "Before the public release of iOS 27, iPadOS 27, macOS 27, and visionOS 27, stop calling ImageCreator. Present the Image Playground sheet with ImagePlaygroundViewController or imagePlaygroundSheet, or integrate another image generation service.",
+      "added": "2026-11-26"
+    },
+    {
       "id": "APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED",
       "platform": "apple",
       "guideline": "App Store Connect API 4.3 and 4.4 release notes",
@@ -2031,6 +2083,60 @@
       ],
       "fix": "Add arm64-v8a, and x86_64 when x86 ships, to abiFilters.",
       "added": "2026-11-15"
+    },
+    {
+      "id": "APPLE-5.1.1-PRE-PROMPT-ALLOW-BUTTON",
+      "platform": "apple",
+      "guideline": "5.1.1(iv)",
+      "title": "Possible pre-permission screen with a button titled Allow",
+      "severity": "medium",
+      "detection": "Automated. The guard flags a button titled Allow or Allow plus a noun (SwiftUI Button with a string title, UIKit or Objective-C setTitle, or a React Native Button title) in an Apple source file that also requests a permission. It ignores comments in the common forms and Android-only files. A comment marker inside a Swift multiline raw string or a JavaScript regex literal can hide a button, and a comment inside a template literal interpolation can still be read. A button and a request in one file is evidence, not proof, so the finding is reported as possible. A permission requested from another file, and a SwiftUI button whose label is a separate Text view, are not seen. Manual. A Close or Cancel action on the pre-alert screen, an incentive, or an image of the system alert. Apple's Human Interface Guidelines say a custom screen that takes advantage of quick taps to influence the choice leads to rejection.",
+      "fix": "Give the pre-alert screen one button titled Continue or Next that opens the system alert, with no incentive and no image of the alert. Do not offer Close or Cancel there, unless the screen also collects legally required consent, which Apple allows. Where possible, offer a way to use the app without the permission (5.1.1(iv)). A Settings toggle or a plain label that says Allow is fine. Sources. https://developer.apple.com/design/human-interface-guidelines/privacy, https://developer.apple.com/app-store/review/guidelines/#5.1.1"
+    },
+    {
+      "id": "GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK",
+      "platform": "google",
+      "guideline": "Android adaptive app quality Tier 3, Config_Changes, tests T-Config_Orientation and T-Config_State (developer.android.com/docs/quality-guidelines/adaptive-app-quality/tier-3). Required on Google Play for foldables from April 2027 (Android Developers Blog, 18 November 2026).",
+      "title": "Fixed orientation or resize opt-out on a foldable",
+      "severity": "medium",
+      "detection": "From April 2027 (exact day not published) an app must meet Tier 3 (Adaptive ready) on foldables or it will no longer be able to publish or update, and it may have reduced visibility. Existing un-updated apps remain downloadable. Tier 3 requires the app to fill the display without letterboxing or compatibility mode, keep scroll position, text input, and media playback across rotation, folding, and resizing, and support multi-window. On a large screen (sw >= 600dp), including the 1:1 and 4:3 foldable emulators, the device supports every orientation regardless of android:screenOrientation and multi-window even when android:resizeableActivity is false. A manifest that sets resizeableActivity to false, or sets a fixed screenOrientation on an activity (portrait, landscape, sensorPortrait, sensorLandscape, reversePortrait, reverseLandscape, userPortrait, userLandscape, nosensor, locked), is the static opt-out. unspecified, user, fullSensor, sensor, fullUser, and behind are not locks. A value that appears only inside an XML comment does not count. This is a manual check. The guard prints an advisory note, never a finding, and only from a merged release manifest (build/intermediates/merged_manifests/<variant>/AndroidManifest.xml or build/intermediates/merged_manifest/<variant>/), never from source manifests, because a flavor, build type, or library manifest can override the value set in src/main. It reads only modules whose build.gradle or build.gradle.kts certainly applies com.android.application, since a library merged manifest carries its own target SDK. Plugin ids are read only from the top-level plugins block and top-level apply plugin lines after comments are removed, and an alias(libs.plugins.X) is resolved through gradle/libs.versions.toml. A string expression, an apply call, apply false, an unresolved alias, or any other statement in that block leaves the module unclassified, and so do a plugin argument that is not a literal string, any other apply or plugins use, a triple-quoted string, a merged manifest path holding more than one build folder, a backslash outside strings, any control flow left after comments and quoted strings are removed (if, else, when, for, while, do, try, catch, switch, return, throw, assert, break, continue, a question mark, and, or or), a top-level apply line that is not exactly apply plugin with a literal or apply(plugin = literal) on its own line outside brackets and not continuing an expression, another Android plugin beside the application plugin, and any slash or dollar left in a Groovy build.gradle after comments and quoted strings are removed, since it may open a slashy string. The catalog is read only from gradle/libs.versions.toml at the settings root, and not when settings redefines versionCatalogs. A module that cannot be classified with certainty is skipped. It judges enabled direct launcher activities (MAIN plus LAUNCHER) using the targetSdkVersion in the merged uses-sdk element. Values are trimmed and booleans read case-insensitively, as AAPT2 does. It stays silent when no merged release manifest exists, when a deciding value is a resource, theme reference, or placeholder, and for games. At target SDK 35 and below a lock is reported. At target SDK 36 the platform ignores these restrictions on screens at least sw600dp, so a lock is reported only when the activity or application sets the android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY property to true, which keeps the app in compatibility mode (Android 16 behavior changes). Android reads the application property first, so an application value of true applies even when the activity sets false (AppCompatResizeOverrides). At target SDK 37 that opt-out no longer applies, so nothing is reported. supportsPictureInPicture true frees a resizeableActivity false lock. Games meet a separate Tier 3 (Ready) bar from August 2027 and may render in their supported orientation and letterbox in-engine when rotated to an unsupported one.",
+      "signals": [
+        "android:resizeableActivity=\"false\"",
+        "android:screenOrientation=\"portrait\"",
+        "android:screenOrientation=\"landscape\"",
+        "android:screenOrientation=\"sensorPortrait\"",
+        "android:screenOrientation=\"sensorLandscape\"",
+        "android:screenOrientation=\"reversePortrait\"",
+        "android:screenOrientation=\"reverseLandscape\"",
+        "android:screenOrientation=\"userPortrait\"",
+        "android:screenOrientation=\"userLandscape\"",
+        "android:screenOrientation=\"nosensor\"",
+        "android:screenOrientation=\"locked\""
+      ],
+      "counterSignals": [
+        "android:screenOrientation=\"unspecified\"",
+        "android:screenOrientation=\"user\"",
+        "android:screenOrientation=\"fullSensor\"",
+        "android:screenOrientation=\"sensor\"",
+        "android:screenOrientation=\"fullUser\"",
+        "android:screenOrientation=\"behind\""
+      ],
+      "fix": "Remove the orientation lock and the resizeableActivity opt-out, keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators.",
+      "added": "2026-11-25"
+    },
+    {
+      "id": "GOOGLE-AGENTIC-DIGITAL-PURCHASE",
+      "platform": "google",
+      "guideline": "Payments policy clarification of 29 October 2026 (Play Console Help answers 18100766, 10281818, and 9858738)",
+      "title": "Digital purchase through an AI or agent outside Play Billing",
+      "severity": "high",
+      "detection": "An in-app AI assistant, chat agent, or third-party embedded experience or plugin buys or initiates a purchase of digital content, credits, a subscription, or a feature. The 29 October 2026 announcement (https://support.google.com/googleplay/android-developer/answer/18100766) places this under clarifications and says enforcement standards and practices remain the same. It says: Payments: We're providing additional guidance on how our Payments policy applies to Google Play apps that facilitate digital purchases through AI or agentic experiences. The linked guidance (https://support.google.com/googleplay/android-developer/answer/10281818#AI_agentic_experience), read 26 November 2026, answers: Yes, if a Play-managed app facilitates the purchase of digital goods, services, content, features, or functionality, it must comply with Google Play's Payments policy. This applies across all implementations, including but not limited to, when the transaction is initiated within a chat agent or inside a third-party embedded app experience or plugin. The Payments policy page (https://support.google.com/googleplay/android-developer/answer/9858738), read the same day, has no AI or agentic section. Sections 1 and 2 require Google Play's billing system for paid downloads and for in-app digital goods and services. Section 4 bars leading the user to another payment method. Section 3 keeps physical goods and physical services, and the other cases it lists, outside Play Billing. Sections 8 and 9 are the enrolled alternative billing program and the enrolled program for leading the user outside the app. A digital purchase completed on a web checkout the user was not led to under section 8 or 9 is the same violation as any other digital purchase. Checked by hand. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.",
+      "signals": [
+        "chat agent",
+        "agentic"
+      ],
+      "fix": "Route the purchase through Google Play's billing system, or through an alternative billing system inside the app (section 8) or an outside-the-app flow (section 9) that the app is enrolled in. Do not complete a digital purchase on a web checkout the user was not led to under those programs. Physical goods and services stay outside Play Billing under section 3. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.",
+      "added": "2026-11-26"
     }
   ]
 }

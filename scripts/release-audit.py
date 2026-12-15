@@ -6,12 +6,16 @@ audit scans the app only; CI runs those suites itself. In a self-check a mainten
 date is a warning (validate.py --user-audit), so the calendar alone never stops an app audit.
 This report does not import manual evidence and cannot certify a release as ready."""
 
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 import subprocess
 import json
 import re
 import html
+import shlex
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 GUARD_NAME = "storegate-guard.sh"
@@ -190,9 +194,41 @@ def decide_status(findings, problems):
     return "INCOMPLETE", 3
 
 
+def python_cmd(script, *args):
+    """The interpreter running this audit, never a guessed name like python3 (#2333)."""
+    return [sys.executable, script, *args]
+
+
+def child_env():
+    """The test suites call python3 by name. Where it is missing (Windows), a shim
+    first on PATH runs this interpreter instead (#2333)."""
+    env = dict(os.environ)
+    # An empty entry or "." searches the current folder, and Windows os.defpath starts with ".".
+    raw = env.get("PATH") or os.defpath
+    env["PATH"] = os.pathsep.join(p for p in raw.split(os.pathsep) if p and p != ".")
+    # Windows which() also searches the current folder, so a stray python3.exe there must not skip the shim.
+    if os.name != "nt" and shutil.which("python3", path=env["PATH"]):
+        return env
+    shim_dir = tempfile.mkdtemp(prefix="asc-python3-")
+    atexit.register(shutil.rmtree, shim_dir, True)
+    shim = os.path.join(shim_dir, "python3")
+    exe = sys.executable.replace(chr(92), "/") if os.name == "nt" else sys.executable
+    with open(shim, "w", encoding="utf-8", newline="\n") as f:
+        f.write('#!/bin/sh\nexec %s "$@"\n' % shlex.quote(exe))
+    os.chmod(shim, 0o755)
+    env["PATH"] = shim_dir + (os.pathsep + env["PATH"] if env["PATH"] else "")
+    return env
+
+
+CHILD_ENV = None
+
+
 def run_command(args, cwd=ROOT):
+    global CHILD_ENV
     try:
-        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+        if CHILD_ENV is None:
+            CHILD_ENV = child_env()
+        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=CHILD_ENV)
         return res.returncode, res.stdout, res.stderr
     except Exception as e:
         return -1, "", str(e)
@@ -286,6 +322,20 @@ def get_areas_for_pattern(pid, patterns_dict):
     return list(set(areas))
 
 
+IMAGECREATOR_ID = "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED"
+IMAGECREATOR_EXTS = {".swift", ".m", ".mm"}
+# Comments and string literals, matched leftmost first so a // inside a string stays in the string.
+NOISE_RE = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|/\*[\s\S]*?\*/|//[^\n]*')
+# A whole-word ImageCreator call or member use, or one qualified as ImagePlayground.ImageCreator.
+IMAGECREATOR_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_.])|(?<=ImagePlayground\.))ImageCreator\s*[(.]"
+)
+
+
+def calls_imagecreator(content):
+    return bool(IMAGECREATOR_RE.search(NOISE_RE.sub(" ", content)))
+
+
 def find_affected_files(target_dir, patterns_dict):
     affected = {}
     exclude_dirs = {
@@ -303,6 +353,7 @@ def find_affected_files(target_dir, patterns_dict):
     allowed_exts = {
         ".swift",
         ".m",
+        ".mm",
         ".h",
         ".kt",
         ".java",
@@ -356,6 +407,11 @@ def find_affected_files(target_dir, patterns_dict):
                     ph_regex = r'lorem ipsum|example\.(com|org)|YOUR_[A-Z_]+_(KEY|HERE)|INSERT_[A-Z_]+_HERE|dummy (text|content|data)|(john|jane)@example|"Acme( Inc| Corp)?"'
                     if re.search(ph_regex, content, re.IGNORECASE):
                         has_signal = True
+                elif pid == IMAGECREATOR_ID:
+                    # A plain substring also matches LegacyImageCreator( and a mention in docs or a comment.
+                    has_signal = ext in IMAGECREATOR_EXTS and calls_imagecreator(
+                        content
+                    )
                 else:
                     for sig in signals:
                         if sig in content:
@@ -392,7 +448,7 @@ def self_check_playbook():
 
     # --user-audit keeps a maintenance check that depends on today's date (a passed deadline with no
     # absorbed_into) a warning, so an app audit is never stopped by the calendar. CI runs validate.py without it.
-    val_code, val_out, val_err = run_command(["python3", "scripts/validate.py", "--user-audit"])
+    val_code, val_out, val_err = run_command(python_cmd("scripts/validate.py", "--user-audit"))
     if val_code != 0:
         print("  ERROR: validate.py failed")
         print(val_out)
@@ -475,7 +531,7 @@ def main():
     # Run metadata-audit.py
     # The pulled listing from --metadata when given, otherwise the app folder itself
     meta_code, meta_out, meta_err = run_command(
-        ["python3", "scripts/metadata-audit.py", meta_dir or target_dir]
+        python_cmd("scripts/metadata-audit.py", meta_dir or target_dir)
     )
 
     patterns_dict = load_patterns()
@@ -572,10 +628,13 @@ def markdown_cell(value):
     return html.escape(text, quote=False).replace("\\", "\\\\").replace("|", "\\|").replace("\n", "<br>")
 
 
-def static_status(findings):
+def static_status(findings, problems):
+    """Absence of findings is not a result when a scan did not finish, so say so instead."""
     if any(f["severity"] in BLOCKING for f in findings):
         return "BLOCKED"
-    return "ADVISORY" if findings else "NO_STATIC_FINDINGS"
+    if findings:
+        return "ADVISORY"
+    return "NOT_CHECKED" if problems else "NO_STATIC_FINDINGS"
 
 
 def compile_report(target_dir, findings, problems, patterns_dict, affected_files_map):
@@ -634,7 +693,7 @@ def compile_report(target_dir, findings, problems, patterns_dict, affected_files
         area_f = area_findings[area]
         num_risks = len(area_f)
         reviewers = RECOMMENDED_REVIEWERS.get(area, "Lead Developer")
-        cells = (area, static_status(area_f), "REVIEW_REQUIRED", num_risks, reviewers)
+        cells = (area, static_status(area_f, problems), "REVIEW_REQUIRED", num_risks, reviewers)
         report_lines.append("| " + " | ".join(markdown_cell(c) for c in cells) + " |")
     report_lines.append("")
 
@@ -645,7 +704,7 @@ def compile_report(target_dir, findings, problems, patterns_dict, affected_files
         area_f = area_findings[area]
 
         report_lines.append(f"### {idx}. {area}")
-        report_lines.append(f"- Static results: {static_status(area_f)}")
+        report_lines.append(f"- Static results: {static_status(area_f, problems)}")
         report_lines.append("- Manual review: REVIEW_REQUIRED (confirm applicability and record evidence or a reason the check does not apply).")
         report_lines.append(
             f"- Recommended Reviewers: {RECOMMENDED_REVIEWERS.get(area, 'Lead Developer')}"
@@ -657,7 +716,12 @@ def compile_report(target_dir, findings, problems, patterns_dict, affected_files
         report_lines.append("")
 
         if not area_f:
-            report_lines.append("No static findings were reported for this area; manual checks and applicability remain unverified.")
+            report_lines.append(
+                "Scan coverage is incomplete. No static result is available for this area; manual checks and "
+                "applicability remain unverified."
+                if problems else
+                "No static findings were reported for this area; manual checks and applicability remain unverified."
+            )
             report_lines.append("")
             continue
 

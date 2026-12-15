@@ -12,6 +12,7 @@ import re
 import sys
 import datetime
 import unicodedata
+from urllib.parse import urlsplit
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATTERNS = os.path.join(ROOT, "data", "rejection-patterns.json")
@@ -88,7 +89,16 @@ def validate_section_paths(d, did):
 def validate_provenance(d, did, today):
     """Every deadline names its source and the day it was last read (#661)."""
     url = str(d.get("source_url") or "").strip()
-    if url and not url.startswith(("https://", "http://")):
+    try:
+        parts = urlsplit(url)
+        web_address = (
+            parts.scheme in {"http", "https"}
+            and bool(parts.hostname)
+            and not any(char.isspace() for char in url)
+        )
+    except ValueError:
+        web_address = False
+    if d.get("source_url") is not None and not web_address:
         errors.append(f"deadline '{did}' has source_url '{url}', which is not a web address")
     note = d.get("source_note")
     if note is not None and not str(note).strip():
@@ -157,7 +167,7 @@ def main():
         return finish()
 
     try:
-        data = json.load(open(PATTERNS))
+        data = json.load(open(PATTERNS, encoding="utf-8"))
     except Exception as e:
         errors.append(f"Failed to parse rejection-patterns.json: {e}")
         return finish()
@@ -184,7 +194,7 @@ def main():
     # 2. Validate recipes
     if os.path.exists(RECIPES):
         try:
-            recipes = json.load(open(RECIPES)).get("recipes", {})
+            recipes = json.load(open(RECIPES, encoding="utf-8")).get("recipes", {})
             for rid in recipes:
                 if rid not in ids:
                     errors.append(
@@ -208,7 +218,7 @@ def main():
         errors.append(f"File not found: {DEADLINES}")
     else:
         try:
-            deadline_data = json.load(open(DEADLINES))
+            deadline_data = json.load(open(DEADLINES, encoding="utf-8"))
             deadlines = deadline_data.get("deadlines", [])
             if not deadlines:
                 errors.append("regulatory-deadlines.json has no deadlines list")
@@ -269,6 +279,7 @@ def main():
     validate_lookup_facts()
     validate_update_checks()
     check_versions()
+    check_skill_docs()
     return finish(
         len(patterns),
         len(recipes) if "recipes" in locals() else 0,
@@ -1370,6 +1381,21 @@ def check_versions():
             continue
         if got != want:
             errors.append(f"data/{name} says version {got}, VERSION says {want}")
+    for name in (
+        ".claude-plugin/plugin.json",
+        ".codex-plugin/plugin.json",
+        "directory/app-store-compliance/.claude-plugin/plugin.json",
+    ):
+        try:
+            with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                got = json.load(f).get("version")
+        except OSError:
+            continue
+        except ValueError:
+            errors.append(f"{name} is not valid JSON")
+            continue
+        if got != want:
+            errors.append(f"{name} says version {got}, VERSION says {want}")
     try:
         with open(os.path.join(ROOT, "CITATION.cff"), encoding="utf-8") as f:
             cff = f.read()
@@ -1378,6 +1404,28 @@ def check_versions():
     m = re.search(r"^version:\s*['\"]?([^'\"\s]+)", cff, re.M)
     if not m or m.group(1) != want:
         errors.append(f"CITATION.cff says version {m.group(1) if m else 'nothing'}, VERSION says {want}")
+
+
+def check_skill_docs():
+    """The classic skill and the plugin skill must point at the same docs."""
+    pairs = (
+        ("agent-os/skill/SKILL.md", "skills/app-store-compliance/SKILL.md"),
+        ("agent-os/commands/app-store-audit.md", "skills/app-store-audit/SKILL.md"),
+    )
+    for a, b in pairs:
+        texts = []
+        for name in (a, b):
+            try:
+                with open(os.path.join(ROOT, name), encoding="utf-8") as f:
+                    texts.append(f.read())
+            except OSError:
+                break
+        if len(texts) != 2:
+            continue
+        docs = [set(re.findall(r"docs/[A-Z0-9][A-Z0-9-]*\.md", t)) for t in texts]
+        for missing, have, other in ((docs[0] - docs[1], a, b), (docs[1] - docs[0], b, a)):
+            if missing:
+                errors.append(f"{have} names {', '.join(sorted(missing))} and {other} does not")
 
 
 def finish(npat=0, nrec=0, ndead=0):
