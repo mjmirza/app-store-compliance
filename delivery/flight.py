@@ -11,7 +11,8 @@ SYSTEMS = (
 OUTSIDE = {"publication"}
 
 
-def systems(checks, non_gating, test_steps=None, flown=False):
+def systems(checks, non_gating, test_steps=None, flown=False, progress=None):
+    """progress はテスト記録の段階ごとの結果（端末×参加・入手・インストール・操作確認）。合格した段階だけ進んで見せる。"""
     known = {name for _, _, names in SYSTEMS for name in names}
     result = []
     for identifier, title, names in SYSTEMS:
@@ -20,8 +21,17 @@ def systems(checks, non_gating, test_steps=None, flown=False):
                 and (item["name"] in names or identifier == "control" and item["name"] not in known)]
         states = [item["state"] for item in rows]
         if identifier == "trial" and test_steps:
-            states.append("pass" if test_steps[0]["code"] == "test_complete" and flown
-                          else "blocked" if any(item["state"] == "blocked" for item in test_steps) else "pending")
+            # 完了の判定は従来どおり（全工程の記録と搭載の確認）。途中の合格は一部確認として見せるだけで、完了を早めない。
+            if test_steps[0]["code"] == "test_complete" and flown:
+                record = ["pass"] * max(len(progress or ()), 1)
+            else:
+                record = list(progress or ())
+                if any(item["state"] == "blocked" for item in test_steps):
+                    if "blocked" not in record:
+                        record.append("blocked")
+                elif all(state == "pass" for state in record):
+                    record.append("pending")
+            states.extend(record)
         passed = states.count("pass")
         status = ("none" if not states else "blocked" if "blocked" in states else
                   "complete" if passed == len(states) else "partial" if passed else "pending")
@@ -29,10 +39,10 @@ def systems(checks, non_gating, test_steps=None, flown=False):
     return result
 
 
-def flight(phase, steps, checks, non_gating, flown=False, published=False, focus=None):
+def flight(phase, steps, checks, non_gating, flown=False, published=False, focus=None, progress=None):
     """flown はテスト版を端末に入れて保留なく確かめた事実、published は過去に公開を確認した記録。
     focus は現在地パネル（journey.next）が示す一手。テスト phase のホールドはこれで判定し、パネルの要対応と揃える。"""
-    parts = systems(checks, non_gating, steps if phase == "test" else None, flown)
+    parts = systems(checks, non_gating, steps if phase == "test" else None, flown, progress if phase == "test" else None)
     counted = [item for item in parts if item["status"] != "none"]
     ready = sum(item["status"] == "complete" for item in counted)
     first = steps[0]

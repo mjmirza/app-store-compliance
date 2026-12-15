@@ -232,3 +232,62 @@ class FreshReleaseTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TrialProgressTest(unittest.TestCase):
+    """テスト記録が途中まで合格したら、試験は一部確認として進んで見える。完了の判定は変えない。"""
+    STAGES = {name: [] for name in ("distribution", "participation", "availability", "installation", "qa")}
+
+    def run_workflow(self, release, stages=None, **testing):
+        state = {"checks": [check("source", "pending", message="m")], "regions": [],
+                 "testing": {"stages": {**self.STAGES, **(stages or {})}, **testing},
+                 "intake": {"saved_at": "t", "fields": []}}
+        return workflows({"id": "r", "app": "a", "version": "1.0", "build": "1", **release}, state, {})
+
+    def test_partial_records_move_the_trial_system(self):
+        release = {"platform": "ios", "track": "production", "test_plan": {"phone": ["login", "purchase"]}}
+        empty = self.run_workflow(release)["flight"]["test"]
+        self.assertEqual(statuses(empty)["trial"], "pending")
+        joined = {"participation": [{"device": "phone", "outcome": "pass"}],
+                  "availability": [{"device": "phone", "outcome": "pass"}]}
+        result = self.run_workflow(release, joined)["flight"]["test"]
+        trial = next(item for item in result["systems"] if item["id"] == "trial")
+        self.assertEqual((trial["status"], trial["passed"]), ("partial", 2))
+        # 操作確認の一部だけでは、まだ完了ではない。
+        partway = {**joined, "installation": [{"device": "phone", "outcome": "pass", "version": "1.0", "build": "1"}],
+                   "qa": [{"device": "phone", "operation": "login", "outcome": "pass"}]}
+        self.assertEqual(statuses(self.run_workflow(release, partway)["flight"]["test"])["trial"], "partial")
+
+    def test_blocked_record_still_reads_as_attention(self):
+        release = {"platform": "ios", "track": "production", "test_plan": {"phone": ["login"]}}
+        stages = {"participation": [{"device": "phone", "outcome": "blocked", "note": "見つからない"}]}
+        self.assertEqual(statuses(self.run_workflow(release, stages)["flight"]["test"])["trial"], "blocked")
+
+    def test_progress_never_completes_before_the_record_is_complete(self):
+        self.assertEqual(statuses(flight("test", [step("qa")], [], NON_GATING, progress=["pass", "pass"]))["trial"],
+                         "partial")
+        done = flight("test", [step("test_complete", "complete")], [], NON_GATING, flown=True, progress=["pass", "pending"])
+        self.assertEqual(statuses(done)["trial"], "complete")
+
+
+class DefaultPhaseTest(unittest.TestCase):
+    """本番の版は、テスト配信に手を付けるまで本番配信のタブで開く。"""
+    STAGES = TrialProgressTest.STAGES
+
+    def default(self, release, stages=None, **testing):
+        state = {"checks": [check("source", "pending", message="m")], "regions": [],
+                 "testing": {"stages": {**self.STAGES, **(stages or {})}, **testing},
+                 "intake": {"saved_at": "t", "fields": []}}
+        return workflows({"id": "r", "app": "a", "version": "1.0", "build": "1", **release}, state, {})["default_phase"]
+
+    def test_production_only_release_opens_production(self):
+        self.assertEqual(self.default({"platform": "ios", "track": "production"}), "production")
+
+    def test_started_testing_opens_test(self):
+        release = {"platform": "ios", "track": "production"}
+        self.assertEqual(self.default({**release, "test_plan": {"phone": ["login"]}}), "test")
+        self.assertEqual(self.default(release, invite="https://testflight.apple.com/join/x"), "test")
+        self.assertEqual(self.default(release, {"participation": [{"device": "phone", "outcome": "pass"}]}), "test")
+
+    def test_test_track_still_opens_test(self):
+        self.assertEqual(self.default({"platform": "android", "track": "internal"}), "test")

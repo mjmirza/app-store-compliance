@@ -229,6 +229,34 @@ def held_operations(testing):
     return {(item["device"], item["operation"]) for item in testing.get("qa_decisions", [])} - passed
 
 
+def test_record_progress(release, testing):
+    """テスト記録の進み具合。計画した端末ごとに、参加・入手・インストール・操作確認の各段階の最新結果を並べる。"""
+    stages = testing.get("stages", {})
+    plan = release.get("test_plan", {})
+    names = ("participation", "availability", "installation", "qa")
+    devices = sorted(plan or {row["device"] for name in names for row in stages.get(name, [])})
+    held = held_operations(testing)
+    result = []
+    for name in names:
+        for device in devices:
+            rows = [row for row in stages.get(name, []) if row["device"] == device]
+            if name == "qa" and plan.get(device):
+                wanted = [operation for operation in plan[device] if (device, operation) not in held]
+                passed = all(any(row["operation"] == operation and row["outcome"] == "pass" for row in rows)
+                             for operation in wanted) and bool(rows or not wanted)
+            else:
+                passed = bool(rows) and all(row["outcome"] == "pass" for row in rows)
+            blocked = any(row["outcome"] == "blocked" for row in rows)
+            result.append("blocked" if blocked else "pass" if passed else "pending")
+    return result
+
+
+def testing_started(release, testing):
+    """本番の版で、テスト配信の作業を始めた形跡があるか。計画・招待・記録・保留判断のどれかがあれば始めたとみなす。"""
+    return bool(release.get("test_plan") or testing.get("invite") or testing.get("qa_decisions")
+                or any(testing.get("stages", {}).get(name) for name in TEST_LABELS))
+
+
 def test_steps(release, testing, readbacks, intake=None, results=None):
     receipt = readbacks.get("test_store", {})
     if processing := apple_build_step(release, current_results(results, receipt), "test"):
@@ -542,7 +570,9 @@ def workflows(release, state, readbacks):
     remote = readbacks.get("production_store", {})
     production_active = (remote.get("build", remote.get("versionCode")) == release["build"] and
                          remote.get("state") in REVIEW_WAIT | REVIEW_APPROVED | REVIEW_REJECTED | PUBLISHED)
+    # 本番の版でテスト配信に手を付けていなければ、本番配信を開く（テストの工程は選べば見られる）。
     default = ("test" if "test" in phases and phases["test"][0]["state"] != "complete" and not production_active
+               and (release["track"] != "production" or testing_started(release, state["testing"]))
                else next(reversed(phases), None))
     setup = next((item for item in (state.get("intake") or {}).get("fields", [])
                   if item["key"] == "account_setup" and item["state"] in {"saved", "observed"}), None)
@@ -567,7 +597,8 @@ def workflows(release, state, readbacks):
     flown = (any(row["outcome"] == "pass" for row in testing.get("stages", {}).get("installation", []))
              and not held_operations(testing))
     return {"default_phase": "production" if published and "production" in phases else default, "phases": phases,
-            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING, flown, published, journeys[phase]["next"])
+            "flight": {phase: flight(phase, steps, state["checks"], NON_GATING, flown, published, journeys[phase]["next"],
+                                     test_record_progress(release, testing) if phase == "test" else None)
                        for phase, steps in phases.items()},
             "journey": journeys,
             "pending_audits": audits,
