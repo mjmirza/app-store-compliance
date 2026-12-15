@@ -611,7 +611,7 @@ struct SharedDeliveryView: View {
                     Divider()
                     Button("はじめての使い方を見返す", action: openOnboarding)
                     Button("訓練モード", action: openSample)
-                    if let skill = Bundle.main.resourceURL?.appendingPathComponent("skills/storegate-review/SKILL.md") {
+                    if let skill = Bundle.main.resourceURL?.appendingPathComponent("skills/launchtower-review/SKILL.md") {
                         Button("審査判定スキルをFinderで表示") { NSWorkspace.shared.activateFileViewerSelecting([skill]) }
                     }
                 }

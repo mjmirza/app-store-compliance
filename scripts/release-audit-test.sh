@@ -69,7 +69,7 @@ W="$(mktemp -d)"
 SK="$W/c/skills/app-store-compliance"
 mkdir -p "$SK" "$W/c/hooks"
 cp -R data docs references templates scripts VERSION "$SK/"
-cp agent-os/hooks/storegate-guard.sh "$W/c/hooks/"
+cp agent-os/hooks/launchtower-guard.sh "$W/c/hooks/"
 CL="$W/clean"; mkdir -p "$CL/en-US"
 printf 'Lumina Studio' > "$CL/en-US/name.txt"
 printf 'A focused editor with layers and presets.' > "$CL/en-US/description.txt"
@@ -81,7 +81,7 @@ STUB_HIGH="$W/high.sh"; printf '#!/usr/bin/env bash\necho "  [HIGH]     BOTH-PLA
 STUB_ERR="$W/err.sh"; printf '#!/usr/bin/env bash\necho "guard crashed" >&2\nexit 2\n' > "$STUB_ERR"
 
 OUT="$(python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"
-grep -qF "Guard. $W/c/hooks/storegate-guard.sh" <<<"$OUT" && grep -q "Scanning your app" <<<"$OUT" && ! grep -q "guard tests failed" <<<"$OUT" && ok "the installed layout finds the installed guard and never needs its test file" || bad "the installed layout finds the installed guard and never needs its test file"
+grep -qF "Guard. $W/c/hooks/launchtower-guard.sh" <<<"$OUT" && grep -q "Scanning your app" <<<"$OUT" && ! grep -q "guard tests failed" <<<"$OUT" && ok "the installed layout finds the installed guard and never needs its test file" || bad "the installed layout finds the installed guard and never needs its test file"
 
 OUT="$(APP_STORE_GUARD_PATH="$STUB_PASS" python3 "$SK/scripts/release-audit.py" "$CL" 2>&1)"; RC=$?
 [ "$RC" -eq 3 ] && grep -q "Overall Status: INCOMPLETE" <<<"$OUT" && ! grep -q 'PASSED\|CLEAR TO SUBMIT' "$CL/RELEASE-READINESS-REPORT.md" && grep -q 'NO_STATIC_FINDINGS | REVIEW_REQUIRED | 0' "$CL/RELEASE-READINESS-REPORT.md" && ok "complete clean scans leave manual review incomplete" || bad "complete clean scans leave manual review incomplete (rc=$RC)"

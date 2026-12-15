@@ -137,7 +137,7 @@ MANUAL = {
 # Launch Tower自身の検査ルール。変わると自動の監査（source）はやり直す。人の確認は消さず、記録の後に変わったことを
 # 「見直しのおすすめ」として示すだけにする（rules_update）。
 GUARD_RULES = {
-    "agent-os/hooks/storegate-guard.sh": "ソース監査のガード", "scripts/fleet-sweep.py": "監査結果の読み取り",
+    "agent-os/hooks/launchtower-guard.sh": "ソース監査のガード", "scripts/fleet-sweep.py": "監査結果の読み取り",
     "scripts/macos-source-audit.py": "macOSのソース監査", "scripts/android-target-sdk.py": "Androidの対象SDKの判定",
     "scripts/validate-privacy-manifest.py": "Privacy Manifestの検査", "scripts/deadline-checker.py": "規制の期限の判定",
     "data/regulatory-deadlines.json": "規制の期限データ", "scripts/guard-context.py": "ガードの前後関係の読み取り",
@@ -1769,7 +1769,7 @@ def audit_build_preflight(db, profile, release, target, key, folder=None):
     record(db, release, "build_preflight", key, outcome, {"message": message})
 
 def audit_source(db, profile, release, target, artifact, key):
-    command = ["bash", str(ROOT / "agent-os/hooks/storegate-guard.sh"), profile["repo"], "--platform", release["platform"]]
+    command = ["bash", str(ROOT / "agent-os/hooks/launchtower-guard.sh"), profile["repo"], "--platform", release["platform"]]
     sdk_evidence = {}
     if target["platform"] == "android" and artifact["state"] == "pass" and artifact.get("format") == ".aab":
         command.extend(["--android-artifact-sdk", str(int(artifact["sdk"]))])

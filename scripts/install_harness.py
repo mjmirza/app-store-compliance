@@ -15,9 +15,15 @@ import tempfile
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GUARD_NAME = "storegate-guard.sh"
+GUARD_NAME = "launchtower-guard.sh"
+# The names this installer used before the product became Launch Tower (StoreGate). An install under them is replaced
+# by an install under the new names, and uninstall removes either.
+LEGACY_GUARD_NAME = "storegate-guard.sh"
+LEGACY_COMMAND_STEM = "storegate-audit"
+LEGACY_PAYLOAD_DIR = "storegate"
+LEGACY_REPO_PAYLOAD_MANIFEST = ".storegate-owned-files.json"
 PAYLOAD_DIRS = ("docs", "data", "references", "templates", "scripts")
-REPO_PAYLOAD_MANIFEST = ".storegate-owned-files.json"
+REPO_PAYLOAD_MANIFEST = ".launchtower-owned-files.json"
 MANIFEST_FIXTURE_RULE = "APPLE-MANIFEST-API-TYPES-EMPTY"
 REQUIRED_PAYLOAD = (
     "SKILL.md",
@@ -177,7 +183,7 @@ def layout(tool, repo_dir=None):
         return {
             "hooks": os.path.join(base, "hooks"),
             "config": os.path.join(base, "plugins", "app-store-compliance.js"),
-            "command": os.path.join(base, "commands", "storegate-audit.md"),
+            "command": os.path.join(base, "commands", "launchtower-audit.md"),
             "wrap": True,
         }
     if tool == "droid":
@@ -220,7 +226,7 @@ def layout(tool, repo_dir=None):
         "kiro": os.path.join("hooks", "app-store-compliance.json"),
     }
     command = (
-        os.path.join(base, "commands", "storegate-audit.toml")
+        os.path.join(base, "commands", "launchtower-audit.toml")
         if tool == "gemini"
         else None
     )
@@ -248,7 +254,7 @@ def shown(path):
 def hook_cmd(tool, guard):
     if tool == "copilot-repo":
         return (
-            "bash ./.github/hooks/" + GUARD_NAME
+            "bash ./.github/hooks/" + os.path.basename(guard)
         )  # the cloud agent runs it from the repository root
     if tool == "auggie":
         return guard  # Auggie runs a script path by its extension and shebang, never a shell string
@@ -257,7 +263,7 @@ def hook_cmd(tool, guard):
 
 def ps_cmd(tool, guard):
     """The Windows handler Copilot runs in PowerShell. It pipes the payload to bash and keeps the guard's exit code."""
-    target = "./.github/hooks/" + GUARD_NAME if tool == "copilot-repo" else guard
+    target = "./.github/hooks/" + os.path.basename(guard) if tool == "copilot-repo" else guard
     if tool != "copilot-repo" and shutil.which("cygpath"):
         r = subprocess.run(["cygpath", "-m", guard], capture_output=True, text=True)
         target = r.stdout.strip() or guard
@@ -637,7 +643,7 @@ def kimi_live(h):
 
 def command_text(tool, guard):
     with open(
-        os.path.join(REPO, "agent-os", "commands", "storegate-audit.md"),
+        os.path.join(REPO, "agent-os", "commands", "launchtower-audit.md"),
         encoding="utf-8",
     ) as f:
         md = f.read()
@@ -741,6 +747,8 @@ def register(tool, lay, guard, dry):
         return False
     box = container(lay, data)
     changed = fixed
+    old_guard = legacy_guard(lay)
+    old_cmd = hook_cmd(tool, old_guard)
     for ev, st in events(tool):
         groups = box.setdefault(ev, []) if isinstance(box, dict) else None
         if not isinstance(groups, list) or not all(isinstance(g, dict) for g in groups):
@@ -750,6 +758,10 @@ def register(tool, lay, guard, dry):
             )
             print(manual_block(tool, lay, cmd))
             return False
+        if ours_in(st, groups, old_cmd, old_guard):
+            # An entry under the old name is replaced by the new one in the same write, never left beside it.
+            groups[:] = without_ours(st, groups, old_cmd, old_guard)
+            changed = True
         if not live_in(tool, st, groups, cmd, guard):
             # An entry of ours that would never run is replaced, never left beside the new one.
             groups[:] = without_ours(st, groups, cmd, guard)
@@ -969,6 +981,11 @@ def register_kiro(lay, cmd, dry):
         fail(shown(lay["config"]) + " has a hooks value with an unexpected shape. It was not changed.")
         print(manual_block("kiro", lay, cmd))
         return False
+    old_guard = legacy_guard(lay)
+    old_cmd = hook_cmd("kiro", old_guard)
+    if any(kiro_is_ours(h, old_cmd, old_guard) for h in hooks):
+        hooks[:] = [h for h in hooks if not kiro_is_ours(h, old_cmd, old_guard)]
+        changed = True
     ours = [h for h in hooks if kiro_is_ours(h, cmd, guard)]
     if not any(kiro_live(h) for h in ours):
         if ours:
@@ -1150,7 +1167,7 @@ def write_guards(tool, guards):
 
 
 def repo_payload_dir(lay):
-    return os.path.join(lay["hooks"], "storegate")
+    return os.path.join(lay["hooks"], "launchtower")
 
 
 def payload_path(root, relative):
@@ -1177,11 +1194,11 @@ def file_digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def read_repo_payload(root):
-    if os.path.islink(root) or os.path.islink(os.path.join(root, REPO_PAYLOAD_MANIFEST)):
+def read_repo_payload(root, manifest_name=REPO_PAYLOAD_MANIFEST):
+    if os.path.islink(root) or os.path.islink(os.path.join(root, manifest_name)):
         return None
     try:
-        with open(os.path.join(root, REPO_PAYLOAD_MANIFEST), encoding="utf-8") as f:
+        with open(os.path.join(root, manifest_name), encoding="utf-8") as f:
             manifest = json.load(f)
         files = manifest["files"]
         if manifest.get("format") != 1 or not isinstance(files, dict) or not files:
@@ -1606,6 +1623,11 @@ def verify(tool, lay, guard, repo_dir):
             ok("audit command at " + shown(lay["command"]))
         else:
             fail("audit command missing at " + shown(lay["command"]))
+    if legacy_leftovers(tool, lay):
+        note(
+            "an install under the old StoreGate names is still here. Run install.sh --tool " + tool
+            + (" --repo " + repo_dir if repo_dir else "") + " again to replace it"
+        )
     app = sample_app()
     try:
         style = SPECS[tool]["style"]
@@ -1803,6 +1825,103 @@ def prove_ps(line, tool, app, run_dir):
         )
 
 
+def legacy_guard(lay):
+    return os.path.join(lay["hooks"], LEGACY_GUARD_NAME)
+
+
+def legacy_command(lay):
+    """The audit command an install under the old name wrote, or None for a tool without one."""
+    if not lay["command"]:
+        return None
+    return os.path.join(os.path.dirname(lay["command"]), LEGACY_COMMAND_STEM + os.path.splitext(lay["command"])[1])
+
+
+def legacy_payload_dir(lay):
+    return os.path.join(lay["hooks"], LEGACY_PAYLOAD_DIR)
+
+
+def legacy_leftovers(tool, lay):
+    paths = [legacy_guard(lay), legacy_command(lay)]
+    if tool == "copilot-repo":
+        paths.append(legacy_payload_dir(lay))
+    return any(p and os.path.lexists(p) for p in paths)
+
+
+def mentions(path, name):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return name in f.read()
+    except OSError:
+        return False
+
+
+def is_audit_command(path):
+    """True when the file is the audit command this installer wrote, not one a person put at that name."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return "enterprise pre submission compliance audit" in f.read(4096)
+    except OSError:
+        return False
+
+
+def unregister_legacy(tool, lay):
+    """Takes the old-name hook entry out of the tool's config. A plugin or a marked TOML block is rewritten whole, not listed."""
+    if SPECS[tool]["style"] in ("plugin", "toml"):
+        return True
+    return unregister(tool, lay, legacy_guard(lay))
+
+
+def retire_old_payload(lay):
+    """Removes the repository payload an install under the old name wrote, keeping every file the person changed."""
+    root = legacy_payload_dir(lay)
+    if not os.path.lexists(root):
+        return
+    files = read_repo_payload(root, LEGACY_REPO_PAYLOAD_MANIFEST)
+    if files is None:
+        note("keeping the old repository payload " + shown(root) + " because its ownership manifest is missing or invalid")
+        return
+    remove_owned_payload(root, files)
+    manifest = os.path.join(root, LEGACY_REPO_PAYLOAD_MANIFEST)
+    if os.path.isfile(manifest) and not os.path.islink(manifest):
+        os.remove(manifest)
+    try:
+        os.rmdir(root)
+    except OSError:
+        pass
+    if os.path.lexists(root):
+        note("kept the files you changed in the old repository payload " + shown(root))
+    else:
+        ok("old repository payload " + shown(root) + " removed")
+
+
+def retire_legacy(tool, lay):
+    """Clears what an install under the old names left. Call it only after the hook was registered under the new names,
+    so a failed config edit leaves the old hook and the file it runs in place."""
+    old_guard = legacy_guard(lay)
+    if os.path.lexists(old_guard):
+        if mentions(lay["config"], LEGACY_GUARD_NAME):
+            # An entry this installer does not own (a wrapper script, say) still names the old file. Removing the file
+            # would switch that hook off without a word, so it stays until the entry points at the new name.
+            note(
+                shown(lay["config"]) + " still names " + LEGACY_GUARD_NAME
+                + " in an entry this installer does not own, so the old guard file was kept. Point that entry at "
+                + GUARD_NAME + ", then install again."
+            )
+        else:
+            os.remove(old_guard)
+            ok("old guard " + shown(old_guard) + " removed")
+            if tool != "copilot-repo":
+                guards = read_guards(tool)
+                if guards.pop(old_guard, None) is not None:
+                    write_guards(tool, guards)
+    old_command = legacy_command(lay)
+    if old_command and os.path.isfile(old_command) and is_audit_command(old_command):
+        os.remove(old_command)
+        ok("old audit command " + shown(old_command) + " removed")
+    if tool == "copilot-repo":
+        retire_old_payload(lay)
+
+
 def uninstall(tool, lay, guard, dry):
     if dry:
         print(
@@ -1811,17 +1930,18 @@ def uninstall(tool, lay, guard, dry):
             + "."
         )
         return 0
-    if not unregister(tool, lay, guard):
+    if not unregister(tool, lay, guard) or not unregister_legacy(tool, lay):
         print(
             "Could not edit "
             + shown(lay["config"])
             + ". Installed files were kept so any existing hook can still run."
         )
         return 1
-    for p in (guard, lay["command"]):
+    for p in (guard, lay["command"], legacy_guard(lay), legacy_command(lay)):
         if p and os.path.exists(p):
             os.remove(p)
     if tool == "copilot-repo":
+        retire_old_payload(lay)
         root = repo_payload_dir(lay)
         files = read_repo_payload(root)
         if files is not None:
@@ -1837,6 +1957,7 @@ def uninstall(tool, lay, guard, dry):
     else:
         guards = read_guards(tool)
         guards.pop(guard, None)
+        guards.pop(legacy_guard(lay), None)
         owners = (read_owners(tool) - {tool}) | set(guards.values())
         if owners:
             write_owners(tool, owners)
@@ -1908,6 +2029,8 @@ def main(argv):
             print("  would copy the private repository payload to " + shown(repo_payload_dir(lay)))
         if lay["command"]:
             print("  would write the audit command to " + shown(lay["command"]))
+        if legacy_leftovers(tool, lay):
+            print("  would replace the install under the old StoreGate names (" + LEGACY_GUARD_NAME + ", " + LEGACY_COMMAND_STEM + " and their hook entry)")
         return 0 if register(tool, lay, guard, True) else 1
     print("Installing the App Store Compliance Playbook for " + SPECS[tool]["name"])
     try:
@@ -1918,6 +2041,7 @@ def main(argv):
     if not register(tool, lay, guard, False):
         verify(tool, lay, guard, repo_dir)
         return 1
+    retire_legacy(tool, lay)
     return verify(tool, lay, guard, repo_dir)
 
 

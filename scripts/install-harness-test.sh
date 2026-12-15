@@ -40,7 +40,7 @@ skdir() {  # where each tool's skill lands. Kiro loads skills only from ~/.kiro/
 }
 count() {  # how many hook entries point at the guard
   if [ "$1" = "kimi" ] || [ "$1" = "kiro" ]; then
-    if [ -f "$(cfg "$1")" ]; then grep -c "storegate-guard.sh" "$(cfg "$1")" 2>/dev/null || true; else echo 0; fi; return
+    if [ -f "$(cfg "$1")" ]; then grep -c "launchtower-guard.sh" "$(cfg "$1")" 2>/dev/null || true; else echo 0; fi; return
   fi
   python3 - "$1" "$(cfg "$1")" <<'PY'
 import json, sys
@@ -56,7 +56,7 @@ groups = box.get(key, [])
 n = 0
 for g in groups:
     items = g.get("hooks", []) if tool in ("codex", "gemini", "grok", "qwen", "droid", "auggie") else [g]
-    n += sum("storegate-guard.sh" in str(h.get("command", h.get("bash", ""))) for h in items)
+    n += sum("launchtower-guard.sh" in str(h.get("command", h.get("bash", ""))) for h in items)
 print(n)
 PY
 }
@@ -66,7 +66,7 @@ for t in codex gemini opencode cursor copilot grok qwen kimi kiro droid auggie w
   fresh
   OUT="$(run --tool "$t")"; RC=$?
   [ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && ok "$t fresh install verifies" || { bad "$t fresh install verifies (rc=$RC)"; echo "$OUT" | tail -15; }
-  [ -x "$(gdir "$t")/storegate-guard.sh" ] && ok "$t guard is installed and executable" || bad "$t guard is installed and executable"
+  [ -x "$(gdir "$t")/launchtower-guard.sh" ] && ok "$t guard is installed and executable" || bad "$t guard is installed and executable"
   [ -f "$(skdir "$t")/SKILL.md" ] && [ -f "$(skdir "$t")/VERSION" ] && ok "$t shared skill and version installed" || bad "$t shared skill and version installed"
   if [ "$t" != "opencode" ]; then
     [ "$(count "$t")" = "1" ] && ok "$t hook registered once" || bad "$t hook registered once (got $(count "$t"))"
@@ -96,7 +96,7 @@ done
 fresh; run --tool copilot >/dev/null; run --tool auggie >/dev/null; run --tool windsurf >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); a=d["hooks"]["preToolUse"][0]; b=d["hooks"]["PreToolUse"][0]; sys.exit(0 if d["version"]==1 and a["timeoutSec"]==120 and a["bash"].endswith("guard.sh'"'"'") and b["timeout"]==120 and b["command"]==a["bash"] else 1)' "$H/.copilot/hooks/app-store-compliance.json" \
   && ok "copilot file carries the Copilot entry and the VS Code entry" || bad "copilot file carries the Copilot entry and the VS Code entry"
-python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["hooks"]["preToolUse"][0]; p=a.get("powershell",""); sys.exit(0 if p.startswith("$input | & bash ") and "storegate-guard.sh" in p and p.rstrip().endswith("exit $LASTEXITCODE") else 1)' "$H/.copilot/hooks/app-store-compliance.json" \
+python3 -c 'import json,sys; a=json.load(open(sys.argv[1]))["hooks"]["preToolUse"][0]; p=a.get("powershell",""); sys.exit(0 if p.startswith("$input | & bash ") and "launchtower-guard.sh" in p and p.rstrip().endswith("exit $LASTEXITCODE") else 1)' "$H/.copilot/hooks/app-store-compliance.json" \
   && ok "copilot also carries a Windows powershell handler that pipes the payload to the guard and keeps its exit code" || bad "copilot also carries a Windows powershell handler that pipes the payload to the guard and keeps its exit code"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["hooks"]["preToolUse"][0].pop("powershell",None); json.dump(d,open(p,"w"))' "$H/.copilot/hooks/app-store-compliance.json"
 run --tool copilot doctor >/dev/null; RC=$?
@@ -104,13 +104,13 @@ run --tool copilot doctor >/dev/null; RC=$?
 run --tool copilot >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=d["hooks"]["preToolUse"]; sys.exit(0 if len(e)==1 and e[0].get("powershell") else 1)' "$H/.copilot/hooks/app-store-compliance.json" \
   && ok "copilot install adds the missing Windows handler without a duplicate" || bad "copilot install adds the missing Windows handler without a duplicate"
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["hooks"]["preToolUse"][0]["powershell"]="Write-Output storegate-guard.sh; exit $LASTEXITCODE"; json.dump(d,open(p,"w"))' "$H/.copilot/hooks/app-store-compliance.json"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["hooks"]["preToolUse"][0]["powershell"]="Write-Output launchtower-guard.sh; exit $LASTEXITCODE"; json.dump(d,open(p,"w"))' "$H/.copilot/hooks/app-store-compliance.json"
 run --tool copilot doctor >/dev/null; RC=$?
 [ "$RC" -eq 1 ] && ok "copilot doctor fails when the Windows handler was edited" || bad "copilot doctor fails when the Windows handler was edited (rc=$RC)"
 run --tool copilot >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); g=d["hooks"]["PreToolUse"][0]; sys.exit(0 if g["matcher"]=="launch-process" and g["hooks"][0]["timeout"]==120000 else 1)' "$H/.augment/settings.json" \
   && ok "auggie uses launch-process and a millisecond timeout" || bad "auggie uses launch-process and a millisecond timeout"
-python3 -c 'import json,os,sys; c=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]; sys.exit(0 if c==sys.argv[2] and os.access(c,os.X_OK) and open(c).readline().startswith("#!") else 1)' "$H/.augment/settings.json" "$H/.augment/hooks/storegate-guard.sh" \
+python3 -c 'import json,os,sys; c=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]; sys.exit(0 if c==sys.argv[2] and os.access(c,os.X_OK) and open(c).readline().startswith("#!") else 1)' "$H/.augment/settings.json" "$H/.augment/hooks/launchtower-guard.sh" \
   && ok "auggie registers the executable guard script path, as its docs require" || bad "auggie registers the executable guard script path, as its docs require"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); h=d["hooks"]["PreToolUse"][0]["hooks"][0]; h["command"]="bash "+h["command"]; json.dump(d,open(p,"w"))' "$H/.augment/settings.json"
 run --tool auggie doctor >/dev/null; RC=$?
@@ -124,7 +124,7 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=d["hooks"]["pre_r
 fresh; run --tool grok >/dev/null
 python3 -c 'import json,re,sys; m=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["matcher"]; sys.exit(0 if m=="Bash|run_terminal_command|run_terminal_cmd|bash|monitor" and all(re.fullmatch(m,t) for t in ("run_terminal_command","run_terminal_cmd","bash","monitor")) else 1)' "$(cfg grok)" \
   && ok "grok matcher covers every Grok shell tool" || bad "grok matcher covers every Grok shell tool"
-GLOG="$WORK/grok-payload$RANDOM.json"; GG="$(gdir grok)/storegate-guard.sh"; cp "$GG" "$WORK/grok-guard.bak"
+GLOG="$WORK/grok-payload$RANDOM.json"; GG="$(gdir grok)/launchtower-guard.sh"; cp "$GG" "$WORK/grok-guard.bak"
 printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$GLOG" "$GLOG" > "$GG"
 run --tool grok doctor >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("toolName")=="run_terminal_command" and d.get("hookEventName")=="PreToolUse" and "command" in d.get("toolInput",{}) else 1)' "$GLOG" 2>/dev/null \
@@ -149,7 +149,7 @@ m=h["matcher"]
 assert h["trigger"]=="PreToolUse" and h["action"]["type"]=="command" and h["timeout"]==120 and h["enabled"] is True
 sys.exit(0 if all(re.fullmatch(m,t) for t in ("shell","execute_bash","execute_pwsh","execute_cmd")) else 1)' "$(cfg kiro)" \
   && ok "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook" || bad "kiro writes a v1 hook whose matcher covers every Kiro shell tool and keeps the existing hook"
-KLOG="$WORK/kiro-payload$RANDOM.json"; KG="$(gdir kiro)/storegate-guard.sh"; cp "$KG" "$WORK/kiro-guard.bak"
+KLOG="$WORK/kiro-payload$RANDOM.json"; KG="$(gdir kiro)/launchtower-guard.sh"; cp "$KG" "$WORK/kiro-guard.bak"
 printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$KLOG" "$KLOG" > "$KG"
 run --tool kiro doctor >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d.get("hook_event_name")=="PreToolUse" and d.get("tool_name") in ("shell","execute_bash","execute_pwsh","execute_cmd") and "command" in d.get("tool_input",{}) else 1)' "$KLOG" 2>/dev/null \
@@ -231,7 +231,7 @@ done
 # 2d2 KIMI_CODE_HOME moves Kimi's whole data folder, so the hook goes where Kimi reads it
 fresh; mkdir -p "$H/kimi-custom"; printf 'default_model = "k2"\n' > "$H/kimi-custom/config.toml"
 OUT="$(env -u QWEN_HOME -u CODEX_HOME -u XDG_CONFIG_HOME HOME="$H" KIMI_CODE_HOME="$H/kimi-custom" bash "$INSTALL" --tool kimi 2>&1)"; RC=$?
-[ "$RC" -eq 0 ] && grep -q "storegate-guard.sh" "$H/kimi-custom/config.toml" && [ ! -e "$H/.kimi-code/config.toml" ] && ok "kimi follows KIMI_CODE_HOME" || bad "kimi follows KIMI_CODE_HOME (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q "launchtower-guard.sh" "$H/kimi-custom/config.toml" && [ ! -e "$H/.kimi-code/config.toml" ] && ok "kimi follows KIMI_CODE_HOME" || bad "kimi follows KIMI_CODE_HOME (rc=$RC)"
 OUT="$(env -u QWEN_HOME -u CODEX_HOME -u XDG_CONFIG_HOME HOME="$H" KIMI_CODE_HOME="$H/kimi-custom" bash "$INSTALL" --tool all 2>&1)"
 grep -q "== kimi ==" <<<"$OUT" && ok "auto discovery finds Kimi under KIMI_CODE_HOME" || bad "auto discovery finds Kimi under KIMI_CODE_HOME"
 # 2d3 an inline hooks array cannot take a [[hooks]] block, so the file is left as it was and the block is shown
@@ -361,9 +361,9 @@ for markers in partial duplicate; do
     fi
     cp "$(cfg kimi)" "$WORK/kimi-markers.toml"
     mkdir -p "$(gdir kimi)"
-    touch "$(gdir kimi)/storegate-guard.sh"
+    touch "$(gdir kimi)/launchtower-guard.sh"
     OUT="$(run --tool kimi "$mode")"; RC=$?
-    [ "$RC" -eq 1 ] && cmp -s "$(cfg kimi)" "$WORK/kimi-markers.toml" && [ -f "$(gdir kimi)/storegate-guard.sh" ] && ! ls "$(cfg kimi)".bak-* >/dev/null 2>&1 && ! grep -q 'Traceback' <<<"$OUT" && grep -q 'ambiguous managed hook markers' <<<"$OUT" \
+    [ "$RC" -eq 1 ] && cmp -s "$(cfg kimi)" "$WORK/kimi-markers.toml" && [ -f "$(gdir kimi)/launchtower-guard.sh" ] && ! ls "$(cfg kimi)".bak-* >/dev/null 2>&1 && ! grep -q 'Traceback' <<<"$OUT" && grep -q 'ambiguous managed hook markers' <<<"$OUT" \
       && ok "kimi $mode preserves config with $markers markers without a traceback" || bad "kimi $mode preserves config with $markers markers (rc=$RC)"
   done
 done
@@ -374,7 +374,7 @@ run --tool kimi >/dev/null
 sed -i.tmp 's/^# \([<>]\{3\} app-store-compliance guard\)/  # \1/' "$(cfg kimi)" && rm -f "$(cfg kimi).tmp"
 grep -q '^  # >>> app-store-compliance guard' "$(cfg kimi)" || bad "kimi indented-marker fixture was not built"
 OUT="$(run --tool kimi)"; RC=$?
-[ "$RC" -eq 0 ] && [ "$(grep -c 'storegate-guard' "$(cfg kimi)")" -eq 1 ] && ok "kimi reinstall over indented markers keeps one hook" || bad "kimi reinstall over indented markers keeps one hook (rc=$RC)"
+[ "$RC" -eq 0 ] && [ "$(grep -c 'launchtower-guard' "$(cfg kimi)")" -eq 1 ] && ok "kimi reinstall over indented markers keeps one hook" || bad "kimi reinstall over indented markers keeps one hook (rc=$RC)"
 run --tool kimi uninstall >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ! grep -q 'app-store-compliance' "$(cfg kimi)" && ok "kimi uninstall removes a block with indented markers" || bad "kimi uninstall removes a block with indented markers (rc=$RC)"
 
@@ -385,7 +385,7 @@ sed -i.tmp 's/^# <<< app-store-compliance guard <<</& # keep this block/' "$(cfg
 OUT="$(run --tool kimi)"; RC=$?
 [ "$RC" -eq 0 ] && ! grep -q 'ambiguous' <<<"$OUT" && ok "kimi reinstall accepts a note after the closing marker" || bad "kimi reinstall accepts a note after the closing marker (rc=$RC)"
 run --tool kimi uninstall >/dev/null; RC=$?
-[ "$RC" -eq 0 ] && ! grep -q 'storegate-guard' "$(cfg kimi)" && ok "kimi uninstall removes a block with a note after its marker" || bad "kimi uninstall removes a block with a note after its marker (rc=$RC)"
+[ "$RC" -eq 0 ] && ! grep -q 'launchtower-guard' "$(cfg kimi)" && ok "kimi uninstall removes a block with a note after its marker" || bad "kimi uninstall removes a block with a note after its marker (rc=$RC)"
 
 # 2d9 a Windows path in the Gemini audit command still gives valid TOML
 python3 -c '
@@ -393,7 +393,7 @@ import sys, tomllib
 sys.path.insert(0, "scripts")
 import install_harness as h
 b = chr(92)
-h.shown = lambda p: "~" + b + ".gemini" + b + "hooks" + b + "storegate-guard.sh"
+h.shown = lambda p: "~" + b + ".gemini" + b + "hooks" + b + "launchtower-guard.sh"
 t = tomllib.loads(h.command_text("gemini", "x"))
 sys.exit(0 if (b + ".gemini" + b) in t["prompt"] else 1)
 ' 2>/dev/null && ok "gemini audit command stays valid TOML with a Windows path" || bad "gemini audit command stays valid TOML with a Windows path"
@@ -402,18 +402,18 @@ sys.exit(0 if (b + ".gemini" + b) in t["prompt"] else 1)
 fresh; APPR="$WORK/apprepo$RANDOM"; mkdir -p "$APPR"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$APPR/Info.plist"
 printf 'import Foundation\nlet privacyPolicy = "https://example.com/privacy"\n' > "$APPR/App.swift"
-BASELINE="$(env HOME="$H" bash agent-os/hooks/storegate-guard.sh "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
+BASELINE="$(env HOME="$H" bash agent-os/hooks/launchtower-guard.sh "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
 OUT="$(run --tool copilot-repo)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q "Pass --repo" <<<"$OUT" && ok "copilot-repo without --repo exits 2 and says what to pass" || bad "copilot-repo without --repo exits 2 (rc=$RC)"
 OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
-[ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && [ -x "$APPR/.github/hooks/storegate-guard.sh" ] \
-  && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["hooks"]["preToolUse"][0]["bash"]=="bash ./.github/hooks/storegate-guard.sh" else 1)' "$APPR/.github/hooks/app-store-compliance.json" \
+[ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && [ -x "$APPR/.github/hooks/launchtower-guard.sh" ] \
+  && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d["hooks"]["preToolUse"][0]["bash"]=="bash ./.github/hooks/launchtower-guard.sh" else 1)' "$APPR/.github/hooks/app-store-compliance.json" \
   && [ ! -e "$H/.agents" ] && ok "copilot-repo writes a relative hook into the repository and nothing in HOME" || { bad "copilot-repo writes a relative hook into the repository (rc=$RC)"; echo "$OUT" | tail -8; }
-AFTER="$(env HOME="$H" bash "$APPR/.github/hooks/storegate-guard.sh" "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
+AFTER="$(env HOME="$H" bash "$APPR/.github/hooks/launchtower-guard.sh" "$APPR" 2>&1 | grep -E '^  \[(CRITICAL|HIGH|MEDIUM)\]|^Summary\.|^Coverage\.|^Platforms\.')"
 [ -n "$BASELINE" ] && [ "$BASELINE" = "$AFTER" ] \
   && ok "copilot-repo payload does not change findings or coverage for its app" || bad "copilot-repo payload does not change the app scan"
-RP="$APPR/.github/hooks/storegate"
-for p in scripts/validate-privacy-manifest.py scripts/android-target-sdk.py scripts/deadline-checker.py data/regulatory-deadlines.json docs/PRE-SUBMISSION-CHECKLIST.md .storegate-owned-files.json; do
+RP="$APPR/.github/hooks/launchtower"
+for p in scripts/validate-privacy-manifest.py scripts/android-target-sdk.py scripts/deadline-checker.py data/regulatory-deadlines.json docs/PRE-SUBMISSION-CHECKLIST.md .launchtower-owned-files.json; do
   [ -f "$RP/$p" ] && ok "copilot-repo includes $p" || bad "copilot-repo includes $p"
 done
 OUT="$(run --tool copilot-repo --repo "$APPR" doctor)"; RC=$?
@@ -444,7 +444,7 @@ sys.path.insert(0, "scripts")
 import install_harness as h
 app = h.sample_app()
 try:
-    checkout = subprocess.run(["bash", "agent-os/hooks/storegate-guard.sh", app], capture_output=True, text=True)
+    checkout = subprocess.run(["bash", "agent-os/hooks/launchtower-guard.sh", app], capture_output=True, text=True)
     assert checkout.returncode == 2 and h.MANIFEST_FIXTURE_RULE in checkout.stdout + checkout.stderr
     config = json.load(open(os.path.join(sys.argv[1], ".github", "hooks", "app-store-compliance.json")))
     for event, style in h.events("copilot-repo"):
@@ -458,12 +458,12 @@ PY
 [ "$?" -eq 0 ] && ok "copilot-repo and checkout agree on the manifest-only critical in both hook formats" || bad "copilot-repo and checkout agree on the manifest-only critical"
 # Reinstall updates owned files while keeping user content and the unchanged hook config.
 printf 'user payload note\n' > "$RP/scripts/user-note.txt"
-printf '# local guard comment\n' >> "$APPR/.github/hooks/storegate-guard.sh"
+printf '# local guard comment\n' >> "$APPR/.github/hooks/launchtower-guard.sh"
 printf '# local validator edit\n' >> "$RP/scripts/validate-privacy-manifest.py"
 python3 - "$RP" <<'PY'
 import hashlib, json, os, sys
 root = sys.argv[1]
-p = os.path.join(root, ".storegate-owned-files.json")
+p = os.path.join(root, ".launchtower-owned-files.json")
 d = json.load(open(p))
 for name in ("retired-helper.py", "retired-edited-helper.py"):
     content = b"# retired StoreGate helper\n"
@@ -477,12 +477,12 @@ BEFORE="$(cat "$APPR/.github/hooks/app-store-compliance.json")"
 run --tool copilot-repo --repo "$APPR" >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$BEFORE" = "$(cat "$APPR/.github/hooks/app-store-compliance.json")" ] \
   && cmp -s "$RP/scripts/validate-privacy-manifest.py" scripts/validate-privacy-manifest.py \
-  && cmp -s "$APPR/.github/hooks/storegate-guard.sh" agent-os/hooks/storegate-guard.sh \
+  && cmp -s "$APPR/.github/hooks/launchtower-guard.sh" agent-os/hooks/launchtower-guard.sh \
   && [ "$(cat "$RP/scripts/user-note.txt")" = 'user payload note' ] \
   && [ ! -e "$RP/scripts/retired-helper.py" ] && grep -q 'user edit' "$RP/scripts/retired-edited-helper.py" \
   && ok "copilot-repo reinstall repairs its payload, keeps user files and adds no duplicate hook" || bad "copilot-repo reinstall repairs its payload safely (rc=$RC)"
 VALIDATOR_BACKUP="$(grep -l '# local validator edit' "$RP"/scripts/validate-privacy-manifest.py.bak-* 2>/dev/null | head -1)"
-GUARD_BACKUP="$(grep -l '# local guard comment' "$APPR"/.github/hooks/storegate-guard.sh.bak-* 2>/dev/null | head -1)"
+GUARD_BACKUP="$(grep -l '# local guard comment' "$APPR"/.github/hooks/launchtower-guard.sh.bak-* 2>/dev/null | head -1)"
 [ -n "$VALIDATOR_BACKUP" ] && [ -n "$GUARD_BACKUP" ] \
   && ok "copilot-repo reinstall backs up local edits before refreshing distributed files" || bad "copilot-repo reinstall preserves local guard and validator edits"
 # Uninstall preserves other hook entries, their settings backups, untracked payload files and local edits.
@@ -496,40 +496,40 @@ json.dump(d, open(p, "w"))
 PY
 printf '# user-modified reference\n' >> "$RP/docs/PRE-SUBMISSION-CHECKLIST.md"
 run --tool copilot-repo --repo "$APPR" uninstall >/dev/null
-[ ! -e "$APPR/.github/hooks/storegate-guard.sh" ] && [ ! -e "$RP/scripts/validate-privacy-manifest.py" ] \
-  && [ ! -e "$RP/.storegate-owned-files.json" ] && [ -f "$RP/scripts/user-note.txt" ] \
+[ ! -e "$APPR/.github/hooks/launchtower-guard.sh" ] && [ ! -e "$RP/scripts/validate-privacy-manifest.py" ] \
+  && [ ! -e "$RP/.launchtower-owned-files.json" ] && [ -f "$RP/scripts/user-note.txt" ] \
   && [ -f "$VALIDATOR_BACKUP" ] && [ -f "$GUARD_BACKUP" ] \
   && grep -q 'user-modified reference' "$RP/docs/PRE-SUBMISSION-CHECKLIST.md" \
   && grep -q 'user-hook' "$APPR/.github/hooks/app-store-compliance.json" \
   && ls "$APPR/.github/hooks"/app-store-compliance.json.bak-* >/dev/null 2>&1 \
   && ok "copilot-repo uninstall removes owned payload and keeps user files, other hooks and backups" || bad "copilot-repo uninstall preserves user files and other hooks"
-fresh; APPR="$WORK/legacy-apprepo$RANDOM"; mkdir -p "$APPR/.github/hooks/storegate/scripts"
-cp agent-os/hooks/storegate-guard.sh "$APPR/.github/hooks/storegate-guard.sh"
-printf 'legacy user file\n' > "$APPR/.github/hooks/storegate/scripts/custom.py"
-printf '# user SDK helper\n' > "$APPR/.github/hooks/storegate/scripts/android-target-sdk.py"
-printf 'user bookkeeping note\n' > "$APPR/.github/hooks/storegate/.storegate-owned-files.json"
-printf '{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"bash ./.github/hooks/storegate-guard.sh"}]}}\n' > "$APPR/.github/hooks/app-store-compliance.json"
+fresh; APPR="$WORK/legacy-apprepo$RANDOM"; mkdir -p "$APPR/.github/hooks/launchtower/scripts"
+cp agent-os/hooks/launchtower-guard.sh "$APPR/.github/hooks/launchtower-guard.sh"
+printf 'legacy user file\n' > "$APPR/.github/hooks/launchtower/scripts/custom.py"
+printf '# user SDK helper\n' > "$APPR/.github/hooks/launchtower/scripts/android-target-sdk.py"
+printf 'user bookkeeping note\n' > "$APPR/.github/hooks/launchtower/.launchtower-owned-files.json"
+printf '{"version":1,"hooks":{"preToolUse":[{"type":"command","bash":"bash ./.github/hooks/launchtower-guard.sh"}]}}\n' > "$APPR/.github/hooks/app-store-compliance.json"
 run --tool copilot-repo --repo "$APPR" >/dev/null; RC=$?
-[ "$RC" -eq 0 ] && [ -f "$APPR/.github/hooks/storegate/scripts/custom.py" ] \
-  && grep -q '# user SDK helper' "$APPR"/.github/hooks/storegate/scripts/android-target-sdk.py.bak-* \
-  && grep -q 'user bookkeeping note' "$APPR"/.github/hooks/storegate/.storegate-owned-files.json.bak-* \
+[ "$RC" -eq 0 ] && [ -f "$APPR/.github/hooks/launchtower/scripts/custom.py" ] \
+  && grep -q '# user SDK helper' "$APPR"/.github/hooks/launchtower/scripts/android-target-sdk.py.bak-* \
+  && grep -q 'user bookkeeping note' "$APPR"/.github/hooks/launchtower/.launchtower-owned-files.json.bak-* \
   && ok "copilot-repo upgrades a legacy guard-only install without replacing user directories" || bad "copilot-repo upgrades a legacy install (rc=$RC)"
 run --tool copilot-repo --repo "$APPR" uninstall >/dev/null
-[ ! -e "$APPR/.github/hooks/app-store-compliance.json" ] && [ ! -e "$APPR/.github/hooks/storegate-guard.sh" ] \
-  && [ "$(cat "$APPR/.github/hooks/storegate/scripts/custom.py")" = 'legacy user file' ] \
+[ ! -e "$APPR/.github/hooks/app-store-compliance.json" ] && [ ! -e "$APPR/.github/hooks/launchtower-guard.sh" ] \
+  && [ "$(cat "$APPR/.github/hooks/launchtower/scripts/custom.py")" = 'legacy user file' ] \
   && ok "copilot-repo legacy uninstall keeps files it did not install" || bad "copilot-repo legacy uninstall keeps user files"
 # A private payload symlink must never redirect install or uninstall into another directory.
 fresh; APPR="$WORK/symlink-apprepo$RANDOM"; mkdir -p "$APPR/.github/hooks" "$WORK/user-payload"
 printf 'private user contents\n' > "$WORK/user-payload/keep.txt"
-ln -s "$WORK/user-payload" "$APPR/.github/hooks/storegate"
+ln -s "$WORK/user-payload" "$APPR/.github/hooks/launchtower"
 OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
 [ "$RC" -eq 1 ] && grep -q 'must not be a symlink' <<<"$OUT" \
   && [ "$(cat "$WORK/user-payload/keep.txt")" = 'private user contents' ] \
   && [ "$(find "$WORK/user-payload" -type f | wc -l | tr -d ' ')" = 1 ] \
-  && [ ! -e "$APPR/.github/hooks/storegate-guard.sh" ] \
+  && [ ! -e "$APPR/.github/hooks/launchtower-guard.sh" ] \
   && ok "copilot-repo refuses a symlinked private payload without editing its target" || bad "copilot-repo refuses a symlinked payload (rc=$RC)"
 run --tool copilot-repo --repo "$APPR" uninstall >/dev/null
-[ -L "$APPR/.github/hooks/storegate" ] && [ "$(cat "$WORK/user-payload/keep.txt")" = 'private user contents' ] \
+[ -L "$APPR/.github/hooks/launchtower" ] && [ "$(cat "$WORK/user-payload/keep.txt")" = 'private user contents' ] \
   && ok "copilot-repo uninstall leaves a symlinked payload and its target intact" || bad "copilot-repo uninstall preserves a symlink target"
 
 # 3 existing settings survive and get a backup (Gemini keeps ide and security, Codex keeps its other hooks)
@@ -574,7 +574,7 @@ run --tool gemini doctor >/dev/null; RC=$?
 run --tool gemini >/dev/null; run --tool gemini doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(count gemini)" = "1" ] && ok "gemini install repairs the handler once" || bad "gemini install repairs the handler once (rc=$RC entries=$(count gemini))"
 fresh; run --tool kimi >/dev/null
-python3 -c 'import sys; p=sys.argv[1]; t=open(p).read(); i=t.index("command = "); j=t.index("\n",i); open(p,"w").write(t[:i]+"command = \"bash /no/such/storegate-guard.sh\""+t[j:])' "$(cfg kimi)"
+python3 -c 'import sys; p=sys.argv[1]; t=open(p).read(); i=t.index("command = "); j=t.index("\n",i); open(p,"w").write(t[:i]+"command = \"bash /no/such/launchtower-guard.sh\""+t[j:])' "$(cfg kimi)"
 run --tool kimi doctor >/dev/null; RC=$?
 [ "$RC" -eq 1 ] && ok "kimi doctor tests the command actually registered in config.toml" || bad "kimi doctor tests the command actually registered in config.toml (rc=$RC)"
 run --tool kimi >/dev/null; run --tool kimi doctor >/dev/null; RC=$?
@@ -591,7 +591,7 @@ done
 for config in '{ incomplete' '{"hooks":{"PreToolUse":{}}}'; do
   fresh; mkdir -p "$H/.codex/hooks" "$H/.agents/skills/app-store-compliance"
   printf '%s\n' "$config" > "$(cfg codex)"
-  guard="$(gdir codex)/storegate-guard.sh"
+  guard="$(gdir codex)/launchtower-guard.sh"
   printf '#!/bin/bash\nexit 2\n' > "$guard"; chmod +x "$guard"
   printf 'codex\t%s\n' "$guard" > "$H/.agents/skills/app-store-compliance/.guards"
   OUT="$(run --tool codex uninstall)"; RC=$?
@@ -602,16 +602,16 @@ done
 # 6 the installed guard finds the deadline list and the manifest validator in the shared skill
 fresh; run --tool codex >/dev/null
 APP="$WORK/app$RANDOM"; mkdir -p "$APP/App"; printf '<plist><dict></dict></plist>' > "$APP/App/Info.plist"; printf 'import UIKit\n' > "$APP/App/A.swift"
-OUT="$(env HOME="$H" bash "$H/.codex/hooks/storegate-guard.sh" "$APP" 2>&1)"
+OUT="$(env HOME="$H" bash "$H/.codex/hooks/launchtower-guard.sh" "$APP" 2>&1)"
 grep -q "Regulatory Compliance Deadline Status" <<<"$OUT" && ok "the codex guard finds the deadline list in ~/.agents/skills" || bad "the codex guard finds the deadline list in ~/.agents/skills"
 
 # 6b release-audit.py run from the shared skill finds the guard installed under the tool's own folder
 fresh; run --tool codex >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
-grep -qF "Guard. $H/.codex/hooks/storegate-guard.sh" <<<"$OUT" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
+grep -qF "Guard. $H/.codex/hooks/launchtower-guard.sh" <<<"$OUT" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
 run --tool gemini >/dev/null; run --tool codex uninstall >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
-grep -qF "Guard. $H/.gemini/hooks/storegate-guard.sh" <<<"$OUT" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
+grep -qF "Guard. $H/.gemini/hooks/launchtower-guard.sh" <<<"$OUT" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
 rm -rf "$APP"
 
 # A preview rejects configs the matching install would not edit, without modifying them.
@@ -624,8 +624,8 @@ OUT="$(run --tool codex --dry-run)"; RC=$?
 
 # 7 the audit command points at the installed paths, and the Gemini command is valid TOML
 fresh; run --tool gemini >/dev/null; run --tool opencode >/dev/null
-python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); sys.exit(0 if d["description"] and "{{args}}" in d["prompt"] else 1)' "$H/.gemini/commands/storegate-audit.toml" && ok "the gemini command is valid TOML with {{args}}" || bad "the gemini command is valid TOML with {{args}}"
-! grep -q "[~]/.claude" "$H/.gemini/commands/storegate-audit.toml" "$H/.config/opencode/commands/storegate-audit.md" && ok "the commands name no Claude Code path" || bad "the commands name no Claude Code path"
+python3 -c 'import sys,tomllib; d=tomllib.load(open(sys.argv[1],"rb")); sys.exit(0 if d["description"] and "{{args}}" in d["prompt"] else 1)' "$H/.gemini/commands/launchtower-audit.toml" && ok "the gemini command is valid TOML with {{args}}" || bad "the gemini command is valid TOML with {{args}}"
+! grep -q "[~]/.claude" "$H/.gemini/commands/launchtower-audit.toml" "$H/.config/opencode/commands/launchtower-audit.md" && ok "the commands name no Claude Code path" || bad "the commands name no Claude Code path"
 
 # 8 --tool all installs into every tool it finds, and only those
 fresh; mkdir -p "$H/.codex" "$H/.cursor"
@@ -644,7 +644,7 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if any("
 qrun --tool qwen doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ok "qwen doctor checks \$QWEN_HOME" || bad "qwen doctor checks \$QWEN_HOME (rc=$RC)"
 qrun --tool qwen uninstall >/dev/null
-! grep -q "storegate-guard.sh" "$Q/settings.json" 2>/dev/null && ok "qwen uninstall edits \$QWEN_HOME/settings.json" || bad "qwen uninstall edits \$QWEN_HOME/settings.json"
+! grep -q "launchtower-guard.sh" "$Q/settings.json" 2>/dev/null && ok "qwen uninstall edits \$QWEN_HOME/settings.json" || bad "qwen uninstall edits \$QWEN_HOME/settings.json"
 fresh; Q="$WORK/qhome$RANDOM"; mkdir -p "$Q"
 OUT="$(qrun --tool all --dry-run)"; RC=$?
 grep -q "^Found. qwen$" <<<"$OUT" && ok "--tool all finds qwen through \$QWEN_HOME" || bad "--tool all finds qwen through \$QWEN_HOME (rc=$RC)"
@@ -653,7 +653,7 @@ grep -q "^Found. qwen$" <<<"$OUT" && ok "--tool all finds qwen through \$QWEN_HO
 fresh; CA="$WORK/codexa$RANDOM"; CB="$WORK/codexb$RANDOM"; mkdir -p "$CA" "$CB"
 crun() { local c="$1"; shift; env -u QWEN_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR CODEX_HOME="$c" HOME="$H" bash "$INSTALL" "$@" 2>&1; }
 crun "$CA" --tool codex >/dev/null; crun "$CB" --tool codex >/dev/null; crun "$CB" --tool codex uninstall >/dev/null
-[ -f "$H/.agents/skills/app-store-compliance/SKILL.md" ] && grep -qF "$CA/hooks/storegate-guard.sh" "$H/.agents/skills/app-store-compliance/.guards" \
+[ -f "$H/.agents/skills/app-store-compliance/SKILL.md" ] && grep -qF "$CA/hooks/launchtower-guard.sh" "$H/.agents/skills/app-store-compliance/.guards" \
   && ok "uninstalling one codex folder keeps the shared skill for the other" || bad "uninstalling one codex folder keeps the shared skill for the other"
 crun "$CA" --tool codex doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ok "the remaining codex folder still passes doctor" || bad "the remaining codex folder still passes doctor (rc=$RC)"
@@ -670,7 +670,7 @@ run --tool kimi >/dev/null; run --tool kimi uninstall >/dev/null
 cmp -s "$H/.kimi-code/config.toml" "$WORK/kimi-crlf.toml" && ok "kimi uninstall keeps CRLF line endings" || bad "kimi uninstall keeps CRLF line endings"
 # 8f the OpenCode plugin never lets a submit through when the guard cannot run
 fresh; mkdir -p "$H/.config/opencode"; run --tool opencode >/dev/null
-rm -f "$(gdir opencode)/storegate-guard.sh"
+rm -f "$(gdir opencode)/launchtower-guard.sh"
 if command -v node >/dev/null 2>&1; then
   RES="$(node --input-type=module -e '
 const m = await import(process.argv[1]);
@@ -682,7 +682,7 @@ console.log((await run("fast" + "lane deliver")) + " " + (await run("f\\ast" + "
 else ok "opencode guard-failure check skipped, node not installed"; fi
 # 8j OpenCode loads both plugin folders, and a call is still checked once
 fresh; mkdir -p "$H/.config/opencode"; run --tool opencode >/dev/null
-printf '#!/usr/bin/env bash\necho x >> "%s/count"\nexit 0\n' "$H" > "$(gdir opencode)/storegate-guard.sh"
+printf '#!/usr/bin/env bash\necho x >> "%s/count"\nexit 0\n' "$H" > "$(gdir opencode)/launchtower-guard.sh"
 if command -v node >/dev/null 2>&1; then
   node --input-type=module -e '
 const a = await (await import(process.argv[1])).AppStoreCompliance({ directory: process.argv[3] });
@@ -1120,6 +1120,89 @@ ln -s "$H" "$WORK/alias-parent/home"
 H="$WORK/alias-parent/home"
 OUT="$(run --tool codex)"; RC=$?
 [ "$RC" -eq 0 ] && grep -q "Install verified." <<<"$OUT" && ok "helper ownership follows the same guard through a HOME symlink" || bad "helper ownership follows the same guard through a HOME symlink (rc=$RC)"
+
+# 9 an install made under the old StoreGate names is replaced by one under the Launch Tower names, tool by tool
+# oldify_tool turns a fresh install into what the old installer left behind: old file names, old hook entry, old registry line
+oldify_tool() {
+  local t="$1" f d
+  d="$(gdir "$t")"
+  mv "$d/launchtower-guard.sh" "$d/storegate-guard.sh"
+  for f in "$H/.config/opencode/commands/launchtower-audit.md" "$H/.gemini/commands/launchtower-audit.toml"; do
+    [ -f "$f" ] && mv "$f" "$(dirname "$f")/storegate-audit.${f##*.}"
+  done
+  for f in "$(cfg "$t")" "$H/.config/opencode/plugin/app-store-compliance.js" "$(skdir "$t")/.guards"; do
+    [ -f "$f" ] && { sed -i.orig 's#launchtower-guard\.sh#storegate-guard.sh#g' "$f"; rm -f "$f.orig"; }
+  done
+}
+old_count() { if [ -f "$(cfg "$1")" ]; then grep -c 'storegate-guard' "$(cfg "$1")" 2>/dev/null || true; else echo 0; fi; }
+for t in codex gemini opencode cursor copilot kimi kiro auggie; do
+  fresh; run --tool "$t" >/dev/null; oldify_tool "$t"
+  [ -f "$(gdir "$t")/storegate-guard.sh" ] && [ "$(old_count "$t")" -ge 1 ] || bad "$t old-name migration setup"
+  OUT="$(run --tool "$t")"; RC=$?
+  if [ "$t" = "opencode" ]; then NEWN=1; else NEWN="$(count "$t")"; fi
+  [ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && [ "$NEWN" = "1" ] && [ "$(old_count "$t")" = "0" ] \
+    && [ -x "$(gdir "$t")/launchtower-guard.sh" ] && [ ! -e "$(gdir "$t")/storegate-guard.sh" ] \
+    && [ ! -e "$H/.gemini/commands/storegate-audit.toml" ] && [ ! -e "$H/.config/opencode/commands/storegate-audit.md" ] \
+    && ! grep -q 'storegate' "$(skdir "$t")/.guards" \
+    && ok "$t an install under the old names is replaced: one new entry, no old entry, file or registry line" \
+    || { bad "$t an install under the old names is replaced (rc=$RC new=$NEWN old=$(old_count "$t"))"; echo "$OUT" | tail -8; }
+  [ "$t" = "gemini" ] && { [ -f "$H/.gemini/commands/launchtower-audit.toml" ] && ok "gemini the audit command moved to the new name" || bad "gemini the audit command moved to the new name"; }
+  [ "$t" = "opencode" ] && { [ -f "$H/.config/opencode/commands/launchtower-audit.md" ] && ok "opencode the audit command moved to the new name" || bad "opencode the audit command moved to the new name"; }
+done
+# uninstall clears an old-name install, entry and files
+for t in codex copilot kiro; do
+  fresh; run --tool "$t" >/dev/null; oldify_tool "$t"
+  run --tool "$t" uninstall >/dev/null; RC=$?
+  [ "$RC" -eq 0 ] && [ "$(old_count "$t")" = "0" ] && [ ! -e "$(gdir "$t")/storegate-guard.sh" ] && [ ! -e "$(skdir "$t")" ] \
+    && ok "$t uninstall removes an install made under the old names" || bad "$t uninstall removes an install made under the old names (rc=$RC old=$(old_count "$t"))"
+done
+# a hook the person wrote around the old file name keeps the old guard, so it is not switched off in silence
+fresh; run --tool codex >/dev/null; oldify_tool codex
+python3 - "$(cfg codex)" "$H" <<'PYT'
+import json, sys
+p, h = sys.argv[1:3]
+d = json.load(open(p))
+d["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": "bash %s/wrap.sh --guard %s/.codex/hooks/storegate-guard.sh" % (h, h)}]})
+json.dump(d, open(p, "w"))
+PYT
+OUT="$(run --tool codex)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(count codex)" = "1" ] && [ -f "$(gdir codex)/storegate-guard.sh" ] && grep -q 'wrap.sh' "$(cfg codex)" && grep -q 'still names storegate-guard.sh' <<<"$OUT" \
+  && ok "codex an entry written around the old file name keeps the old guard file and says so" || bad "codex an entry written around the old file name keeps the old guard file (rc=$RC)"
+# doctor points at an old install that is still there
+fresh; run --tool codex >/dev/null; oldify_tool codex
+OUT="$(run --tool codex doctor)"
+grep -q 'old StoreGate names is still here' <<<"$OUT" && ok "codex doctor says an old-name install is still there" || bad "codex doctor says an old-name install is still there"
+# Copilot in the app repository: the old payload folder and manifest are replaced, files the person changed are kept
+fresh; APPR="$WORK/migrate-apprepo$RANDOM"; mkdir -p "$APPR"
+printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$APPR/Info.plist"
+run --tool copilot-repo --repo "$APPR" >/dev/null
+HK="$APPR/.github/hooks"
+mv "$HK/launchtower-guard.sh" "$HK/storegate-guard.sh"
+mv "$HK/launchtower" "$HK/storegate"
+mv "$HK/storegate/.launchtower-owned-files.json" "$HK/storegate/.storegate-owned-files.json"
+sed -i.orig 's#launchtower-guard\.sh#storegate-guard.sh#g' "$HK/app-store-compliance.json"; rm -f "$HK/app-store-compliance.json.orig"
+printf '# my own edit\n' >> "$HK/storegate/docs/PRE-SUBMISSION-CHECKLIST.md"
+printf 'my note\n' > "$HK/storegate/scripts/my-note.txt"
+OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
+[ "$RC" -eq 0 ] && grep -q "^Install verified\." <<<"$OUT" && [ -x "$HK/launchtower-guard.sh" ] && [ ! -e "$HK/storegate-guard.sh" ] \
+  && [ -f "$HK/launchtower/.launchtower-owned-files.json" ] && [ ! -e "$HK/storegate/.storegate-owned-files.json" ] \
+  && [ ! -e "$HK/storegate/data" ] && [ ! -e "$HK/storegate/scripts/validate-privacy-manifest.py" ] \
+  && grep -q 'my own edit' "$HK/storegate/docs/PRE-SUBMISSION-CHECKLIST.md" && [ "$(cat "$HK/storegate/scripts/my-note.txt")" = 'my note' ] \
+  && python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=d["hooks"]["preToolUse"]; sys.exit(0 if len(e)==1 and e[0]["bash"]=="bash ./.github/hooks/launchtower-guard.sh" else 1)' "$HK/app-store-compliance.json" \
+  && ok "copilot-repo replaces an old-name install, removes owned old payload files and keeps the ones the person changed" \
+  || { bad "copilot-repo replaces an old-name install (rc=$RC)"; echo "$OUT" | tail -10; }
+run --tool copilot-repo --repo "$APPR" uninstall >/dev/null
+[ ! -e "$HK/launchtower-guard.sh" ] && [ ! -e "$HK/launchtower" ] && [ -f "$HK/storegate/scripts/my-note.txt" ] \
+  && ok "copilot-repo uninstall after the migration leaves the person's own files" || bad "copilot-repo uninstall after the migration leaves the person's own files"
+# an old payload without a readable manifest is never deleted
+fresh; APPR="$WORK/migrate2-apprepo$RANDOM"; mkdir -p "$APPR"
+run --tool copilot-repo --repo "$APPR" >/dev/null
+HK="$APPR/.github/hooks"
+mv "$HK/launchtower-guard.sh" "$HK/storegate-guard.sh"; mv "$HK/launchtower" "$HK/storegate"; rm -f "$HK/storegate/.launchtower-owned-files.json"
+sed -i.orig 's#launchtower-guard\.sh#storegate-guard.sh#g' "$HK/app-store-compliance.json"; rm -f "$HK/app-store-compliance.json.orig"
+OUT="$(run --tool copilot-repo --repo "$APPR")"; RC=$?
+[ "$RC" -eq 0 ] && [ -f "$HK/storegate/scripts/validate-privacy-manifest.py" ] && grep -q 'ownership manifest is missing or invalid' <<<"$OUT" && [ -x "$HK/launchtower-guard.sh" ] \
+  && ok "copilot-repo keeps an old payload folder whose manifest is missing and says so" || bad "copilot-repo keeps an old payload folder whose manifest is missing (rc=$RC)"
 
 echo "install-harness-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

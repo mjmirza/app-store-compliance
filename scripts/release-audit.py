@@ -18,7 +18,7 @@ import html
 import shlex
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GUARD_NAME = "storegate-guard.sh"
+GUARD_NAME = "launchtower-guard.sh"
 BLOCKING = ("critical", "high")
 LISTING_HINT = "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>."
 MANUAL_REVIEW_HINT = (
@@ -433,7 +433,7 @@ def find_affected_files(target_dir, patterns_dict):
                         if (
                             "rejection-patterns.json" not in rel_path
                             and "release-audit.py" not in rel_path
-                            and "storegate-guard.sh" not in rel_path
+                            and "launchtower-guard.sh" not in rel_path
                             and "RELEASE-READINESS-REPORT.md" not in rel_path
                         ):
                             affected[pid].append(rel_path)
@@ -460,7 +460,7 @@ def self_check_playbook():
         for ln in dated:
             print(f"    {ln}")
 
-    guard_test = os.path.join(ROOT, "agent-os", "hooks", "storegate-guard-test.sh")
+    guard_test = os.path.join(ROOT, "agent-os", "hooks", "launchtower-guard-test.sh")
     if os.path.isfile(guard_test):
         guard_test_code, guard_test_out, guard_test_err = run_command(["bash", guard_test])
         if guard_test_code != 0:

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Verdict and hook regressions found by the persona trial. Fast enough to run on its own.
 set -u
-GUARD="$(cd "$(dirname "$0")" && pwd)/storegate-guard.sh"
+GUARD="$(cd "$(dirname "$0")" && pwd)/launchtower-guard.sh"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 ok()  { PASS=$((PASS+1)); echo "PASS  $1"; }

@@ -41,7 +41,10 @@ class FakeLibrary:
 
     def elements(self, path, params=None):
         if path.endswith("/images"):
-            return iter(self.existing)
+            # 既存の予約は reference（名前の先頭部分）を持ち、省くと新しい名前の予約として扱う。
+            name = (params or {}).get("filter[referenceName]", "")
+            return iter([item for item in self.existing
+                         if name.startswith(item.get("reference", apple_assets.REFERENCE_PREFIX))])
         if path.endswith("RefData"):
             return iter([{"attributes": self.catalog}])
         return iter([{"id": "p-" + image, "relationships": {"image": {"data": {"id": image}}}}
@@ -144,6 +147,28 @@ class UploadTests(AssetTestCase):
         self.client.existing = [{"id": "a"}, {"id": "b"}]
         with self.assertRaisesRegex(StoreError, "複数"):
             self.upload()
+
+    def test_new_reservation_uses_the_launch_tower_name(self):
+        self.upload()
+        created = [data for method, path, data in self.client.calls
+                   if method == "POST" and path == "/v1/appAssetLibraryImages"]
+        self.assertEqual(len(created), 1)
+        name = created[0]["data"]["attributes"]["referenceName"]
+        self.assertEqual(name, "LaunchTower " + self.image["sha256"])
+
+    def test_reservation_made_under_the_old_name_is_reused(self):
+        self.client.state = "APPROVED"
+        self.client.existing = [{"id": "image", "reference": apple_assets.LEGACY_REFERENCE_PREFIX,
+                                 "attributes": {"state": "APPROVED"}}]
+        self.assertEqual(self.upload(), ("image", "spec"))
+        self.assertEqual(self.client.writes(), [])
+        self.client.opener.open.assert_not_called()
+
+    def test_same_image_under_old_and_new_names_stops(self):
+        self.client.existing = [{"id": "a"}, {"id": "b", "reference": apple_assets.LEGACY_REFERENCE_PREFIX}]
+        with self.assertRaisesRegex(StoreError, "複数"):
+            self.upload()
+        self.assertEqual(self.client.writes(), [])
 
     def test_processing_state_and_size_are_read_back(self):
         self.client.processed = "PROCESSING"

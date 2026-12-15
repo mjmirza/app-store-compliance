@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_GUARD = REPO / "agent-os" / "hooks" / "storegate-guard.sh"
+DEFAULT_GUARD = REPO / "agent-os" / "hooks" / "launchtower-guard.sh"
 DEFAULT_REGISTER = REPO / "data" / "ruling-register.json"
 STORE_OF = {"ios": "apple", "macos": "apple", "android": "google"}
 MAX_WAIVER_DAYS = 180

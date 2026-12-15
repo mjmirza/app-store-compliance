@@ -133,14 +133,14 @@ class BundleContentsTests(unittest.TestCase):
         self.assertEqual(sorted(self.modules - engine), [], "desktop/build.sh copies delivery modules that do not exist")
 
     def test_every_rule_file_and_guard_helper_is_copied(self):
-        guard = (REPO / "agent-os" / "hooks" / "storegate-guard.sh").read_text(encoding="utf-8")
+        guard = (REPO / "agent-os" / "hooks" / "launchtower-guard.sh").read_text(encoding="utf-8")
         helpers = {f"scripts/{name}" for name in re.findall(r"resolve_helper ([\w.-]+\.py)", guard)}
         needed = {*launchtower.GUARD_RULES, *launchtower.LISTING_RULES, *helpers}
         self.assertTrue(helpers, "the guard no longer resolves helpers by name")
         self.assertEqual(sorted(needed - self.bundled), [], "files the engine or the guard reads, missing from the app")
 
     def test_the_data_tables_the_guard_and_the_listing_audit_read_are_followed_as_rules(self):
-        guard = (REPO / "agent-os" / "hooks" / "storegate-guard.sh").read_text(encoding="utf-8")
+        guard = (REPO / "agent-os" / "hooks" / "launchtower-guard.sh").read_text(encoding="utf-8")
         listing = (REPO / "scripts" / "metadata-audit.py").read_text(encoding="utf-8")
         tables = {f"data/{name}" for name in re.findall(r"/\.\./data/([\w.-]+\.json)", guard)}
         vocabulary = {f"data/{name}" for name in re.findall(r'"data",\s*"([\w.-]+\.json)"', listing)}

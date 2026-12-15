@@ -854,7 +854,7 @@ class DeliveryTests(unittest.TestCase):
             (root / "patches/fixture/macos/Fixture.swift").write_text('let optOut = "call us to cancel"')
             (root / "lib").mkdir()
             (root / "lib/config.dart").write_text('const policy = "https://fixture.invalid/privacy";')
-            guard = ROOT / "agent-os/hooks/storegate-guard.sh"
+            guard = ROOT / "agent-os/hooks/launchtower-guard.sh"
             output = subprocess.run(["bash", str(guard), str(root), "--platform", "android"],
                                     capture_output=True, text=True, timeout=60)
             _, findings = guard_result(output.stdout, output.returncode, "android")
@@ -878,7 +878,7 @@ class DeliveryTests(unittest.TestCase):
             root = Path(folder)
             (root / "create_app.dart").write_text("const scheme = '<key>CFBundleURLSchemes</key>';")
             info = root / "Info.plist"
-            guard = ROOT / "agent-os/hooks/storegate-guard.sh"
+            guard = ROOT / "agent-os/hooks/launchtower-guard.sh"
             for config, expected in (({}, False), ({"CFBundleURLTypes": [{"CFBundleURLSchemes": ["acme"]}]}, True)):
                 info.write_bytes(plistlib.dumps(config))
                 report = subprocess.run(["bash", str(guard), str(root), "--platform", "ios"],
@@ -905,7 +905,7 @@ class DeliveryTests(unittest.TestCase):
                 </intent-filter></activity>"""
             template = """<manifest xmlns:android="http://schemas.android.com/apk/res/android">
                 <application>{}</application>""" + query + "</manifest>"
-            guard = ROOT / "agent-os/hooks/storegate-guard.sh"
+            guard = ROOT / "agent-os/hooks/launchtower-guard.sh"
             for activity, expected in (("", False), (receiver, True)):
                 path.write_text(template.format(activity))
                 report = subprocess.run(["bash", str(guard), str(root), "--platform", "android"],
@@ -939,7 +939,7 @@ class DeliveryTests(unittest.TestCase):
             gradle = app / "build.gradle.kts"
             gradle.write_text('plugins { id("com.android.application") }\n'
                               'android { defaultConfig { targetSdk = versions.phone } }\n')
-            command = ["bash", str(ROOT / "agent-os/hooks/storegate-guard.sh"), str(root), "--platform", "android"]
+            command = ["bash", str(ROOT / "agent-os/hooks/launchtower-guard.sh"), str(root), "--platform", "android"]
             def scan(*args, override=False):
                 env = {**os.environ, "APP_STORE_GUARD_OK": "1" if override else "0"}
                 return subprocess.run([*command, *args], capture_output=True, text=True, timeout=60, env=env)

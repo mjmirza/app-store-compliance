@@ -633,7 +633,7 @@ class EvidenceScopeTests(unittest.TestCase):
         self.assertIn("rules_updated", self.states()[1]["checklist"])
 
     def test_every_script_the_guard_calls_is_followed_by_the_audit(self):
-        guard = (ROOT / "agent-os/hooks/storegate-guard.sh").read_text()
+        guard = (ROOT / "agent-os/hooks/launchtower-guard.sh").read_text()
         helpers = set(re.findall(r"resolve_helper ([\w-]+\.py)", guard))
         self.assertIn("guard-context.py", helpers)
         self.assertLessEqual({f"scripts/{name}" for name in helpers}, set(GUARD_RULES))
@@ -744,7 +744,7 @@ class EvidenceScopeTests(unittest.TestCase):
                            note="The capability is never reached.", evidence="Signed IPA inspection")
         self.assertEqual(next(item for item in result["checks"] if item["name"] == "source")["state"], "pass")
         (self.app / "README.md").write_text("Edited.\n")
-        updated = {**rule_digests(), "agent-os/hooks/storegate-guard.sh": "0" * 64}
+        updated = {**rule_digests(), "agent-os/hooks/launchtower-guard.sh": "0" * 64}
         with patch("launchtower.rule_digests", return_value=updated):
             # 監査をやり直して同じ指摘が出れば、判定はそのまま使える。
             _, keys = snapshot(self.db, self.profile, self.release)

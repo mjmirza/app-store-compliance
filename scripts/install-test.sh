@@ -13,25 +13,25 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fresh() { C="$WORK/c$RANDOM$RANDOM"; mkdir -p "$C"; }
 run()   { CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" "$@" 2>&1; }
-hooks() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum("storegate-guard.sh" in h.get("command","") for e in d.get("hooks",{}).get("PreToolUse",[]) for h in e.get("hooks",[])))' "$C/settings.json"; }
+hooks() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum("launchtower-guard.sh" in h.get("command","") for e in d.get("hooks",{}).get("PreToolUse",[]) for h in e.get("hooks",[])))' "$C/settings.json"; }
 
 # 1 a fresh install lands every part and proves itself
 fresh
 OUT="$(run)"; RC=$?
 [ "$RC" -eq 0 ] && ok "fresh install exits 0" || bad "fresh install exits 0 (rc=$RC)"
-[ -x "$C/hooks/storegate-guard.sh" ] && ok "guard is installed and executable" || bad "guard is installed and executable"
-CANONICAL_GUARD="$(cd "$C/hooks" && pwd -P)/storegate-guard.sh"
+[ -x "$C/hooks/launchtower-guard.sh" ] && ok "guard is installed and executable" || bad "guard is installed and executable"
+CANONICAL_GUARD="$(cd "$C/hooks" && pwd -P)/launchtower-guard.sh"
 awk -F '\t' -v path="$CANONICAL_GUARD" 'NF == 2 && $1 == "claude" && $2 == path { found=1 } END { exit !found }' "$C/skills/app-store-compliance/.guards" \
   && ok "custom Claude install records the exact guard path in its nearby skill" || bad "custom Claude install records guard ownership"
 for p in SKILL.md data/rejection-patterns.json data/regulatory-deadlines.json docs/APPLE.md references scripts/deadline-checker.py scripts/validate-privacy-manifest.py scripts/android-target-sdk.py templates .citation-allowlist; do
   [ -e "$C/skills/app-store-compliance/$p" ] || { bad "skill payload has $p"; continue; }
 done
 [ -e "$C/skills/app-store-compliance/.citation-allowlist" ] && ok "skill payload is complete, allowlist included" || bad "skill payload is complete, allowlist included"
-[ -f "$C/commands/storegate-audit.md" ] && ok "slash command is installed" || bad "slash command is installed"
+[ -f "$C/commands/launchtower-audit.md" ] && ok "slash command is installed" || bad "slash command is installed"
 [ "$(hooks)" = "1" ] && ok "hook is registered once in settings.json" || bad "hook is registered once in settings.json (got $(hooks))"
-python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[h for x in d["hooks"]["PreToolUse"] if x.get("matcher")=="Bash" for h in x["hooks"] if "storegate-guard.sh" in h["command"]]; sys.exit(0 if e and e[0].get("timeout",0)>=120 and e[0].get("type")=="command" else 1)' "$C/settings.json" && ok "hook entry is a Bash PreToolUse command with a 120 second timeout" || bad "hook entry is a Bash PreToolUse command with a 120 second timeout"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[h for x in d["hooks"]["PreToolUse"] if x.get("matcher")=="Bash" for h in x["hooks"] if "launchtower-guard.sh" in h["command"]]; sys.exit(0 if e and e[0].get("timeout",0)>=120 and e[0].get("type")=="command" else 1)' "$C/settings.json" && ok "hook entry is a Bash PreToolUse command with a 120 second timeout" || bad "hook entry is a Bash PreToolUse command with a 120 second timeout"
 grep -q "^Install verified\." <<<"$OUT" && ok "install ends with a verified line" || bad "install ends with a verified line"
-grep -q "bash .*storegate-guard.sh /path/to/your/app" <<<"$OUT" && ok "install prints the one command to run next" || bad "install prints the one command to run next"
+grep -q "bash .*launchtower-guard.sh /path/to/your/app" <<<"$OUT" && ok "install prints the one command to run next" || bad "install prints the one command to run next"
 
 # 2 running it again changes nothing and adds no second entry
 BEFORE="$(cat "$C/settings.json")"
@@ -74,12 +74,12 @@ FX="$WORK/owned-nearby-app"; mkdir -p "$FX"
 printf '<plist><dict><key>ITSAppUsesNonExemptEncryption</key><false/></dict></plist>' > "$FX/Info.plist"
 printf 'import Foundation\nlet privacyPolicy = "https://example.com/privacy"\n' > "$FX/App.swift"
 printf '<plist><dict><key>NSPrivacyTracking</key><false/><key>NSPrivacyCollectedDataTypes</key><array/><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>' > "$FX/PrivacyInfo.xcprivacy"
-OUT="$(env -u CLAUDE_CONFIG_DIR bash "$C/hooks/storegate-guard.sh" "$FX" 2>&1)"; RC=$?
+OUT="$(env -u CLAUDE_CONFIG_DIR bash "$C/hooks/launchtower-guard.sh" "$FX" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'APPLE-MANIFEST-API-TYPES-EMPTY' <<<"$OUT" \
   && ok "custom Claude guard finds its owned payload without CLAUDE_CONFIG_DIR" || bad "custom Claude guard finds its payload without the config override (rc=$RC)"
 cp "$C/skills/app-store-compliance/.guards" "$WORK/claude-guards"
-printf 'claude\t/another/config/hooks/storegate-guard.sh\n' > "$C/skills/app-store-compliance/.guards"
-OUT="$(env -u CLAUDE_CONFIG_DIR bash "$C/hooks/storegate-guard.sh" "$FX" 2>&1)"; RC=$?
+printf 'claude\t/another/config/hooks/launchtower-guard.sh\n' > "$C/skills/app-store-compliance/.guards"
+OUT="$(env -u CLAUDE_CONFIG_DIR bash "$C/hooks/launchtower-guard.sh" "$FX" 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && grep -q 'APPLE-MANIFEST-VALIDATOR-UNAVAILABLE' <<<"$OUT" && ! grep -q 'APPLE-MANIFEST-API-TYPES-EMPTY' <<<"$OUT" \
   && ok "custom Claude guard rejects a nearby payload owned by another guard" || bad "custom Claude guard rejects another guard's nearby payload (rc=$RC)"
 mv "$WORK/claude-guards" "$C/skills/app-store-compliance/.guards"
@@ -95,12 +95,12 @@ OUT="$(run doctor)"; RC=$?
 mv "$WORK/validate-privacy-manifest.py" "$C/skills/app-store-compliance/scripts/validate-privacy-manifest.py"
 
 # 7 doctor notices a guard that was edited or is stale
-printf '\n# local edit\n' >> "$C/hooks/storegate-guard.sh"
+printf '\n# local edit\n' >> "$C/hooks/launchtower-guard.sh"
 OUT="$(run doctor)"; RC=$?
 grep -q "differs from this checkout" <<<"$OUT" && ok "doctor reports a guard that differs from the checkout" || bad "doctor reports a guard that differs from the checkout"
 
 # 8 doctor catches a guard that no longer blocks
-printf '#!/usr/bin/env bash\nexit 0\n' > "$C/hooks/storegate-guard.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' > "$C/hooks/launchtower-guard.sh"
 run doctor >/dev/null; RC=$?
 [ "$RC" -eq 1 ] && ok "doctor fails when the guard does not block a bad app" || bad "doctor fails when the guard does not block a bad app (rc=$RC)"
 
@@ -109,7 +109,7 @@ fresh
 SHIM="$(mktemp -d)"
 for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
 OUT="$(PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" 2>&1)"; RC=$?
-[ -x "$C/hooks/storegate-guard.sh" ] && [ ! -f "$C/settings.json" ] && grep -q '"PreToolUse"' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "without python3 or jq the block is printed for a manual paste" || bad "without python3 or jq the block is printed for a manual paste (rc=$RC)"
+[ -x "$C/hooks/launchtower-guard.sh" ] && [ ! -f "$C/settings.json" ] && grep -q '"PreToolUse"' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "without python3 or jq the block is printed for a manual paste" || bad "without python3 or jq the block is printed for a manual paste (rc=$RC)"
 rm -rf "$SHIM"
 
 # 10 uninstall removes only what the installer added
@@ -117,25 +117,25 @@ fresh
 printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash ~/other.sh"}]}]}}' > "$C/settings.json"
 run >/dev/null
 run uninstall >/dev/null; RC=$?
-[ "$RC" -eq 0 ] && [ ! -e "$C/hooks/storegate-guard.sh" ] && [ ! -e "$C/skills/app-store-compliance" ] && [ "$(hooks)" = "0" ] && grep -q "other.sh" "$C/settings.json" && ok "uninstall removes the guard, skill and entry, and keeps other hooks" || bad "uninstall removes the guard, skill and entry, and keeps other hooks (rc=$RC)"
+[ "$RC" -eq 0 ] && [ ! -e "$C/hooks/launchtower-guard.sh" ] && [ ! -e "$C/skills/app-store-compliance" ] && [ "$(hooks)" = "0" ] && grep -q "other.sh" "$C/settings.json" && ok "uninstall removes the guard, skill and entry, and keeps other hooks" || bad "uninstall removes the guard, skill and entry, and keeps other hooks (rc=$RC)"
 
 # 10b a settings.json that cannot be edited keeps every file, so the registered hook never points at a missing guard
 fresh
 run >/dev/null
 printf '{"hooks": broken' > "$C/settings.json"
 OUT="$(run uninstall)"; RC=$?
-[ "$RC" -eq 1 ] && [ -x "$C/hooks/storegate-guard.sh" ] && [ -e "$C/skills/app-store-compliance" ] && [ -f "$C/commands/storegate-audit.md" ] && grep -q "nothing was removed" <<<"$OUT" && ok "an uneditable settings.json stops uninstall before any file is removed" || bad "an uneditable settings.json stops uninstall before any file is removed (rc=$RC)"
+[ "$RC" -eq 1 ] && [ -x "$C/hooks/launchtower-guard.sh" ] && [ -e "$C/skills/app-store-compliance" ] && [ -f "$C/commands/launchtower-audit.md" ] && grep -q "nothing was removed" <<<"$OUT" && ok "an uneditable settings.json stops uninstall before any file is removed" || bad "an uneditable settings.json stops uninstall before any file is removed (rc=$RC)"
 
 # A failed hook removal must leave its executable and payload available until the settings are fixed.
 fresh
 printf '{"hooks":{"PreToolUse":{}}}' > "$C/settings.json"
 BEFORE="$(cat "$C/settings.json")"
 mkdir -p "$C/hooks" "$C/commands" "$C/skills/app-store-compliance"
-printf '#!/bin/bash\nexit 2\n' > "$C/hooks/storegate-guard.sh"
-chmod +x "$C/hooks/storegate-guard.sh"
-touch "$C/commands/storegate-audit.md" "$C/skills/app-store-compliance/SKILL.md"
+printf '#!/bin/bash\nexit 2\n' > "$C/hooks/launchtower-guard.sh"
+chmod +x "$C/hooks/launchtower-guard.sh"
+touch "$C/commands/launchtower-audit.md" "$C/skills/app-store-compliance/SKILL.md"
 OUT="$(run uninstall)"; RC=$?
-[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$C/settings.json")" ] && [ -x "$C/hooks/storegate-guard.sh" ] && [ -f "$C/commands/storegate-audit.md" ] && [ -f "$C/skills/app-store-compliance/SKILL.md" ] && ! grep -q '^Removed' <<<"$OUT" \
+[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$C/settings.json")" ] && [ -x "$C/hooks/launchtower-guard.sh" ] && [ -f "$C/commands/launchtower-audit.md" ] && [ -f "$C/skills/app-store-compliance/SKILL.md" ] && ! grep -q '^Removed' <<<"$OUT" \
   && ok "claude keeps its payload when uninstall cannot remove the hook" || bad "claude keeps its payload when uninstall cannot remove the hook (rc=$RC)"
 
 # 11 an unknown subcommand is refused
@@ -144,9 +144,9 @@ run frobnicate >/dev/null; RC=$?
 [ "$RC" -eq 2 ] && [ -z "$(ls -A "$C")" ] && ok "an unknown subcommand exits 2 and writes nothing" || bad "an unknown subcommand exits 2 and writes nothing (rc=$RC)"
 
 # 12 an entry that names the guard but cannot fire for Bash does not count as registered
-bash_entries() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for e in d["hooks"]["PreToolUse"] if e.get("matcher")=="Bash" for h in e["hooks"] if h.get("command","").startswith("bash ") and "#" not in h["command"] and h["command"].rstrip().rstrip(chr(39)).endswith("storegate-guard.sh")))' "$C/settings.json"; }
+bash_entries() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum(1 for e in d["hooks"]["PreToolUse"] if e.get("matcher")=="Bash" for h in e["hooks"] if h.get("command","").startswith("bash ") and "#" not in h["command"] and h["command"].rstrip().rstrip(chr(39)).endswith("launchtower-guard.sh")))' "$C/settings.json"; }
 fresh
-printf '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"bash ~/.claude/hooks/storegate-guard.sh"}]},{"matcher":"Bash","hooks":[{"type":"command","command":"true # storegate-guard.sh"}]}]}}' > "$C/settings.json"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Read","hooks":[{"type":"command","command":"bash ~/.claude/hooks/launchtower-guard.sh"}]},{"matcher":"Bash","hooks":[{"type":"command","command":"true # launchtower-guard.sh"}]}]}}' > "$C/settings.json"
 run >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(bash_entries)" = "1" ] && ok "a guard entry on the wrong matcher or behind a comment is not trusted, a working one is added" || bad "a guard entry on the wrong matcher or behind a comment is not trusted (rc=$RC)"
 
@@ -162,7 +162,7 @@ rm -rf "$FX"
 
 # 14 doctor runs the registered command itself, so an entry that cannot fire fails the check
 fresh; run >/dev/null
-python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["hooks"]["PreToolUse"][0]["hooks"][0]["command"]="bash /no/such/storegate-guard.sh"; json.dump(d,open(p,"w"))' "$C/settings.json"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["hooks"]["PreToolUse"][0]["hooks"][0]["command"]="bash /no/such/launchtower-guard.sh"; json.dump(d,open(p,"w"))' "$C/settings.json"
 run doctor >/dev/null; RC=$?
 [ "$RC" -eq 1 ] && ok "doctor fails when the registered command cannot run" || bad "doctor fails when the registered command cannot run (rc=$RC)"
 for patch in 'h["type"]="prompt"' 'h["timeout"]=1'; do
@@ -207,11 +207,11 @@ fi
 
 # 18 a hook for a guard of the same file name in another folder is somebody else's. It is not trusted and not removed.
 fresh
-python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash /opt/other/storegate-guard.sh"}]}]}}, sys.stdout)' > "$C/settings.json"
+python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash /opt/other/launchtower-guard.sh"}]}]}}, sys.stdout)' > "$C/settings.json"
 run >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(hooks "$C/settings.json")" = "2" ] && ok "a same-named guard in another folder does not count as installed" || bad "a same-named guard in another folder does not count as installed (rc=$RC entries=$(hooks "$C/settings.json"))"
 run uninstall >/dev/null
-[ "$(hooks "$C/settings.json")" = "1" ] && grep -q "/opt/other/storegate-guard.sh" "$C/settings.json" && ok "uninstall leaves the other folder's hook in place" || bad "uninstall leaves the other folder's hook in place (entries=$(hooks "$C/settings.json"))"
+[ "$(hooks "$C/settings.json")" = "1" ] && grep -q "/opt/other/launchtower-guard.sh" "$C/settings.json" && ok "uninstall leaves the other folder's hook in place" || bad "uninstall leaves the other folder's hook in place (entries=$(hooks "$C/settings.json"))"
 
 # 19 no HOME and no CLAUDE_CONFIG_DIR is a clear message, never a crash. HOME alone missing still works.
 OUT="$(env -u HOME -u CLAUDE_CONFIG_DIR bash "$INSTALL" --dry-run 2>&1)"; RC=$?
@@ -222,7 +222,7 @@ OUT="$(env -u HOME CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" --dry-run 2>&1)"; RC=$
 # 20 the default folder written with a braced HOME is still this folder's hook, so no second entry is added.
 H="$WORK/home$RANDOM"; mkdir -p "$H/.claude"
 C="$H/.claude"
-python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${HOME}/.claude/hooks/storegate-guard.sh\"","timeout":120}]}]}}, sys.stdout)' > "$H/.claude/settings.json"
+python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash \"${HOME}/.claude/hooks/launchtower-guard.sh\"","timeout":120}]}]}}, sys.stdout)' > "$H/.claude/settings.json"
 env -u CLAUDE_CONFIG_DIR HOME="$H" bash "$INSTALL" >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ "$(hooks)" = "1" ] && ok "a hook written with a braced HOME counts as installed" || bad "a hook written with a braced HOME counts as installed (rc=$RC entries=$(hooks))"
 
@@ -230,7 +230,7 @@ env -u CLAUDE_CONFIG_DIR HOME="$H" bash "$INSTALL" >/dev/null 2>&1; RC=$?
 fresh
 python3 - "$C" > "$C/settings.json" <<'PYT'
 import json, sys
-cmd = "bash %s/hooks/audit-wrapper.sh --guard %s/hooks/storegate-guard.sh" % (sys.argv[1], sys.argv[1])
+cmd = "bash %s/hooks/audit-wrapper.sh --guard %s/hooks/launchtower-guard.sh" % (sys.argv[1], sys.argv[1])
 json.dump({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": cmd}]}]}}, sys.stdout)
 PYT
 run >/dev/null; RC=$?
@@ -239,7 +239,7 @@ run uninstall >/dev/null
 [ "$(hooks)" = "1" ] && grep -q "audit-wrapper.sh" "$C/settings.json" && ok "uninstall leaves the wrapper hook in place" || bad "uninstall leaves the wrapper hook in place (entries=$(hooks))"
 
 # 22 only the exact command counts. A longer file name, or the path run without bash, is somebody else's hook.
-for OTHER in "bash $WORK/x/hooks/storegate-guard.sh.backdoor" "$WORK/x/hooks/storegate-guard.sh"; do
+for OTHER in "bash $WORK/x/hooks/launchtower-guard.sh.backdoor" "$WORK/x/hooks/launchtower-guard.sh"; do
   C="$WORK/x"; rm -rf "$C"; mkdir -p "$C"
   python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":sys.argv[1]}]}]}}, sys.stdout)' "$OTHER" > "$C/settings.json"
   run >/dev/null; RC=$?
@@ -331,6 +331,88 @@ json.dump(d, open(p,"w"))' "$C/settings.json"
       && ok "jq-only install repairs an owned hook ($fix)" || bad "jq-only install repairs an owned hook ($fix)"
     rm -rf "$JQS"
   done
+fi
+
+# 18 an install made under the old StoreGate names is replaced by one under the Launch Tower names
+# oldify turns a fresh install into what the old installer left behind: the old file names, the old hook entry and registry line
+oldify() {
+  local d="$1"
+  mv "$d/hooks/launchtower-guard.sh" "$d/hooks/storegate-guard.sh"
+  mv "$d/commands/launchtower-audit.md" "$d/commands/storegate-audit.md"
+  sed -i.orig 's#launchtower-guard\.sh#storegate-guard.sh#g' "$d/settings.json" "$d/skills/app-store-compliance/.guards"
+  rm -f "$d/settings.json.orig" "$d/skills/app-store-compliance/.guards.orig"
+}
+old_entries() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum("storegate-guard.sh" in h.get("command","") for e in d.get("hooks",{}).get("PreToolUse",[]) for h in e.get("hooks",[])))' "$C/settings.json"; }
+new_entries() { hooks; }
+fresh; run >/dev/null; oldify "$C"
+python3 - "$C" <<'PYT'
+import json, sys
+p = sys.argv[1] + "/settings.json"
+d = json.load(open(p))
+d["model"] = "opus"
+d["hooks"]["PreToolUse"].insert(0, {"matcher": "Read", "hooks": [{"type": "command", "command": "bash /opt/other/keep.sh"}]})
+json.dump(d, open(p, "w"))
+PYT
+[ "$(old_entries)" = "1" ] && [ -f "$C/hooks/storegate-guard.sh" ] || bad "setup for the old-name migration has the old entry and file"
+OUT="$(run)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(new_entries)" = "1" ] && [ "$(old_entries)" = "0" ] && [ -x "$C/hooks/launchtower-guard.sh" ] \
+  && [ ! -e "$C/hooks/storegate-guard.sh" ] && [ ! -e "$C/commands/storegate-audit.md" ] && [ -f "$C/commands/launchtower-audit.md" ] \
+  && grep -q '"opus"' "$C/settings.json" && grep -q 'keep.sh' "$C/settings.json" \
+  && ! grep -q 'storegate' "$C/skills/app-store-compliance/.guards" \
+  && ok "an install under the old names is replaced: one new entry, no old file, no old registry line, other keys kept" \
+  || bad "an install under the old names is replaced (rc=$RC new=$(new_entries) old=$(old_entries))"
+OUT2="$(run)"; RC2=$?
+[ "$RC2" -eq 0 ] && [ "$(new_entries)" = "1" ] && ok "a second install after the migration adds nothing" || bad "a second install after the migration adds nothing (rc=$RC2 entries=$(new_entries))"
+
+# 18b a hook the person wrote around the old file name keeps the old file, so it is not switched off in silence
+fresh; run >/dev/null; oldify "$C"
+python3 - "$C" <<'PYT'
+import json, sys
+c = sys.argv[1]
+p = c + "/settings.json"
+d = json.load(open(p))
+d["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": "bash %s/hooks/audit-wrapper.sh --guard %s/hooks/storegate-guard.sh" % (c, c)}]})
+json.dump(d, open(p, "w"))
+PYT
+OUT="$(run)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(new_entries)" = "1" ] && [ -f "$C/hooks/storegate-guard.sh" ] && grep -q 'audit-wrapper.sh' "$C/settings.json" \
+  && grep -q 'still names storegate-guard.sh' <<<"$OUT" \
+  && ok "an entry written around the old file name keeps the old guard file and says so" \
+  || bad "an entry written around the old file name keeps the old guard file and says so (rc=$RC)"
+
+# 18c when settings.json cannot be edited, the old hook and the file it runs stay as they were
+fresh; run >/dev/null; oldify "$C"
+printf '{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"bash %s/hooks/storegate-guard.sh"}]}]},"a":{"b":1,"b":2}}' "$C" > "$C/settings.json"
+BEFORE="$(cat "$C/settings.json")"
+OUT="$(run)"; RC=$?
+[ "$RC" -eq 1 ] && [ "$BEFORE" = "$(cat "$C/settings.json")" ] && [ -f "$C/hooks/storegate-guard.sh" ] && [ -f "$C/commands/storegate-audit.md" ] \
+  && ok "settings.json that cannot be edited leaves the old guard file and command in place" \
+  || bad "settings.json that cannot be edited leaves the old guard file and command in place (rc=$RC)"
+
+# 18d uninstall clears an install that still has the old names
+fresh; run >/dev/null; oldify "$C"
+OUT="$(run uninstall)"; RC=$?
+[ "$RC" -eq 0 ] && [ ! -e "$C/hooks/storegate-guard.sh" ] && [ ! -e "$C/commands/storegate-audit.md" ] && [ ! -e "$C/skills/app-store-compliance" ] \
+  && [ "$(old_entries)" = "0" ] && ok "uninstall removes an install made under the old names" || bad "uninstall removes an install made under the old names (rc=$RC old=$(old_entries))"
+
+# 18e doctor points at an old install that is still there
+fresh; run >/dev/null; oldify "$C"
+OUT="$(run doctor)"
+grep -q 'old StoreGate names is still here' <<<"$OUT" && ok "doctor says an old-name install is still there" || bad "doctor says an old-name install is still there"
+
+# 18f with jq and no python3 the old entry is replaced in one write as well
+if command -v jq >/dev/null 2>&1; then
+  fresh; run >/dev/null; oldify "$C"
+  SHIM="$(mktemp -d)"
+  for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint file od comm tee sleep expr touch jq; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
+  OUT="$(PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && [ "$(new_entries)" = "1" ] && [ "$(old_entries)" = "0" ] && [ ! -e "$C/hooks/storegate-guard.sh" ] && [ ! -e "$C/commands/storegate-audit.md" ] \
+    && ok "with jq only an install under the old names is replaced as well" || bad "with jq only an install under the old names is replaced (rc=$RC new=$(new_entries) old=$(old_entries))"
+  # and jq-only uninstall clears it
+  fresh; run >/dev/null; oldify "$C"
+  OUT="$(PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" uninstall 2>&1)"; RC=$?
+  [ "$RC" -eq 0 ] && [ "$(old_entries)" = "0" ] && [ ! -e "$C/hooks/storegate-guard.sh" ] && ok "with jq only uninstall removes an old-name install" || bad "with jq only uninstall removes an old-name install (rc=$RC)"
+  rm -rf "$SHIM"
 fi
 
 echo ""

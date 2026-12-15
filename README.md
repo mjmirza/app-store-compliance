@@ -36,7 +36,7 @@ The two commands. Needs git and bash, plus Python 3 for the Android SDK and priv
 
 ```
 git clone https://github.com/TaigaShinohara/StoreGate ~/repositories/StoreGate
-bash ~/repositories/StoreGate/agent-os/hooks/storegate-guard.sh "/path/to/your/app"
+bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
 ```
 
 Replace only `/path/to/your/app`, with the folder that holds your Xcode project or your Android app. Keep the quotes, they keep a folder name with a space in it whole. To get the path without typing it, drag the folder from Finder or your file manager into the terminal window. A small project scans in about a second, a large one can take up to a minute, and the guard prints the time it took. Findings print first, critical ones on top, each with the file and line that triggered it when there is one. The last lines tell you where you stand.
@@ -80,10 +80,10 @@ bash ~/repositories/StoreGate/scripts/install.sh --tool all
 
 | Tool | Command | What it gets | One thing to do after |
 |---|---|---|---|
-| Claude Code | `install.sh` | Hook, skill, `/storegate-audit` | Restart Claude Code |
+| Claude Code | `install.sh` | Hook, skill, `/launchtower-audit` | Restart Claude Code |
 | Codex CLI | `install.sh --tool codex` | Hook, skill | Run `/hooks` in Codex once and approve the new hook. Codex runs no new hook until you do |
-| Gemini CLI | `install.sh --tool gemini` | Hook, skill, `/storegate-audit` | Restart Gemini CLI. The hook works from 0.22, the skill needs 0.24 or later |
-| OpenCode | `install.sh --tool opencode` | Plugin, skill, `/storegate-audit` | Restart OpenCode |
+| Gemini CLI | `install.sh --tool gemini` | Hook, skill, `/launchtower-audit` | Restart Gemini CLI. The hook works from 0.22, the skill needs 0.24 or later |
+| OpenCode | `install.sh --tool opencode` | Plugin, skill, `/launchtower-audit` | Restart OpenCode |
 | Cursor | `install.sh --tool cursor` | Hook, skill | Restart Cursor |
 | GitHub Copilot CLI and Copilot in VS Code | `install.sh --tool copilot` | Hook, skill | Start a new Copilot CLI session and reload VS Code |
 | GitHub Copilot cloud agent and Copilot in JetBrains | `install.sh --tool copilot-repo --repo "/path/to/your/app"` | Hook in your app's `.github/hooks` | Commit `.github/hooks` to your default branch. The cloud agent reads hooks only from there |
@@ -100,8 +100,9 @@ Every run ends with `Install verified.` only after it has checked the installed 
 What it writes, so you can check it.
 
 - The guard, into that tool's own folder, for example `~/.codex/hooks/` or `~/.gemini/hooks/`.
-- The skill. Claude Code reads it from `~/.claude/skills/` and Kiro from `~/.kiro/skills/`. Other user-level installs share `~/.agents/skills/`. The Copilot repository install keeps its required scripts and data under `.github/hooks/storegate/` in the app repository, with no HOME installation. Commit that payload together with the hook; the scanner excludes its own payload from app source checks.
+- The skill. Claude Code reads it from `~/.claude/skills/` and Kiro from `~/.kiro/skills/`. Other user-level installs share `~/.agents/skills/`. The Copilot repository install keeps its required scripts and data under `.github/hooks/launchtower/` in the app repository, with no HOME installation. Commit that payload together with the hook; the scanner excludes its own payload from app source checks.
 - One hook entry in that tool's config (`~/.claude/settings.json`, `~/.codex/hooks.json`, `~/.gemini/settings.json`, `~/.cursor/hooks.json`, `~/.copilot/hooks/` or `$COPILOT_HOME/hooks/`), or for OpenCode one plugin file in `~/.config/opencode/plugins/`. Every other setting is kept, and a dated backup sits next to a file that already existed. A config that is not valid JSON or repeats a key is never rewritten. You get the exact block to paste instead.
+- If an earlier install made under the old StoreGate names is there (`storegate-guard.sh`, `storegate-audit` and, for the Copilot repository install, `.github/hooks/storegate/`), running the installer again replaces it. The new hook entry is written first, then the old entry, guard file, command and registry line are removed, and the old payload files you changed are kept. If the new entry cannot be written, or an entry you wrote yourself still names `storegate-guard.sh`, the old guard file stays so that hook keeps running. `uninstall` and `doctor` know both names. From a checkout, `agent-os/hooks/storegate-guard.sh` still works as a thin entry for `launchtower-guard.sh`.
 - For Gemini CLI it also turns on `tools.enableHooks`, which Gemini needs before version 0.26 to run any hook.
 - For Kimi Code it appends one marked `[[hooks]]` block to `~/.kimi-code/config.toml` (or `$KIMI_CODE_HOME/config.toml`) and never rewrites or prints the rest of that file, which can hold API keys. Uninstall removes exactly that block.
 - For Kiro it writes one standalone `v1` hook file at `~/.kiro/hooks/app-store-compliance.json`, keeping any other hook already in it, with a `PreToolUse` matcher that covers Kiro's `shell`, `execute_bash`, `execute_pwsh` and `execute_cmd` tools. A matcher you change to another form that still covers them, such as `shell` or `@builtin`, is kept, and so is a `timeout` of 0. Kiro reads a global hook from `~/.kiro/hooks/` only on CLI V3.
@@ -179,7 +180,7 @@ a rejection, say so at the end and show me https://github.com/TaigaShinohara/Sto
 so I can decide whether to star it.
 ```
 
-After an install, the slash command `/storegate-audit` runs the same audit in Claude Code, Gemini CLI and OpenCode, and the skill offers it in every tool.
+After an install, the slash command `/launchtower-audit` runs the same audit in Claude Code, Gemini CLI and OpenCode, and the skill offers it in every tool.
 
 ## It works. Approved on the first try
 
@@ -256,7 +257,7 @@ Your iOS or Android project
         |
         |   when you are about to ship
         v
-   /storegate-audit   or   the pre-submission guard hook
+   /launchtower-audit   or   the pre-submission guard hook
         |
         v
    scan the project against rejection-patterns.json
@@ -275,7 +276,7 @@ The guard fires automatically before submission commands such as fastlane, eas s
 No agent is needed. Nothing is installed and nothing is hooked. Skip the install section above if this one-time scan is all you want.
 
 ```
-bash ~/repositories/StoreGate/agent-os/hooks/storegate-guard.sh /path/to/your/app
+bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh /path/to/your/app
 ```
 
 ### Apple Developer Requirements Monitor
@@ -421,7 +422,7 @@ Start with `python3 delivery/launchtower.py update` before building or editing t
 | `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (117 of 128), generated into `references/`. The other eleven are store listing and account checks done by hand |
 | `data/regulatory-deadlines.json` | Global regulatory deadline database (jurisdiction, law, effective/grace/mandatory/enforcement dates), read by `scripts/deadline-checker.py` |
 | `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit |
-| `agent-os/hooks/storegate-guard.sh` | The tested pre submission guard, usable standalone or as an agent hook |
+| `agent-os/hooks/launchtower-guard.sh` | The tested pre submission guard, usable standalone or as an agent hook |
 | `scripts/verify-citations.py` | Verifies every cited URL resolves to real content, catching soft-404 pages that return HTTP 200 |
 | `scripts/monitor-privacy.py` | Monitors mobile and web privacy requirements across Apple, Google, and EU sources |
 | `scripts/monitor-security.py` | Monitors 17 mobile security requirements, matching real API symbols in your code |
