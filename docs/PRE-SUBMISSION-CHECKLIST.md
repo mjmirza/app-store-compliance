@@ -61,6 +61,7 @@ For a deep-dive reference across platform best practices, see the [mobile securi
 
 - [ ] Notes for Review explains every non obvious feature and every in app purchase.
 - [ ] Every count in the listing and on the screenshots ("102 samples", "5 languages") matches the app. `python3 scripts/metadata-audit.py <dir> --claims-from <screenshot copy file>` lists them as `BOTH-LISTING-COUNT-CLAIM`; count the real number in the source and fix the text or the image.
+- [ ] Every listing language has its own text. A directory audit (`python3 scripts/metadata-audit.py <dir>`) lists a field that holds the same text as a locale of another language as `BOTH-LISTING-UNTRANSLATED` (the name, URLs and text with no letter are left out); translate it, or confirm it is meant to stay in that language.
 - [ ] For a first submission, Notes for Review covers all six sections of `templates/REVIEW-NOTES-TEMPLATE.md`: a screen recording captured on a physical device, the app's purpose, access steps and test credentials, external services, regional differences, and regulated industry documentation (write "not applicable" when none). `scripts/metadata-audit.py` checks that each section appears (`APPLE-2.1-REVIEW-NOTES-INCOMPLETE`); it cannot check that the recording exists or is good, so confirm that yourself.
 - [ ] No hidden, dormant, or undocumented feature, and no remote flag that turns on functionality App Review did not see (Apple 2.5.19, bait-and-switch, 16 October 2026).
 - [ ] Privacy nutrition labels match the app's real data collection and the SDKs.

@@ -399,6 +399,26 @@ OUT="$($AUDIT --name "My App also on Android" $URLS 2>&1)"; RC=$?
 OUT="$($AUDIT --description "Coming soon, dark mode" $URLS 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && ok "a medium finding alone exits 0" || bad "a medium finding alone exits 0 (rc=$RC)"
 
+# Text copied between languages is listed on the later locale, never between locales of one language
+T=$(mktemp -d); mkdir -p "$T/en-US" "$T/en-GB" "$T/ja" "$T/de-DE"
+for L in en-US en-GB ja de-DE; do printf 'Lumina' > "$T/$L/name.txt"; done
+printf 'A focused editor with layers.' > "$T/en-US/description.txt"
+printf 'A focused editor with layers.' > "$T/en-GB/description.txt"
+printf 'A focused editor with layers.' > "$T/ja/description.txt"
+printf 'Ein Editor mit Ebenen.' > "$T/de-DE/description.txt"
+printf '2.0' > "$T/en-US/release_notes.txt"; printf '2.0' > "$T/ja/release_notes.txt"
+printf '{"privacy_policy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$T/m.json"
+OUT="$($AUDIT "$T" 2>&1)"; RC=$?
+N="$(echo "$OUT" | grep -c 'BOTH-LISTING-UNTRANSLATED')"
+[ "$N" -eq 1 ] && echo "$OUT" | grep -q 'BOTH-LISTING-UNTRANSLATED  (description, ja)' \
+  && ok "an untranslated description is listed once, on ja" || bad "an untranslated description is listed once, on ja (n=$N)"
+echo "$OUT" | grep -q 'same text as in en-GB, en-US' && ok "the untranslated finding names the other locales" \
+  || bad "the untranslated finding names the other locales"
+[ "$RC" -eq 0 ] && ok "an untranslated field does not change the exit code" || bad "an untranslated field does not change the exit code (rc=$RC)"
+OUT="$($AUDIT --description "A focused editor with layers." $URLS 2>&1)"
+echo "$OUT" | grep -q 'UNTRANSLATED' && bad "a command line audit compares no languages" || ok "a command line audit compares no languages"
+rm -rf "$T"
+
 # Without the word list the audit stops, never a silent pass
 VB="$(mktemp -d)"; mkdir -p "$VB/scripts" "$VB/data"; cp "$HERE/metadata-audit.py" "$VB/scripts/"
 OUT="$(python3 "$VB/scripts/metadata-audit.py" --name "Lumina" $URLS 2>&1)"; RC=$?
