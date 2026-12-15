@@ -160,6 +160,9 @@ struct StartGuideReport: Decodable, Sendable {
     let folder: String?
     let files: [String]?
     let releases: [String]?
+    /// 「まず登録だけ」で進めているか。後回しにした回の題名は `deferred`。
+    var quick: Bool? = nil
+    var deferred: [String]? = nil
 }
 
 struct StartGuideResponse: Decodable, Sendable {
@@ -209,7 +212,21 @@ struct StartGuidePane: View {
         }
         .padding(22)
         .frame(width: 660, height: 540)
-        .task { run([]) }
+        .task { run(["--quick"]) }
+    }
+
+    /// 「まず登録だけ」の案内。後回しにした質問は、登録した後にアプリの画面の「あとで答える質問」から答える。
+    @ViewBuilder private func pace(_ report: StartGuideReport) -> some View {
+        if report.quick == true, let later = report.deferred, !later.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("まず登録に要る質問だけを聞いています。次の\(later.count)つは、登録した後にアプリの画面の「あとで答える質問」から答えます。")
+                    .font(.caption)
+                Text(later.joined(separator: "、")).font(.caption).foregroundStyle(Color.subtle)
+                Button("残りの質問も今答える") { run(["--full"]) }.buttonStyle(.link).font(.caption).disabled(busy)
+            }
+        } else if report.quick == false, report.state == "in_progress" {
+            Button("まず登録に要る質問だけにする") { run(["--quick"]) }.buttonStyle(.link).font(.caption).disabled(busy)
+        }
     }
 
     @ViewBuilder private func content(_ report: StartGuideReport) -> some View {
@@ -222,6 +239,7 @@ struct StartGuidePane: View {
             review(rows, later: report.later ?? [])
         } else if let round = report.round {
             Text("\(round.number) / \(round.total)　\(round.title)").font(.headline)
+            pace(report)
             ForEach(round.questions) { question in entry(question) }
         } else if report.state == "files_ready", let folder = report.folder {
             Text("打ち上げ計画の設定ファイルを作りました").font(.headline)
@@ -232,6 +250,10 @@ struct StartGuidePane: View {
         } else if report.state == "registered" {
             Text("ロケットが発射台に立ちました").font(.headline)
             Text((report.releases ?? []).joined(separator: "\n")).textSelection(.enabled).font(.callout)
+            if report.quick == true, !(report.deferred ?? []).isEmpty {
+                Text("後回しにした質問は、アプリの画面の「詳細と操作」→「登録内容」にある「あとで答える質問に答える…」から答えます。")
+                    .font(.callout)
+            }
         } else if !report.blockers.isEmpty {
             Text("先に答える項目").font(.headline)
             Text(report.blockers.joined(separator: "、")).font(.callout)
@@ -391,19 +413,8 @@ struct StartGuidePane: View {
                     }
                 }
                 if let soon = question.comingSoon, !soon.isEmpty { comingSoon(soon) }
-            } else if let boxes = question.boxes {
-                ChoiceBoxes(title: question.title, choices: boxes, exclusive: question.exclusive ?? [], answer: answer)
-            } else if let builder = question.builder {
-                ProductRows(builder: builder, answer: answer)
-            } else if question.options.isEmpty {
-                TextField(question.title, text: answer, prompt: Text(""))
-                    .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
             } else {
-                Picker(question.title, selection: answer) {
-                    if allowsBlank { Text("未記入").tag("") }
-                    ForEach(question.options, id: \.value) { option in Text(option.label).tag(option.value) }
-                }
-                .labelsHidden()
+                QuestionInput(question: question, allowsBlank: allowsBlank, answer: answer)
             }
             if question.key != "platforms" { Text(question.choiceHint ?? question.hint).font(.caption).foregroundStyle(Color.subtle) }
         }

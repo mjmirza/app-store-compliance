@@ -71,6 +71,38 @@ class StartTests(unittest.TestCase):
         self.assertIn("有料に変更できません", free["hint"])
         self.assertEqual(["free", "paid", "pending"], [o["value"] for o in free["options"]])
 
+    def test_quick_asks_only_what_registering_needs_and_the_rest_comes_later(self):
+        report = self.start(quick=True)
+        self.assertTrue(report["quick"])
+        report = self.basics_draft("android,ios")
+        self.assertEqual(8, report["round"]["of"])
+        values = {"platforms": "android,ios", "app_source": "new", "name": "Simple Timer", "framework": "flutter",
+                  "bundle": "dev.storegatetest.simpletimer", "bundle_confirm": "yes", "version": "1.0.0", "build": "1",
+                  "default_language": "ja", "locales": "ja", "sku": "simple-timer", "package_name": "same", "app_type": "app",
+                  "price_type": "free", "purchases": "no", "apple_account": "have", "play_account": "personal", "mac": "no"}
+        ready = self.start(values)
+        self.assertEqual("ready", ready["state"])
+        self.assertIn("申告：データ・広告・対象年齢", ready["deferred"])
+        self.start(finish=True)
+        registered = self.start(register=True)
+        self.assertEqual("registered", registered["state"])
+        self.assertIn("--missing", registered["next"])
+        with database(self.folder) as db:
+            later = execute(self.folder, db, argparse.Namespace(
+                command="start", app="simple-timer", missing=True, answers_json=None, finish=False, register=False))
+        keys = {item["key"] for item in later["start_missing"]["missing"]}
+        self.assertTrue({"pages_place", "data", "ads", "age", "regulated", "apple_category"} <= keys)
+        with database(self.folder) as db:
+            saved = execute(self.folder, db, argparse.Namespace(
+                command="start", app="simple-timer", missing=True, answers_json=json.dumps({"pages_place": "github_pages", "ads": "no"}),
+                finish=False, register=False))
+            targets = fetch(db, "profiles", "simple-timer")["targets"]
+        self.assertIn("ios.public_pages", saved["start_missing"]["added"])
+        self.assertEqual("github_pages", targets["android"]["public_pages"])
+        self.assertEqual("no", targets["ios"]["declarations"]["ads"])
+        # 残りの回を今聞く進め方に戻せる。
+        self.assertFalse(self.start(full=True)["quick"])
+
     def test_lists_are_offered_as_boxes_and_every_box_is_an_answer_the_engine_takes(self):
         report = self.basics_draft("android")
         locales = [q for q in report["round"]["questions"] if q["key"] == "locales"][0]

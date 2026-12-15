@@ -2907,6 +2907,9 @@ def build_parser():
     first.add_argument("--answers-json", help="質問のキーと回答をJSONで保存する")
     first.add_argument("--accept-defaults", action="store_true", help="この回で既定が決まっている質問（ポリシーの置き場所＝GitHub Pages）を、既定のまま保存する。--answers-json があればそちらを優先")
     first.add_argument("--app", help="登録済みのアプリID。--missing と一緒に使う")
+    pace = first.add_mutually_exclusive_group()
+    pace.add_argument("--quick", action="store_true", help="まず登録だけ：配信する国・ポリシーの置き場所・連絡先・掲載文・テスター・申告・カテゴリの回を後回しにし、登録した後に --app <ID> --missing で答える")
+    pace.add_argument("--full", action="store_true", help="--quick で後回しにした回も、登録の前に聞く進め方に戻す")
     first.add_argument("--missing", action="store_true", help="登録済みのアプリに、まだ答えていない質問だけを表示する。--answers-json を付けると、その答えだけを足す（答え済みの値は上書きしない）")
     first.add_argument("--adopt-proposal", action="store_true", help="アプリのフォルダから出した推奨値を採用して保存する。直す項目は --answers-json で指定する")
     first.add_argument("--screen", action="store_true", help="画面の表示に使う項目だけを返す（手順・環境確認などを省いて速くする）")
@@ -3181,6 +3184,11 @@ def execute(folder, db, args, *, already_locked=False):
         if getattr(args, "app_id", None) is not None:
             draft = guide.choose_id(draft, args.app_id)
             save_config(db, "settings", draft)
+        # 「まず登録だけ」：後で答えられる回を登録の後に回す。`--full` で、残りの回も今聞く進め方に戻す。
+        pace = True if getattr(args, "quick", False) else False if getattr(args, "full", False) else None
+        if pace is not None and bool(draft.get("quick")) != pace:
+            draft = {**draft, "quick": pace}
+            save_config(db, "settings", draft)
         if args.answers_json is not None or getattr(args, "accept_defaults", False) or adopting:
             try:
                 answers = json.loads(args.answers_json) if args.answers_json is not None else {}
@@ -3232,8 +3240,10 @@ def execute(folder, db, args, *, already_locked=False):
             ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"]
                    for name in releases]
             save_config(db, "settings", {**draft, "registered": ids})
-            return {"start": {**guide.report(draft, screen), "state": "registered", "releases": ids,
-                              "next": f"ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
+            later = (f"後回しにした質問は `start --app {app} --missing` で答えます。"
+                     if draft.get("quick") and guide.deferred(draft["answers"]) else "")
+            return {"start": {**guide.report(draft, screen), "state": "registered", "releases": ids, "app": app,
+                              "next": later + f"ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
         return {"start": guide.report(draft, screen)}
     if command == "update":
         return adopt_update(folder, db, args)
