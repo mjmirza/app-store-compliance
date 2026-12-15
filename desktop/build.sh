@@ -130,6 +130,9 @@ case "${1:-}" in
     swift_build "$here/Sources/WorkspaceLocation.swift" \
       "$here/Tests/WorkspaceLocationChecks.swift" -o "$build/WorkspaceLocationChecks"
     "$build/WorkspaceLocationChecks"
+    swift_build "$here/Sources/StartGuideChoices.swift" \
+      "$here/Tests/StartGuideChoicesChecks.swift" -o "$build/StartGuideChoicesChecks"
+    "$build/StartGuideChoicesChecks"
     ;;
   "")
     build_app
