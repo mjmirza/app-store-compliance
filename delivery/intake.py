@@ -70,6 +70,17 @@ DATA_TYPES = {
 REGULATED = {"finance": "金融", "health": "健康・フィットネス", "medical": "医療・医療機器・人を対象とする研究",
              "vpn": "VPN（VpnService）", "government": "行政", "news": "ニュース・雑誌",
              "background_location": "バックグラウンドの位置情報", "foreground_service": "フォアグラウンドサービス", "none": "どれもない"}
+# The words the Mac app shows beside each data type code, so a person picks from a list instead of typing codes.
+# Wording is Launch Tower's own; the store category each code maps to is DATA_TYPES above.
+DATA_TYPE_LABELS = {
+    "contact_info": "連絡先（名前・メールアドレス・電話番号など）", "health": "健康・フィットネス",
+    "financial": "お金の情報（支払い情報・収入など）", "location": "位置情報",
+    "sensitive": "機微な情報（人種・信条・性的指向など）", "contacts": "端末の連絡先（アドレス帳）",
+    "user_content": "利用者が作った内容（メッセージ・写真・音声・ファイルなど）", "calendar": "カレンダー",
+    "browsing": "Webの閲覧履歴", "search": "アプリ内の検索履歴", "identifiers": "ID（ユーザーID・端末IDなど）",
+    "purchases": "購入履歴", "usage": "使い方の記録（操作・利用状況）", "diagnostics": "不具合の記録（クラッシュ・動作の重さ）",
+    "surroundings": "周りの空間（カメラで読み取る部屋など）", "body": "体の動き（手や顔の動きなど）", "other": "その他のデータ",
+}
 # Questions answered with a comma-separated list of the codes above.
 CODE_LISTS = {"data_types": DATA_TYPES, "regulated": REGULATED}
 
