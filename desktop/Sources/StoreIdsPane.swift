@@ -70,6 +70,7 @@ struct StoreIdsPane: View {
             }
             if saved { Text("保存しました。残りは「配信前の事前確認」で確認できます。").font(.callout) }
             if let error { Text(error).foregroundStyle(Color.danger).accessibilityLabel(error) }
+            if DeveloperToolsInstallButton.applies(to: error) { DeveloperToolsInstallButton() }
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("処理中") }
                 Spacer()

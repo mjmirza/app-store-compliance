@@ -13,3 +13,4 @@ exports/
 
 # Local macOS build output
 /desktop/.build/
+/desktop/.dist/

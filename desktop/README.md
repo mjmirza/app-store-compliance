@@ -6,7 +6,11 @@
 
 Mac App Storeへの配信を、作業・確認結果・次の一手ごとに案内するmacOSアプリです。アプリ一覧から実際のアプリを追加するか、別枠の「訓練モード」で流れを試せます。画面の用語は[用語集](../docs/GLOSSARY.md)にまとめています。
 
-macOS 14以降と、Swift 6・Python 3が使えるXcodeコマンドラインツールが必要です。リポジトリのルートから実行します。
+ターミナルを使わずに入れるときは、配布しているディスクイメージ（`.dmg`）を使います。手順は[入れ方](INSTALL.md)にあります。
+
+配布用のディスクイメージは `bash desktop/package.sh` で作ります（出力は `desktop/.dist/`、普段使いの `.build` には触れません）。署名と公証は、本人のキーチェーンにある証明書の名前を `LAUNCHTOWER_SIGN_IDENTITY` に、`xcrun notarytool store-credentials` で保存したプロファイル名を `LAUNCHTOWER_NOTARY_PROFILE` に入れたときだけ行います。未設定なら仮の署名で、受け取った人の Mac は初回に止めます（開き方は入れ方の手順にあります）。GitHubでリリースを公開すると、`.github/workflows/desktop-dmg.yml` が仮の署名のディスクイメージを作って、そのリリースに添付します。
+
+自分でビルドするときは、macOS 14以降と、Swift 6・Python 3が使えるXcodeコマンドラインツールが必要です。リポジトリのルートから実行します。
 
 ```bash
 bash desktop/build.sh
