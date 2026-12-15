@@ -20,26 +20,41 @@ def box(kind, body):
     return struct.pack(">I4s", 8 + len(body), kind) + body
 
 
-def track(width, height, codec=b"avc1", handler=b"vide", matrix=IDENTITY, wide=False):
+def track(width, height, codec=b"avc1", handler=b"vide", matrix=IDENTITY, wide=False, enabled=True, entry=None):
     """A track holding one sample description and no samples: a header, nothing to play."""
+    flags = b"\0\0\1" if enabled else b"\0\0\0"
     if wide:
-        header = b"\1\0\0\0" + bytes(32) + bytes(8) + bytes(8) + struct.pack(">9i", *matrix) + struct.pack(">II", width << 16, height << 16)
+        header = b"\1" + flags + bytes(32) + bytes(8) + bytes(8) + struct.pack(">9i", *matrix) + struct.pack(">II", width << 16, height << 16)
     else:
-        header = bytes(4) + bytes(20) + bytes(8) + bytes(8) + struct.pack(">9i", *matrix) + struct.pack(">II", width << 16, height << 16)
-    entry = box(codec, bytes(6) + struct.pack(">H", 1) + bytes(16) + struct.pack(">HH", width, height) + bytes(50))
+        header = b"\0" + flags + bytes(20) + bytes(8) + bytes(8) + struct.pack(">9i", *matrix) + struct.pack(">II", width << 16, height << 16)
+    if entry is None:
+        entry = box(codec, bytes(6) + struct.pack(">H", 1) + bytes(16) + struct.pack(">HH", width, height) + bytes(50))
     table = box(b"stbl", box(b"stsd", bytes(4) + struct.pack(">I", 1) + entry))
     media = box(b"mdia", box(b"hdlr", bytes(8) + handler + bytes(13)) + box(b"minf", table))
     return box(b"trak", box(b"tkhd", header) + media)
 
 
-def movie(seconds=20, width=886, height=1920, timescale=600, tracks=None, wide=False, extra=b"", **options):
-    """The bytes of a tiny MP4: a file type box, a movie header and no media data."""
+def sound(codec=b"mp4a", channels=2, rate=48000, version=0, enabled=True):
+    """A sound track: an ISO / QuickTime version 0 description, or a QuickTime version 2 one with a float rate."""
+    if version == 2:
+        body = (bytes(6) + struct.pack(">H", 1) + struct.pack(">HH", 2, 0) + bytes(4)
+                + struct.pack(">HHhHI", 3, 16, -2, 0, 65536) + struct.pack(">I", 72) + struct.pack(">d", rate)
+                + struct.pack(">I", channels) + bytes(20))
+    else:
+        body = bytes(6) + struct.pack(">H", 1) + bytes(8) + struct.pack(">HH", channels, 16) + bytes(4) + struct.pack(">I", rate << 16)
+    return track(0, 0, handler=b"soun", enabled=enabled, entry=box(codec, body))
+
+
+def movie(seconds=20, width=886, height=1920, timescale=600, tracks=None, wide=False, extra=b"", audio=None, **options):
+    """The bytes of a tiny MP4: a file type box, a movie header and no media data. Without `tracks` it holds a video
+    track and the sound tracks in `audio` (one stereo AAC track when not given)."""
     ticks = round(seconds * timescale)
     if wide:
         header = box(b"mvhd", b"\1\0\0\0" + bytes(16) + struct.pack(">IQ", timescale, ticks) + bytes(80))
     else:
         header = box(b"mvhd", bytes(4) + bytes(8) + struct.pack(">II", timescale, ticks) + bytes(80))
-    body = header + b"".join(tracks if tracks is not None else [track(width, height, wide=wide, **options)]) + extra
+    audio = [sound()] if audio is None else audio
+    body = header + b"".join(tracks if tracks is not None else [track(width, height, wide=wide, **options), *audio]) + extra
     return box(b"ftyp", b"isom" + bytes(4) + b"isomavc1") + box(b"moov", body) + box(b"mdat", b"")
 
 
@@ -120,7 +135,7 @@ class DataTests(unittest.TestCase):
 
     def test_every_fact_names_apples_page_and_the_day_it_was_read(self):
         raw = self.raw()
-        for entry in [raw["limits"], *raw["codecs"], *raw["resolutions"]]:
+        for entry in [raw["limits"], *raw["codecs"], *raw["resolutions"], *raw["audio"]]:
             self.assertTrue(entry["source_url"].startswith("https://developer.apple.com/"), entry["id"])
             self.assertEqual("verified", entry["status"], entry["id"])
             self.assertTrue(entry["verified_on"] and entry["source_note"], entry["id"])
@@ -130,6 +145,7 @@ class DataTests(unittest.TestCase):
         raw = self.raw()
         self.assertEqual((500_000_000, 15, 30, 3), (spec["max_bytes"], spec["min_seconds"], spec["max_seconds"], spec["max_count"]))
         self.assertEqual({"avc1", "apch"}, set(spec["codecs"]))
+        self.assertEqual({"avc1", "apch"}, set(spec["audio"]))
         self.assertEqual(len(raw["resolutions"]), len(spec["resolutions"]))
         self.assertFalse(spec["stale"])
 
@@ -138,7 +154,8 @@ class CheckTests(Files):
     def test_a_file_within_every_limit_is_accepted(self):
         state, checks = self.states()
         self.assertEqual("accepted", state)
-        self.assertEqual({"extension", "size", "duration", "resolution", "codec"}, set(checks))
+        self.assertEqual({"extension", "size", "duration", "resolution", "codec", "audio_codec", "audio_rate", "audio_layout"},
+                         set(checks))
         self.assertEqual({"accepted"}, set(checks.values()))
 
     def test_15_and_30_seconds_are_inside_and_a_frame_beyond_is_outside(self):
@@ -219,6 +236,47 @@ class CheckTests(Files):
         result = self.result("deep/folder/shot.mp4")
         self.assertEqual("shot.mp4", result["file"])
         self.assertNotIn(str(self.root), json.dumps(result, ensure_ascii=False))
+
+
+class AudioTests(Files):
+    def test_the_sound_tracks_are_read_from_the_header(self):
+        video = probe(self.write(audio=[sound(b"lpcm", 2, 44100, version=2), sound(channels=1, enabled=False)]))
+        self.assertEqual([{"codec": "lpcm", "channels": 2, "sample_rate": 44100, "enabled": True},
+                          {"codec": "mp4a", "channels": 1, "sample_rate": 48000, "enabled": False}], video["audio"])
+        self.assertEqual(1, video["disabled_tracks"])
+
+    def test_stereo_aac_at_44_1_and_48_khz_is_accepted_as_one_or_two_tracks(self):
+        for audio in ([sound(rate=44100)], [sound()], [sound(channels=1), sound(channels=1)]):
+            self.assertEqual("accepted", self.states(audio=audio)[0], audio)
+
+    def test_another_rate_or_layout_is_refused(self):
+        self.assertEqual("rejected", self.states(audio=[sound(rate=32000)])[1]["audio_rate"])
+        for audio in ([sound(channels=1)], [sound(channels=6)], [sound(), sound()]):
+            self.assertEqual("rejected", self.states(audio=audio)[1]["audio_layout"], audio)
+
+    def test_h264_takes_only_aac_and_prores_leaves_other_pcm_codes_unverified(self):
+        self.assertEqual("rejected", self.states(audio=[sound(b"lpcm", version=2)])[1]["audio_codec"])
+        prores = {"name": "preview.mov", "codec": b"apch"}
+        self.assertEqual("accepted", self.states(audio=[sound(b"lpcm", version=2)], **prores)[1]["audio_codec"])
+        self.assertEqual(("unverified", "unverified"),
+                         (lambda state, checks: (state, checks["audio_codec"]))(*self.states(audio=[sound(b"sowt")], **prores)))
+
+    def test_no_audio_and_a_disabled_track_warn_without_changing_the_state(self):
+        state, checks = self.states(audio=[])
+        self.assertEqual(("accepted", "warning"), (state, checks["audio"]))
+        state, checks = self.states(audio=[sound(enabled=False)])
+        self.assertEqual(("accepted", "warning"), (state, checks["tracks"]))
+
+    def test_a_rate_that_cannot_be_read_is_unverified_not_guessed(self):
+        state, checks = self.states(audio=[sound(rate=0)])
+        self.assertEqual(("unverified", "unverified"), (state, checks["audio_rate"]))
+
+    def test_without_the_audio_entries_the_audio_is_unverified(self):
+        spec = specs()
+        spec["audio"] = {}
+        result = check_file(self.write(), spec=spec)
+        self.assertEqual("unverified", result["state"])
+        self.assertIn("audio", {item["name"] for item in result["checks"]})
 
 
 class ReportTests(Files):

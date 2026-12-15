@@ -636,6 +636,11 @@ class TestAppPreviewSpecs(unittest.TestCase):
             (lambda d: d["resolutions"][0].update(kind="watch"), "kind"),
             (lambda d: d["resolutions"][0].update(status="unverified"), "unverified but states"),
             (lambda d: d["resolutions"].append(dict(d["resolutions"][0])), "listed twice"),
+            (lambda d: d["audio"][0].update(video_fourcc="hvc1"), "video_fourcc"),
+            (lambda d: d["audio"][0].update(codecs=["aac"]), "four-character codes"),
+            (lambda d: d["audio"][0].update(sample_rates=[44.1]), "whole hertz"),
+            (lambda d: d["audio"][0].update(channel_layouts=[2]), "channel counts per track"),
+            (lambda d: d["audio"][0].update(status="unverified"), "unverified but states"),
             (lambda d: d.pop("limits"), "Failed to parse"),
         )
         for change, word in cases:

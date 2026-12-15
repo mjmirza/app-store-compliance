@@ -1,7 +1,7 @@
 {
   "version": "2.5.7",
-  "updated": "2026-12-09",
-  "description": "What App Store Connect accepts for an app preview video, each fact tied to Apple's page and the day it was read. StoreGate checks a video file against these before anything is uploaded, reading only the file's header. Only what the header states is checked: extension, file size, length, pixel size and the video codec. Bit rate, frame rate, H.264 profile and level, progressive scan, audio and the poster frame are on Apple's page but are not checked, and whether the video shows the app full screen without a device frame stays a manual check. The page states that app previews are not supported for the iPhone with Home Button (3.5\" display) or for iMessage apps, so no entry lists a size for them. An entry with status unverified states no value.",
+  "updated": "2026-12-15",
+  "description": "What App Store Connect accepts for an app preview video, each fact tied to Apple's page and the day it was read. StoreGate checks a video file against these before anything is uploaded, reading only the file's header. Only what the header states is checked: extension, file size, length, pixel size and the video codec. For each sound track the codec, the channel layout, the sample rate and whether the track is enabled are checked too (the audio entries). Bit rate, frame rate, H.264 profile and level, progressive scan, the audio bit rate and bit depth and the poster frame are on Apple's page but are not checked, and whether the video shows the app full screen without a device frame stays a manual check. The page states that app previews are not supported for the iPhone with Home Button (3.5\" display) or for iMessage apps, so no entry lists a size for them. An entry with status unverified states no value.",
   "limits": {
     "id": "APPLE-PREVIEW-LIMITS",
     "status": "verified",
@@ -278,6 +278,32 @@
       "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
       "verified_on": "2026-12-09",
       "source_note": "Read directly from App Store Connect Help (App preview specifications), the store operator's own page; primary for Apple's own rules only. The sizes are the page's accepted resolutions, not its device resolutions."
+    }
+  ],
+  "audio": [
+    {
+      "id": "APPLE-PREVIEW-AUDIO-H264",
+      "status": "verified",
+      "title": "Audio with H.264",
+      "video_fourcc": "avc1",
+      "codecs": ["mp4a"],
+      "sample_rates": [44100, 48000],
+      "channel_layouts": [[2], [1, 1]],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-15",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications, the Audio row of Video specifications) on 2026-12-15, the store operator's own page; primary for Apple's own rules only. The page lists stereo audio as one track with two channels or two tracks with one channel, a sample rate of 44.1 or 48 kHz and that all tracks should be enabled. It does not say whether a preview with no audio track is accepted, so StoreGate only warns about one. The 256 kbps bit rate and the bit depth of PCM are on the page but are not read from the header. The four-character codes are not on the page: exporting with Apple's own avconvert (AVFoundation, macOS 27.2) on 2026-12-15 wrote AAC as an 'mp4a' sample description and PCM in a .mov as a version 2 'lpcm' sound description, the code CMFormatDescriptionBridge.h (macOS SDK 27.2) names for every flavour of PCM in a version 2 description."
+    },
+    {
+      "id": "APPLE-PREVIEW-AUDIO-PRORES-422-HQ",
+      "status": "verified",
+      "title": "Audio with ProRes 422 (HQ)",
+      "video_fourcc": "apch",
+      "codecs": ["mp4a", "lpcm"],
+      "sample_rates": [44100, 48000],
+      "channel_layouts": [[2], [1, 1]],
+      "source_url": "https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications",
+      "verified_on": "2026-12-15",
+      "source_note": "Read directly from App Store Connect Help (App preview specifications, the Audio row of Video specifications) on 2026-12-15, the store operator's own page; primary for Apple's own rules only. The page lists stereo audio as one track with two channels or two tracks with one channel, a sample rate of 44.1 or 48 kHz and that all tracks should be enabled. It does not say whether a preview with no audio track is accepted, so StoreGate only warns about one. The 256 kbps bit rate and the bit depth of PCM are on the page but are not read from the header. The four-character codes are not on the page: exporting with Apple's own avconvert (AVFoundation, macOS 27.2) on 2026-12-15 wrote AAC as an 'mp4a' sample description and PCM in a .mov as a version 2 'lpcm' sound description, the code CMFormatDescriptionBridge.h (macOS SDK 27.2) names for every flavour of PCM in a version 2 description. PCM written by other tools as a version 0 or 1 description carries another code (for example 'sowt'); StoreGate reports such a code as unverified, not refused."
     }
   ]
 }

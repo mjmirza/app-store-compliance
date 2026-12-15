@@ -1227,7 +1227,8 @@ def validate_app_preview_specs():
         with open(APP_PREVIEW_SPECS, encoding="utf-8") as f:
             data = json.load(f)
         groups = [("limits", [data["limits"]], ("extensions", "max_megabytes", "min_seconds", "max_seconds", "max_per_size_and_language")),
-                  ("codec", data["codecs"], ("fourcc", "extensions")), ("resolution", data["resolutions"], ("sizes",))]
+                  ("codec", data["codecs"], ("fourcc", "extensions")), ("resolution", data["resolutions"], ("sizes",)),
+                  ("audio", data.get("audio", []), ("video_fourcc", "codecs", "sample_rates", "channel_layouts"))]
     except Exception as e:
         errors.append(f"Failed to parse store-app-preview-specs.json: {e}")
         return
@@ -1268,6 +1269,19 @@ def validate_app_preview_specs():
                         errors.append(f"app preview codec '{did}' needs a four-character code")
                     if not str(d.get("fourcc_source_url") or "").startswith("https://"):
                         errors.append(f"app preview codec '{did}' needs fourcc_source_url, the page naming its code")
+                if label == "audio":
+                    codecs = d.get("codecs")
+                    if d.get("video_fourcc") not in {c.get("fourcc") for c in data["codecs"]}:
+                        errors.append(f"app preview audio '{did}' names a video_fourcc no codec entry has")
+                    if (not isinstance(codecs, list) or not codecs
+                            or any(not re.fullmatch(r"[\x20-\x7e]{4}", str(c)) for c in codecs)):
+                        errors.append(f"app preview audio '{did}' needs codecs as four-character codes")
+                    rates, layouts = d.get("sample_rates"), d.get("channel_layouts")
+                    if not isinstance(rates, list) or not rates or not all(whole(r) for r in rates):
+                        errors.append(f"app preview audio '{did}' needs sample_rates in whole hertz")
+                    if (not isinstance(layouts, list) or not layouts
+                            or any(not isinstance(l, list) or not l or not all(whole(n) for n in l) for l in layouts)):
+                        errors.append(f"app preview audio '{did}' needs channel_layouts as lists of channel counts per track")
                 if label == "resolution":
                     sizes = d.get("sizes")
                     if d.get("kind") not in ("iphone", "ipad", "mac", "tv", "vision"):

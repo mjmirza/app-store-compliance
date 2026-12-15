@@ -1,4 +1,5 @@
-"""Read the header of an MP4 or QuickTime file: length, pixel size and the video codec's four-character code.
+"""Read the header of an MP4 or QuickTime file: length, pixel size and the video codec's four-character code, and for
+each sound track its codec's four-character code, channel count, sample rate and whether the track is enabled.
 
 Only the box structure is read, with the standard library. The media data is never opened or decoded, so nothing here
 can say what the video shows. A file whose header cannot be read raises ProbeError; no value is guessed."""
@@ -104,7 +105,8 @@ def rotation(matrix):
 
 def probe(path):
     """{"seconds", "width", "height", "coded_width", "coded_height", "rotation", "codec", "video_tracks"} for the file's
-    only video track. Width and height are as displayed: a 90 or 270 degree rotation swaps the coded size."""
+    only video track, with "audio" (one entry per sound track, sound_entry plus "enabled") and "disabled_tracks".
+    Width and height are as displayed: a 90 or 270 degree rotation swaps the coded size."""
     path = Path(path)
     try:
         data = movie_header(path)
@@ -125,13 +127,22 @@ def read_movie(data):
     timescale, duration = versioned(data, *one(data, b"mvhd", 0, end), ">8xII", ">16xIQ")
     if not timescale or not duration or duration in (0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF):
         raise ProbeError("movie length")
-    videos = []
+    videos, sounds, disabled = [], [], 0
     for track_start, track_end in find(data, b"trak", 0, end):
         media = one(data, b"mdia", track_start, track_end)
         handler_start, handler_end = one(data, b"hdlr", *media)
-        if handler_end - handler_start < 12 or data[handler_start + 8:handler_start + 12] != b"vide":
-            continue
         header_start, header_end = one(data, b"tkhd", track_start, track_end)
+        if header_end - header_start < 4:
+            raise ProbeError("track header")
+        # The track's flags: bit 0 is "enabled" (ISO/IEC 14496-12, tkhd).
+        enabled = bool(data[header_start + 3] & 1)
+        disabled += not enabled
+        handler = data[handler_start + 8:handler_start + 12] if handler_end - handler_start >= 12 else b""
+        if handler == b"soun":
+            sounds.append({**sound_entry(data, media), "enabled": enabled})
+            continue
+        if handler != b"vide":
+            continue
         skip = {0: 4 + 20 + 8 + 8, 1: 4 + 32 + 8 + 8}.get(data[header_start])
         if skip is None or header_start + skip + 36 > header_end:
             raise ProbeError("track header")
@@ -152,4 +163,31 @@ def read_movie(data):
         raise ProbeError("video track")
     shown = (height, width) if turn in (90, 270) else (width, height)
     return {"seconds": duration / timescale, "width": shown[0], "height": shown[1], "coded_width": width,
-            "coded_height": height, "rotation": turn, "codec": codec.decode("ascii"), "video_tracks": 1}
+            "coded_height": height, "rotation": turn, "codec": codec.decode("ascii"), "video_tracks": 1,
+            "audio": sounds, "disabled_tracks": disabled}
+
+
+def sound_entry(data, media):
+    """{"codec", "channels", "sample_rate"} of a sound track's only sample description; a value that cannot be read is
+    None, never guessed. Version 0 and 1 descriptions (ISO and QuickTime) keep the channel count and a 16.16 rate in
+    the same place; a QuickTime version 2 description keeps a 64-bit float rate and a 32-bit channel count further on."""
+    try:
+        description_start, description_end = one(data, b"stsd", *one(data, b"stbl", *one(data, b"minf", *media)))
+        entries = list(boxes(data, description_start + 8, description_end))
+    except ProbeError:
+        return {"codec": None, "channels": None, "sample_rate": None}
+    if len(entries) != 1:
+        return {"codec": None, "channels": None, "sample_rate": None}
+    kind, body, body_end = entries[0]
+    codec = kind.decode("ascii") if all(32 <= byte < 127 for byte in kind) else None
+    channels = rate = None
+    if body_end - body >= 28:
+        version = struct.unpack_from(">H", data, body + 8)[0]
+        if version in (0, 1):
+            channels = struct.unpack_from(">H", data, body + 16)[0]
+            rate = struct.unpack_from(">I", data, body + 24)[0] >> 16
+        elif version == 2 and body_end - body >= 44:
+            value = struct.unpack_from(">d", data, body + 32)[0]
+            rate = int(value) if value == int(value) else value
+            channels = struct.unpack_from(">I", data, body + 40)[0]
+    return {"codec": codec, "channels": channels or None, "sample_rate": rate or None}
