@@ -24,9 +24,14 @@ def families_of(platforms):
     return sorted(chosen) or ["android", "apple"]
 
 
+def requirement(entry):
+    """The rule in Japanese when the data has it (shown on screen), otherwise as it was read."""
+    return entry.get("requirement_ja") or entry.get("requirement", "")
+
+
 def row(entry, state, message):
     return {"id": entry.get("id", "unknown"), "family": entry.get("family", ""), "field": entry.get("field", ""),
-            "title": entry.get("title", ""), "state": state, "message": message,
+            "title": entry.get("title_ja") or entry.get("title", ""), "state": state, "message": message,
             "irreversible": bool(entry.get("irreversible")), "source_url": entry.get("source_url", ""),
             "verified_on": entry.get("verified_on")}
 
@@ -56,9 +61,9 @@ def id_rules(platforms=None, today=None, path=DATA):
         if seen is None or seen > today:
             rows.append(row(entry, "unverified", "未確認。形式や日数は断定しません。公式ページで確認してください。"))
         elif (today - seen).days > STALE_DAYS:
-            rows.append(row(entry, "stale", f"{entry.get('requirement', '')}（{seen} 確認。古いため公式ページで再確認してください）"))
+            rows.append(row(entry, "stale", f"{requirement(entry)}（{seen} 確認。古いため公式ページで再確認してください）"))
         else:
-            rows.append(row(entry, "verified", f"{entry.get('requirement', '')}（公式ページで {seen} に確認）"))
+            rows.append(row(entry, "verified", f"{requirement(entry)}（公式ページで {seen} に確認）"))
     return rows
 
 

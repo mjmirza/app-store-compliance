@@ -71,6 +71,21 @@ class StartTests(unittest.TestCase):
         self.assertIn("有料に変更できません", free["hint"])
         self.assertEqual(["free", "paid", "pending"], [o["value"] for o in free["options"]])
 
+    def test_the_id_questions_carry_the_rules_in_japanese_and_say_which_cannot_change(self):
+        report = self.start({"platforms": "android,ios", "app_source": "new", "name": "Simple Timer"})
+        self.assertEqual("ids", report["round"]["key"])
+        questions = {q["key"]: q for q in report["round"]["questions"]}
+        bundle = questions["bundle"]
+        self.assertTrue(bundle["irreversible"])
+        self.assertIn("下のルール", bundle["hint"])
+        for rule in bundle["rules"]:
+            self.assertTrue(rule["source_url"].startswith("https://"))
+            self.assertFalse(rule["message"].isascii())
+            self.assertFalse(rule["title"].isascii())
+        self.assertTrue(any(rule["irreversible"] for rule in bundle["rules"]))
+        # 変えられる値（アプリかゲームか）には、変えられない印を付けない。
+        self.assertFalse(questions.get("app_type", {}).get("irreversible", False))
+
     def test_quick_asks_only_what_registering_needs_and_the_rest_comes_later(self):
         report = self.start(quick=True)
         self.assertTrue(report["quick"])

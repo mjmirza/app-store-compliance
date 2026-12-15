@@ -92,7 +92,7 @@ ROUNDS = (
                  (("existing", "既存のアプリ"), ("new", "テスト用に新規"))),
         question("name", "アプリ名", "ストアに出す名前です。日本語でも構いません（2〜30文字。連絡先やURLは入力しない）。例　Simple Timer", group="start"))),
     ("ids", "手続きのIDルールとID", (
-        question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のIDルールを読んでから決めます。例　com.example.timer", group="start"),
+        question("bundle", "Bundle ID / パッケージ名", "手続きで入力するID。下のルールを読んでから決めます。例　com.example.timer", group="start"),
         {**question("package_name", "Androidのパッケージ名",
                     "Bundle IDと同じにするなら same と答えます。ストアごとに分けるなら、ここにAndroid用のIDを書きます"
                     "（Androidではハイフンが使えません）。上の欄はApple用のBundle IDになります", group="start"),
@@ -490,6 +490,24 @@ def adopt(draft, answers=None):
     result["reviewed"] = result["answers"]["repo"]
     result["adopted"] = sorted(set(draft.get("adopted", [])) | set(accepted))
     return result
+
+
+# 質問ごとに、画面で欄の下に出すIDルール（data/store-id-rules.json の field）。
+RULE_FIELDS = {"bundle": ("bundle_id", "package_name"), "package_name": ("package_name",), "sku": ("sku",),
+               "name": ("store_name",), "default_language": ("default_language",), "price_type": ("price_type",),
+               "app_type": ("app_type",)}
+
+
+def with_rules(item, rules):
+    """The question with the rules of the chosen stores for its field, and whether any makes the answer permanent."""
+    fields = RULE_FIELDS.get(item["key"])
+    if not fields:
+        return item
+    shown = [{key: row[key] for key in ("title", "message", "state", "irreversible", "source_url", "verified_on")}
+             for row in rules if row["field"] in fields]
+    if not shown:
+        return item
+    return {**item, "rules": shown, "irreversible": any(row["irreversible"] for row in shown)}
 
 
 def prefilled(item, found):
@@ -999,8 +1017,8 @@ def report(draft, screen=False):
         shown = asked_rounds(quick)
         result.update(state="in_progress", blockers=[], notes=notes(values, number),
                       round={"number": shown.index(number) + 1, "of": len(shown), "key": key, "title": title,
-                             "questions": [prefilled(recommended_pages(item, values), found) for item in items
-                                           if unanswered(item, values)]},
+                             "questions": [with_rules(prefilled(recommended_pages(item, values), found), result["id_rules"])
+                                           for item in items if unanswered(item, values)]},
                       next="`start --answers-json '{...}'` で、この回の質問に答えてください。「未定」でも進めます。")
     if not screen and ("mac" in values or {"ios", "macos"} & set(platforms_of(values))):
         result["environment"] = tool_checks(platforms_of(values))
