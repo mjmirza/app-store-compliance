@@ -10,7 +10,7 @@ description: How to avoid common App Store and Google Play rejections. Rejection
 - **128 rejection patterns** with the guideline, how to detect it in your code, and the fix.
 - **118 tracked deadlines** across 34 jurisdictions and platform scopes, including the EU AI Act, the Digital Services Act, COPPA and US state age laws.
 - **A pre-submission guard** that runs locally or inside AI coding tools like Claude Code, Codex and Cursor.
-- Free to read. Source on [GitHub](https://github.com/TaigaShinohara/StoreGate).
+- Free to read. Source on [GitHub](https://github.com/TaigaShinohara/LaunchTower).
 
 ## Start here
 
@@ -58,16 +58,16 @@ More answers in the [full question index](questions.md) and the [Q&A discussions
 ## Run the guard
 
 ```bash
-git clone https://github.com/TaigaShinohara/StoreGate ~/repositories/StoreGate
-bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
+git clone https://github.com/TaigaShinohara/LaunchTower ~/repositories/LaunchTower
+bash ~/repositories/LaunchTower/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
 ```
 
 Replace `/path/to/your/app` with your app's folder. The scan does not install hooks or change your app. `BLOCKED` names critical findings to fix; `NOT CHECKED` means required checks did not finish; `CLEAR` means this static scan found no critical findings. Read high findings too, then complete the [pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md) for the listing, runtime and account checks. A clean code scan does not approve a submission.
 
-For repeat scans before submit commands, optionally [install the hook for your AI coding tool](https://github.com/TaigaShinohara/StoreGate#install-it-into-your-ai-coding-tool).
+For repeat scans before submit commands, optionally [install the hook for your AI coding tool](https://github.com/TaigaShinohara/LaunchTower#install-it-into-your-ai-coding-tool).
 
 Maintained by [Mirza Iqbal](https://github.com/mjmirza). Not affiliated with Apple or Google. App Store is a trademark of Apple Inc. Google Play is a trademark of Google LLC.
 
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"App Store Compliance Playbook","description":"Open playbook and pre-submission guard to stop App Store and Google Play rejections.","codeRepository":"https://github.com/TaigaShinohara/StoreGate","programmingLanguage":["Shell","Python"],"author":{"@type":"Person","name":"Mirza Iqbal","url":"https://github.com/mjmirza","sameAs":["https://twitter.com/MirzaJhanzaib","https://next8n.com"]},"keywords":"App Store rejection, Google Play rejection, app review guidelines, privacy manifest, Data safety, account deletion, EU AI Act, COPPA"}
+{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"App Store Compliance Playbook","description":"Open playbook and pre-submission guard to stop App Store and Google Play rejections.","codeRepository":"https://github.com/TaigaShinohara/LaunchTower","programmingLanguage":["Shell","Python"],"author":{"@type":"Person","name":"Mirza Iqbal","url":"https://github.com/mjmirza","sameAs":["https://twitter.com/MirzaJhanzaib","https://next8n.com"]},"keywords":"App Store rejection, Google Play rejection, app review guidelines, privacy manifest, Data safety, account deletion, EU AI Act, COPPA"}
 </script>

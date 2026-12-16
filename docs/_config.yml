@@ -4,7 +4,7 @@ description: >-
   rejection patterns and fixes, privacy manifest and Data safety checks, and tracked
   deadlines across jurisdictions and platform scopes.
 url: https://taigashinohara.github.io
-baseurl: /StoreGate
+baseurl: /LaunchTower
 lang: en
 theme: jekyll-theme-primer
 author: Taiga Shinohara

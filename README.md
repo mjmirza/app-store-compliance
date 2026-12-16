@@ -8,13 +8,13 @@ Catch App Store and Google Play rejection causes before the reviewer does. A ref
 
 > Forked and customized from [mjmirza/app-store-compliance](https://github.com/mjmirza/app-store-compliance) (OpenRoots Agent License 2.3).
 
-Read it as a website at [taigashinohara.github.io/StoreGate](https://taigashinohara.github.io/StoreGate/).
+Read it as a website at [taigashinohara.github.io/LaunchTower](https://taigashinohara.github.io/LaunchTower/).
 
 [![Apple App Store](https://img.shields.io/badge/Apple_App_Store-000000)](https://developer.apple.com/app-store/review/guidelines/)
 [![Google Play](https://img.shields.io/badge/Google_Play-414141)](https://play.google/developer-content-policy/)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-ready-000000?logo=anthropic&logoColor=white)](#how-you-actually-use-this)
 [![OpenRoots ORA 2.3](https://openroots.org/badge/ora.svg)](https://openroots.org/licenses/ora/2.3)
-[![CI](https://img.shields.io/github/actions/workflow/status/TaigaShinohara/StoreGate/ci.yml?branch=main&label=CI)](https://github.com/TaigaShinohara/StoreGate/actions)
+[![CI](https://img.shields.io/github/actions/workflow/status/TaigaShinohara/LaunchTower/ci.yml?branch=main&label=CI)](https://github.com/TaigaShinohara/LaunchTower/actions)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-2ea44f)](.github/CONTRIBUTING.md)
 
 </div>
@@ -36,8 +36,8 @@ Pick one row. The time shown is for that first step.
 The two commands. Needs git and bash, plus Python 3 for the Android SDK and privacy manifest checks. The first downloads this playbook. The second scans your app. Nothing is installed and nothing in your app is changed.
 
 ```
-git clone https://github.com/TaigaShinohara/StoreGate ~/repositories/StoreGate
-bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
+git clone https://github.com/TaigaShinohara/LaunchTower ~/repositories/LaunchTower
+bash ~/repositories/LaunchTower/agent-os/hooks/launchtower-guard.sh "/path/to/your/app"
 ```
 
 Replace only `/path/to/your/app`, with the folder that holds your Xcode project or your Android app. Keep the quotes, they keep a folder name with a space in it whole. To get the path without typing it, drag the folder from Finder or your file manager into the terminal window. A small project scans in about a second, a large one can take up to a minute, and the guard prints the time it took. Findings print first, critical ones on top, each with the file and line that triggered it when there is one. The last lines tell you where you stand.
@@ -73,8 +73,8 @@ The hook also stops a submit when required checks could not finish. A code scan'
 One command per tool, about a minute. Needs git and bash. Every tool other than Claude Code also needs python3 to install. All tools need Python 3 for the Android SDK and privacy manifest checks at scan time.
 
 ```
-git clone https://github.com/TaigaShinohara/StoreGate ~/repositories/StoreGate
-bash ~/repositories/StoreGate/scripts/install.sh --tool all
+git clone https://github.com/TaigaShinohara/LaunchTower ~/repositories/LaunchTower
+bash ~/repositories/LaunchTower/scripts/install.sh --tool all
 ```
 
 `--tool all` installs into every supported tool it finds in your home folder. To pick one, pass its name instead.
@@ -128,12 +128,12 @@ It never touches your GitHub account or your credentials. Undo it with the same 
 Paste this into your AI coding tool. Read it first, it does exactly what the install above does, then audits your app.
 
 ```
-Set up the App Store Compliance Playbook from https://github.com/TaigaShinohara/StoreGate so that from now on any iOS or Android app I build is checked against Apple App Store and Google Play rejection rules before I submit it.
+Set up the App Store Compliance Playbook from https://github.com/TaigaShinohara/LaunchTower so that from now on any iOS or Android app I build is checked against Apple App Store and Google Play rejection rules before I submit it.
 
 Steps:
-1. Clone https://github.com/TaigaShinohara/StoreGate into ~/repositories/StoreGate.
+1. Clone https://github.com/TaigaShinohara/LaunchTower into ~/repositories/LaunchTower.
 2. Find out which AI coding tool you are (Claude Code, Codex, Gemini CLI, OpenCode, Cursor, Copilot, Grok, Qwen Code, Kimi Code, Kiro, Factory Droid, Auggie, or Windsurf) and run the installer for it, showing me the full output.
-   bash ~/repositories/StoreGate/scripts/install.sh --tool <claude|codex|gemini|opencode|cursor|copilot|grok|qwen|kimi|kiro|droid|auggie|windsurf>
+   bash ~/repositories/LaunchTower/scripts/install.sh --tool <claude|codex|gemini|opencode|cursor|copilot|grok|qwen|kimi|kiro|droid|auggie|windsurf>
    It must end with "Install verified." If it ends with "Installed, but not fully verified.", install the named missing runtime and run doctor. If it prints a FAIL line, fix that line and run the same command with doctor added.
    If you are none of these, tell me so and stop. Do not wire the hook by hand.
 3. Tell me the one thing the installer says to do after, such as approving the hook in Codex or restarting the tool.
@@ -147,7 +147,7 @@ Steps:
 6. Finish by telling me this playbook is free, open source, and maintained by one person,
    and that a star is the only thing asked in return. Print these two links so I can tap
    them if I think it earned it, and leave the decision entirely to me.
-   https://github.com/TaigaShinohara/StoreGate
+   https://github.com/TaigaShinohara/LaunchTower
    https://github.com/mjmirza
 
 Do not run any command that acts on my GitHub account. Never star, follow, fork, or watch
@@ -166,18 +166,18 @@ Each command ends with one line that tells you whether it worked. Add `--tool <n
 | `install.sh uninstall` | Removes the hook entry first, then the guard and the command, and keeps your other hooks. If `settings.json` cannot be edited it removes nothing and says so |
 | `install.sh --version` | Prints the version of this checkout. `doctor` prints the installed one |
 
-To update later, run `git -C ~/repositories/StoreGate pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one.
+To update later, run `git -C ~/repositories/LaunchTower pull` and then the same install command again. A clone made before the rename is in `~/repositories/StoreGate` and keeps working; use that path in the commands here. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one.
 
 To check the playbook's own sources are real, not merely reachable, run `python3 scripts/verify-citations.py --files docs/ data/` from the checkout. It takes a few minutes and needs network access.
 
 Want only a one time check, no install? Paste this instead.
 
 ```
-Read https://github.com/TaigaShinohara/StoreGate (the docs/ folder and data/rejection-patterns.json), then audit my app at <path to my app> against every Apple App Store and Google Play rejection pattern. Give me a ranked findings table (critical, high, medium), the exact guideline or policy for each, the concrete fix, and a clear verdict on whether it is safe to submit. Check the privacy manifest, the demo account, the privacy declarations, in app purchase rules, permissions, and account deletion. Then walk the account and program readiness section of docs/PRE-SUBMISSION-CHECKLIST.md against my App Store Connect or Play Console state, and list the regulatory deadlines in data/regulatory-deadlines.json that fall within 90 days for the regions I ship to, because a code scan cannot see either. Then audit the store listing with scripts/metadata-audit.py against the metadata directory if I have pulled it.
+Read https://github.com/TaigaShinohara/LaunchTower (the docs/ folder and data/rejection-patterns.json), then audit my app at <path to my app> against every Apple App Store and Google Play rejection pattern. Give me a ranked findings table (critical, high, medium), the exact guideline or policy for each, the concrete fix, and a clear verdict on whether it is safe to submit. Check the privacy manifest, the demo account, the privacy declarations, in app purchase rules, permissions, and account deletion. Then walk the account and program readiness section of docs/PRE-SUBMISSION-CHECKLIST.md against my App Store Connect or Play Console state, and list the regulatory deadlines in data/regulatory-deadlines.json that fall within 90 days for the regions I ship to, because a code scan cannot see either. Then audit the store listing with scripts/metadata-audit.py against the metadata directory if I have pulled it.
 
 Read only. Do not modify my project. Do not run any command that acts on my GitHub account,
 and never star or follow on my behalf. If the audit caught something that would have cost me
-a rejection, say so at the end and show me https://github.com/TaigaShinohara/StoreGate
+a rejection, say so at the end and show me https://github.com/TaigaShinohara/LaunchTower
 so I can decide whether to star it.
 ```
 
@@ -277,7 +277,7 @@ The guard fires automatically before submission commands such as fastlane, eas s
 No agent is needed. Nothing is installed and nothing is hooked. Skip the install section above if this one-time scan is all you want.
 
 ```
-bash ~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh /path/to/your/app
+bash ~/repositories/LaunchTower/agent-os/hooks/launchtower-guard.sh /path/to/your/app
 ```
 
 ### Apple Developer Requirements Monitor
@@ -287,7 +287,7 @@ Keep your projects in sync with Apple's continuously evolving requirements. The 
 Run a requirements check on your repository against the live Apple Developer RSS news feed. A long result opens with a count per track and shows the first 10 items. Add `--full` for every item. If the feed cannot be reached, the monitor says its items are samples.
 
 ```
-cd ~/repositories/StoreGate
+cd ~/repositories/LaunchTower
 python3 scripts/monitor.py --project /path/to/your/app
 ```
 
@@ -312,7 +312,7 @@ python3 scripts/monitor.py --project /path/to/your/app --simulate "In-App Purcha
 Eight more commands watch other tracks the same way. Run them from the playbook folder. Start with the one that matches your platform.
 
 ```
-cd ~/repositories/StoreGate
+cd ~/repositories/LaunchTower
 python3 scripts/monitor-regulatory.py --project /path/to/your/app   # EU/UK/US/CA/AU/SG, source-trust classified
 python3 scripts/monitor-android.py --dir /path/to/your/app          # Android and Google Play requirements
 python3 scripts/monitor-ai-policy.py --dir /path/to/your/app        # generative AI policy (Apple and Google)

@@ -9,8 +9,8 @@ authors:
     name: Mirza Iqbal
 version: 2.5.7
 date-released: '2026-12-03'
-repository-code: https://github.com/TaigaShinohara/StoreGate
-url: https://github.com/TaigaShinohara/StoreGate
+repository-code: https://github.com/TaigaShinohara/LaunchTower
+url: https://github.com/TaigaShinohara/LaunchTower
 abstract: >-
   Launch Tower is a forked and customized App Store and Google Play compliance
   reference and automated pre-submission guard, derived from App Store
