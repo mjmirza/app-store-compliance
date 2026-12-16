@@ -150,6 +150,25 @@ class ListingCopyTests(unittest.TestCase):
         self.assertIn("metadata-audit.py", text)
         self.assertIn("ストアへの入力・公開は、あなたの承認のあと", text)
 
+    def test_a_draft_stops_blocking_once_the_listing_audit_passes(self):
+        self.assertEqual("pending", listing_copy.check_message({"listing_copy": "draft"})[0])
+        state, message = listing_copy.check_message({"listing_copy": "draft"}, audited=True)
+        self.assertEqual("pass", state)
+        self.assertIn("承認済みの掲載文として扱いません", message)
+        self.assertEqual("blocked", listing_copy.check_message({"listing_copy": "later"}, audited=True)[0])
+
+    def test_undecided_answers_can_be_settled_after_registering_and_decided_ones_stay(self):
+        self.answers(listing_copy="later")
+        self.start(finish=True)
+        self.start(register=True)
+        def missing(answers=None):
+            with database(self.folder) as db:
+                return execute(self.folder, db, argparse.Namespace(command="start", app="simple-timer", missing=True, finish=False, register=False,
+                                                                  answers_json=json.dumps(answers) if answers else None))["start_missing"]
+        self.assertIn("listing_copy", [item["key"] for item in missing()["missing"]])
+        self.assertIn("android.listing_copy", missing({"listing_copy": "self"})["added"])
+        self.assertEqual(["listing_copy"], missing({"listing_copy": "draft"})["kept_unchanged"])
+
     def test_resume_has_no_listing_check_when_the_person_writes_it(self):
         text = self.resume_text("android", listing_copy="self")
         self.assertNotIn("掲載文の書き手", text)

@@ -42,7 +42,8 @@ class HousekeepingTests(StartTests):
         keys = {item["key"] for item in report["missing"]}
         self.assertIn("tester_plan", keys)
         self.assertNotIn("default_language", keys)
-        self.assertNotIn("listing_copy", keys)
+        # 「後で決める」は案件を止める値なので、決められるように聞き直す。
+        self.assertIn("listing_copy", keys)
         done = self.run_command("start", app=app, missing=True, finish=False, register=False,
                                 answers_json=json.dumps({"tester_plan": "others", "default_language": "en-US"}))["start_missing"]
         self.assertEqual(["default_language"], done["kept_unchanged"])

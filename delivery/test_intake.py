@@ -123,11 +123,12 @@ class IntakeTests(unittest.TestCase):
         self.settings.pop("regions")
         self.assertEqual(self.fields(self.register())["regions"]["state"], "missing")
 
-    def test_worldwide_plan_requires_concrete_store_regions_and_keeps_them_on_unrelated_edit(self):
+    def test_worldwide_plan_is_complete_and_names_where_the_store_regions_are_read(self):
         result = self.save({"regions": "worldwide"})
         self.assertEqual(self.fields(result["intake"])["regions"]["value"], "全世界")
         conditions = next(row for row in result["resume"]["checks"] if row["name"] == "conditions")
-        self.assertEqual(conditions["state"], "pending")
+        # 全世界という予定は、それだけで決まっている。約175か国の一覧を人が打つまで止めない。
+        self.assertEqual(conditions["state"], "pass")
         self.assertIn("公式ストア", conditions["message"])
         packet = self.call("approval-packet", action="submit", baseline=False)["approval_packet"]
         rows = [row for section in packet["sections"] for row in section["rows"] if row["label"] == "予定地域"]

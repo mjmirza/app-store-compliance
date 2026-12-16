@@ -1105,7 +1105,10 @@ def files(values):
         price = "free" if values.get("price_type") == "free" else paid_answer(values, "base_price")
         if price:
             asked["price"] = price
-        releases[f"release-{platform}-production.json"] = {**base, "track": "production", **asked,
+        releases[f"release-{platform}-production.json"] = {**base, "track": "production",
+                                                          # `start` は新規アプリ用なので初回。公開は、承認後に本人が行う
+                                                          # 手動を既定にし、確認リスト（intake）で変えられる。
+                                                          "first": True, "publication": "manual", **asked,
                                                           **regions.release_fields(values, platform, "production")}
         if platform == "android" and values.get("play_account") != "organization":
             releases["release-android-closed.json"] = {**base, "track": "closed",
@@ -1269,16 +1272,27 @@ RENAMED = {"public_pages": "pages_place", "public_pages_status": "pages_status",
 LISTS = {"categories": "apple_category", "distribution_countries": "distribution_countries"}
 
 
+# プロファイルのキーごとの「まだ決めていない・まだ終わっていない」値。案件を止める値なので、答えが決まったら
+# `start --app <ID> --missing` で進められるよう、未回答と同じに扱う。ここにない値（決まった答え）は上書きしない。
+OPEN_VALUES = {"public_pages": ("later", "undecided"), "public_pages_status": ("planned", "later", "undecided"),
+               "public_pages_connect": ("later", "undecided"), "contact_public": (PENDING,), "contact_private": (PENDING,),
+               "contact_ready": ("to_create", PENDING), "tester_plan": (PENDING,), "tester_emails": ("later", PENDING),
+               "listing_copy": ("later", PENDING)}
+
+
+def is_open(key, value):
+    return value in (None, "") or value in OPEN_VALUES.get(key, ())
+
+
 def _saved_answers(profile):
-    """プロファイルに保存済みの答えを、質問のキーで返す（質問ごとに最初に見つかった値）。"""
+    """プロファイルに保存済みの答えを、質問のキーで返す（質問ごとに最初に見つかった値）。まだ決めていない値は返さない。"""
     found = {}
     for target in profile["targets"].values():
         for key in SAME_KEY:
-            if target.get(key) not in (None, ""):
+            if not is_open(key, target.get(key)):
                 found.setdefault(key, target[key])
         for key, name in RENAMED.items():
-            # 「後で決める」（未回答も同じ値で保存される）は、まだ決めていないので聞き直す。
-            if target.get(key) and target[key] not in ("later", "undecided"):
+            if not is_open(key, target.get(key)):
                 found.setdefault(name, target[key])
         for key, name in LISTS.items():
             if target.get(key):
@@ -1329,6 +1343,10 @@ def apply_missing(profile, release, answers):
     unknown = answers.keys() - FIELDS.keys()
     if unknown:
         raise ValueError("表示された質問の項目だけを回答してください。")
+    # 答えに連動する質問（公開用の連絡先 → 審査用の連絡先など）も、同じ呼び出しで受け取る。
+    saved = _saved_answers(profile)
+    given = {**values, **{key: value for key, value in answers.items() if key in asked and isinstance(value, str)}}
+    asked |= {key for key in answers if key in TRACKED and key not in saved and applies(FIELDS[key], given)}
     kept = sorted(key for key in answers if key not in asked)
     fresh = {key: answers[key] for key in answers if key in asked}
     updated = json.loads(json.dumps(profile))
@@ -1361,7 +1379,7 @@ def apply_missing(profile, release, answers):
                     if name in fresh and name not in current.setdefault("declarations", {}):
                         current["declarations"][name] = answer
                         added.append(f"{platform}.declarations.{name}")
-            elif (key not in current or key in RENAMED and current[key] in ("later", "undecided")) and _source_key(key) in fresh:
+            elif is_open(key, current.get(key)) and _source_key(key) in fresh:
                 current[key] = value
                 added.append(f"{platform}.{key}")
     return updated, added, kept

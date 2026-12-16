@@ -1398,7 +1398,9 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding(
                 "testers", "blocked" if plan == "pending" else "pending",
                 "テスターが未定です（方針: " + {"self": "A 自分のアカウントだけ", "others": "B 知人・協力者も加える"}.get(plan, "未定") + "）。"
-                if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。"))
+                if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。",
+                # iOSの製品版はTestFlightの工程も持つが、テスターがいなくても審査には提出できる。
+                **({"category": "decision"} if release["track"] == "production" else {})))
     restriction = account_restriction(release, target)
     if restriction and restriction["state"] != "ok":
         state["checks"].append(finding("play_account", restriction["state"] if restriction["state"] == "blocked" else "pending",
@@ -1418,7 +1420,8 @@ def attach_workflow(db, target, release, state, keys=None):
                 "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
                 + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
     if release["track"] == "production" and "listing_copy" in target:
-        message = listing_copy.check_message(target)
+        audited = any(item["name"] == "metadata" and item["state"] == "pass" for item in state["checks"])
+        message = listing_copy.check_message(target, audited)
         if message:
             state["checks"].append(finding("listing_copy", message[0], message[1]))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
@@ -1569,13 +1572,17 @@ def snapshot(db, profile, release, *, rules=None, memo=None):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))
     terms_set = (registration_matches(release, target)
-                 and release.get("regions") and isinstance(release.get("price"), str)
+                 and (release.get("regions") or release.get("region_scope") == WORLDWIDE) and isinstance(release.get("price"), str)
                  and release["price"].strip() and release.get("publication")
                  and type(release.get("purchases")) is bool and type(release.get("first")) is bool)
-    if terms_set:
+    if terms_set and release.get("region_scope") == WORLDWIDE and not release.get("regions"):
+        # 予定は「全世界（除外を引く）」で決まっている。ストアが実際に選んでいる国は、読み戻しと送信直前の照合で確かめる。
+        conditions = ("配信条件を登録しました。全世界配信の予定です" + (f"（除外: {', '.join(release['region_excludes'])}）"
+                      if release.get("region_excludes") else "") + "。公式ストアで選ばれている国は、"
+                      + ("送信の直前にApp Store Connectから読み戻し、確認票に出します。" if release["platform"] != "android" else
+                         "Play Consoleで設定したあとに record-store-conditions で読み戻して照合します。"))
+    elif terms_set:
         conditions = "配信条件を登録しました。"
-    elif release.get("region_scope") == WORLDWIDE and not release.get("regions"):
-        conditions = "全世界配信を予定しています。公式ストアの配信対象地域を照合し、地域コードの一覧を登録してください。"
     else:
         conditions = "価格・地域・支援購入・公開方式・初回扱いを確定してください。"
     stages.append(finding("conditions", "pass" if terms_set else "pending", conditions))
