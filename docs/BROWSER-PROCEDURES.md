@@ -97,7 +97,7 @@ Read on the screen through browser use, and record what was seen:
 | Enrolling, paying, tax, identity checks | Money and identity |
 | Issuing and downloading an API key or signing key | The secret is shown once. The person saves it in the key folder and never pastes it into chat, a file in the repository, or a note |
 | Recruiting the 12 testers for a personal Play account | People, not screens |
-| Submitting for review and publishing | Only after `approval-packet` is previewed and the person approves that app and version |
+| Submitting for review and publishing | Only after `approval-packet` is previewed and the person approves that app and version. The App Store standing approval covers submission through the API only, never publishing |
 
 ## What the agent does through the browser
 

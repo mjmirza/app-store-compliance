@@ -53,6 +53,10 @@ AFTER_DRAFT = ("下書きを保存したら `python3 scripts/metadata-audit.py <
                "指摘が残るあいだは直してから、あなたが読んで確認します。")
 
 
+DRAFT_AUDITED = ("掲載文の下書きは掲載原稿の監査に合格しています。あなたの確認は、審査送信の確認票（approval-packet）で"
+                 "掲載文の全文を見て承認するときに行います。それまでは承認済みの掲載文として扱いません。")
+
+
 def decision(values):
     choice = values.get("listing_copy")
     return {"choice": "pending" if choice in (None, "", "pending") else choice,
@@ -95,11 +99,15 @@ def notes(values):
     return [text]
 
 
-def check_message(values):
-    """The resume message for the listing text, or None when the person writes it. Undecided is a stop; a draft is waiting."""
+def check_message(values, audited=False):
+    """The resume message for the listing text, or None when the person writes it. Undecided is a stop. A draft waits
+    until the listing audit passes; after that the person's reading is the submission approval, whose packet shows the
+    whole text, so the check does not stop the release a second time with nothing that could ever clear it."""
     chosen = decision(values)["choice"]
     if chosen in ("pending", "later"):
         return "blocked", "掲載文の書き手が未定です（下書きを作るか、自分で書くか）。ストアに掲載を入力する前に決めてください。"
+    if chosen == "draft" and audited:
+        return "pass", DRAFT_AUDITED
     if chosen == "draft":
         return "pending", ("掲載文は下書きを作る方針です。下書きはあなたが確認するまで承認済みにしません。条件: " + "。".join(RULES) + "。"
                            + AFTER_DRAFT + "ストアへの入力・公開は、あなたの承認のあとです。")

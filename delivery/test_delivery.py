@@ -320,8 +320,9 @@ class DeliveryTests(unittest.TestCase):
                     result = execute(folder, db, argparse.Namespace(command="draft", id="release"))
             self.assertEqual(["review_contact"], [item["item"] for item in result["skipped"]])
             (recorded,) = drafts()
-            self.assertEqual("verified", recorded["state"])
-            self.assertEqual({"skipped": ["review_contact"]}, json.loads(recorded["data"]))
+            # Without the review contact the draft is not finished, so it is offered again and never counted as done.
+            self.assertEqual("partial", recorded["state"])
+            self.assertEqual({"skipped": ["review_contact"], "required": ["review_contact"]}, json.loads(recorded["data"]))
 
     def test_test_rollout_preserves_availability_and_device_qa_history(self):
         with self.workspace() as (folder, db):
@@ -1368,7 +1369,8 @@ class DeliveryTests(unittest.TestCase):
             self.assertEqual(sync_apple_terms(adapter, release),
                              {"version_terms": "version_terms_verified", "price": "price_verified"})
             adapter.sync_version_terms.assert_called_with(release, None)
-            adapter.sync_free_price.assert_called_with(release, None)
+            # A free app without a chosen base territory is not stopped: there is no price to convert.
+            adapter.sync_free_price.assert_called_with(release, "USA")
             Path(folder, "apple_declarations.json").write_text(json.dumps({
                 "ageRating": {"gambling": False}, "usesNonExemptEncryption": False,
                 "baseTerritory": "JPN", "copyright": "2026 Fixture"}))

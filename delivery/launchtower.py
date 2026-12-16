@@ -31,6 +31,7 @@ from preflight import (TOOL_NEXT, auth_checks, build_inputs, build_outputs, buil
                        capacity_checks, device_choices, device_inventory, local_checks, probe_store, signing_inputs,
                        tool_checks)
 import privacy_text
+import standing
 import storestate
 import workspace_location
 from readback import device_readback, store_readback
@@ -490,6 +491,11 @@ def save_config(db, table, value):
     with db:
         db.execute(f"INSERT INTO {table} VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
                    (value["id"], encoded(value)))
+
+
+def saved_setting(db, identifier):
+    row = db.execute("SELECT data FROM settings WHERE id=?", (identifier,)).fetchone()
+    return json.loads(row["data"]) if row else None
 
 
 def profile_repo(db, release_id):
@@ -1191,6 +1197,9 @@ def archive_releases(folder, db, args):
                 db.execute(f"DELETE FROM store_states WHERE release=? AND item IN ({','.join('?' * len(VERSION_STATE_ITEMS))})",
                            (identifier, *VERSION_STATE_ITEMS))
                 db.execute("DELETE FROM releases WHERE id=?", (identifier,))
+                if not db.execute("SELECT 1 FROM releases WHERE json_extract(data,'$.app')=? AND json_extract(data,'$.platform')=?",
+                                  (release["app"], release["platform"])).fetchone():
+                    db.execute("DELETE FROM settings WHERE id=?", (standing.setting_id(release),))
         return {"archive": {"state": "deleted", "releases": ids}}
     changed = []
     with lock(folder / (rows[0]["app"] + ".lock")):
@@ -1398,7 +1407,9 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding(
                 "testers", "blocked" if plan == "pending" else "pending",
                 "テスターが未定です（方針: " + {"self": "A 自分のアカウントだけ", "others": "B 知人・協力者も加える"}.get(plan, "未定") + "）。"
-                if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。"))
+                if plan == "pending" else "テスターのメールアドレスがまだ集まっていません。ストア画面に入力する直前に本人から受け取ります（保存しません）。",
+                # iOSの製品版はTestFlightの工程も持つが、テスターがいなくても審査には提出できる。
+                **({"category": "decision"} if release["track"] == "production" else {})))
     restriction = account_restriction(release, target)
     if restriction and restriction["state"] != "ok":
         state["checks"].append(finding("play_account", restriction["state"] if restriction["state"] == "blocked" else "pending",
@@ -1418,7 +1429,8 @@ def attach_workflow(db, target, release, state, keys=None):
                 "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
                 + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
     if release["track"] == "production" and "listing_copy" in target:
-        message = listing_copy.check_message(target)
+        audited = any(item["name"] == "metadata" and item["state"] == "pass" for item in state["checks"])
+        message = listing_copy.check_message(target, audited)
         if message:
             state["checks"].append(finding("listing_copy", message[0], message[1]))
     if release["track"] == "production" and target.get("public_pages_status", "live") != "live":
@@ -1455,8 +1467,9 @@ def attach_workflow(db, target, release, state, keys=None):
         "api_ready": auth_checks(target, release)[0]["outcome"] == "credential_present",
         "upload_ready": (target.get("issuer_id") and target.get("transporter_key_id") and
                          (artifact.get("format") in {".ipa", ".pkg"})),
-        "listing_verified": bool(keys and any(row["digest"] == fingerprint([readback_scope(target), keys["metadata"], state.get("images", [])])
-                                                for row in history(db, release, "listing-draft"))),
+        "listing_verified": bool(keys and (draft := saved_listing_draft(db, target, release, keys, state.get("images", []))) is not None
+                                 # Encryption that needs documents is declared on the store's own screen, not through `draft`.
+                                 and not set(draft.get("required", ())) - {"export_compliance"}),
         "review_verified": bool(keys and any(row["digest"] == fingerprint([readback_scope(target), keys["storefront"]])
                                                for row in history(db, release, "review-draft"))),
         "local_draft_prepared": bool(keys and any(row["digest"] == fingerprint([keys, "test" if release["track"] != "production" else "production"])
@@ -1569,13 +1582,17 @@ def snapshot(db, profile, release, *, rules=None, memo=None):
         stages.append(observe(db, release, "build_preflight", keys["build_preflight"],
                               "アプリの配布設定を検査してください。"))
     terms_set = (registration_matches(release, target)
-                 and release.get("regions") and isinstance(release.get("price"), str)
+                 and (release.get("regions") or release.get("region_scope") == WORLDWIDE) and isinstance(release.get("price"), str)
                  and release["price"].strip() and release.get("publication")
                  and type(release.get("purchases")) is bool and type(release.get("first")) is bool)
-    if terms_set:
+    if terms_set and release.get("region_scope") == WORLDWIDE and not release.get("regions"):
+        # 予定は「全世界（除外を引く）」で決まっている。ストアが実際に選んでいる国は、読み戻しと送信直前の照合で確かめる。
+        conditions = ("配信条件を登録しました。全世界配信の予定です" + (f"（除外: {', '.join(release['region_excludes'])}）"
+                      if release.get("region_excludes") else "") + "。公式ストアで選ばれている国は、"
+                      + ("送信の直前にApp Store Connectから読み戻し、確認票に出します。" if release["platform"] != "android" else
+                         "Play Consoleで設定したあとに record-store-conditions で読み戻して照合します。"))
+    elif terms_set:
         conditions = "配信条件を登録しました。"
-    elif release.get("region_scope") == WORLDWIDE and not release.get("regions"):
-        conditions = "全世界配信を予定しています。公式ストアの配信対象地域を照合し、地域コードの一覧を登録してください。"
     else:
         conditions = "価格・地域・支援購入・公開方式・初回扱いを確定してください。"
     stages.append(finding("conditions", "pass" if terms_set else "pending", conditions))
@@ -2151,6 +2168,12 @@ def review_access(release, target):
     return {"required": True, "na": False}.get(answer)
 
 
+# What App Review needs on the draft. While one of these was not sent, the draft is not finished: it is offered again and
+# the version is not added to a review submission, where it could no longer be filled in.
+REQUIRED_DRAFT = ("review_contact", "review_signin", "age_rating", "export_compliance", "categories", "content_rights",
+                  "version_terms", "copyright", "price")
+
+
 def sync_apple_review(adapter, release, target):
     """Save the review contact and the review sign-in on the store draft, from the environment only.
     A value that was not handed over is named in `skipped` with the variables to set; no value is returned or stored."""
@@ -2159,7 +2182,10 @@ def sync_apple_review(adapter, release, target):
     try:
         contact = review_contact_from_env()
     except StoreError as error:
-        left.append(skipped("review_contact", f"{error} 変数: {'、'.join(REVIEW_CONTACT_ENV.values())}"))
+        if adapter.review_details_present(release, REVIEW_CONTACT_ENV) is True:
+            done["review_contact"] = "already_in_store"
+        else:
+            left.append(skipped("review_contact", f"{error} 変数: {'、'.join(REVIEW_CONTACT_ENV.values())}"))
     else:
         done["review_contact"] = adapter.sync_review_contact(release, contact)["state"]
     required = review_access(release, target)
@@ -2171,7 +2197,10 @@ def sync_apple_review(adapter, release, target):
         try:
             signin = review_signin_from_env()
         except StoreError as error:
-            left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
+            if adapter.review_details_present(release, REVIEW_SIGNIN_ENV, signin=True) is True:
+                done["review_signin"] = "already_in_store"
+            else:
+                left.append(skipped("review_signin", f"{error} 変数: {'、'.join(REVIEW_SIGNIN_ENV.values())}"))
         else:
             saved = adapter.sync_review_signin(release, True, signin)
             done["review_signin"] = saved["state"]
@@ -2215,6 +2244,9 @@ def sync_apple_info(adapter, release, target):
     return {**done, **({"skipped": left} if left else {})}
 
 
+FREE_BASE_TERRITORY = "USA"
+
+
 def sync_apple_terms(adapter, release, target=None):
     """Set the release method, copyright and price on the store draft. An existing price is never changed.
     The copyright is the one written in apple_declarations.json, otherwise this year and the holder asked in `start`.
@@ -2236,7 +2268,9 @@ def sync_apple_terms(adapter, release, target=None):
     price = str(release.get("price") or "").strip()
     territory = answers.get("baseTerritory") or (target or {}).get("base_territory")
     if price.lower() == "free":
-        done["price"] = adapter.sync_free_price(release, territory)["state"]
+        # A free app has no price to convert, so the base territory only has to be one Apple has. It is used only when the
+        # app has no price schedule yet.
+        done["price"] = adapter.sync_free_price(release, territory or FREE_BASE_TERRITORY)["state"]
     elif price and territory:
         from stores import StoreError
         try:
@@ -2313,9 +2347,47 @@ def record_rejection(db, release, guideline, note=""):
             "message": "" if found else "このリポジトリに該当するパターンはありません。Resolution Centerの文面に沿って対応してください。"}
 
 
+def standing_approval(db, target, release, grant=None, revoke=False):
+    """Show, grant or revoke the owner's standing approval. Granting needs the confirmation of the exact statement and
+    terms shown, so it cannot be given without having been displayed for the current terms."""
+    identifier = standing.setting_id(release)
+    saved = saved_setting(db, identifier)
+    if revoke:
+        if saved:
+            with db:
+                db.execute("DELETE FROM settings WHERE id=?", (identifier,))
+        return {"state": "revoked" if saved else "off", "app": release["app"], "platform": release["platform"]}
+    problem = standing.cannot_grant(target, release)
+    terms = standing.terms(target, release)
+    confirmation = fingerprint([identifier, standing.STATEMENT, terms])
+    if grant is not None:
+        if problem:
+            raise ValueError(problem)
+        if grant != confirmation:
+            raise ValueError("表示した文面と条件が、いまの内容と一致しません。表示し直して本人に確認してください。")
+        saved = {"id": identifier, "terms": terms, "statement": list(standing.STATEMENT), "granted_at": now()}
+        save_config(db, "settings", saved)
+    current = bool(saved and saved["terms"] == terms and not problem)
+    return {"state": "on" if current else "void" if saved else "off", "app": release["app"], "platform": release["platform"],
+            "statement": list(standing.STATEMENT), "terms": {standing.TERMS[key]: value for key, value in terms.items()},
+            **({"granted_at": saved["granted_at"]} if saved else {}),
+            **({"problem": problem} if problem else {"confirmation": confirmation} if not current else {})}
+
+
+def listing_draft_digest(target, keys, images):
+    return fingerprint([readback_scope(target), keys["metadata"], images])
+
+
+def saved_listing_draft(db, target, release, keys, images):
+    """The record of the last `draft` that saved the current listing, or None. `required` names what it could not send."""
+    digest_now = listing_draft_digest(target, keys, images)
+    row = next((row for row in history(db, release, "listing-draft") if row["digest"] == digest_now), None)
+    return json.loads(row["data"]) if row else None
+
+
 def submit_with_saved_approval(folder, db, release):
-    """Submit for review only when an approval saved earlier matches the current summary exactly.
-    It never saves an approval itself and never publishes."""
+    """Submit for review only when an approval saved earlier matches the current summary exactly, or when the owner's
+    standing approval covers it. It never saves an approval itself and never publishes."""
     try:
         result = execute(folder, db, argparse.Namespace(command="submit", id=release["id"], use_approval=True,
                                                         save_approval=None, approve=None), already_locked=True)
@@ -2328,6 +2400,11 @@ def submit_with_saved_approval(folder, db, release):
         row.update(confirmation=result["confirmation"], changed_inputs=result.get("changed_inputs", []),
                    message="保存済みの承認がないか、承認後に内容が変わりました。確認票(approval-packet)で内容を見て、"
                            "同じ内容を --save-approval で承認すると送信できます。")
+        if reasons := result.get("standing_refused"):
+            row["standing_refused"] = reasons
+            row["message"] = "事前承認では送信しませんでした（" + " ".join(reasons) + "）。" + row["message"]
+    elif result.get("authorized_by"):
+        row["authorized_by"] = result["authorized_by"]
     return row
 
 
@@ -2397,15 +2474,26 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
             sections.append(section("live_terms", "操作直前にストアで照合した配信地域・価格", rows))
         summary["approval_packet_sha256"] = fingerprint(comparable_sections(sections))
     confirmation = fingerprint(summary)
+    authorized_by = None
     if use_approval:
         approvals = history(db, release, "authorization-" + action)
-        if not approvals or approvals[0]["digest"] != confirmation:
+        matched = bool(approvals) and approvals[0]["digest"] == confirmation
+        # An approval of this exact version comes first; the standing one is looked at only without it.
+        saved = saved_setting(db, standing.setting_id(release)) if action == "submit" and target and not matched else None
+        refused = standing.refusals(
+            saved, target, release, state, remote, operation,
+            any(row["state"] == "closed_by_rejection" for row in history(db, release, action)),
+            saved_listing_draft(db, target, release, keys, state["images"])) if saved else []
+        if saved and not refused:
+            authorized_by = "standing_approval"
+        elif not matched:
             previous = json.loads(approvals[0]["data"]) if approvals else {}
             return {"state": "approval_changed" if approvals else "confirmation_required",
                     "confirmation": confirmation, "summary": summary,
                     "changes": changes_since(previous.get("sections"), sections),
-                    "changed_inputs": [key for key, value in summary.items() if value != previous.get("summary", {}).get(key)]}
-        approval = approvals[0]["digest"]
+                    "changed_inputs": [key for key, value in summary.items() if value != previous.get("summary", {}).get(key)],
+                    **({"standing_refused": refused} if refused else {})}
+        approval = confirmation
     if approval is None:
         return {"state": "confirmation_required", "confirmation": confirmation, "summary": summary}
     if approval != confirmation:
@@ -2413,6 +2501,11 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     if save_approval:
         save_operation(db, release, "authorization-" + action, confirmation, "approved", {"summary": summary, "sections": sections})
         return {"state": "approval_saved", "confirmation": confirmation, "summary": summary}
+    if authorized_by:
+        # Kept apart from the owner's own approvals, with what was sent, so it can be read afterwards.
+        save_operation(db, release, "standing-" + action, confirmation, "used",
+                       {"granted_at": saved["granted_at"], "summary": summary, "sections": sections})
+    by = {"authorized_by": authorized_by} if authorized_by else {}
     save_operation(db, release, action, confirmation, "running", summary)
     try:
         adapter.apply(action, remote, operation)
@@ -2423,8 +2516,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     observed = adapter.status(release)
     if adapter.reconciled(action, remote, observed, release, summary):
         save_operation(db, release, action, confirmation, "received", summary)
-        return {"state": "received", "remote": observed}
-    return {"state": "requested", "remote": observed}
+        return {"state": "received", "remote": observed, **by}
+    return {"state": "requested", "remote": observed, **by}
 
 
 def attest(db, profile, release, args):
@@ -3136,6 +3229,12 @@ def build_parser():
     observation.add_argument("--version")
     observation.add_argument("--build")
     observation.add_argument("--build-source", choices=("device", "tester", "store"))
+    standing_parser = commands.add_parser("standing-approval", help="版ごとの承認なしで審査へ送信する事前承認を表示・設定・取り消す"
+                                          "（App Storeの手動公開だけ。既定はオフ。公開は含まない）")
+    standing_parser.add_argument("id")
+    standing_choice = standing_parser.add_mutually_exclusive_group()
+    standing_choice.add_argument("--grant", metavar="CONFIRMATION", help="表示した文面と条件を本人が承認したあとに、その確認値で有効にする")
+    standing_choice.add_argument("--revoke", action="store_true", help="事前承認を取り消す")
     for name in ("check", "build", "prepare", "status", "store-status", "submit", "publish", "verify-publication",
                  "attest", "qa", "capture", "review-draft", "draft", "upload-build"):
         command = commands.add_parser(name)
@@ -3686,6 +3785,8 @@ def execute(folder, db, args, *, already_locked=False):
             return snapshot(db, profile, release)[0]
         if command == "build":
             return build(db, profile, release, folder)
+        if command == "standing-approval":
+            return {"standing_approval": standing_approval(db, target, release, args.grant, args.revoke)}
         if command == "attest":
             return attest(db, profile, release, args)
         if command == "verify-publication":
@@ -3757,6 +3858,10 @@ def execute(folder, db, args, *, already_locked=False):
             if existing:
                 if not known:
                     raise ValueError("同じ版・ビルド番号がストアにあります。公式画面で成果物を照合してください。")
+                if existing["attributes"].get("processingState") in ("FAILED", "INVALID"):
+                    save_operation(db, release, "upload-build", sha, "rejected", {"processing": existing["attributes"]["processingState"]})
+                    raise ValueError("Appleのビルド処理が失敗しました。届いたメールとApp Store Connectの表示で原因を直し、"
+                                     "ビルド番号を上げて作り直してください（待っても変わりません）。")
                 if existing["attributes"].get("processingState") != "VALID":
                     return {"state": "processing", "build": release["build"]}
                 if remote["build"] and remote["build"] != release["build"]:
@@ -3842,9 +3947,12 @@ def execute(folder, db, args, *, already_locked=False):
                     result.update(part)
                 if left:
                     result["skipped"] = left
+            required_left = [item["item"] for item in left if item["item"] in REQUIRED_DRAFT]
             # Recorded only once every part was saved and read back; what was not sent is kept beside it.
-            save_operation(db, release, "listing-draft", fingerprint([readback_scope(target), keys["metadata"], state["images"]]),
-                           "verified", {"skipped": [item["item"] for item in left]} if left else {})
+            save_operation(db, release, "listing-draft", listing_draft_digest(target, keys, state["images"]),
+                           "partial" if required_left else "verified",
+                           {**({"skipped": [item["item"] for item in left]} if left else {}),
+                            **({"required": required_left} if required_left else {})})
             return result
         if command == "review-draft":
             if release["platform"] == "android":

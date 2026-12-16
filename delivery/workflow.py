@@ -490,9 +490,12 @@ def draft_steps(release, state, receipt, phase):
                           "対象版の価格・地域・公開方法は登録済みです。",
                           "公式画面で版と設定を照合し、下書き内で反映・保存できる差分を読み戻す。公開や審査へ進むボタンは操作ごとの承認を確認する。"))
         tasks[-1]["surface"] = "console"
-    apple_draft = (not android and phase == "production" and settings["api_ready"]
-                   and receipt.get("source") != "console" and receipt.get("state") == "PREPARE_FOR_SUBMISSION")
-    if (apple_draft and settings.get("upload_ready") and not receipt.get("build")
+    apple_api = (not android and phase == "production" and settings["api_ready"] and receipt.get("source") != "console")
+    apple_draft = apple_api and receipt.get("state") == "PREPARE_FOR_SUBMISSION"
+    # 版の記録がまだない（registration_required）ときも出す。upload-build が版を作ってから投入するので、ここで隠すと
+    # 初回の版は誰も作らず、先へ進む手順が現れない。
+    if ((apple_draft or apple_api and receipt.get("state") == "registration_required")
+            and settings.get("upload_ready") and not receipt.get("build")
             and not open_checks & {"account", "account_setup", "artifact"}):
         tasks.append(step("upload_build", "署名済みの対象ビルドを投入・照合", "ai", "ready",
                           "対象成果物とAppleの版の下書きを確認しました。",
@@ -524,7 +527,7 @@ def draft_steps(release, state, receipt, phase):
                               "編集可能な掲載下書きとローカル原稿を確認しました。",
                               "原稿・画像を保存し、対象版の内容を読み戻す。", args=["draft", identifier]))
             tasks[-1]["impact"] = "対象版の掲載下書きを更新します。"
-        if open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW" and not settings.get("review_verified"):
+        if (listed or settings.get("listing_verified")) and open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW" and not settings.get("review_verified"):
             tasks.append(step("review_draft", "Appleの審査用下書きに追加", "ai", "ready",
                               "審査準備中の対象ビルドと提出前の根拠を照合しました。",
                               "審査用に追加し、下書き状態を読み戻す。", args=["review-draft", identifier]))
