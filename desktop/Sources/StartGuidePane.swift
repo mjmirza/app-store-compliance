@@ -35,9 +35,13 @@ struct StartGuideReport: Decodable, Sendable {
         var choicesFrom: String? = nil
         /// Rows entered one at a time (the in-app products).
         var builder: ProductBuilder? = nil
+        /// The chosen stores' rules for this ID or name, in Japanese, each with its official page.
+        var rules: [IdRule]? = nil
+        /// A rule says the answer cannot be changed once the store record exists.
+        var irreversible: Bool? = nil
 
         enum CodingKeys: String, CodingKey {
-            case key, title, hint, options, choices, multi, exclusive, builder
+            case key, title, hint, options, choices, multi, exclusive, builder, rules, irreversible
             case defaultValue = "default"
             case comingSoon = "coming_soon"
             case choiceHint = "choice_hint"
@@ -60,6 +64,14 @@ struct StartGuideReport: Decodable, Sendable {
             let names = StartGuideChoices.chosen(value).map { code in boxes.first { $0.value.caseInsensitiveCompare(code) == .orderedSame }?.label ?? code }
             return names.isEmpty ? nil : names.joined(separator: "、")
         }
+    }
+
+    struct IdRule: Decodable, Sendable, Identifiable {
+        var id: String { title }
+        let title: String
+        let message: String
+        let irreversible: Bool
+        let source_url: String
     }
 
     struct ProductBuilder: Decodable, Sendable {
@@ -417,6 +429,7 @@ struct StartGuidePane: View {
                 QuestionInput(question: question, allowsBlank: allowsBlank, answer: answer)
             }
             if question.key != "platforms" { Text(question.choiceHint ?? question.hint).font(.caption).foregroundStyle(Color.subtle) }
+            if let rules = question.rules, !rules.isEmpty { IdRulesBox(rules: rules, permanent: question.irreversible == true) }
         }
     }
 

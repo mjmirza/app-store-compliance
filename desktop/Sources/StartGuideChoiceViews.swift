@@ -105,3 +105,36 @@ struct QuestionInput: View {
         }
     }
 }
+
+/// The stores' rules for an ID or a name, right under its field. When a rule makes the answer permanent, a red line
+/// says so first: these are the answers that cannot be taken back once the app exists in the store.
+struct IdRulesBox: View {
+    let rules: [StartGuideReport.IdRule]
+    let permanent: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if permanent {
+                Label("ストアでアプリを作った後は変えられません。入力する前に、下のルールを読んでください。",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout.bold())
+                    .foregroundStyle(Color.danger)
+            }
+            ForEach(rules) { rule in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(rule.irreversible ? "\(rule.title)（変えられない）" : rule.title)
+                        .font(.caption.bold())
+                        .foregroundStyle(rule.irreversible ? Color.danger : Color.primary)
+                    Text(rule.message).font(.caption).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+                    if let page = URL(string: rule.source_url), page.scheme == "https" {
+                        Link("公式ページを開く", destination: page).font(.caption)
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).strokeBorder(permanent ? Color.danger : Color.subtle.opacity(0.4)))
+        .accessibilityElement(children: .contain)
+    }
+}

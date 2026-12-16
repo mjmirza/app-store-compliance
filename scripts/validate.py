@@ -709,7 +709,7 @@ def validate_id_rules():
         if did in seen_ids:
             errors.append(f"id rule '{did}' is listed twice")
         seen_ids.add(did)
-        for key in ("id", "family", "field", "status", "title", "requirement", "source_url"):
+        for key in ("id", "family", "field", "status", "title", "requirement", "title_ja", "requirement_ja", "source_url"):
             if not str(d.get(key) or "").strip():
                 errors.append(f"id rule '{did}' is missing {key}")
         if d.get("family") not in ("apple", "android"):
