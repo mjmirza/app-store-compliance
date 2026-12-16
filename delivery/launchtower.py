@@ -328,7 +328,7 @@ def profile_from(source):
 
 
 def release_from(source, profile, value):
-    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope region_excludes price purchases publication first test_plan update")
+    fields_only(value, "app platform version build track pack artifact artifact_pattern metadata regions region_scope region_excludes price purchases publication first test_plan update play_track")
     if value["app"] != profile["id"]:
         raise ValueError("配信設定のアプリが一致しません。")
     target = profile["targets"][value["platform"]]
@@ -336,6 +336,9 @@ def release_from(source, profile, value):
     track = token(value.get("track", "production"))
     if target["platform"] != "android" and track != "production":
         raise ValueError("Appleのストア配信案件はproductionを指定してください。")
+    if "play_track" in value and (track != "closed" or not isinstance(value["play_track"], str)
+                                  or not re.fullmatch(r"[^\s/?#%]{1,50}", value["play_track"])):
+        raise ValueError("play_track には、クローズドテストの版で、Play APIでのトラック名を指定してください。")
     for name in ("first", "purchases"):
         if name in value and type(value[name]) is not bool:
             raise ValueError("初回・支援購入には true または false を指定してください。")
@@ -1527,6 +1530,24 @@ def store_state_report(db, target, release):
     return storestate.report(db, release, app_scope, release_scope, store_state_inputs(release, None))
 
 
+# How long a reading of managed publishing is relied on. Launch Tower's own choice: anyone with access can turn it off.
+MANAGED_READING = timedelta(hours=24)
+
+
+def managed_publishing(db, target, release):
+    """True or False as last read from the Publishing overview, or None without a recent reading."""
+    row = next((row for row in store_state_report(db, target, release) if row["item"] == "managed_publishing"), None)
+    if not row or datetime.now(timezone.utc) - datetime.fromisoformat(row["observed_at"]) > MANAGED_READING:
+        return None
+    return row["value"] == "on"
+
+
+def play_production(target, release):
+    """Whether this version's production draft and submission go through the Play API. A first release never does."""
+    return bool(release["platform"] == "android" and target.get("play_staging") and release["track"] == "production"
+                and release.get("first") is False)
+
+
 def record_store_state(db, target, release, args):
     """Take one item that was read back from the store's own screen into the ledger, with the console URL it came from.
     Declarations go to the existing store conditions and the version state to the store readbacks, so `resume` reads
@@ -1554,6 +1575,8 @@ def record_store_state(db, target, release, args):
         storestate.save(db, release, release_scope, item, value, console_source(args.source, target), note, "", now())
     else:
         source = console_source(args.source, target, app_required=True)
+        if item == "managed_publishing" and release["platform"] != "android":
+            raise ValueError("公開の管理はGoogle Playの版に記録します。")
         if item == "listing_text" and not store_state_inputs(release, None)["listing_text"]:
             raise ValueError("掲載文の読み戻しは、版に掲載文のフォルダ（metadata）を登録してから記録してください。"
                              "照合した手元の掲載文がないと、あとで掲載文を変えても記録が古くなったと分かりません。")
@@ -1716,7 +1739,8 @@ def attach_workflow(db, target, release, state, keys=None):
     state.update(readbacks=readbacks, store_conditions=conditions_report(release, conditions),
                  store_states=store_state_report(db, target, release),
                  intake=observed_intake(release, target, conditions), draft_settings={
-        "play_staging": bool(target.get("play_staging")), "play_edit_state": (
+        "play_staging": bool(target.get("play_staging")), "play_production": play_production(target, release),
+        "managed_publishing": managed_publishing(db, target, release), "play_edit_state": (
             edit[0]["state"] if edit_current else "changed" if edit else None),
         "api_ready": auth_checks(target, release)[0]["outcome"] == "credential_present",
         "upload_ready": (target.get("issuer_id") and target.get("transporter_key_id") and
@@ -2273,7 +2297,7 @@ def operation_statuses(db, release):
 
 def discard_play_edits(db, release, adapter, keep=None):
     """Throw away every uncommitted Play edit the ledger holds for the release except `keep` (a digest).
-    Launch Tower never commits an edit, so this never touches what is published. Returns how many were thrown away."""
+    These are staged only and were never committed, so this never touches what is published. Returns how many were thrown away."""
     gone = 0
     for row in history(db, release, "play-edit"):
         if row["digest"] == keep or row["state"] == "discarded":
@@ -2762,7 +2786,8 @@ RESEND_AFTER = timedelta(minutes=10)
 def submission_outcome(adapter, details, remote):
     """The store's own word on an earlier submit request, or None when the adapter has none."""
     read = getattr(adapter, "submission_outcome", None)
-    return read(details, remote["version_id"]) if read and remote.get("version_id") else None
+    # Google Play names a release by its track and has no version ID.
+    return read(details, remote.get("version_id")) if read and (remote.get("version_id") or remote.get("track")) else None
 
 
 def never_sent(row, details, remote, outcome):
@@ -2889,6 +2914,14 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         save_operation(db, release, "standing-" + action, confirmation, "used",
                        {"granted_at": saved["granted_at"], "summary": summary, "sections": sections})
     by = {"authorized_by": authorized_by} if authorized_by else {}
+    if hasattr(adapter, "committing"):
+        # Play keeps one open edit per user, and the submission builds its own.
+        discard_play_edits(db, release, adapter)
+
+        def committing(edit):
+            summary["edit"] = edit
+            save_operation(db, release, action, confirmation, "running", summary)
+        adapter.committing = committing
     save_operation(db, release, action, confirmation, "running", summary)
     if action == "submit":
         turn_fix(db, release, "recorded", "used")
@@ -3196,7 +3229,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                 local_issue = "準備後の状態を読み戻せません。配信設定とソースを確認してください。"
                 break
     if (advance and getattr(args, "submit", False) and phase == "production" and local_issue is None
-            and platform in ("ios", "macos")):
+            and (platform in ("ios", "macos") or play_production(target, release))):
         progress.append(submit_with_saved_approval(folder, db, release))
         try:
             state, keys = snapshot(db, profile, release)
@@ -3514,6 +3547,9 @@ def build_parser():
     local.add_argument("app", help="アプリID（プロファイルのid）")
     local.add_argument("--values-json", help="自動で決まらない項目を対象ストアごとに指定（例 '{\"android\": {\"gradle_task\": \":app:bundleRelease\"}}'）")
     local.add_argument("--certificate-of", type=Path, help="署名済みAABの証明書のSHA-256を表示するだけで、登録はしない")
+    api = commands.add_parser("play-api", help="Google Playの下書きと更新版の審査送信をPlay APIで行うかを、登録済みアプリに設定する")
+    api.add_argument("app", help="アプリID（プロファイルのid）")
+    api.add_argument("--set", choices=("on", "off"), help="省略すると現在の設定だけ表示")
     kind = commands.add_parser("play-account", help="Google Playの開発者アカウントの種類（個人・組織）を登録済みアプリに足し、組織限定の申告との突き合わせを表示する")
     kind.add_argument("app", help="アプリID（プロファイルのid）")
     kind.add_argument("--set", choices=("none", "organization", "personal"), help="種類を保存する。省略すると現在の登録と判定だけ表示")
@@ -3832,6 +3868,18 @@ def execute(folder, db, args, *, already_locked=False):
                                      "regulated": declared, "assessment": play_account.assess(target.get("play_account"), declared),
                                      "note": "申告の回答はプロファイルの初期回答です。版ごとの回答は `resume <ID>` と `play-script <ID>` が照合します。",
                                      "source": play_account.PAGE}}
+    if command == "play-api":
+        with lock(folder / (args.app + ".lock")):
+            profile = fetch(db, "profiles", args.app)
+            target = profile["targets"].get("android")
+            if not target:
+                raise ValueError("このアプリにはAndroidの対象がありません。")
+            if args.set:
+                target["play_staging"] = args.set == "on"
+                save_config(db, "profiles", profile)
+            return {"play_api": {"app": args.app, "enabled": bool(target.get("play_staging")),
+                                 "note": "オンにすると、テストの下書きと、公開済みアプリの更新版の下書き・審査送信をPlay APIで行います。"
+                                         "審査送信には版ごとの本人の承認が必要です。初回の公開はPlay Consoleで行います。"}}
     if command == "fix-plan":
         if bool(args.id) == bool(args.repo):
             raise ValueError("対象版のIDか --repo のどちらか一つを指定してください。")
@@ -4214,8 +4262,9 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("--discard-edit はGoogle Playの版で使います。")
             gone = discard_play_edits(db, release, Google(target))
             return {"state": "edits_discarded", "discarded": gone,
-                    "note": "未確定の編集だけを捨てました。Launch Towerは編集をcommitしないため、公開中の内容は変わりません。"}
-        if command == "draft" and android and (not target.get("play_staging") or release["track"] == "production"):
+                    "note": "未確定の編集だけを捨てました。公開中の内容は変わりません。"}
+        if command == "draft" and android and (
+                not target.get("play_staging") or release["track"] == "production" and not play_production(target, release)):
             require_ready(state, {item["name"] for item in state["checks"]} - {"screenshots", "metadata"})
             return {"state": "console_required", "console": state["console"], "images": state["images"],
                     "metadata": release["metadata"], "bundle": target["bundle"], "track": release["track"],
@@ -4311,7 +4360,9 @@ def execute(folder, db, args, *, already_locked=False):
                     return created
 
                 edit = json.loads(mine["data"])["edit"] if mine else opened()
-                contact, left = play_contact()
+                # What a production edit holds is what gets approved and sent. Contact details are never stored, so an
+                # approval cannot cover them: on production they are changed on Play Console.
+                contact, left = play_contact() if release["track"] != "production" else (None, [])
                 try:
                     result = adapter.stage_edit(edit, release, state["images"], target["locales"], artifact, contact)
                 except StoreError as error:
@@ -4356,6 +4407,10 @@ def execute(folder, db, args, *, already_locked=False):
             result = adapter.review_draft(remote, create=True)
             save_operation(db, release, "review-draft", fingerprint([readback_scope(target), keys["storefront"]]), "verified", {})
             return {"draft": result}
+        if command == "submit" and play_production(target, release):
+            adapter.plan(release, state["images"], target["locales"],
+                         next((item.get("sha256") for item in state["checks"] if item["name"] == "artifact"), None),
+                         managed_publishing(db, target, release))
         deferred = getattr(args, "save_approval", None)
         return dispatch_store(db, release, command, adapter, state, keys, deferred or getattr(args, "approve", None), target,
                               save_approval=bool(deferred), use_approval=getattr(args, "use_approval", False))

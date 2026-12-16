@@ -1019,8 +1019,10 @@ def play_listing(metadata, locale):
     return {field: (folder / (name + ".txt")).read_text().strip() for field, name in files.items()}
 
 
-def play_track_name(track):
-    return "qa" if track == "internal" else track
+def play_track_name(release):
+    """The track's name in the Play API. A closed track made in Play Console has a name of its own (`play_track`); without
+    one the closed track Play Console starts with is meant."""
+    return release.get("play_track") or {"internal": "qa", "closed": "alpha"}.get(release["track"], release["track"])
 
 
 PLAY_IMAGE_TYPES = {"phone": "phoneScreenshots", "tablet-7": "sevenInchScreenshots",
@@ -1102,7 +1104,16 @@ def play_safety_labels(metadata):
     return text, {"rows": len(rows) - 1, "answered": answered}
 
 
+PLAY_SENT = {"RELEASE_LIFECYCLE_STATE_IN_REVIEW", "RELEASE_LIFECYCLE_STATE_APPROVED_NOT_PUBLISHED",
+             "RELEASE_LIFECYCLE_STATE_PUBLISHED"}
+PLAY_UNSENT = {"not_observed", "RELEASE_LIFECYCLE_STATE_DRAFT", "RELEASE_LIFECYCLE_STATE_NOT_SENT_FOR_REVIEW"}
+
+
 class Google:
+    # Set before a submission: what to send (`plan`), and who is told the edit's ID just before it is committed.
+    content = None
+    committing = None
+
     def __init__(self, target):
         if target.get("store_id") != target["bundle"] or not target.get("provider"):
             raise StoreError("Play Consoleのアカウントとアプリの登録を照合してください。")
@@ -1110,7 +1121,7 @@ class Google:
         self.app = target["bundle"]
 
     def status(self, release):
-        track = play_track_name(release["track"])
+        track = play_track_name(release)
         result = self.client.request(f"/androidpublisher/v3/applications/{self.app}/tracks/{track}/releases")
         versions = []
         track_builds = set()
@@ -1135,7 +1146,7 @@ class Google:
         return f"/androidpublisher/v3/applications/{self.app}/edits"
 
     def discard_edit(self, edit):
-        """Throw an uncommitted edit away. Launch Tower never commits an edit, so nothing it held was published.
+        """Throw an uncommitted edit away, so nothing it held was published.
         An edit Play no longer has (expired, or replaced) is already gone."""
         if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
             raise StoreError("台帳の編集IDを確認できません。")
@@ -1164,7 +1175,10 @@ class Google:
         self.client.request(f"/androidpublisher/v3/applications/{self.app}/dataSafety", "POST", {"safetyLabels": labels})
         return {"state": "sent_not_read_back"}
 
-    def stage_edit(self, edit, release, images, locales, artifact_sha, contact=None):
+    def stage_edit(self, edit, release, images, locales, artifact_sha, contact=None, *, send=False):
+        """Put the release on the edit and read it back. `send` makes it the track's live release once the edit is
+        committed; without it the release is a draft. A production edit takes the pack's pictures in place of the ones
+        the listing has, because the pack is what the person approves."""
         from builds import digest
 
         notes = play_release_notes(release["metadata"], locales)
@@ -1183,7 +1197,13 @@ class Google:
         for locale in locales:
             listing = play_listing(release["metadata"], locale)
             url = f"{base}/listings/{locale}"
-            self.client.request(url, "PUT", {**listing, "language": locale})
+            try:
+                video = self.client.request(url).get("video")
+            except StoreError as exc:
+                if exc.status != 404:
+                    raise
+                video = None
+            self.client.request(url, "PUT", {**listing, "language": locale, **({"video": video} if video else {})})
             result = self.client.request(url)
             if any(result.get(key) != value for key, value in listing.items()):
                 raise StoreError("Playから読み戻した原稿が一致しません。")
@@ -1194,6 +1214,9 @@ class Google:
                 endpoint = f"{base}/listings/{locale}/{image_type}"
                 previous = [row.get("sha256", "").lower() for row in self.client.request(endpoint).get("images", [])]
                 hashes = [row["sha256"] for row in expected]
+                if previous != hashes[:len(previous)] and release["track"] == "production":
+                    self.client.request(endpoint, "DELETE")
+                    previous = []
                 if previous != hashes[:len(previous)]:
                     raise StoreError("Playの掲載枠に異なる画像があります。差分をPlay Consoleで確認してください。")
                 for image in expected[len(previous):]:
@@ -1205,10 +1228,16 @@ class Google:
                 observed = [row.get("sha256", "").lower() for row in self.client.request(endpoint).get("images", [])]
                 if observed != hashes:
                     raise StoreError("Playから読み戻した画像または掲載順が一致しません。")
-        track = play_track_name(release["track"])
+        track = play_track_name(release)
         endpoint = f"{base}/tracks/{track}"
-        value = self.client.request(endpoint)
-        drafts = value.get("releases", [])
+        try:
+            value = self.client.request(endpoint)
+        except StoreError as exc:
+            if exc.status != 404:
+                raise
+            names = "、".join(row["track"] for row in self.client.request(f"{base}/tracks").get("tracks", []))
+            raise StoreError(f"Playにトラック {track} がありません。あるトラック: {names or 'なし'}。"
+                             "版の play_track に対象のトラック名を登録してください。") from None
         expected = {"versionCodes": [release["build"]], "name": release["version"], "status": "draft"}
         written = {**expected, **({"releaseNotes": notes} if notes else {})}
 
@@ -1218,23 +1247,92 @@ class Google:
                                                     for item in row.get("releaseNotes", [])}
                          == {item["language"]: item["text"] for item in notes}))
 
-        # Our own draft of this build may be rewritten to carry the release notes; any other release is left alone.
-        if not drafts or (len(drafts) == 1 and same(drafts[0]) and not same(drafts[0], True)):
-            self.client.request(endpoint, "PUT", {"track": track, "releases": [written]})
-        result = self.client.request(endpoint)
-        rows = result.get("releases", [])
-        if result.get("track") != track or len(rows) != 1 or not same(rows[0]):
+        # Our own draft of this build may be rewritten. The release that is live stays beside a draft and is replaced when
+        # this one is sent. Anything else (another draft, a staged or halted rollout) is the person's and is left alone.
+        others = [row for row in value.get("releases", []) if not same(row)]
+        if any(row.get("status") != "completed" or release["build"] in row.get("versionCodes", []) for row in others):
             raise StoreError("Playのトラックに別の配信があります。Play Consoleで差分を確認してください。")
-        if not same(rows[0], True):
+        if send and (len(others) > 1 or any(len(row.get("versionCodes", [])) > 1 for row in others)):
+            raise StoreError("公開中の配信に複数のビルドが入っています。残すものを選ぶため、Play Consoleで配信してください。")
+        if send:
+            expected["status"] = written["status"] = "completed"
+        if not any(same(row, True) for row in value.get("releases", [])):
+            self.client.request(endpoint, "PUT", {"track": track, "releases": [written, *([] if send else others)]})
+        result = self.client.request(endpoint)
+        mine = [row for row in result.get("releases", []) if same(row)]
+        rest = [(row.get("versionCodes"), row.get("status")) for row in result.get("releases", []) if not same(row)]
+        before = [(row.get("versionCodes"), row.get("status")) for row in others]
+        if result.get("track") != track or len(mine) != 1 or (rest != before if not send else any(row not in before for row in rest)):
+            raise StoreError("Playのトラックに別の配信があります。Play Consoleで差分を確認してください。")
+        if not same(mine[0], True):
             raise StoreError("Playから読み戻したリリースノートが一致しません。")
         saved = self.sync_contact(edit, contact)
         self.client.request(base + ":validate", "POST")
         return {"state": "uncommitted_edit_verified", "edit": edit, "track": release["track"], "versionCode": release["build"],
                 "release_notes": [item["language"] for item in notes], "contact": saved}
 
+    def plan(self, release, images, locales, artifact_sha, managed):
+        """What `apply` sends, and whether managed publishing was read as on (None: not read lately)."""
+        self.content = {"release": release, "images": images, "locales": locales, "artifact_sha": artifact_sha}
+        self.managed = managed
+
     def describe(self, action, release, remote):
+        if action == "submit" and self.content and release["track"] == "production" and release.get("first") is False:
+            if remote["state"] not in PLAY_UNSENT:
+                raise StoreError(f"Google Playの対象版は {remote['state']} です。審査中・差し戻し・公開済みの版は、Play Consoleで確認してください。")
+            if remote["state"] == "not_observed" and not remote.get("other_builds"):
+                raise StoreError("製品版トラックに公開中の配信がありません。初回の公開はPlay Consoleで行ってください。")
+            if release.get("publication") not in ("manual", "automatic"):
+                raise StoreError("審査通過後の公開方法を登録してください。")
+            if release["publication"] == "manual" and not self.managed:
+                raise StoreError(
+                    "公開方法は手動ですが、公開の管理（Managed publishing）がオンだと確認できていません。オフのまま送ると、審査の承認後に自動で公開されます。"
+                    "Play ConsoleのPublishing overviewで確かめ、record-store-state <ID> managed_publishing --value on で記録してください（24時間有効）。")
+            return {"play_release": {"track": play_track_name(release), "status": "completed",
+                                     "replaces": remote.get("other_builds", [])},
+                    "after_review": "承認後に本人がPlay Consoleで公開します（公開の管理がオンの間）。" if release["publication"] == "manual"
+                                    else "承認後に自動で公開されます（公開の管理がオンなら、本人の公開を待ちます）。",
+                    "also_sent": "Play Consoleで保存済み・未送信の変更も、一緒に審査へ送られることがあります。"}
         if action == "submit" and release.get("first"):
             detail = "初回審査の承認後は自動公開される可能性があります。公開条件も併せて確認してください。"
         else:
             detail = "Publishing overviewで対象版と、同時に送信される変更の範囲を確認してください。"
         raise StoreError("Play Consoleでの操作が必要です。" + detail)
+
+    def apply(self, action, remote, operation):
+        """Build a new edit from the approved content, read it back, then commit it. Until the commit nothing has been sent,
+        so a failure before it is never an unknown outcome."""
+        try:
+            edit = self.new_edit()
+            if not isinstance(edit, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", edit):
+                raise StoreError("Playが返した編集IDを確認できません。")
+            self.stage_edit(edit, **self.content, send=True)
+        except StoreError as exc:
+            raise StoreError(f"{exc} 審査には送っていません。", status=exc.status) from None
+        if self.committing:
+            self.committing(edit)
+        try:
+            self.client.request(f"{self.edits}/{edit}:commit", "POST", params={"changesInReviewBehavior": "ERROR_IF_IN_REVIEW"})
+        except StoreError as exc:
+            if exc.uncertain or exc.status != 400:
+                raise
+            raise StoreError("Google Playが送信を受け付けませんでした。審査中の変更があるか、差し戻しのあとでPlay Consoleからの送信が必要な状態です。"
+                             "Publishing overviewで確認してください。", status=400) from None
+
+    def reconciled(self, action, before, remote, release, operation):
+        return (action == "submit" and before.get("app") == remote.get("app") and remote.get("versionCode") == release["build"]
+                and remote.get("state") in PLAY_SENT and before.get("state") not in PLAY_SENT)
+
+    def submission_outcome(self, operation, _version_id=None):
+        """`draft` while the edit of an earlier request is still open, so it was not committed. An edit Play no longer has
+        was committed, or dropped: that cannot be told apart here, so the answer is None."""
+        edit = operation.get("edit")
+        if not edit:
+            return "draft"
+        try:
+            self.client.request(f"{self.edits}/{edit}")
+        except StoreError as exc:
+            if exc.status in (400, 404):
+                return None
+            raise
+        return "draft"

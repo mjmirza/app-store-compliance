@@ -383,6 +383,14 @@ def production_steps(release, state, receipt):
         return [step("store_readback", "対象版のストア状態を確認", "ai", "ready", "ローカルの確認項目が揃っています。",
                      "公式画面または対象ストアの読み取り照会で、保存済みの版・ビルドを照合する。",
                      args=["resume", identifier, "--phase", "production", "--store"]), *followups]
+    draft = state.get("draft_settings") or {}
+    if draft.get("play_production") and remote_state in {"not_observed", "RELEASE_LIFECYCLE_STATE_DRAFT", *SUBMISSION_READY}:
+        if release.get("publication") == "manual" and not draft.get("managed_publishing"):
+            return [step("managed_publishing", "公開の管理がオンかを確認", "operator", "waiting",
+                         "公開方法は手動です。公開の管理がオフのまま送ると、審査の承認後に自動で公開されます。",
+                         "Play ConsoleのPublishing overviewで読み、record-store-state の managed_publishing に on か off を記録する（24時間有効）。"),
+                    *followups]
+        return [publish_approval(identifier, "submit"), *followups]
     if not matches:
         return [step("store_build", "ストアの対象ビルドを照合", "operator", "blocked",
                      "最新のストア照会で対象ビルドを確認できません。",
@@ -510,17 +518,20 @@ def draft_steps(release, state, receipt, phase):
         tasks[-1]["impact"] = "対象版の成果物をApp Store Connectへ投入し、処理後に下書きへ紐づけます。"
     if open_checks & {"metadata", "screenshots"} or not {"metadata", "screenshots"} <= {check["name"] for check in state["checks"]}:
         return tasks
-    if android and not listed and (phase == "production" or not settings["play_staging"]) and not settings.get("local_draft_prepared"):
+    play_api = android and phase == "production" and settings.get("play_production")
+    if android and not listed and not play_api and (phase == "production" or not settings["play_staging"]) and not settings.get("local_draft_prepared"):
         tasks.append(step("local_draft", "Playの掲載下書きを照合", "ai", "ready",
                           "監査済みの掲載原稿と画像を表示できます。",
                           "ローカルの原稿と画像を確認する。", args=["draft", identifier]))
-    if android and phase == "test":
+    if android and phase == "test" or play_api and receipt.get("state") in {None, "not_observed", *SUBMISSION_READY}:
         edit = settings["play_edit_state"]
-        if edit == "validated":
+        if play_api and edit == "validated":
+            pass  # 送信のときに承認した内容で作り直すので、画面での保存はいらない。
+        elif edit == "validated":
             tasks.append(step("play_review_save", "Playのレビュー画面で下書きを保存", "operator", "waiting",
                               "Play APIの編集中の内容を検証しました。公式画面への反映は未確認です。",
                               "公式画面の版と差分を確認する。編集画面で下書きを整えた場合は「次へ」のレビュー画面で下書きを保存し、審査未送信を読み戻す。"))
-        elif edit in ("changed", "opening"):
+        elif edit in ("changed", "opening") and not play_api:
             tasks.append(step("play_edit_reconcile", "既存のPlay編集を照合", "operator", "waiting",
                               "既存の編集と現在の案件設定が一致しないか、編集の開始結果が未確認です。",
                               "対象トラックと既存の変更を確認して再開する。"))

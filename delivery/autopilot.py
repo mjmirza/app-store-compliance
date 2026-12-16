@@ -297,6 +297,8 @@ HOW = {
     "public_pages": ("pages-draft {id} --out <フォルダ>", "ポリシーとサポートページの下書きを作り、本人が読んで承認してから公開する"),
     "review_feedback": ("", "App Store Connectの画面でApp Reviewのメッセージを読み、record-rejection <ID> --guideline <番号> で記録して直す。直したら "
                             "--fixed '直した内容' で記録し、go をやり直す。再提出には、この版の本人の承認が要る"),
+    "managed_publishing": ("", "Play ConsoleのPublishing overviewで公開の管理がオンか読み、record-store-state <ID> managed_publishing --value on（または off）"
+                               " --source <画面のURL> で記録する。オフなら、オンにしてよいかを本人に確かめる"),
     "distribution": ("", "ストア画面で対象トラックの配信を確かめ、record-test <ID> で記録する"),
 }
 PERSON_HOW = {
