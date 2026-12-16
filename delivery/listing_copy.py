@@ -5,6 +5,8 @@ and an optional tone. No listing text is stored here. A draft is never treated a
 and typing it into a store or publishing it still needs the person's approval. The limits mirror
 scripts/metadata-audit.py (a test keeps them equal); the rules mirror references/rules/metadata.md."""
 
+import re
+
 CHOICES = (("draft", "下書きを作ってもらう（根拠はアプリのREADME・ソース・既存資料のみ。事実と違う機能や未検証の主張は書かない）"),
            ("self", "自分で書く"))
 LANGUAGES = (("ja", "日本語のみ"), ("ja_en", "日本語と英語"))
@@ -49,6 +51,54 @@ RULES = ("価格・割引・順位（No.1、最高、人気など）を書かな
          "絵文字・全大文字・過度な記号の装飾を入れない",
          "根拠はアプリのREADME・ソース・既存資料だけにして、確認できない機能や効果を書かない",
          "他のストアの語（例 Google Playの文面にApp Store）を入れない")
+# What to write in each field, and where the operator says so. Launch Tower's own advice is marked.
+WRITE = {
+    "apple": (("name", "覚えやすく、綴りやすい名前。一般語だけにしない"),
+              ("subtitle", "誰の何を助けるアプリかを、名前にない言葉で1つ言い切る。検索に使われる"),
+              ("keywords", "利用者が検索しそうな言葉をカンマ区切り・空白なしで、100バイトをできるだけ使う。名前・サブタイトル・カテゴリにある語、"
+                           "複数形、「app」、他社のアプリ名は入れない。検索に使われる"),
+              ("description", "最初の1文で、誰のための何をするアプリかを言う（開かずに読めるのはここだけ）。短い段落のあとに、実際にある主な機能を箇条書きにする。"
+                              "検索のための語を並べない"),
+              ("promotional_text", "今伝えたいことを書く。審査なしで変えられ、検索には影響しない")),
+    "google": (("name", "ほかと区別でき、何のアプリか分かる名前"),
+               ("short_description", "中心になる機能と、このアプリならではの点を普通の言葉で。「今すぐダウンロード」などの呼びかけは入れない"),
+               ("description", "最初の数文で、誰のための何をするアプリかを言う。短い説明をそのまま繰り返さない。続けて、実際にある主な機能を箇条書きにする。"
+                               "語の羅列や繰り返し、ほかのアプリとの比較、出典のない利用者の声は入れない")),
+}
+WRITE_SOURCES = {"verified_on": "2026-12-16", "apple": ("https://developer.apple.com/app-store/product-page/",
+                                                       "https://developer.apple.com/app-store/search/"),
+                 "google": ("https://support.google.com/googleplay/android-developer/answer/13393723",
+                            "https://support.google.com/googleplay/android-developer/answer/9866151")}
+# Google asks for at least four phone screenshots of 1080 px or more before an app can be recommended (a game needs three).
+PLAY_PROMOTED = (4, 1080)
+FIELD_NAMES = {"name": "アプリ名", "subtitle": "サブタイトル", "keywords": "キーワード", "description": "説明",
+               "short_description": "短い説明", "promotional_text": "プロモーション用テキスト"}
+WEAK = re.compile(r"^\s*\[LOW\] BOTH-LISTING-WEAK\s+\((\w+), (.+)\)\n\s+(.+)$", re.M)
+
+
+def write_text(store):
+    return "。".join(f"{FIELD_NAMES[field]}: {text}" for field, text in WRITE[store])
+
+
+def weak_points(audit_output, store, images=()):
+    """What a passing listing still leaves on the table, from the audit's own output and the picture count. Advice only:
+    it never stops a release, and a weak point the app honestly cannot fill may stay."""
+    guide, rows = dict(WRITE[store]), {}
+    for field, locale, message in WEAK.findall(audit_output or ""):
+        rows.setdefault((locale, field), []).append(message)
+    points = [f"{locale} の{FIELD_NAMES.get(field, field)}（{'; '.join(messages)}）→ {guide.get(field, '')}"
+              for (locale, field), messages in rows.items()]
+    if store == "google":
+        count, side = PLAY_PROMOTED
+        phones = {}
+        for image in images:
+            if image["slot"] == "phone":
+                phones.setdefault(image["locale"], []).append(min(image["width"], image["height"]) >= side)
+        points += [f"{locale} のスマートフォン画像（{side}px以上が{sum(large)}枚）→ おすすめ枠の対象になるには{side}px以上が{count}枚以上（ゲームは3枚以上）要る"
+                   for locale, large in phones.items() if sum(large) < count]
+    return points
+
+
 AFTER_DRAFT = ("下書きを保存したら `python3 scripts/metadata-audit.py <メタデータのフォルダ> --platform google`（Appleは既定）を通し、"
                "指摘が残るあいだは直してから、あなたが読んで確認します。")
 
@@ -79,6 +129,7 @@ def summary(values):
     return {"choice": chosen["choice"], "languages": chosen["languages"] if chosen["choice"] == "draft" else None,
             "tone": chosen["tone"] if chosen["choice"] == "draft" else None,
             "rules": list(RULES) if chosen["choice"] == "draft" else [],
+            "write": {store: dict(WRITE[store]) for store in limits_for(values)} if chosen["choice"] == "draft" else {},
             "limits": limits_for(values) if chosen["choice"] == "draft" else {},
             "limit_units": {store: dict(UNITS[store]) for store in limits_for(values) if store in UNITS}
             if chosen["choice"] == "draft" else {},

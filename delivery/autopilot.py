@@ -294,6 +294,7 @@ HOW = {
     "declarations": ("suggest-answers {id}", "保存済みの申告をソースとストア画面に照らし、attest <ID> declarations で記録する。規約や宣誓への同意は本人が行う"),
     "checklist": ("", "docs/PRE-SUBMISSION-CHECKLIST.md を対象版で確かめ、attest <ID> checklist で記録する"),
     "storefront": ("", "ストアに保存された内容を読み戻し、attest <ID> storefront で記録する"),
+    "listing_strength": ("", "挙がった欄を、アプリの実際の機能だけを根拠に書き直す（事実でないことは足さない）。提出前に直す。送信の承認のあとに変えると、承認は取り直しになる"),
     "public_pages": ("pages-draft {id} --out <フォルダ>", "ポリシーとサポートページの下書きを作り、本人が読んで承認してから公開する"),
     "review_feedback": ("", "App Store Connectの画面でApp Reviewのメッセージを読み、record-rejection <ID> --guideline <番号> で記録して直す。直したら "
                             "--fixed '直した内容' で記録し、go をやり直す。再提出には、この版の本人の承認が要る"),

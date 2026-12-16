@@ -806,7 +806,8 @@ def procedures(values):
     chosen_listing = listing_copy.decision(values)["choice"]
     if chosen_listing == "draft":
         steps.append((BROWSER, "掲載文（アプリ名・短い説明・詳しい説明・新機能）の下書きを、アプリのREADME・ソース・既存資料だけを根拠に作る。"
-                      "守る条件: " + "。".join(listing_copy.RULES) + "。保存したら `scripts/metadata-audit.py` を通す", ""))
+                      "書く内容: " + " ".join(f"【{store}】{listing_copy.write_text(store)}。" for store in listing_copy.limits_for(values))
+                      + " 守る条件: " + "。".join(listing_copy.RULES) + "。保存したら `scripts/metadata-audit.py` を通す", ""))
         steps.append((PERSON, "掲載文の下書きを読んで確認する（確認するまで承認済みにしない。ストアへの入力・公開は、確認のあと）", ""))
     elif chosen_listing in ("later", "pending"):
         steps.append((PERSON, "掲載文を下書きにするか自分で書くかを決める（ストアの掲載を入力する前まで）", ""))
@@ -1170,7 +1171,9 @@ def listing_readme(values):
              "書いたら `resume <ID> --prepare` で監査します。空のままのファイルは監査で指摘されます。", ""]
     for platform in platforms_of(values):
         lines += [f"## {platform}（`{platform}/<言語>/`）", ""]
-        lines += [f"- `{name}.txt` {title}" for name, title in LISTING_FIELDS[family(platform)]]
+        guide = dict(listing_copy.WRITE["google" if platform == "android" else "apple"])
+        lines += [f"- `{name}.txt` {title}" + (f"。{guide[key]}" if (key := name.replace("full_", "")) in guide else "")
+                  for name, title in LISTING_FIELDS[family(platform)]]
         lines.append(f"- `{CAPTIONS_FILE}` スクリーンショットのキャプション（任意。`screenshot-compose` が使う。"
                      "画像番号ごとに headline と subtitle。書いていない言語は加工できず、機械翻訳では埋めない）")
         if platform == "android":

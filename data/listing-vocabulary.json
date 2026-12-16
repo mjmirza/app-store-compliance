@@ -38,6 +38,12 @@
       "status": "unverified",
       "source_url": "https://developer.apple.com/app-store/review/guidelines/",
       "source_note": "No store page read on 2026-12-13 names profanity in metadata. These words keep the existing APPLE-2.3-CURSE-WORD check and add Japanese; they state no store rule."
+    },
+    "apple-search": {
+      "title": "Discovery on the App Store and Mac App Store",
+      "source_url": "https://developer.apple.com/app-store/search/",
+      "verified_on": "2026-12-16",
+      "source_note": "Read on Apple's own page: trademarked terms used without authorization and competing app names are not to be used as keywords. The page names no apps; this list is Launch Tower's own selection and is far from complete."
     }
   },
   "groups": {
@@ -178,6 +184,44 @@
         "死ね",
         "ちくしょう"
       ]
+    },
+    "popular_apps": {
+      "sources": [
+        "apple-search"
+      ],
+      "fields": "keywords, Apple only, matched as a whole keyword",
+      "terms": [
+        "youtube",
+        "instagram",
+        "tiktok",
+        "facebook",
+        "whatsapp",
+        "snapchat",
+        "pinterest",
+        "telegram",
+        "discord",
+        "twitter",
+        "spotify",
+        "netflix",
+        "chatgpt",
+        "evernote",
+        "google maps",
+        "duolingo",
+        "paypay",
+        "ユーチューブ",
+        "インスタ",
+        "インスタグラム",
+        "ティックトック",
+        "フェイスブック",
+        "ツイッター",
+        "ピンタレスト",
+        "スポティファイ",
+        "ネットフリックス",
+        "メルカリ",
+        "クックパッド",
+        "グーグルマップ"
+      ],
+      "note": "Finding none proves nothing. A name that is also an everyday word (LINE, Notion) is left out."
     }
   }
 }

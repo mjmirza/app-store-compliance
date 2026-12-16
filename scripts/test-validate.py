@@ -811,7 +811,7 @@ def run_vocabulary(data):
 
 
 def vocabulary_data(**groups):
-    names = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+    names = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse", "popular_apps")
     data = {"version": "0", "sources": {"page": {"title": "Fixture", "source_url": "https://example.org/rules",
                                                  "verified_on": day(-1), "source_note": "Fixture"}},
             "groups": {n: {"sources": ["page"], "terms": ["word"]} for n in names}}

@@ -28,6 +28,11 @@ Counts such as "102 samples" or "5 languages" in a listing field or in a --claim
 BOTH-LISTING-COUNT-CLAIM findings. They are claims to check against the source by hand, never a verdict, and
 they never change the exit code.
 
+A directory audit also lists what makes a listing hard to find or to understand, as low BOTH-LISTING-WEAK findings: an
+empty subtitle or keyword field, a keyword field less than half used, a keyword already in the name or subtitle or
+repeated, another company's app name in the keywords, a short description, and a full description that opens with the
+short one. They are advice on the listing, not a rejection risk, and never change the exit code.
+
 Every locale folder is audited on its own and each finding names its locale. Then the locales of one listing
 are compared: a field that holds the same text as a locale of another language (en-US and ja, not en-US and en-GB)
 is listed as a low BOTH-LISTING-UNTRANSLATED finding on the later locale. The name, review notes, URLs and the
@@ -111,7 +116,7 @@ GOOGLE_ALIASES = dict(ALIASES, short_description="short_description")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VOCABULARY_FILE = os.path.join(ROOT, "data", "listing-vocabulary.json")
-VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse", "popular_apps")
 # Fields a person writes for review or that hold an address, not listing text a customer reads.
 NOT_LISTING_TEXT = {"review_notes", "contact_email", *URL_FIELDS}
 # Folders that hold dependencies, build output or tool state, never a pulled listing.
@@ -756,6 +761,70 @@ def audit_fields(fields, check_urls=False, platform="apple", require_listing=Fal
     return findings
 
 
+# Launch Tower's own guides, not store limits: under these a listing says too little to be found or understood. Both
+# stores show only the opening until the shopper taps, so the length is about having an opening and a feature list.
+THIN_DESCRIPTION = 200
+THIN_SHORT_DESCRIPTION = 20
+
+
+def keyword_list(text):
+    return [w for w in (part.strip() for part in re.split(r"[,\uff0c\u3001]", _norm_kw_text(nfkc(text)))) if w]
+
+
+def strength_findings(fields, apple=True):
+    """What keeps a complete listing from being found or understood, as low findings. Apple names the name, subtitle,
+    keywords and primary category as what search matches, asks not to repeat words between them, and calls the first
+    sentence of the description the most important (developer.apple.com/app-store/search/ and /product-page/). Google says
+    shoppers may read only the first sentences and asks not to repeat the short description
+    (support.google.com/googleplay/android-developer/answer/13393723). Read on 2026-12-16."""
+    findings = []
+
+    def weak(field, msg, fix):
+        add(findings, "low", "BOTH-LISTING-WEAK", field, msg, fix)
+
+    description = fields.get("description", "").strip()
+    if description and len(description) < THIN_DESCRIPTION:
+        weak("description", f"the description is only {len(description)} characters",
+             "Open with one sentence on who the app is for and what it does, then list the main features that exist in the app")
+    if not apple:
+        short = fields.get("short_description", "").strip()
+        if short and len(short) < THIN_SHORT_DESCRIPTION:
+            weak("short_description", f"the short description is only {len(short)} of 80 characters",
+                 "Say the core function and what is particular about this app in plain words")
+        if short and description.startswith(short):
+            weak("description", "the description opens with the short description again",
+                 "Open with something the short description does not already say")
+        return findings
+    subtitle = fields.get("subtitle", "").strip()
+    if not subtitle:
+        weak("subtitle", "the subtitle is empty, and App Store search reads it",
+             "Say what the app is for in up to 30 characters, with words the name does not use")
+    words = keyword_list(fields.get("keywords", ""))
+    if not words:
+        weak("keywords", "the keyword field is empty, and App Store search reads it",
+             "Add the words people would search for, separated by commas, up to 100 bytes")
+        return findings
+    size = len(fields["keywords"].strip().encode("utf-8"))
+    if size < FIELD_LIMITS["keywords"] // 2:
+        weak("keywords", f"the keyword field uses {size} of {FIELD_LIMITS['keywords']} bytes",
+             "Add other words people would search for that the name and subtitle do not hold")
+    repeated = sorted({w for w in words if words.count(w) > 1})
+    if repeated:
+        weak("keywords", f"keywords are listed twice ({', '.join(repeated)})", "Keep each keyword once")
+    # A language written without spaces has no word list to compare, so the keyword itself is looked for.
+    shown = _norm_kw_text(nfkc(fields.get("name", "") + "\n" + subtitle))
+    held = sorted({w for w in words if len(w) >= 2 and all(_char_script(c) == "CJK" for c in w if c.isalpha()) and w in shown})
+    if held:
+        weak("keywords", f"the name or subtitle already holds these keywords ({', '.join(held)})",
+             "Use the space for words the name and subtitle do not hold")
+    own = normalized(fields.get("name", ""))
+    others = [term for term in vocabulary()["popular_apps"] if term in words and term not in own]
+    if others:
+        weak("keywords", f"keywords name another company's app ({', '.join(others)})",
+             "Remove it. Apple names competing app names and trademarks used without permission as a common rejection reason")
+    return findings
+
+
 def _url_ok(u):
     from urllib.error import HTTPError
     from urllib.request import Request, urlopen
@@ -1168,6 +1237,8 @@ def main():
                 if claims:
                     add_claim_finding(unit, os.path.basename(path), claims, os.path.basename(path))
         unit.extend(untranslated.get(position, []))
+        if d:
+            unit.extend(strength_findings(fields, plat == "apple"))
         for f in unit:
             f["locale"] = label
             findings.append(f)

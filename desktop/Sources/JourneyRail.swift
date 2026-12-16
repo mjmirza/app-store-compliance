@@ -96,6 +96,7 @@ struct JourneyActivity: Equatable {
         }
         if ["resume", "preflight"].contains(command), arguments.contains("--store") { return "ストアの読み取り照会" }
         if command == "resume", arguments.contains(where: { $0.hasPrefix("--device") }) { return "端末の読み取り" }
+        if command == "go" { return arguments.contains("--to-store") ? "ストアの下書きまでの自動の作業" : "自動の作業" }
         if command == "approval-packet", arguments.contains("--baseline") { return "確認票の保存" }
         return [
             "list": "一覧の読み込み", "prepare": "点検・準備", "resume": "自動でできる作業", "preflight": "始める前の確認",

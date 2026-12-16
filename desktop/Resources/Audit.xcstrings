@@ -396,6 +396,28 @@
           }
         }
       }
+    },
+    "finding.BOTH-LISTING-WEAK.message": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この欄は、アプリを見つけてもらう、内容を分かってもらうための材料が足りない可能性があります（空欄、短すぎる説明、重なったキーワード、他社のアプリ名など）。審査で止まる指摘ではありません。"
+          }
+        }
+      }
+    },
+    "finding.BOTH-LISTING-WEAK.fix": {
+      "comment": "Mac版の掲載監査で示す理由・対処。原稿そのものの翻訳ではない。",
+      "localizations": {
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何ができるアプリか、誰のどんな困りごとに使うかを、アプリに実際にある機能だけで書いてください。キーワードは名前と重ねず、他社のアプリ名は外します。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

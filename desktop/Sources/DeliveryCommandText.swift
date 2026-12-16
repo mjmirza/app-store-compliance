@@ -14,6 +14,24 @@ enum DeliveryCommandText {
         ][action] ?? action
     }
 
+    /// 一覧の作業を、その場で押して進めるボタンの言葉。画面から進められない作業では nil。
+    /// 審査への送信と公開はここに入れない。確認票と本人の承認を通す。
+    static func runLabel(_ command: [String], category: String?) -> String? {
+        if command.first == "resume", command.contains("--store") { return "ストアの状態を確認" }
+        guard category == "runnable" else { return nil }
+        return ["qa": "登録したテストを実行", "draft": "下書きを作成・保存", "review-draft": "審査の下書きを用意",
+                "upload-build": "ビルドをアップロード"][command.first ?? ""]
+    }
+
+    /// 審査送信と公開の結果の文。ほかの操作や知らない状態では nil。
+    static func sendingResult(_ action: String, state: String?) -> String? {
+        let name = ["submit": "審査への送信", "publish": "公開の依頼"][action]
+        guard let name else { return nil }
+        return ["received": "\(name)を、ストアが受け付けました。",
+                "requested": "\(name)を依頼しました。ストアの受け付けはまだ確認できていません。「ストアの状態を確認」で確かめてください。",
+                "reconciliation_required": "前に受け付けた操作と、今のストアの状態が合いません。送り直さず、公式画面で確かめてください。"][state ?? ""]
+    }
+
     /// 履歴の状態の言葉。
     static func operationStatus(_ state: String) -> String {
         [
@@ -23,6 +41,87 @@ enum DeliveryCommandText {
             "approved": "承認を保存済み", "opening": "編集を開始中", "open": "編集中",
             "observed": "読み取り済み", "recorded": "記録済み", "checked": "確認済み",
         ][state] ?? state
+    }
+}
+
+/// `go` の結果。進めた後に何が残ったかを、担当ごとに短く伝える。
+struct GoReport: Decodable, Sendable {
+    struct Item: Decodable, Sendable {
+        let title: String
+        let optional: Bool?
+    }
+
+    struct Release: Decodable, Sendable {
+        let id: String
+        let progress: [Progress]?
+    }
+
+    struct Progress: Decodable, Sendable {
+        let outcome: String?
+        let message: String?
+        let log: String?
+    }
+
+    struct Unanswered: Decodable, Sendable {
+        let title: String
+    }
+
+    let releases: [Release]?
+    let left: [String: [Item]]?
+    let unanswered: [Unanswered]?
+    let build_held: String?
+
+    var log: String? { releases?.flatMap { $0.progress ?? [] }.compactMap(\.log).first }
+
+    /// 画面に出す文。CLIのコマンド名は出さない。
+    var summary: String {
+        var lines: [String] = []
+        let stopped = (releases ?? []).flatMap { $0.progress ?? [] }.filter { $0.outcome == "unconfirmed" }.compactMap(\.message)
+        var seen = Set<String>()
+        let reasons = stopped.filter { seen.insert($0).inserted }
+        lines.append(reasons.isEmpty ? "自動でできるところまで進めました。" : "自動で進めましたが、途中で止まった作業があります。")
+        lines += reasons.prefix(3).map { "・" + $0 }
+        if let build_held { lines.append(build_held) }
+        for (side, label) in [("person", "あなたの作業"), ("agent", "AIエージェントの作業"), ("store", "ストアの処理待ち")] {
+            let titles = (left?[side] ?? []).filter { $0.optional != true }.map(\.title)
+            guard !titles.isEmpty else { continue }
+            var known = Set<String>()
+            let names = titles.filter { known.insert($0).inserted }
+            lines.append("\(label) \(titles.count)件: " + names.prefix(5).joined(separator: "、") + (names.count > 5 ? "ほか" : ""))
+        }
+        if let unanswered, !unanswered.isEmpty {
+            lines.append("まだ答えていない質問 \(unanswered.count)件: 「詳細と操作」の「あとで答える質問に答える…」から答えます。")
+        }
+        return lines.joined(separator: "\n")
+    }
+}
+
+/// 自動で進める操作。ストアに書き込むほうは、押した後に範囲を示して確かめる。
+struct HandsFreeRun: Identifiable, Equatable, Sendable {
+    let app: String
+    let name: String
+    let toStore: Bool
+
+    var id: String { app }
+    var arguments: [String] { ["go", app] + (toStore ? ["--to-store"] : []) }
+    var title: String { "\(name)を、ストアの下書きまで進めますか？" }
+
+    /// `go --to-store` がすること。事前承認か保存済みの承認があれば審査へ送るので、必ず書く。
+    static let message = "このアプリの進行中の全バージョンについて、点検、ビルド、ビルドのアップロード、紹介文と画像の下書き保存を続けて行います。\n"
+        + "保存した承認か事前承認があるバージョンは、審査にも送ります。公開はしません。"
+
+    static func app(of release: String) -> String { String(release.split(separator: "/").first ?? "") }
+}
+
+/// ストアの処理や審査を待っている間の、自動の読み取り。
+enum StoreWatch {
+    /// 読み取りの間隔。
+    static let interval: Duration = .seconds(30 * 60)
+
+    /// 状態が変わったときの通知の文。変わっていなければ nil。
+    static func notice(app: String, version: String, before: String?, after: String?) -> String? {
+        guard let after, let before, before != after else { return nil }
+        return "\(app) \(version): \(after)"
     }
 }
 

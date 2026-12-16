@@ -1705,6 +1705,11 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding(
                 "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
                 + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
+    if release["track"] == "production":
+        for item in state["checks"]:
+            if item["name"] == "metadata" and item["state"] == "pass":
+                item["weak_points"] = listing_copy.weak_points(
+                    item.get("message"), "google" if target["platform"] == "android" else "apple", state["images"])
     if release["track"] == "production" and "listing_copy" in target:
         audited = any(item["name"] == "metadata" and item["state"] == "pass" for item in state["checks"])
         message = listing_copy.check_message(target, audited)
@@ -2925,14 +2930,14 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         elif not matched:
             previous = json.loads(approvals[0]["data"]) if approvals else {}
             return {"state": "approval_changed" if approvals else "confirmation_required",
-                    "confirmation": confirmation, "summary": summary,
+                    "confirmation": confirmation, "summary": summary, "sections": sections,
                     "changes": changes_since(approved_sections(previous["sections"]) if "sections" in previous else None,
                                              approved_sections(sections)),
                     "changed_inputs": [key for key, value in view.items() if value != previous.get("approved", {}).get(key)],
                     **({"standing_refused": refused} if refused else {})}
         approval = confirmation
     if approval is None:
-        return {"state": "confirmation_required", "confirmation": confirmation, "summary": summary}
+        return {"state": "confirmation_required", "confirmation": confirmation, "summary": summary, "sections": sections}
     if approval != confirmation:
         raise StoreError("確認後に内容が変わりました。対象版と差分を確認し直してください。")
     if save_approval:

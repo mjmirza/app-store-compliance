@@ -15,7 +15,7 @@ LAUNCHTOWER_SWIFT_JOBS=1 LAUNCHTOWER_DESKTOP_BUILD_DIR="$build" bash "$here/buil
 xcrun --sdk macosx swiftc -swift-version 6 -D LAUNCHTOWER_UI_CHECK -target "$(uname -m)-apple-macosx14.0" \
   -j 1 -module-cache-path "$build/ModuleCache" \
   "$here/Sources/SharedDeliveryView.swift" "$here/Sources/TestingPane.swift" "$here/Sources/ResumePane.swift" "$here/Sources/ReleaseIntakePane.swift" "$here/Sources/StartGuidePane.swift" "$here/Sources/StartGuideChoices.swift" "$here/Sources/StartGuideChoiceViews.swift" "$here/Sources/MissingQuestionsPane.swift" "$here/Sources/DeveloperToolsHelp.swift" "$here/Sources/StoreIdsPane.swift" "$here/Sources/LaunchTowerView.swift" "$here/Sources/JourneyRail.swift" "$here/Sources/ReleaseListModel.swift" "$here/Sources/ReleaseRow.swift" "$here/Sources/GlassSurface.swift" \
-  "$here/Sources/LaunchTowerBridge.swift" "$here/Sources/ThumbnailCache.swift" "$here/Sources/DeliveryCommandText.swift" \
+  "$here/Sources/LaunchTowerBridge.swift" "$here/Sources/ThumbnailCache.swift" "$here/Sources/DeliveryCommandText.swift" "$here/Sources/ReleaseNotice.swift" \
   "$here/Sources/ReleaseFlow.swift" "$here/Sources/DeliveryInputs.swift" "$here/Sources/DeliveryFlow.swift" \
   "$here/Sources/ArchiveInspection.swift" "$here/Sources/DeliveryAudit.swift" "$here/Sources/DeliveryStore.swift" \
   "$here/Tests/SharedDeliveryUIChecks.swift" -o "$bundle/Contents/MacOS/LaunchTower"
@@ -82,6 +82,41 @@ gate record-test "$id" participation --outcome pass --source tester --device 'An
 gate record-test "$id" availability --outcome blocked --source tester --device 'Android QA' --note 'アイテムが見つからない'
 gate record-test "$id" installation --outcome pass --source tester --device 'Android QA' --version 1.0.12 \
     --build 108 --build-source store --note 'Playから取得'
+
+# 画面から登録して自動の作業が始まることを確かめるため、登録の手前まで質問に答えた下書きを用意する。
+python3 - "$engine" "$workspace" "$app_repo" <<'PY'
+import json
+import subprocess
+import sys
+
+engine, workspace, repo = sys.argv[1:]
+values = {"platforms": "ios", "app_source": "existing", "name": "Second App", "bundle": "org.example.second",
+          "framework": "ci", "default_language": "ja", "locales": "ja", "sku": "second", "price_type": "free",
+          "purchases": "no", "version": "1.0", "build": "1", "bundle_confirm": "yes",
+          "apple_account": "have", "mac": "yes"}
+
+
+def start(*arguments):
+    output = subprocess.run([sys.executable, engine, "--workspace", workspace, "start", "--screen", *arguments],
+                            capture_output=True, text=True).stdout
+    answer = json.loads(output)
+    if "start" not in answer:
+        sys.exit(f"登録の下書きを用意できません: {answer.get('error')}")
+    return answer["start"]
+
+
+report = start("--quick", "--answers-json", json.dumps({"repo": repo}))
+for _ in range(20):
+    if report["state"] != "in_progress":
+        break
+    keys = [question["key"] for question in report["round"]["questions"]]
+    missing = [key for key in keys if key not in values]
+    if missing:
+        sys.exit(f"登録の質問に答えがありません: {missing}")
+    report = start("--answers-json", json.dumps({key: values[key] for key in keys}))
+if report["state"] != "ready":
+    sys.exit(f"登録の手前まで進みません: {report['state']}")
+PY
 
 LAUNCHTOWER_UI_STATE_ROOT="$state_root" bash "$here/run-ui-check.sh" "$bundle" "$workspace" python3 -c '
 from pathlib import Path

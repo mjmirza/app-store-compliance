@@ -188,7 +188,8 @@ struct StartGuideResponse: Decodable, Sendable {
 @MainActor
 struct StartGuidePane: View {
     let workspace: URL
-    let finished: () -> Void
+    /// 登録した版のIDを渡す。
+    let finished: ([String]) -> Void
     @State private var report: StartGuideReport?
     @State private var answers: [String: String] = [:]
     @State private var editing: Set<String> = []
@@ -218,7 +219,7 @@ struct StartGuidePane: View {
             HStack {
                 if busy { ProgressView().controlSize(.small).accessibilityLabel("処理中") }
                 Spacer()
-                Button("閉じる", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("閉じる", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction).launchTowerCheckID("release-sheet-close")
                 if let report { primary(report) }
             }
         }
@@ -257,11 +258,12 @@ struct StartGuidePane: View {
             Text("打ち上げ計画の設定ファイルを作りました").font(.headline)
             Text(folder).textSelection(.enabled).font(.callout)
             Text((report.files ?? []).joined(separator: "\n")).font(.callout).foregroundStyle(Color.subtle)
-            Text("内容を確認し、問題なければ「このMacに追加」を押します。ストアには何も送りません。")
+            Text("内容を確認し、問題なければ「このMacに追加して始める」を押します。続けて点検とビルドを自動で始めます。ストアには何も送りません。")
                 .font(.callout)
         } else if report.state == "registered" {
             Text("ロケットが発射台に立ちました").font(.headline)
             Text((report.releases ?? []).joined(separator: "\n")).textSelection(.enabled).font(.callout)
+            Text("点検とビルドを始めました。この画面を閉じると、進みぐあいが見えます。").font(.callout)
             if report.quick == true, !(report.deferred ?? []).isEmpty {
                 Text("後回しにした質問は、アプリの画面の「詳細と操作」→「登録内容」にある「あとで答える質問に答える…」から答えます。")
                     .font(.callout)
@@ -400,8 +402,10 @@ struct StartGuidePane: View {
             .disabled(busy || !StartGuideAnswers.blanked(answers, keys: (report.proposal ?? []).map(\.key)).isEmpty)
         case "ready":
             Button("設定ファイルを作る") { run(["--finish"]) }.buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
+                .launchTowerCheckID("guide-finish")
         case "files_ready":
-            Button("このMacに追加") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
+            Button("このMacに追加して始める") { run(["--register"]) }.buttonStyle(.borderedProminent).tint(.launchTowerFill).disabled(busy)
+                .launchTowerCheckID("guide-register")
         default:
             EmptyView()
         }
@@ -522,7 +526,7 @@ struct StartGuidePane: View {
                 report = value
                 answers = [:]
                 editing = []
-                if value.state == "registered" { finished() }
+                if value.state == "registered" { finished(value.releases ?? []) }
             } catch {
                 self.error = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: command)
             }

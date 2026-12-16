@@ -359,6 +359,47 @@ struct SharedDeliveryUIChecks {
         guard rows?.contains(where: {
             $0["label"] as? String == "価格" && $0["before"] as? [String] == ["JPY 400"] && $0["after"] as? [String] == ["free"]
         }) == true else { throw Failure(description: "確認票の変更前・変更後を読み戻せません") }
+        try await checkHandsFree(window, workspace: workspace)
+    }
+
+    /// 確認票から承認の画面へ進めることと、自動で進める操作が1回で実行されること。応答は合成で、ストアにもビルドにも触れない。
+    private static func checkHandsFree(_ window: NSWindow, workspace: URL) async throws {
+        func calls() throws -> [[String]] {
+            try String(contentsOf: workspace.appendingPathComponent("calls.jsonl"), encoding: .utf8)
+                .split(separator: "\n").map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        try Data(#"""
+        {"state":"confirmation_required","confirmation":"abc","summary":{"version":"1.0.12"},
+         "sections":[{"id":"release","title":"対象版","rows":[{"label":"版","value":"1.0.12"}]}]}
+        """#.utf8).write(to: workspace.appendingPathComponent("submit-fixture.json"))
+        try await click("packet-proceed", in: window)
+        let approval = try await anchor("approval-content")
+        guard approval.window === window.attachedSheet else { throw Failure(description: "承認の画面を開けません") }
+        guard try calls() == [["submit", ios]] else { throw Failure(description: "承認の前に送信が呼ばれました") }
+        try await closeSheet(window)
+        guard try calls() == [["submit", ios]] else { throw Failure(description: "「戻る」で送信が呼ばれました") }
+
+        try Data(#"""
+        {"go":{"state":"in_progress","app":"fixture","releases":[{"id":"fixture/ios/1.0.12/108/production","progress":[]}],
+         "left":{"person":[{"title":"契約の確認","optional":false}],"agent":[],"store":[]},"next":""}}
+        """#.utf8).write(to: workspace.appendingPathComponent("go-fixture.json"))
+        try await click("go-run", in: window)
+        _ = try await anchor("operation-message")
+        guard try calls().last == ["go", "fixture"] else { throw Failure(description: "自動で進める操作が実行されていません") }
+
+        // 登録すると、登録した版に移って自動の作業が始まる。
+        try await click("start-guide", in: window)
+        try await click("guide-finish", in: window)
+        try await click("guide-register", in: window)
+        for _ in 0..<200 where try calls().last == ["go", "fixture"] { try await Task.sleep(for: .milliseconds(100)) }
+        guard let started = try calls().last, started.count == 2, started[0] == "go", started[1] != "fixture" else {
+            throw Failure(description: "登録しても自動の作業が始まりません")
+        }
+        try await closeSheet(window)
+        _ = try await anchor("release-detail-\(started[1])/ios/1.0/1/production")
+        for name in ["submit-fixture.json", "go-fixture.json"] {
+            try FileManager.default.removeItem(at: workspace.appendingPathComponent(name))
+        }
     }
 
     private static func anchor(_ id: String) async throws -> NSView {
@@ -376,8 +417,13 @@ struct SharedDeliveryUIChecks {
             throw Failure(description: "UI項目が操作対象のウィンドウにありません \(id)")
         }
         // 発射台の下にある項目は、操作の前に表示範囲へ移す。
-        view.scrollToVisible(view.bounds)
-        try await Task.sleep(for: .milliseconds(200))
+        // 開いたばかりの項目は配置が動いている間に届かないことがあるので、見えるまで繰り返す。
+        for _ in 0..<15 {
+            view.scrollToVisible(view.bounds)
+            try await Task.sleep(for: .milliseconds(200))
+            let middle = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            if view.window?.contentView?.bounds.contains(middle) == true { break }
+        }
         let x = disclosure ? view.bounds.minX + 5 : view.bounds.midX
         let location = view.convert(NSPoint(x: x, y: view.bounds.midY), to: nil)
         let number = (window.attachedSheet ?? window).windowNumber

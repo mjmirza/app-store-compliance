@@ -67,6 +67,9 @@ def inspect_images(pack, platform, locales, default_locale, expected_slots):
         return [], ["素材パックを登録してください。"]
     play_rules = {**PLAY_FALLBACK, **play_sizes.load_rules()[0]}
     if platform == "android":
+        # The phone takes any count Google Play takes unless the target names one. Tablet pictures stay at none until the
+        # target names a count, because the draft sends them only then.
+        open_phone = "phone" not in expected_slots
         expected_slots = {**{slot: limits[0] for slot, limits in PLAY_COUNTS.items()}, **expected_slots}
     root = Path(pack).resolve()
     if not (root / MANIFEST).exists():
@@ -132,6 +135,10 @@ def inspect_images(pack, platform, locales, default_locale, expected_slots):
     for locale in locales:
         for slot, count in expected_slots.items():
             orders = sorted(order for lang, frame, order in seen if lang == locale and frame == slot)
-            if orders != list(range(1, count + 1)):
+            if platform == "android" and slot == "phone" and open_phone:
+                least, most = PLAY_COUNTS[slot]
+                if orders != list(range(1, len(orders) + 1)) or not least <= len(orders) <= most:
+                    problems.append(f"{locale} / {slot} の掲載順または枚数を確認してください（{least}〜{most} 枚）。")
+            elif orders != list(range(1, count + 1)):
                 problems.append(f"{locale} / {slot} の掲載順または枚数を確認してください（予定 {count} 枚）。")
     return sorted(images, key=lambda image: (image["locale"], image["slot"], image["order"])), problems

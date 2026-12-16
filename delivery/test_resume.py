@@ -632,6 +632,22 @@ class EvidenceScopeTests(unittest.TestCase):
             self.assertNotIn("rules_updated", self.states()[1]["checklist"])
         self.assertIn("rules_updated", self.states()[1]["checklist"])
 
+    def test_a_weak_but_passing_listing_is_offered_as_work_that_stops_nothing(self):
+        _, keys = snapshot(self.db, self.profile, self.release)
+        record(self.db, self.release, "metadata", keys["metadata"], "pass", {"message": (
+            "  [LOW] BOTH-LISTING-WEAK  (subtitle, ja)\n      the subtitle is empty\n      fix. Say what it is for\n"
+            "  [LOW] BOTH-LISTING-COUNT-CLAIM  (description, ja)\n      states counts\n")})
+        _, checks, state = self.states()
+        self.assertEqual("pass", checks["metadata"]["state"])
+        steps = state["workflow"]["phases"]["production"]
+        offered = next(item for item in steps if item["code"] == "listing_strength")
+        self.assertEqual(("decision", "waiting"), (offered["check_category"], offered["state"]))
+        self.assertIn("ja のサブタイトル（the subtitle is empty）→ 誰の何を", offered["reason"])
+        self.assertNotIn("counts", offered["reason"])
+        self.assertNotEqual("listing_strength", steps[0]["code"])
+        record(self.db, self.release, "metadata", keys["metadata"], "pass", {"message": "Clean."})
+        self.assertNotIn("listing_strength", [item["code"] for item in self.states()[2]["workflow"]["phases"]["production"]])
+
     def test_every_script_the_guard_calls_is_followed_by_the_audit(self):
         guard = (ROOT / "agent-os/hooks/launchtower-guard.sh").read_text()
         helpers = set(re.findall(r"resolve_helper ([\w-]+\.py)", guard))
