@@ -20,7 +20,7 @@ from pathlib import Path
 import appleauth
 import envnames
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
-from approval import changes_since, comparable_sections, packet_sections, section
+from approval import approved_sections, changes_since, comparable_sections, packet_sections, section
 from buildlog import BuildLog, secret_values
 from builds import (BuildStopped, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
@@ -2668,6 +2668,22 @@ def submit_with_saved_approval(folder, db, release):
     return row
 
 
+# The audits that follow the whole app tree. Each has to pass again before anything is sent, so an approval does not hang
+# on them: a README edit changes their keys and nothing of what is submitted.
+AUDIT_KEYS = {"source", "build_preflight", "finding_review"}
+
+
+def approved_view(db, release, action, summary, sections):
+    """What an approval is tied to: the summary without what a new reading or an audit of the same build changes."""
+    before = summary["before"]
+    return {**{key: value for key, value in summary.items() if key != "approval_packet_sha256"},
+            "before": {key: before.get(key) for key in ("app", "platform", "version_id", "build", "build_id", "release_type")},
+            "evidence": {key: value for key, value in summary["evidence"].items() if key not in AUDIT_KEYS},
+            "approved_packet_sha256": fingerprint(approved_sections(sections)),
+            # An approval ends with the submission it was for, even when nothing else changed after a rejection.
+            "returned": sum(row["state"] == "closed_by_rejection" for row in history(db, release, action))}
+
+
 # How long a request without an answer is left alone before the store's "not sent" is believed. Launch Tower's own margin:
 # Apple states no time. Sending again names the same review submission, so it cannot create a second one.
 RESEND_AFTER = timedelta(minutes=10)
@@ -2767,7 +2783,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
                          f"{item['start'] or '開始済み'} 〜 {item['end'] or '期限なし'}") for item in pricing["prices"])
             sections.append(section("live_terms", "操作直前にストアで照合した配信地域・価格", rows))
         summary["approval_packet_sha256"] = fingerprint(comparable_sections(sections))
-    confirmation = fingerprint(summary)
+    view = approved_view(db, release, action, summary, sections)
+    confirmation = fingerprint(view)
     authorized_by = None
     if use_approval:
         approvals = history(db, release, "authorization-" + action)
@@ -2784,8 +2801,9 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
             previous = json.loads(approvals[0]["data"]) if approvals else {}
             return {"state": "approval_changed" if approvals else "confirmation_required",
                     "confirmation": confirmation, "summary": summary,
-                    "changes": changes_since(previous.get("sections"), sections),
-                    "changed_inputs": [key for key, value in summary.items() if value != previous.get("summary", {}).get(key)],
+                    "changes": changes_since(approved_sections(previous["sections"]) if "sections" in previous else None,
+                                             approved_sections(sections)),
+                    "changed_inputs": [key for key, value in view.items() if value != previous.get("approved", {}).get(key)],
                     **({"standing_refused": refused} if refused else {})}
         approval = confirmation
     if approval is None:
@@ -2793,7 +2811,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     if approval != confirmation:
         raise StoreError("確認後に内容が変わりました。対象版と差分を確認し直してください。")
     if save_approval:
-        save_operation(db, release, "authorization-" + action, confirmation, "approved", {"summary": summary, "sections": sections})
+        save_operation(db, release, "authorization-" + action, confirmation, "approved",
+                       {"summary": summary, "sections": sections, "approved": view})
         return {"state": "approval_saved", "confirmation": confirmation, "summary": summary}
     if authorized_by:
         # Kept apart from the owner's own approvals, with what was sent, so it can be read afterwards.

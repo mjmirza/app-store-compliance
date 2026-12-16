@@ -18,6 +18,7 @@ import zipfile
 from assets import inspect_images
 from builds import android_identity, build_host, digest, file_identity, lock, packaged_privacy_manifests
 from jdk import JDK, resolve_jdk
+from approval import section
 from launchtower import (ROOT, audit, audit_metadata, contexts, database, dispatch_store, execute, guard_result, import_qa, migrate,
                        pack_digest, privacy_corrections, record, record_rejection, review_stage, review_watch,
                        save_config, snapshot, sync_apple_info, sync_apple_pack, sync_apple_review, sync_apple_terms)
@@ -555,16 +556,16 @@ class DeliveryTests(unittest.TestCase):
             state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track", "console")}
             state.update(checks=[], images=[])
             adapter = MockStore()
-            plan = dispatch_store(db, release, "submit", adapter, state, {"source": "v1"})
+            plan = dispatch_store(db, release, "submit", adapter, state, {"metadata": "v1"})
             self.assertEqual(adapter.calls, 0)
             with self.assertRaisesRegex(StoreError, "内容が変わりました"):
-                dispatch_store(db, release, "submit", adapter, state, {"source": "v2"}, plan["confirmation"])
+                dispatch_store(db, release, "submit", adapter, state, {"metadata": "v2"}, plan["confirmation"])
             self.assertEqual(adapter.calls, 0)
             adapter.error = StoreError("timeout", uncertain=True)
             with self.assertRaisesRegex(StoreError, "timeout"):
-                dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, plan["confirmation"])
+                dispatch_store(db, release, "submit", adapter, state, {"metadata": "v1"}, plan["confirmation"])
             with self.assertRaisesRegex(StoreError, "送信結果を確定できません"):
-                dispatch_store(db, release, "submit", adapter, state, {"source": "v1"}, plan["confirmation"])
+                dispatch_store(db, release, "submit", adapter, state, {"metadata": "v1"}, plan["confirmation"])
             self.assertEqual(adapter.calls, 1)
             adapter.remote["state"] = "in_review"
             dispatch_store(db, release, "store-status", adapter, state)
@@ -613,6 +614,35 @@ class DeliveryTests(unittest.TestCase):
             self.assertIn("regions", changed["changed_inputs"])
             self.assertEqual(adapter.calls, 0)
             self.assertEqual(dispatch_store(db, release, "submit", adapter, state, {}, use_approval=True)["state"], "requested")
+            self.assertEqual(adapter.calls, 1)
+
+    def test_saved_approval_survives_new_readings_and_audits_but_not_a_new_listing(self):
+        with self.workspace() as (_, db):
+            release = {"id": "fixture", "build": "1", "regions": ["JP"], "publication": "automatic"}
+            save_config(db, "releases", release)
+            state = {key: "fixture" for key in ("app", "platform", "bundle", "store_id", "version", "build", "track", "console")}
+            state.update(checks=[], images=[])
+
+            def packet(remote="PREPARE_FOR_SUBMISSION", declared="ads: no", device="1.0", suffix=""):
+                return [section("evidence", "", [("広告", declared + suffix), ("インストール情報 · phone", device), ("照会日時", remote)]),
+                        section("checks", "", [("qa", remote)]), section("store", "", [("ストアの記録", remote)])]
+
+            def send(keys, sections, **options):
+                with patch("launchtower.review_sections", return_value=sections):
+                    return dispatch_store(db, release, "submit", adapter, state, {"metadata": "m", **keys}, options.pop("approval", None),
+                                          {}, **options)
+            adapter = MockStore()
+            plan = send({"source": "v1"}, packet())
+            send({"source": "v1"}, packet(), approval=plan["confirmation"], save_approval=True)
+            for keys, sections in (({"metadata": "m2"}, packet()), ({"declarations": "d2"}, packet()), ({}, packet(declared="ads: yes"))):
+                self.assertEqual(send(keys, sections, use_approval=True)["state"], "approval_changed")
+            adapter.remote["state"] = "READY_FOR_REVIEW"
+            later = packet("READY_FOR_REVIEW", device="1.1", suffix=" · 再取得不可（前回確認値）")
+            self.assertEqual(send({"source": "v2", "build_preflight": "p2"}, later, use_approval=True)["state"], "received")
+            self.assertEqual(adapter.calls, 1)
+            # The approval ended with that submission: the same content needs another one after a rejection.
+            adapter.remote["state"] = "REJECTED"
+            self.assertEqual(send({"source": "v2"}, later, use_approval=True)["state"], "approval_changed")
             self.assertEqual(adapter.calls, 1)
 
     def test_saved_approval_is_void_after_the_review_pack_changes(self):
