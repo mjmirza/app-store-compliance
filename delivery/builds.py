@@ -327,7 +327,8 @@ def build_commands(profile, target):
         return [target["build_command"]]
     if kind == "xcode":
         return [
-            ["xcodebuild", "-project", target["project"], "-scheme", target["scheme"],
+            ["xcodebuild", *(["-workspace", target["workspace"]] if target.get("workspace") else ["-project", target["project"]]),
+             "-scheme", target["scheme"],
              "-configuration", "Release", "-destination", "generic/platform=" + ("macOS" if target["platform"] == "macos" else "iOS"),
              "-archivePath", target["archive"], "archive"],
             ["xcodebuild", "-exportArchive", "-archivePath", target["archive"],
@@ -389,6 +390,15 @@ def jdk_checked(jdk, tool, args):
                          "ツールと署名の設定を確認してください。別のJDKを使う場合は java_home を指定してください。") from None
 
 
+def aab_certificates(path, jdk):
+    """The SHA-256 of each certificate a fully signed AAB carries. Public information: no key or password is read."""
+    verified = jdk_checked(jdk, "jarsigner", ["-J-Duser.language=en", "-verify", str(path)]).lower()
+    if b"jar verified." not in verified or b"unsigned entries" in verified:
+        raise ValueError("AABの署名をすべてのエントリで確認できません。")
+    cert = jdk_checked(jdk, "keytool", ["-J-Duser.language=en", "-printcert", "-jarfile", str(path)])
+    return {value.decode().replace(":", "").lower() for value in re.findall(rb"SHA256:\s*([A-Fa-f0-9:]+)", cert)}
+
+
 def file_identity(path, target, jdk=None):
     """The identity of a signed artifact, read from the artifact itself. `jdk` is the JDK resolve_jdk would choose for
     the target, when the caller has already resolved it."""
@@ -408,12 +418,7 @@ def file_identity(path, target, jdk=None):
             if any(entry not in bundle.namelist() for entry in required):
                 raise ValueError("AABに必要な同梱ファイルがありません。")
         jdk = jdk or resolve_jdk(target)
-        verified = jdk_checked(jdk, "jarsigner", ["-J-Duser.language=en", "-verify", str(path)]).lower()
-        if b"jar verified." not in verified or b"unsigned entries" in verified:
-            raise ValueError("AABの署名をすべてのエントリで確認できません。")
-        cert = jdk_checked(jdk, "keytool", ["-J-Duser.language=en", "-printcert", "-jarfile", str(path)])
-        fingerprints = re.findall(rb"SHA256:\s*([A-Fa-f0-9:]+)", cert)
-        actual = {value.decode().replace(":", "").lower() for value in fingerprints}
+        actual = aab_certificates(path, jdk)
         if not expected or actual != {expected}:
             raise ValueError("AABのアップロード証明書が登録済みの指紋と一致しません。")
         tool = target.get("bundletool")

@@ -15,6 +15,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `build-settings <app>` fills what a local build needs from the app folder: the Xcode project or workspace, scheme, team and export options, or the Gradle task, and where the signed file is written. Registering and `go` run it. What the project does not settle (manual signing, product flavors, several app targets) is listed as open and never guessed.
 - An approval of one version survives what does not change the submission: a new store or device reading, a README edit, a repeated audit. It still ends when the build, listing, pictures, terms, declarations or the listing saved in the store change, and with each rejection. Approvals saved before this change have to be saved again.
 - App Store submissions recover without a dead end. A submit request whose answer was lost is settled from the store, and sent again under the same approval only when the store still holds it unsent after 10 minutes. `record-rejection <ID> --fixed` records what was changed after a rejection, and the version then goes back into the same review submission for a new approval. A rebuilt version takes the place of the rejected build.
 - `go <app folder>` registers an app from one sheet of recommended values and questions, runs the audits and the local build, and divides what is left between the agent, the person and the store. Answers about the person are recommended from the apps already registered. Stores are contacted only with `--to-store`, and submission still needs an approval.

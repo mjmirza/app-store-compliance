@@ -153,6 +153,8 @@ def build_inputs(target, release, repo):
         fields.extend(title for key, title in descriptions.items() if not target.get(key))
         if target.get("project") and not Path(target["project"]).is_dir():
             fields.append("存在するXcodeプロジェクト")
+        if target.get("workspace") and not Path(target["workspace"]).is_dir():
+            fields.append("存在するXcodeワークスペース")
         if target.get("export_options"):
             try:
                 options = plistlib.loads(Path(target["export_options"]).read_bytes())
