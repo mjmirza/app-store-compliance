@@ -194,6 +194,21 @@ class SyncTests(AssetTestCase):
         self.assertEqual(self.client.placed, ["image"])
         self.assertEqual(self.placement_writes(), ["/v1/appAssetLibraryPlacements"])
 
+    def test_the_group_is_read_from_the_picture_size_when_none_is_set(self):
+        self.sync(groups={})
+        self.assertEqual(self.client.placed, ["image"])
+
+    def test_an_unclear_group_is_never_guessed(self):
+        mappings = self.client.catalog["placementTypes"][0]["specMappings"]
+        mappings.append({"placementGroup": "OTHER", "specs": ["spec"]})
+        self.client.catalog["placementProfileGroups"].append({"groupId": "OTHER"})
+        with self.assertRaisesRegex(StoreError, "複数あります"):
+            self.sync(groups={})
+        self.client.catalog["imageSpecs"][0]["dimensions"]["minWidth"] = 11
+        with self.assertRaisesRegex(StoreError, "画像のサイズ"):
+            self.sync(groups={})
+        self.assertEqual([], self.client.writes())
+
     def test_second_run_places_nothing_again(self):
         self.client.state = "APPROVED"
         self.client.placed = ["image"]
@@ -208,7 +223,7 @@ class SyncTests(AssetTestCase):
         self.assertEqual(self.placement_writes(), [])
 
     def test_slot_mapping_must_match_the_images(self):
-        for images, groups in (([], {}), ([self.image], {}), ([self.image], {"tablet": "PHONE"}),
+        for images, groups in (([], {}), ([self.image], {"tablet": "PHONE"}),
                                ([self.image, {**self.image, "slot": "tablet"}], {"phone": "PHONE", "tablet": "PHONE"})):
             with self.subTest(groups=groups), self.assertRaisesRegex(StoreError, "配置グループ"):
                 self.sync(images, groups)

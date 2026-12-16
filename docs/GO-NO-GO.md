@@ -71,9 +71,9 @@ D1 failing alone is a **HOLD**, not a NO-GO.
 | # | Gate | Pass when |
 |---|---|---|
 | E1 | Packet | `approval-packet` for this version has been read by the person who submits. |
-| E2 | Approval | A per-app, per-version approval exists and matches the current content. Any change after approval, including a new build, voids it. |
+| E2 | Approval | A per-app, per-version approval exists and matches the current content. Any change after approval, including a new build, voids it. On the App Store, a standing approval the owner granted (`standing-approval <ID>` says `on`) also passes this gate, and E1 with it. |
 
-Submission and publication stay human decisions. An assistant can prepare and verify. It does not approve.
+Submission and publication stay human decisions. An assistant can prepare and verify. It does not approve, and it never grants the standing approval on its own.
 
 ## Decision rules
 

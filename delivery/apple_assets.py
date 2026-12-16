@@ -75,9 +75,37 @@ def upload(client, library, image):
     return identifier, attributes["specId"]
 
 
+def fitting(image, specs, image_specs):
+    """The specs of one placement group that this picture meets exactly."""
+    found = set()
+    for key in specs:
+        row = image_specs[key]
+        dim = row["dimensions"]
+        if ((dim["minWidth"], dim["minHeight"]) == (image["width"], image["height"])
+                and ".png" in row["fileExtensions"] and Path(image["path"]).stat().st_size <= row["maxFileSize"]):
+            found.add(key)
+    return found
+
+
+def chosen_groups(images, mappings, image_specs):
+    """The placement group of each slot, from the sizes of its pictures and Apple's current specs. Only a single fit is
+    taken: with none or several, the person's `placement_groups` in the profile decides."""
+    result = {}
+    for slot in dict.fromkeys(image["slot"] for image in images):
+        fits = sorted(group for group, specs in mappings.items()
+                      if all(fitting(image, specs, image_specs) for image in images if image["slot"] == slot))
+        if len(fits) != 1:
+            raise StoreError(f"掲載枠 {slot} に合うAppleの配置グループが複数あります（{'、'.join(fits)}）。プロファイルの placement_groups で指定してください。"
+                             if fits else f"掲載枠 {slot} の画像に合うAppleの配置グループがありません。画像のサイズを確認してください。")
+        result[slot] = fits[0]
+    if len(set(result.values())) != len(result):
+        raise StoreError("別の掲載枠が同じAppleの配置グループに当たります。プロファイルの placement_groups で指定してください。")
+    return result
+
+
 def sync(client, app, localizations, target, images):
     groups = target.get("placement_groups", {})
-    if not images or set(groups) != {image["slot"] for image in images} or len(set(groups.values())) != len(groups):
+    if not images or groups and (set(groups) != {image["slot"] for image in images} or len(set(groups.values())) != len(groups)):
         raise StoreError("Appleの掲載枠とAsset Libraryの配置グループを照合してください。")
     catalog = get_one(client.elements("/v1/appAssetLibraryRefData", {"filter[features]": "APP_STORE_VERSIONS"}),
                       "Appleの掲載仕様を取得できません。")["attributes"]
@@ -88,20 +116,17 @@ def sync(client, app, localizations, target, images):
                          if item.get("placementType", item.get("type")) == "APP_SCREENSHOT"),
                         "Appleのスクリーンショット枠の仕様を一意に取得できません。")
     mappings = {item.get("placementGroup", item.get("groupId")): set(item["specs"]) for item in placement["specMappings"]}
+    image_specs = {item["specId"]: item for item in catalog["imageSpecs"]}
+    if not groups:
+        groups = chosen_groups(images, {group: specs for group, specs in mappings.items() if not available or group in available},
+                               image_specs)
     if any(group not in mappings or (available and group not in available) for group in groups.values()):
         raise StoreError("Appleの現行仕様に存在しない掲載枠が含まれています。")
     expected = defaultdict(list)
-    image_specs = {item["specId"]: item for item in catalog["imageSpecs"]}
     plans = []
     for image in images:
         locale, group = image["locale"], groups[image["slot"]]
-        specs = set()
-        for key in mappings[group]:
-            row = image_specs[key]
-            dim = row["dimensions"]
-            if ((dim["minWidth"], dim["minHeight"]) == (image["width"], image["height"])
-                    and ".png" in row["fileExtensions"] and Path(image["path"]).stat().st_size <= row["maxFileSize"]):
-                specs.add(key)
+        specs = fitting(image, mappings[group], image_specs)
         if not specs:
             raise StoreError(f"Appleの掲載枠 {group} の画像仕様と一致しません。")
         plans.append((locale, group, image, specs))

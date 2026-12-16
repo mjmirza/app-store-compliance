@@ -527,7 +527,7 @@ def draft_steps(release, state, receipt, phase):
                               "編集可能な掲載下書きとローカル原稿を確認しました。",
                               "原稿・画像を保存し、対象版の内容を読み戻す。", args=["draft", identifier]))
             tasks[-1]["impact"] = "対象版の掲載下書きを更新します。"
-        if open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW" and not settings.get("review_verified"):
+        if (listed or settings.get("listing_verified")) and open_checks <= {"intake_production"} and receipt.get("build") == release["build"] and receipt.get("state") != "READY_FOR_REVIEW" and not settings.get("review_verified"):
             tasks.append(step("review_draft", "Appleの審査用下書きに追加", "ai", "ready",
                               "審査準備中の対象ビルドと提出前の根拠を照合しました。",
                               "審査用に追加し、下書き状態を読み戻す。", args=["review-draft", identifier]))

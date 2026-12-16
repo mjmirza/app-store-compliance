@@ -522,24 +522,32 @@ class Apple:
         localizations = self.localizations(remote["version_id"])
         changes = {}
         for locale in self.target["locales"]:
-            if locale not in localizations:
-                raise StoreError(f"App Store Connectで掲載言語 {locale} を登録してください。")
             folder = Path(release["metadata"]) / locale
             fields = {"description": "description", "keywords": "keywords", "support_url": "supportUrl",
                       "marketing_url": "marketingUrl", "promotional_text": "promotionalText", "release_notes": "whatsNew"}
             changes[locale] = {field: (folder / (file + ".txt")).read_text().strip()
                                for file, field in fields.items() if (folder / (file + ".txt")).is_file()}
-            if not {"description", "keywords", "supportUrl"} <= changes[locale].keys():
+            if not all(changes[locale].get(field) for field in ("description", "keywords", "supportUrl")):
                 raise StoreError(f"{locale} の説明文・キーワード・サポートURLの原稿を確認してください。")
+        # Languages are added only after every language's copy was found complete.
+        for locale in sorted(changes.keys() - localizations.keys()):
+            self.client.request("/v1/appStoreVersionLocalizations", "POST", object_data(
+                "appStoreVersionLocalizations",
+                attributes={"locale": locale, **{field: value for field, value in changes[locale].items() if value}},
+                relationships={"appStoreVersion": ref("appStoreVersions", remote["version_id"])}))
+        if changes.keys() - localizations.keys():
+            localizations = self.localizations(remote["version_id"])
+            if missing := sorted(changes.keys() - localizations.keys()):
+                raise StoreError(f"App Store Connectに追加した掲載言語を読み戻せません: {', '.join(missing)}")
         sync(self.client, self.app, {locale: row["id"] for locale, row in localizations.items()}, self.target, images)
         for locale, fields in changes.items():
             row = localizations[locale]
-            patch = {key: value for key, value in fields.items() if row["attributes"].get(key) != value}
+            patch = {key: value for key, value in fields.items() if (row["attributes"].get(key) or "") != value}
             if patch:
                 self.client.request(f"/v1/appStoreVersionLocalizations/{row['id']}", "PATCH",
                                     object_data("appStoreVersionLocalizations", id=row["id"], attributes=patch))
         actual = self.localizations(remote["version_id"])
-        if any(actual[locale]["attributes"].get(key) != value
+        if any((actual[locale]["attributes"].get(key) or "") != value
                for locale, fields in changes.items() for key, value in fields.items()):
             raise StoreError("App Store Connectから読み戻した掲載原稿が一致しません。")
         return {"state": "draft_verified", "localizations": sorted(changes), "screenshots": len(images)}
@@ -573,6 +581,14 @@ class Apple:
         if not actual or any(actual["attributes"].get(key) != value for key, value in attributes.items()):
             raise StoreError(f"App Store Connectから読み戻した{label}が一致しません。")
         return {"state": state}
+
+    def review_details_present(self, release, fields, signin=False):
+        """Whether these App Review fields already hold a value in the store (typed there by the person). Only that is
+        returned, never a value. The password is not asked for, so a sign-in is judged by the flag and the user name."""
+        wanted = [field for field in fields if field != "demoAccountPassword"] + (["demoAccountRequired"] if signin else [])
+        data = self.client.request(f"/v1/appStoreVersions/{self.require_draft(release)['version_id']}/appStoreReviewDetail",
+                                   params={"fields[appStoreReviewDetails]": ",".join(wanted)})["data"]
+        return bool(data) and all(data["attributes"].get(field) for field in wanted)
 
     def sync_review_contact(self, release, contact):
         return self.sync_review_details(release, contact, "review_contact_verified", "審査連絡先")
