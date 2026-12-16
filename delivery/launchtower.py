@@ -20,9 +20,9 @@ from pathlib import Path
 import appleauth
 import envnames
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
-from approval import changes_since, comparable_sections, packet_sections, section
+from approval import approved_sections, changes_since, comparable_sections, packet_sections, section
 from buildlog import BuildLog, secret_values
-from builds import (BuildStopped, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
+from builds import (BuildStopped, aab_certificates, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
                     manifest_digest, run, tree_digest)
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
@@ -95,6 +95,7 @@ pages = _LazyModule("pages")
 catalog = _LazyModule("products")
 guide = _LazyModule("start")
 autopilot = _LazyModule("autopilot")
+build_settings = _LazyModule("build_settings")
 dependencies = _LazyModule("dependencies")
 contacts = _LazyModule("contacts")
 source_version = _LazyModule("source_version")
@@ -226,7 +227,7 @@ def profile_from(source):
     if not profile["targets"] or profile["targets"].keys() - STORES.keys():
         raise ValueError("ストアの対象を登録してください。")
     for platform, target in profile["targets"].items():
-        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone distribution distribution_countries declarations sku categories copyright_holder base_territory products play_account")
+        fields_only(target, "bundle store_id provider auth_env team_id signer_sha256 build_method build_command preflight qa_command capture_command project workspace scheme archive export_options export_path gradle_task bundletool java_home required_entries slots locales placement_groups play_staging issuer_id transporter_key_id privacy_manifest_sources qa_required play_console_developer_id play_console_app_id default_language app_type price_type public_pages public_pages_status public_pages_connect tester_plan tester_count tester_emails contact_public contact_private contact_ready listing_copy listing_languages listing_tone distribution distribution_countries declarations sku categories copyright_holder base_territory products play_account")
         problem = bundle_problem(target["bundle"], [platform])
         if problem:
             raise ValueError(problem)
@@ -307,7 +308,7 @@ def profile_from(source):
             raise ValueError("Androidのjava_homeにはJDKのホームフォルダを指定してください。")
         if "signer_sha256" in target and not isinstance(target["signer_sha256"], str):
             raise ValueError("アップロード証明書のSHA-256は文字列で指定してください。")
-        for name in ("project", "archive", "export_options", "export_path", "bundletool", "java_home"):
+        for name in ("project", "workspace", "archive", "export_options", "export_path", "bundletool", "java_home"):
             if target.get(name):
                 target[name] = absolute(profile["repo"], str(Path(target[name]).expanduser()) if name == "java_home" else target[name])
         for group in target.get("placement_groups", {}).values():
@@ -1153,6 +1154,7 @@ def register_start(folder, db, draft):
     target_folder = folder / "starts" / app
     execute(folder, db, argparse.Namespace(command="register", file=target_folder / "profile.json"))
     ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"] for name in releases]
+    fill_build_settings(folder, db, app, account=True)
     save_config(db, "settings", {**draft, "registered": ids})
     return app, ids
 
@@ -1161,6 +1163,70 @@ def refuse_taken_id(db, folder, app, profile):
     if taken := internal_id_taken(db, folder, app, profile):
         raise ValueError(f"内部ID「{app}」は、{taken}が使っています。上書きしないよう止めました。"
                          "`start --id <別のID>` で別の内部IDを選んでから、もう一度実行してください（内部IDはストアには出ません。go でも --id が使えます）。")
+
+
+def save_targets(folder, db, app, profile, updated):
+    """Check an edited profile the way `register` does, then save it. Returns it with the releases carried over."""
+    check = folder / f".profile-{app}.json"
+    check.write_text(json.dumps({**updated, "targets": {
+        platform: {key: value for key, value in target.items() if key != "platform"}
+        for platform, target in updated["targets"].items()}}))
+    try:
+        updated = profile_from(check)
+    finally:
+        check.unlink(missing_ok=True)
+    return updated, replace_profile(db, app, profile, updated)
+
+
+def settings_by_hand(profile, values):
+    """Build settings a person or an agent decided, checked. {platform: {key: value}}"""
+    if not isinstance(values, dict) or not values or values.keys() - profile["targets"].keys():
+        raise ValueError("プロファイルにある対象ストア（ios・android・macos）ごとに値を指定してください。")
+    for platform, given in values.items():
+        allowed = build_settings.BY_HAND["android" if platform == "android" else "apple"]
+        if not isinstance(given, dict) or not given or given.keys() - set(allowed):
+            raise ValueError(f"{platform}に指定できる項目は {', '.join(allowed)} です。IDや証明書は store-ids で登録します。")
+        for key, value in given.items():
+            if not isinstance(value, str) or not value.strip() or len(value) > 400 or not value.isprintable():
+                raise ValueError("値の形式を確認してください。")
+            if key == "gradle_task" and not build_settings.TASK.match(value):
+                raise ValueError("gradle_task は :app:bundleRelease のような、AABを作るタスクを指定してください。")
+            if key in ("project", "workspace", "export_options") and not Path(absolute(profile["repo"], value)).exists():
+                raise ValueError(f"{key} の場所が見つかりません。")
+    return values
+
+
+def fill_build_settings(folder, db, app, *, account=False, given=None):
+    """Fill the build settings the project's own files settle, for a registered app, and say what is still open. A value
+    that is set is replaced only by one given here. Nothing is built."""
+    with lock(folder / (app + ".lock")):
+        profile = fetch(db, "profiles", app)
+        given = settings_by_hand(profile, given) if given is not None else {}
+        others = [(item["name"], target) for item in (json.loads(row["data"]) for row in db.execute("SELECT data FROM profiles ORDER BY id"))
+                  if item["id"] != app for target in item["targets"].values()]
+        updated, report, written = json.loads(json.dumps(profile)), {}, {}
+        before = {platform: build_settings.artifact_pattern(profile["repo"], target) for platform, target in profile["targets"].items()}
+        for platform, target in updated["targets"].items():
+            target.update(given.get(platform, {}))
+            found = build_settings.derive(profile["repo"], target, folder / "builds" / app / platform, others, account=account)
+            target.update(found["values"])
+            written.update(found["files"])
+            report[platform] = {"filled": [{"key": key, "value": value, "evidence": found["evidence"][key]}
+                                           for key, value in found["values"].items()], "open": found["open"]}
+        for path, data in written.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        if updated != profile:
+            updated, _ = save_targets(folder, db, app, profile, updated)
+        for row in list(db.execute("SELECT data FROM releases WHERE json_extract(data,'$.app')=?", (app,))):
+            release = json.loads(row["data"])
+            pattern = build_settings.artifact_pattern(updated["repo"], updated["targets"][release["platform"]])
+            current = release.get("artifact_pattern")
+            if pattern and current != pattern and (not current and not release.get("artifact") or current and current == before[release["platform"]]):
+                release["artifact_pattern"] = pattern
+                save_config(db, "releases", release)
+                report[release["platform"]].setdefault("artifact_pattern", pattern)
+        return report
 
 
 def find_registered(db, target):
@@ -1251,6 +1317,9 @@ def go_run(folder, db, args, profile):
     if not releases:
         raise ValueError("このアプリには、進められる版がありません。新しい版は update で登録してください。")
     to_store = bool(args.to_store)
+    settings = fill_build_settings(folder, db, profile["id"])
+    profile = fetch(db, "profiles", profile["id"])
+    releases = [fetch(db, "releases", release["id"]) for release in releases]
     rows, done, warnings, held, built = [], [], [], False, {}
     for release in releases:
         def run(**flags):
@@ -1291,6 +1360,7 @@ def go_run(folder, db, args, profile):
     return {"state": "in_progress" if rows else "unconfirmed", "app": profile["id"], "releases": done, "left": left,
             **({"unanswered": [{"key": item["key"], "title": item["title"]} for item in missing]} if missing else {}),
             **({"version_warnings": warnings} if warnings else {}),
+            **({"build_settings": settings} if any(item["filled"] or item["open"] for item in settings.values()) else {}),
             **({"build_held": "ソースか配布設定の指摘を直すまで、ビルドは後回しにしました。"} if held else {}),
             "store": "ストアの照会・ビルド投入・下書き反映のうち、進められるものを実行しました。結果は releases の progress にあります。審査送信は、本人の承認があるときだけです。" if to_store else
                      "ストアには接続していません。--to-store を付けると、ストアの照会・ビルド投入・下書き反映まで進め、本人の承認があれば審査へ送信します。",
@@ -2668,6 +2738,22 @@ def submit_with_saved_approval(folder, db, release):
     return row
 
 
+# The audits that follow the whole app tree. Each has to pass again before anything is sent, so an approval does not hang
+# on them: a README edit changes their keys and nothing of what is submitted.
+AUDIT_KEYS = {"source", "build_preflight", "finding_review"}
+
+
+def approved_view(db, release, action, summary, sections):
+    """What an approval is tied to: the summary without what a new reading or an audit of the same build changes."""
+    before = summary["before"]
+    return {**{key: value for key, value in summary.items() if key != "approval_packet_sha256"},
+            "before": {key: before.get(key) for key in ("app", "platform", "version_id", "build", "build_id", "release_type")},
+            "evidence": {key: value for key, value in summary["evidence"].items() if key not in AUDIT_KEYS},
+            "approved_packet_sha256": fingerprint(approved_sections(sections)),
+            # An approval ends with the submission it was for, even when nothing else changed after a rejection.
+            "returned": sum(row["state"] == "closed_by_rejection" for row in history(db, release, action))}
+
+
 # How long a request without an answer is left alone before the store's "not sent" is believed. Launch Tower's own margin:
 # Apple states no time. Sending again names the same review submission, so it cannot create a second one.
 RESEND_AFTER = timedelta(minutes=10)
@@ -2767,7 +2853,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
                          f"{item['start'] or '開始済み'} 〜 {item['end'] or '期限なし'}") for item in pricing["prices"])
             sections.append(section("live_terms", "操作直前にストアで照合した配信地域・価格", rows))
         summary["approval_packet_sha256"] = fingerprint(comparable_sections(sections))
-    confirmation = fingerprint(summary)
+    view = approved_view(db, release, action, summary, sections)
+    confirmation = fingerprint(view)
     authorized_by = None
     if use_approval:
         approvals = history(db, release, "authorization-" + action)
@@ -2784,8 +2871,9 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
             previous = json.loads(approvals[0]["data"]) if approvals else {}
             return {"state": "approval_changed" if approvals else "confirmation_required",
                     "confirmation": confirmation, "summary": summary,
-                    "changes": changes_since(previous.get("sections"), sections),
-                    "changed_inputs": [key for key, value in summary.items() if value != previous.get("summary", {}).get(key)],
+                    "changes": changes_since(approved_sections(previous["sections"]) if "sections" in previous else None,
+                                             approved_sections(sections)),
+                    "changed_inputs": [key for key, value in view.items() if value != previous.get("approved", {}).get(key)],
                     **({"standing_refused": refused} if refused else {})}
         approval = confirmation
     if approval is None:
@@ -2793,7 +2881,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
     if approval != confirmation:
         raise StoreError("確認後に内容が変わりました。対象版と差分を確認し直してください。")
     if save_approval:
-        save_operation(db, release, "authorization-" + action, confirmation, "approved", {"summary": summary, "sections": sections})
+        save_operation(db, release, "authorization-" + action, confirmation, "approved",
+                       {"summary": summary, "sections": sections, "approved": view})
         return {"state": "approval_saved", "confirmation": confirmation, "summary": summary}
     if authorized_by:
         # Kept apart from the owner's own approvals, with what was sent, so it can be read afterwards.
@@ -3225,6 +3314,7 @@ def adopt_update(folder, db, args):
             value["artifact_pattern"] = str(Path(profile["repo"]) / guide.COMMANDS[platform][1])
         source.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
         execute(folder, db, argparse.Namespace(command="release", file=source))
+    fill_build_settings(folder, db, app, account=not row)
     with lock(folder / (app + ".lock")):
         profile, release = fetch(db, "profiles", app), fetch(db, "releases", identifier)
         # The audits are part of starting an update, so an update can never proceed without them having been tried.
@@ -3420,6 +3510,10 @@ def build_parser():
     ids = commands.add_parser("store-ids", help="ストアにアプリを作った後に分かるIDを、登録済みのプロファイルへ足す（秘密情報は扱わない）")
     ids.add_argument("app", help="アプリID（プロファイルのid）")
     ids.add_argument("--values-json", help="対象ストアごとのIDをJSONで指定。省略すると不足項目と確認場所を表示")
+    local = commands.add_parser("build-settings", help="ビルドの設定をアプリのソースから読み取り、足りない分だけ登録する（ビルドはしない）")
+    local.add_argument("app", help="アプリID（プロファイルのid）")
+    local.add_argument("--values-json", help="自動で決まらない項目を対象ストアごとに指定（例 '{\"android\": {\"gradle_task\": \":app:bundleRelease\"}}'）")
+    local.add_argument("--certificate-of", type=Path, help="署名済みAABの証明書のSHA-256を表示するだけで、登録はしない")
     kind = commands.add_parser("play-account", help="Google Playの開発者アカウントの種類（個人・組織）を登録済みアプリに足し、組織限定の申告との突き合わせを表示する")
     kind.add_argument("app", help="アプリID（プロファイルのid）")
     kind.add_argument("--set", choices=("none", "organization", "personal"), help="種類を保存する。省略すると現在の登録と判定だけ表示")
@@ -3704,17 +3798,26 @@ def execute(folder, db, args, *, already_locked=False):
             except ValueError:
                 raise ValueError("値をJSONオブジェクトで指定してください。") from None
             updated = guide.apply_ids(profile, values)
-            check = folder / f".store-ids-{args.app}.json"
-            check.write_text(json.dumps({**updated, "targets": {
-                platform: {key: value for key, value in target.items() if key != "platform"}
-                for platform, target in updated["targets"].items()}}))
-            try:
-                updated = profile_from(check)
-            finally:
-                check.unlink(missing_ok=True)
-            carried = replace_profile(db, args.app, profile, updated)
+            updated, carried = save_targets(folder, db, args.app, profile, updated)
             return {"store_ids": {"app": args.app, "platforms": guide.id_guide(updated), "releases_updated": carried,
                                   "next": "`preflight <ID>` で、残りの不足項目を確認してください。"}}
+    if command == "build-settings":
+        if args.certificate_of:
+            target = fetch(db, "profiles", args.app)["targets"].get("android")
+            path = args.certificate_of.expanduser()
+            if not target or path.suffix != ".aab" or not path.is_file():
+                raise ValueError("Androidの対象があるアプリと、署名済みのAABを指定してください。")
+            found = sorted(aab_certificates(path, resolve_jdk(target)))
+            return {"certificate": {"sha256": found, "next": (
+                "この値を本人に見せ、自分のアップロード鍵のものだと確かめてから store-ids の signer_sha256 に登録してください。" if len(found) == 1
+                else "証明書を1つに決められません。登録せずに、署名の手順を確認してください。")}}
+        given = None
+        if args.values_json is not None:
+            try:
+                given = json.loads(args.values_json)
+            except ValueError:
+                raise ValueError("値をJSONオブジェクトで指定してください。") from None
+        return {"build_settings": fill_build_settings(folder, db, args.app, given=given)}
     if command == "play-account":
         with lock(folder / (args.app + ".lock")):
             profile = fetch(db, "profiles", args.app)

@@ -123,7 +123,7 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
         for label, entry in sorted(entries.items()):
             detail = f"{entry['value']}" + (f" · {entry['source']}" if entry.get("source") else "")
             if entry.get("unavailable_since"):
-                detail += " · 再取得不可（前回確認値）"
+                detail += UNAVAILABLE
                 attestations.append(("照会日時", entry["unavailable_since"]))
             attestations.append((label, detail))
             if entry.get("observed_at"):
@@ -169,6 +169,19 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
 
 def comparable_sections(sections):
     return [{**item, "rows": [row for row in item["rows"] if row["label"] != "照会日時"]} for item in sections]
+
+
+# What reading the store or a device again changes by itself. The release's own checks still have to pass when it is sent.
+REREAD_SECTIONS = {"store", "store_states", "checks"}
+REREAD_ROWS = ("インストール情報 · ", "起動中アプリ · ")
+UNAVAILABLE = " · 再取得不可（前回確認値）"
+
+
+def approved_sections(sections):
+    """The part of the packet an approval is tied to: what is sent, on which terms, and the evidence the person accepted."""
+    return [{**item, "rows": [{**row, "value": row["value"].removesuffix(UNAVAILABLE)} for row in item["rows"]
+                              if not row["label"].startswith(REREAD_ROWS)]}
+            for item in comparable_sections(sections) if item["id"] not in REREAD_SECTIONS]
 
 
 def changes_since(previous, current):

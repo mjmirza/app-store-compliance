@@ -217,9 +217,20 @@ This covers App Store submissions. Both paths are in `delivery/launchtower.py` (
 - App Review returned the version: read the message on the store's screen, record each number with `record-rejection <ID> --guideline <number>`, and fix the app or the listing. Then record what changed with `record-rejection <ID> --fixed '<what was changed>'`. Write only what was really changed. It needs a store reading that shows the rejection, and never holds an address, a phone number or a secret.
 - After that `resume` offers the drafts and `review-draft` again. `review-draft` marks the rejected item as dealt with in the same review submission, because Apple adds nothing to a submission with unresolved issues. It sends nothing. Apple lets an item be edited once before it is resubmitted, so run it last.
 - A new build is registered as its own version ID with `update`, and the fix is recorded on that ID. `upload-build` then puts it in place of the rejected build.
+- An approval covers what is sent (`approved_view`): the build, the listing and pictures, the terms, the declarations and their evidence, and what the store holds. A new reading, a README edit or a repeated audit does not end it, but every audit has to pass when it is sent. It ends with one submission.
 - The resubmission needs the person's approval of that version. The fix is part of the packet they approve, and the standing approval never covers it. A second rejection needs its own guideline number and fix.
 
 Evidence turns `stale` only when what it is about changes. Automatic audits (`source`, `build_preflight`, `metadata`, `qa`) follow the whole app tree and Launch Tower's own rules, and `--prepare` runs them again. What a person confirmed does not go back for a README edit, code, an untracked note or a Launch Tower rules update. `declarations` and `declaration_plan` follow the files a declaration can depend on (`builds.declaration_file`: plists, entitlements, privacy manifests, `InfoPlist` strings, the Xcode project's settings, `AndroidManifest.xml`, Gradle files, dependency manifests and lock files) and the artifact's packaged privacy manifests or target SDK. `checklist` follows those, the signed artifact, the listing and the release terms. A reviewed audit finding follows the finding, the checklist inputs and the artifact. When the rules change after a checklist was recorded, the check keeps its state and carries `rules_updated`, and `resume` lists a `checklist_rules` follow-up that does not gate: look at what changed and record the checklist again where it matters. A change that alters what the app collects or sends without touching those files is not detected: record the declarations again after it.
+
+## Fill the build settings from the app folder
+
+Registering (`go`, `start --register`, `update`) and every `go` fill the settings a local build needs when the project's own files settle them (`delivery/build_settings.py`: read-only, no build tool is run, nothing already set is replaced).
+
+- Xcode: the project or workspace, the scheme that archives the target with the registered Bundle ID, the team, the output places in Launch Tower's storage folder, and an ExportOptions.plist for automatic signing. A project with manual signing needs its own ExportOptions.plist.
+- Gradle: the application module's `bundleRelease` task and where its AAB is written. Product flavors are never guessed.
+- A new app also takes the account values and the bundletool path from the registered apps of the same store, when those agree.
+- `build-settings <app>` shows what was filled, from which file, and what is still `open`. Settle an open one with `--values-json` (`project`, `workspace`, `scheme`, `export_options`, `gradle_task`), and IDs with `store-ids`.
+- The upload certificate is never taken over by itself. `build-settings <app> --certificate-of <signed AAB>` prints its SHA-256 and saves nothing. Show it to the person, and save it with `store-ids` only after they say it is their upload key.
 
 ## When a local build stops
 
