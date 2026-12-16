@@ -41,4 +41,4 @@ Launch Tower は、Apple が無料で配っている「コマンドライン・�
 
 ## 消すとき
 
-「アプリケーション」フォルダの「Launch Tower」をゴミ箱へドラッグします。登録した内容は `~/Library/Application Support/StoreGate` に残ります。要らなければ、そのフォルダも消してください。
+「アプリケーション」フォルダの「Launch Tower」をゴミ箱へドラッグします。登録した内容は `~/Library/Application Support/LaunchTower` に残ります（改名前の版で使っていた場合は `StoreGate` のフォルダも残っています）。要らなければ、それらのフォルダも消してください。

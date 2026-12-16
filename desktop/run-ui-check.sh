@@ -16,7 +16,7 @@ if [[ ! -x "$executable" || "$state_root" == / || "$workspace" != "$state_root/"
 fi
 if [[ "$bundle" != "$state_root/"* ]]; then
   identifier="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Contents/Info.plist")"
-  if [[ "$identifier" != io.github.taigashinohara.storegate.delivery-ui-check ]]; then
+  if [[ "$identifier" != io.github.taigashinohara.launchtower.delivery-ui-check ]]; then
     printf 'A separate build volume requires the dedicated delivery UI test bundle.\n' >&2
     exit 2
   fi

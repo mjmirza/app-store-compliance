@@ -91,6 +91,11 @@ struct LaunchTowerApp: App {
         url: Self.workspaceFile().deletingLastPathComponent().appendingPathComponent("onboarding-state.json")
     )
 
+    init() {
+        // 改名前のバンドル ID の設定から、並べ替えと進行表示を1回だけ引き継ぐ（画面が設定を読む前に済ませる）。
+        LegacyPreferences.carryOver()
+    }
+
     var body: some Scene {
         WindowGroup("Launch Tower") {
             LaunchTowerEntry(delivery: delivery, sample: sample, onboarding: onboarding,
@@ -120,24 +125,10 @@ struct LaunchTowerApp: App {
         }
     }
 
-    private static func workspaceFile() -> URL {
-        (isolatedDirectory ?? URL.applicationSupportDirectory.appendingPathComponent("StoreGate", isDirectory: true))
-            .appendingPathComponent("delivery-workspace.json")
-    }
+    /// 保存先の決め方は WorkspaceLocation にある（エンジンの delivery/workspace_location.py と同じ規則）。
+    private static func workspaceFile() -> URL { WorkspaceLocation.workspaceFile() }
 
-    private static func sampleFile() -> URL {
-        (isolatedDirectory ?? URL.applicationSupportDirectory.appendingPathComponent("StoreGate Prototype", isDirectory: true))
-            .appendingPathComponent("release-progress.json")
-    }
-
-    /// 保存先を差し替える環境変数。LAUNCHTOWER_WORKSPACE_DIR を先に読み、無ければ旧名の STOREGATE_WORKSPACE_DIR を読む。
-    private static var isolatedDirectory: URL? {
-        let environment = ProcessInfo.processInfo.environment
-        let path = ["LAUNCHTOWER_WORKSPACE_DIR", "STOREGATE_WORKSPACE_DIR"]
-            .compactMap { environment[$0] }
-            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
-        return path.map { URL(fileURLWithPath: $0, isDirectory: true) }
-    }
+    private static func sampleFile() -> URL { WorkspaceLocation.sampleFile() }
 }
 
 @MainActor
