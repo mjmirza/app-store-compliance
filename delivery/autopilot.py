@@ -295,6 +295,8 @@ HOW = {
     "checklist": ("", "docs/PRE-SUBMISSION-CHECKLIST.md を対象版で確かめ、attest <ID> checklist で記録する"),
     "storefront": ("", "ストアに保存された内容を読み戻し、attest <ID> storefront で記録する"),
     "public_pages": ("pages-draft {id} --out <フォルダ>", "ポリシーとサポートページの下書きを作り、本人が読んで承認してから公開する"),
+    "review_feedback": ("", "App Store Connectの画面でApp Reviewのメッセージを読み、record-rejection <ID> --guideline <番号> で記録して直す。直したら "
+                            "--fixed '直した内容' で記録し、go をやり直す。再提出には、この版の本人の承認が要る"),
     "distribution": ("", "ストア画面で対象トラックの配信を確かめ、record-test <ID> で記録する"),
 }
 PERSON_HOW = {
@@ -306,7 +308,7 @@ PERSON_HOW = {
 # Decisions kept on the app; the step's work belongs to the agent once they are made.
 DECIDED = {"listing_copy": "listing_copy", "public_pages": "public_pages"}
 # The order the agent works in: what would make a later step start over comes first.
-ORDER = ("source", "build_preflight", "metadata", "public_pages", "artifact", "screenshots", "account", "declarations",
+ORDER = ("review_feedback", "source", "build_preflight", "metadata", "public_pages", "artifact", "screenshots", "account", "declarations",
          "checklist", "distribution", "storefront")
 FINDING = re.compile(r"^\s*\[(CRITICAL|HIGH)\]\s+([A-Z][A-Z0-9.]*(?:-[A-Z0-9.]+)+)\s+(.*)$", re.M)
 

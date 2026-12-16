@@ -22,6 +22,12 @@ class StoreError(ValueError):
         self.status = status
 
 
+# A version whose draft can be edited: a new one, or one that came back from App Review (Apple's help, "Manage a submission
+# with unresolved issues", read 2026-12-16, has rejected items edited and resubmitted). The store refuses what it does not take.
+RETURNED = {"REJECTED", "METADATA_REJECTED", "DEVELOPER_REJECTED", "INVALID_BINARY"}
+EDITABLE = {"PREPARE_FOR_SUBMISSION", *RETURNED}
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -517,7 +523,7 @@ class Apple:
         from apple_assets import sync
 
         remote = self.status(release)
-        if remote["state"] != "PREPARE_FOR_SUBMISSION":
+        if remote["state"] not in EDITABLE:
             raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
         localizations = self.localizations(remote["version_id"])
         changes = {}
@@ -558,7 +564,7 @@ class Apple:
         secret = {key: attributes[key] for key in secret if key in attributes}
         attributes = {key: value for key, value in attributes.items() if key not in secret}
         remote = self.status(release)
-        if (remote.get("state") != "PREPARE_FOR_SUBMISSION" or remote.get("build") != release["build"]
+        if (remote.get("state") not in EDITABLE or remote.get("build") != release["build"]
                 or remote.get("build_state") != "VALID"):
             raise StoreError("App Store Connectで対象版と有効なビルドの下書きを確認してください。")
         version_id = remote["version_id"]
@@ -609,12 +615,12 @@ class Apple:
     def editable_app_info(self):
         infos = list(self.client.elements(f"/v1/apps/{self.app}/appInfos"))
         editable = [row for row in infos if (row["attributes"].get("state") or row["attributes"].get("appStoreState"))
-                    == "PREPARE_FOR_SUBMISSION"]
+                    in EDITABLE]
         return get_one(editable, "App Store Connectで編集可能なアプリ情報を一意に特定できません。")
 
     def require_draft(self, release):
         remote = self.status(release)
-        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+        if remote.get("state") not in EDITABLE:
             raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
         return remote
 
@@ -707,7 +713,7 @@ class Apple:
     def sync_version_terms(self, release, copyright=None):
         """Set the release method (and copyright when given) on the editable version draft."""
         remote = self.status(release)
-        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+        if remote.get("state") not in EDITABLE:
             raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
         expected = RELEASE_TYPES.get(release.get("publication"))
         if not expected:
@@ -750,7 +756,7 @@ class Apple:
         return base, (all(amount == 0 for amount in amounts) if amounts else None)
 
     def require_price_draft(self, release):
-        if self.status(release).get("state") != "PREPARE_FOR_SUBMISSION":
+        if self.status(release).get("state") not in EDITABLE:
             raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
 
     def create_price_schedule(self, territory, point):
@@ -818,7 +824,7 @@ class Apple:
     def sync_age_rating(self, release, answers):
         """Set the age-rating questionnaire answers on the editable app info and read them back."""
         remote = self.status(release)
-        if remote.get("state") != "PREPARE_FOR_SUBMISSION":
+        if remote.get("state") not in EDITABLE:
             raise StoreError("App Store Connectで対象版の編集可能な下書きを確認してください。")
         info = self.editable_app_info()
         path = f"/v1/appInfos/{info['id']}/ageRatingDeclaration"
@@ -862,6 +868,10 @@ class Apple:
 
     def review_draft(self, remote, create=False):
         rows = list(self.client.elements("/v1/reviewSubmissions", {"filter[app]": self.app}))
+        for row in rows:
+            if (row["attributes"].get("state") == "UNRESOLVED_ISSUES" and row["attributes"].get("platform") == remote["platform"]
+                    and self.submission_item(row["id"], remote["version_id"])):
+                return self.returned_draft(row["id"], remote, create)
         candidates = [
             row for row in rows if row["attributes"].get("state") == "READY_FOR_REVIEW"
             and row["attributes"].get("platform") == remote["platform"]
@@ -884,6 +894,54 @@ class Apple:
         if item.get("relationships", {}).get("appStoreVersion", {}).get("data") != ref("appStoreVersions", remote["version_id"])["data"]:
             raise StoreError("審査下書きに含まれるアプリの版が一致しません。")
         return submission
+
+    def submission_items(self, submission):
+        """The items still in a submission. A removed item stays listed but is not sent."""
+        return [item for item in self.client.elements(f"/v1/reviewSubmissions/{submission}/items", {"include": "appStoreVersion"})
+                if (item.get("attributes") or {}).get("state") != "REMOVED"]
+
+    def submission_item(self, submission, version_id):
+        target = ref("appStoreVersions", version_id)["data"]
+        return next((item for item in self.submission_items(submission)
+                     if item.get("relationships", {}).get("appStoreVersion", {}).get("data") == target), None)
+
+    def returned_draft(self, submission, remote, resolve):
+        """The submission App Review returned, ready to be sent again. A version stays in that same submission: a new one
+        cannot take it. `resolve` marks the rejected item as dealt with (the page's Add for Review); it sends nothing."""
+        manual = "App Store Connectの View App Review Issues & Messages で対象の提出の Resolve を開き、Edit のあと Add for Review を選んでください。"
+        item = get_one(self.submission_items(submission), "差し戻された提出に対象版以外の項目があります。公式画面で内容を確認してください。")
+        state = (item.get("attributes") or {}).get("state")
+        if state == "REJECTED" and not resolve:
+            raise StoreError("差し戻された項目がまだ再提出の準備になっていません。review-draft を実行してから確認票を作り直してください。")
+        if state == "REJECTED":
+            try:
+                self.client.request(f"/v1/reviewSubmissionItems/{item['id']}", "PATCH", object_data(
+                    "reviewSubmissionItems", id=item["id"], attributes={"resolved": True}))
+            except StoreError as exc:
+                raise StoreError(f"差し戻された項目を再提出の準備に戻せませんでした。{exc} {manual}", exc.uncertain, exc.status) from None
+            state = ((self.submission_item(submission, remote["version_id"]) or {}).get("attributes") or {}).get("state")
+        if state != "READY_FOR_REVIEW":
+            raise StoreError(f"差し戻された項目の状態が {state} のままです。{manual}")
+        return submission
+
+    def submission_outcome(self, operation, version_id):
+        """Where the submission an earlier request named stands now: `draft` (it was not sent), `sent`, `rejected`, `ended`
+        (withdrawn or finished), or None when that cannot be told."""
+        submission = operation.get("submission_id")
+        if not isinstance(submission, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", submission):
+            return None
+        row = self.client.request(f"/v1/reviewSubmissions/{submission}")["data"]
+        if row["id"] != submission:
+            return None
+        state = row["attributes"].get("state")
+        if state in {"WAITING_FOR_REVIEW", "IN_REVIEW"}:
+            return "sent"
+        if state in {"CANCELING", "COMPLETING", "COMPLETE"}:
+            return "ended"
+        item = ((self.submission_item(submission, version_id) or {}).get("attributes") or {}).get("state")
+        if state == "UNRESOLVED_ISSUES" and item == "REJECTED":
+            return "rejected"
+        return "draft" if state in {"READY_FOR_REVIEW", "UNRESOLVED_ISSUES"} and item == "READY_FOR_REVIEW" else None
 
     def describe(self, action, release, remote):
         if remote.get("build") != release["build"] or remote.get("build_state") != "VALID":
@@ -911,7 +969,7 @@ class Apple:
                 for item in placements
             ]
         if action == "submit":
-            if remote["state"] not in {"PREPARE_FOR_SUBMISSION", "READY_FOR_REVIEW", "DEVELOPER_REJECTED", "REJECTED", "METADATA_REJECTED"}:
+            if remote["state"] not in EDITABLE | {"READY_FOR_REVIEW"}:
                 raise StoreError("審査下書きの状態を確認してください。")
             effect = ("対象版の審査をリクエストします。承認後に自動公開されます。" if expected == "AFTER_APPROVAL" else
                       "対象版の審査をリクエストします。公開は別の承認操作です。")

@@ -80,7 +80,7 @@ Submission and publication stay human decisions. An assistant can prepare and ve
 1. Any failed gate, any critical or high finding, or any missing evidence gives **NO-GO**.
 2. Everything passes except waits listed in D1, a person, or a device gives **HOLD**.
 3. Everything passes, and E1 and E2 are done, gives **GO**.
-4. After a rejection, the verdict resets. Run `record-rejection`, fix, and go through Gate A to E again for the new build.
+4. After a rejection, the verdict resets. Run `record-rejection`, fix, record the fix with `--fixed`, and go through Gate A to E again for the new build.
 
 ## What a GO does not promise
 

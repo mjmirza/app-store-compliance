@@ -95,12 +95,14 @@ def rejection_step(identifier, remote_state, results):
     if found.get("stage") != "rejected":
         return step("review_feedback", "審査結果を確認", "operator", "blocked",
                     f"最新のストア状態は {remote_state} です。", "公式画面（Resolution Center）で指摘と対象版を確認して対応する。"
-                    f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。")
+                    f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。"
+                "直したら同じコマンドの --fixed で内容を記録すると、再提出の準備へ進めます。")
     submission = found.get("submission") or {}
     states = "・".join(value for value in (found.get("version_state"), submission.get("state"), submission.get("item_state")) if value)
     task = step("review_feedback", "審査の却下理由を確認", "operator", "blocked",
                 f"App Reviewが対象版を受け付けませんでした（{states}）。" + found.get("reason", {}).get("why", ""),
-                REJECTION_RESUME + f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。")
+                REJECTION_RESUME + f"指摘番号は record-rejection {identifier} --guideline 2.1 のように記録すると、該当する修正案を表示します。"
+                "直したら同じコマンドの --fixed で内容を記録すると、再提出の準備へ進めます。")
     if found.get("browser"):
         task["browser"] = found["browser"]
     task["observed_at"] = results.get("observed_at")
@@ -321,8 +323,11 @@ def production_steps(release, state, receipt):
             processing := apple_build_step(release, results, "production")):
         tasks.append(processing)
     rejected = ((results or {}).get("review") or {}).get("stage") == "rejected"
+    # 直した内容を記録した差し戻しは、下書きと同じように再提出の準備へ進める。
+    resubmitting = bool(state.get("rejection_fixed"))
     if matches and remote_state in REVIEW_REJECTED or rejected:
-        tasks.append(rejection_step(identifier, remote_state, results))
+        if not resubmitting:
+            tasks.append(rejection_step(identifier, remote_state, results))
         review_wait = False
     for check in state["checks"]:
         name = check["name"]
@@ -382,7 +387,7 @@ def production_steps(release, state, receipt):
         return [step("store_build", "ストアの対象ビルドを照合", "operator", "blocked",
                      "最新のストア照会で対象ビルドを確認できません。",
                      "公式画面で対象版と紐づけるビルドを照合する。"), *followups]
-    if remote_state not in REVIEW_APPROVED | SUBMISSION_READY:
+    if remote_state not in REVIEW_APPROVED | SUBMISSION_READY and not (resubmitting and remote_state in REVIEW_REJECTED):
         return [step("store_state", "対象版のストア状態を確認", "operator", "waiting",
                      f"最新の状態は {remote_state} です。",
                      "公式画面で対象版の状態と次の操作を確認する。"), *followups]
@@ -483,7 +488,9 @@ def draft_steps(release, state, receipt, phase):
     tasks = []
     # 管理画面で掲載文まで済ませて読み戻した記録があれば、掲載下書きの作業は済んだものとして出さない。
     listed = store_state_complete(state.get("store_states", []), "listing_text")
-    if (phase == "production" and receipt.get("state") in SUBMISSION_READY
+    # 差し戻された版は、直した内容を記録したあとだけ、新しい下書きと同じ手順を出す。
+    returned = bool(state.get("rejection_fixed")) and receipt.get("state") in REVIEW_REJECTED
+    if (phase == "production" and (receipt.get("state") in SUBMISSION_READY or returned)
             and state["intake"]["saved_at"] and "storefront" in open_checks
             and not open_checks & {"conditions", "account", "account_setup"}):
         tasks.append(step("conditions_draft", "確定済みの条件を下書きで照合", "ai", "ready",
@@ -491,11 +498,11 @@ def draft_steps(release, state, receipt, phase):
                           "公式画面で版と設定を照合し、下書き内で反映・保存できる差分を読み戻す。公開や審査へ進むボタンは操作ごとの承認を確認する。"))
         tasks[-1]["surface"] = "console"
     apple_api = (not android and phase == "production" and settings["api_ready"] and receipt.get("source") != "console")
-    apple_draft = apple_api and receipt.get("state") == "PREPARE_FOR_SUBMISSION"
+    apple_draft = apple_api and (receipt.get("state") == "PREPARE_FOR_SUBMISSION" or returned)
     # 版の記録がまだない（registration_required）ときも出す。upload-build が版を作ってから投入するので、ここで隠すと
     # 初回の版は誰も作らず、先へ進む手順が現れない。
     if ((apple_draft or apple_api and receipt.get("state") == "registration_required")
-            and settings.get("upload_ready") and not receipt.get("build")
+            and settings.get("upload_ready") and (not receipt.get("build") or returned and receipt["build"] != release["build"])
             and not open_checks & {"account", "account_setup", "artifact"}):
         tasks.append(step("upload_build", "署名済みの対象ビルドを投入・照合", "ai", "ready",
                           "対象成果物とAppleの版の下書きを確認しました。",
@@ -521,7 +528,7 @@ def draft_steps(release, state, receipt, phase):
             tasks.append(step("play_edit", "Playの編集で下書きを検証", "ai", "ready", "対象版の原稿・画像・成果物を照合済みです。",
                               "編集を検証して対象ビルド・素材を読み戻す。", args=["draft", identifier]))
     if (not android and phase == "production" and settings["api_ready"] and receipt.get("source") != "console"
-            and receipt.get("state") in SUBMISSION_READY):
+            and (receipt.get("state") in SUBMISSION_READY or returned)):
         if apple_draft and not listed and not open_checks & {"account", "account_setup"} and not settings.get("listing_verified"):
             tasks.append(step("apple_draft", "Appleの掲載下書きを保存・照合", "ai", "ready",
                               "編集可能な掲載下書きとローカル原稿を確認しました。",
