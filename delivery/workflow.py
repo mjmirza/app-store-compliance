@@ -338,6 +338,13 @@ def production_steps(release, state, receipt):
                           "更新されたルールがこの版に関係するか確かめ、必要なら記録し直す。")
             advice.update(check_category="decision", impact="記録は有効なままです。提出までの進行は止めません。")
             followups.append(advice)
+        if check["state"] == "pass" and check.get("weak_points") and not review_wait:
+            # 審査には通る掲載。見つけてもらうための改善で、進行は止めない。
+            advice = step("listing_strength", "掲載文と画像を見つけてもらいやすくする", "ai", "waiting",
+                          "。".join(check["weak_points"]),
+                          "アプリの実際の機能で書ける分を直し、掲載原稿の監査をやり直す。書けることがなければそのまま進める。")
+            advice.update(check_category="decision", impact="審査の可否には関わりません。提出までの進行は止めません。")
+            followups.append(advice)
         if check["state"] == "pass" or name == "publication":
             continue
         args = None

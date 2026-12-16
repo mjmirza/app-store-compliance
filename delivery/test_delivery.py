@@ -138,6 +138,17 @@ class DeliveryTests(unittest.TestCase):
             images, issues = inspect_images(root, "android", ["ja"], "ja", {})
             self.assertEqual(issues, [])
             self.assertEqual([item["slot"] for item in images], ["feature", "icon", "phone", "phone"])
+            # Without a planned count the phone takes what Google Play takes, 2 to 8 in order; a planned count stays exact.
+            kept = list(entries)
+            for number in range(3, 9):
+                add(f"screenshots/google-play/phone/frame-{number:02}.png", 1080, 1920, 2)
+            self.assertEqual([], inspect_images(root, "android", ["ja"], "ja", {})[1])
+            self.assertTrue(inspect_images(root, "android", ["ja"], "ja", {"phone": 2})[1])
+            entries.pop(-2)
+            manifest.write_text(json.dumps({"images": entries}))
+            self.assertTrue(any("2〜8" in issue for issue in inspect_images(root, "android", ["ja"], "ja", {})[1]))
+            entries[:] = kept
+            manifest.write_text(json.dumps({"images": entries}))
             add("screenshots/google-play/tablet-10/frame-01.png", 1920, 1200, 2)
             self.assertTrue(any("tablet-10" in issue for issue in inspect_images(root, "android", ["ja"], "ja", {})[1]))
             images, issues = inspect_images(root, "android", ["ja"], "ja", {"tablet-10": 1})

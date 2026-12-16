@@ -2,6 +2,8 @@ import argparse
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -168,6 +170,29 @@ class ListingCopyTests(unittest.TestCase):
         self.assertIn("listing_copy", [item["key"] for item in missing()["missing"]])
         self.assertIn("android.listing_copy", missing({"listing_copy": "self"})["added"])
         self.assertEqual(["listing_copy"], missing({"listing_copy": "draft"})["kept_unchanged"])
+
+    def test_the_audit_output_is_read_into_advice_for_each_field(self):
+        listing = self.repo / "listing" / "ja"
+        listing.mkdir(parents=True)
+        for name, text in (("name", "写真アプリ"), ("description", "写真アプリです。"), ("subtitle", ""), ("keywords", "写真")):
+            (listing / f"{name}.txt").write_text(text)
+        output = subprocess.run([sys.executable, str(AUDIT), str(listing.parent)], capture_output=True, text=True).stdout
+        points = listing_copy.weak_points(output, "apple")
+        self.assertEqual(["ja の説明", "ja のサブタイトル", "ja のキーワード"], [point.split("（")[0] for point in points])
+        self.assertTrue(all(point.split("→ ")[1] for point in points))
+
+    def test_play_pictures_below_the_recommendation_bar_are_advice(self):
+        def phones(count, side=1080):
+            return [{"slot": "phone", "locale": "ja-JP", "width": side, "height": side * 2}] * count
+        self.assertEqual([], listing_copy.weak_points("", "google", phones(4)))
+        self.assertIn("2枚", listing_copy.weak_points("", "google", phones(2))[0])
+        self.assertIn("0枚", listing_copy.weak_points("", "google", phones(4, 720))[0])
+        self.assertEqual([], listing_copy.weak_points("", "apple", phones(2)))
+
+    def test_every_field_with_a_limit_says_what_to_write(self):
+        for store, fields in listing_copy.LIMITS.items():
+            self.assertEqual(set(fields), {field for field, _ in listing_copy.WRITE[store]})
+            self.assertTrue(set(fields) <= set(listing_copy.FIELD_NAMES))
 
     def test_resume_has_no_listing_check_when_the_person_writes_it(self):
         text = self.resume_text("android", listing_copy="self")

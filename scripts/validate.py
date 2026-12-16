@@ -603,7 +603,7 @@ def validate_guard_purpose_strings():
 
 
 LISTING_VOCABULARY = os.environ.get("LISTING_VOCABULARY_FILE", os.path.join(ROOT, "data", "listing-vocabulary.json"))
-VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse")
+VOCABULARY_GROUPS = ("ranking", "future", "other_platforms", "subscription", "terms_words", "curse", "popular_apps")
 
 
 def validate_listing_vocabulary():

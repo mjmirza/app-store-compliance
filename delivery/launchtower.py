@@ -1705,6 +1705,11 @@ def attach_workflow(db, target, release, state, keys=None):
             state["checks"].append(finding(
                 "contacts", "pending", "連絡先メールのアドレスがまだ作成済みではありません。" + contacts.WHEN_CREATE
                 + "ストア画面に入力する直前に、アドレスをあなたから受け取ります（保存しません）。"))
+    if release["track"] == "production":
+        for item in state["checks"]:
+            if item["name"] == "metadata" and item["state"] == "pass":
+                item["weak_points"] = listing_copy.weak_points(
+                    item.get("message"), "google" if target["platform"] == "android" else "apple", state["images"])
     if release["track"] == "production" and "listing_copy" in target:
         audited = any(item["name"] == "metadata" and item["state"] == "pass" for item in state["checks"])
         message = listing_copy.check_message(target, audited)
