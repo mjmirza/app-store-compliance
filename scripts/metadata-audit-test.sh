@@ -239,32 +239,32 @@ rm -rf "$GN"
 REQ="$(mktemp -d)"; mkdir -p "$REQ/en-US"
 printf '{"privacy_url":"https://j.test/privacy","support_url":"https://j.test/help"}' > "$REQ/en-US/listing.json"
 OUT="$($AUDIT "$REQ" 2>&1)"
-echo "$OUT" | grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, en-US)' && echo "$OUT" | grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, en-US)' && ! grep -q '^Clean' <<<"$OUT" && ok "URL-only directory reports missing name and description" || bad "URL-only directory reports missing name and description"
+grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, en-US)' <<<"$OUT" && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, en-US)' <<<"$OUT" && ! grep -q '^Clean' <<<"$OUT" && ok "URL-only directory reports missing name and description" || bad "URL-only directory reports missing name and description"
 # An empty locale must not vanish into parent URLs; every submitted locale is checked.
 mkdir -p "$REQ/fr-FR"
 printf '   \n' > "$REQ/fr-FR/name.txt"; printf '\n' > "$REQ/fr-FR/description.txt"
 printf '{"privacy_url":"https://j.test/privacy","support_url":"https://j.test/help"}' > "$REQ/shared.json"
 OUT="$($AUDIT "$REQ" 2>&1)"
-echo "$OUT" | grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, fr-FR)' && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, fr-FR)' <<<"$OUT" && ok "empty locale fields remain a named incomplete listing" || bad "empty locale fields remain a named incomplete listing"
+grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, fr-FR)' <<<"$OUT" && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, fr-FR)' <<<"$OUT" && ok "empty locale fields remain a named incomplete listing" || bad "empty locale fields remain a named incomplete listing"
 printf 'Journal' > "$REQ/en-US/name.txt"
 printf 'Capture daily thoughts and organize them by date.' > "$REQ/en-US/description.txt"
 OUT="$($AUDIT "$REQ" 2>&1)"
-echo "$OUT" | grep 'BOTH-MISSING-REQUIRED-METADATA' | grep -q 'en-US' && bad "a complete locale is not blamed for another locale's missing fields" || ok "a complete locale is not blamed for another locale's missing fields"
+grep -q 'en-US' <<<"$(grep 'BOTH-MISSING-REQUIRED-METADATA' <<<"$OUT")" && bad "a complete locale is not blamed for another locale's missing fields" || ok "a complete locale is not blamed for another locale's missing fields"
 rm -rf "$REQ"
 
 GREQ="$(mktemp -d)"; mkdir -p "$GREQ/en-US"
 printf '{"privacy_url":"https://j.test/privacy","contact_email":"hi@j.test"}' > "$GREQ/en-US/listing.json"
 OUT="$($AUDIT "$GREQ" --platform google 2>&1)"
-if echo "$OUT" | grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, en-US)' && echo "$OUT" | grep -q 'BOTH-MISSING-REQUIRED-METADATA  (short_description, en-US)' && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, en-US)' <<<"$OUT"; then ok "Google directory requires name, short description and full description"; else bad "Google directory requires name, short description and full description"; fi
+if grep -q 'BOTH-MISSING-REQUIRED-METADATA  (name, en-US)' <<<"$OUT" && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (short_description, en-US)' <<<"$OUT" && grep -q 'BOTH-MISSING-REQUIRED-METADATA  (description, en-US)' <<<"$OUT"; then ok "Google directory requires name, short description and full description"; else bad "Google directory requires name, short description and full description"; fi
 printf 'Journal' > "$GREQ/en-US/title.txt"
 printf 'Capture your day.' > "$GREQ/en-US/short_description.txt"
 printf 'Capture daily thoughts and organize them by date.' > "$GREQ/en-US/full_description.txt"
 OUT="$($AUDIT "$GREQ" --platform google 2>&1)"
-echo "$OUT" | grep -q '^Clean' && ! grep -q 'MISSING-REQUIRED-METADATA' <<<"$OUT" && ok "complete Google directory uses field aliases and passes static checks" || bad "complete Google directory uses field aliases and passes static checks"
+grep -q '^Clean' <<<"$OUT" && ! grep -q 'MISSING-REQUIRED-METADATA' <<<"$OUT" && ok "complete Google directory uses field aliases and passes static checks" || bad "complete Google directory uses field aliases and passes static checks"
 rm -rf "$GREQ"
 
 OUT="$($AUDIT --name Journal --privacy_url https://j.test/privacy --support_url https://j.test/help 2>&1)"
-echo "$OUT" | grep -q 'Partial field audit' && ! grep -q 'MISSING-REQUIRED-METADATA\|^Clean' <<<"$OUT" && ok "explicit fields remain a partial audit without new listing requirements" || bad "explicit fields remain a partial audit without new listing requirements"
+grep -q 'Partial field audit' <<<"$OUT" && ! grep -q 'MISSING-REQUIRED-METADATA\|^Clean' <<<"$OUT" && ok "explicit fields remain a partial audit without new listing requirements" || bad "explicit fields remain a partial audit without new listing requirements"
 
 # Guideline 2.1 review notes. Six sections are expected for a first submission.
 RN="$(mktemp -d)"; mkdir -p "$RN/ja" "$RN/review_information"
@@ -287,7 +287,7 @@ OUT="$($AUDIT "$RN" 2>&1)"
 grep -q 'REVIEW-NOTES-INCOMPLETE' <<<"$OUT" && bad "complete review notes pass" || ok "complete review notes pass"
 printf 'No sign-in is needed.' > "$RN/review_information/notes.txt"
 OUT="$($AUDIT "$RN" 2>&1)"
-echo "$OUT" | grep -q 'REVIEW-NOTES-INCOMPLETE' && echo "$OUT" | grep -q 'screen recording' && grep -q 'regional differences' <<<"$OUT" && ok "incomplete review notes name the missing sections" || bad "incomplete review notes name the missing sections"
+grep -q 'REVIEW-NOTES-INCOMPLETE' <<<"$OUT" && grep -q 'screen recording' <<<"$OUT" && grep -q 'regional differences' <<<"$OUT" && ok "incomplete review notes name the missing sections" || bad "incomplete review notes name the missing sections"
 printf '%s' '1. 画面録画: https://example.test/demo
 2. アプリの目的: 端末内でPDFを読む
 3. ログイン手順: ログイン不要。サンプルを開く
@@ -316,8 +316,8 @@ printf 'Over 100+ templates, 5 languages, 100%% on device. Year 2026.' > "$CL/en
 printf '{"privacy_policy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$CL/m.json"
 printf 'サンプル１０２本入り\n全角の数字も読む\n' > "$CL/screens.txt"
 OUT="$($AUDIT "$CL" --claims-from "$CL/screens.txt" 2>&1)"; RC=$?
-echo "$OUT" | grep -q 'LISTING-COUNT-CLAIM  (description' && echo "$OUT" | grep -q '100+ templates' && grep -q '5 languages' <<<"$OUT" && ok "listing counts are listed as claims to check" || bad "listing counts are listed as claims to check"
-echo "$OUT" | grep -q '102本' && grep -q 'LISTING-COUNT-CLAIM  (screens.txt' <<<"$OUT" && ok "a screenshot manuscript's counts are listed, full-width digits included" || bad "a screenshot manuscript's counts are listed, full-width digits included"
+grep -q 'LISTING-COUNT-CLAIM  (description' <<<"$OUT" && grep -q '100+ templates' <<<"$OUT" && grep -q '5 languages' <<<"$OUT" && ok "listing counts are listed as claims to check" || bad "listing counts are listed as claims to check"
+grep -q '102本' <<<"$OUT" && grep -q 'LISTING-COUNT-CLAIM  (screens.txt' <<<"$OUT" && ok "a screenshot manuscript's counts are listed, full-width digits included" || bad "a screenshot manuscript's counts are listed, full-width digits included"
 grep -qE '(100%|2026)[^0-9]*(;|$)' <<<"$OUT" && bad "percentages and years are not counted as claims" || ok "percentages and years are not counted as claims"
 [ "$RC" -eq 0 ] && grep -q 'low=' <<<"$OUT" && ok "count claims never change the exit code" || bad "count claims never change the exit code (rc=$RC)"
 OUT="$($AUDIT "$CL" 2>&1)"
@@ -327,11 +327,11 @@ rm -rf "$CL"
 # Japanese listing words are read after NFKC, so full-width letters and digits count (data/listing-vocabulary.json)
 URLS="--privacy_url https://lumina.app/privacy --support_url https://lumina.app/support"
 OUT="$($AUDIT --name "ＮＯ．１家計簿　完全無料" $URLS 2>&1)"
-echo "$OUT" | grep -q 'ranking or price claim (no.1)' && grep -q 'ranking or price claim (無料)' <<<"$OUT" && ok "a full-width No.1 and 無料 in the name are ranking and price claims" || bad "a full-width No.1 and 無料 in the name are ranking and price claims"
+grep -q 'ranking or price claim (no.1)' <<<"$OUT" && grep -q 'ranking or price claim (無料)' <<<"$OUT" && ok "a full-width No.1 and 無料 in the name are ranking and price claims" || bad "a full-width No.1 and 無料 in the name are ranking and price claims"
 OUT="$($AUDIT --subtitle "ランキング1位の家計簿" $URLS 2>&1)"
 grep -q 'ranking or price claim (1位)' <<<"$OUT" && ok "ランキング1位 in the subtitle is a ranking claim" || bad "ランキング1位 in the subtitle is a ranking claim"
 OUT="$($AUDIT --description "月額500円の自動更新で使えます。家計グラフは近日公開予定です。" $URLS 2>&1)"
-echo "$OUT" | grep -q 'MISLEADING-PRICING' && grep -q 'future functionality (近日公開)' <<<"$OUT" && ok "月額の自動更新 needs a terms link and 近日公開予定 is a future promise" || bad "月額の自動更新 needs a terms link and 近日公開予定 is a future promise"
+grep -q 'MISLEADING-PRICING' <<<"$OUT" && grep -q 'future functionality (近日公開)' <<<"$OUT" && ok "月額の自動更新 needs a terms link and 近日公開予定 is a future promise" || bad "月額の自動更新 needs a terms link and 近日公開予定 is a future promise"
 OUT="$($AUDIT --description "月額500円の自動更新です。利用規約 https://lumina.app/terms" $URLS 2>&1)"
 grep -q 'MISLEADING-PRICING' <<<"$OUT" && bad "a Japanese subscription with 利用規約 and a terms link passes" || ok "a Japanese subscription with 利用規約 and a terms link passes"
 OUT="$($AUDIT --name "ＬＵＭＩＮＡ ＰＨＯＴＯ" $URLS 2>&1)"
@@ -344,7 +344,7 @@ printf '家計簿,予定,支出' > "$JA/ja/keywords.txt"
 printf '今後の予定を一覧で表示します。毎月の支出を記録し、配信予定の番組もメモできます。Display store hours.' > "$JA/ja/description.txt"
 printf '{"privacy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$JA/m.json"
 OUT="$($AUDIT "$JA" 2>&1)"; RC=$?
-echo "$OUT" | grep -qE '\[(HIGH|MEDIUM)\]' && { bad "予定, 今後の予定, 毎月 and display store hours are not flagged"; echo "$OUT" | grep -E '\[(HIGH|MEDIUM)\]' -A1 | head -6; } || ok "予定, 今後の予定, 毎月 and display store hours are not flagged"
+grep -qE '\[(HIGH|MEDIUM)\]' <<<"$OUT" && { bad "予定, 今後の予定, 毎月 and display store hours are not flagged"; echo "$OUT" | grep -E '\[(HIGH|MEDIUM)\]' -A1 | head -6; } || ok "予定, 今後の予定, 毎月 and display store hours are not flagged"
 [ "$RC" -eq 0 ] && ok "a clean Japanese listing exits 0" || bad "a clean Japanese listing exits 0 (rc=$RC)"
 # other platforms: a word boundary, and review notes may name Android for the reviewer
 OUT="$($AUDIT --description "Display store hours" --review_notes "The Android version is separate" $URLS 2>&1)"
@@ -388,7 +388,7 @@ mkdir -p "$RN/metadata/version/1.0" "$RN/metadata/app-info"
 printf '{"name":"Lumina","subtitle":"Photo editor","privacyPolicyUrl":"https://lumina.app/privacy","privacyChoicesUrl":""}' > "$RN/metadata/app-info/en-US.json"
 printf '{"description":"Edit photos.","keywords":"photo","marketingUrl":"","promotionalText":"Coming soon: video","supportUrl":"https://lumina.app/support","whatsNew":"Fixes"}' > "$RN/metadata/version/1.0/en-US.json"
 OUT="$($AUDIT "$RN/metadata" 2>&1)"
-echo "$OUT" | grep -q 'promotional_text promises future functionality' && grep -q 'Fields audited. description, keywords, marketing_url, promotional_text, release_notes, support_url' <<<"$OUT" && ok "asc's camelCase JSON keys are read as listing fields" || bad "asc's camelCase JSON keys are read as listing fields"
+grep -q 'promotional_text promises future functionality' <<<"$OUT" && grep -q 'Fields audited. description, keywords, marketing_url, promotional_text, release_notes, support_url' <<<"$OUT" && ok "asc's camelCase JSON keys are read as listing fields" || bad "asc's camelCase JSON keys are read as listing fields"
 rm -rf "$RN"
 
 # A high finding is a non-zero exit without --release-check; a clean listing is 0
@@ -410,13 +410,13 @@ printf '2.0' > "$T/en-US/release_notes.txt"; printf '2.0' > "$T/ja/release_notes
 printf '{"privacy_policy_url":"https://lumina.app/privacy","support_url":"https://lumina.app/support"}' > "$T/m.json"
 OUT="$($AUDIT "$T" 2>&1)"; RC=$?
 N="$(echo "$OUT" | grep -c 'BOTH-LISTING-UNTRANSLATED')"
-[ "$N" -eq 1 ] && echo "$OUT" | grep -q 'BOTH-LISTING-UNTRANSLATED  (description, ja)' \
+[ "$N" -eq 1 ] && grep -q 'BOTH-LISTING-UNTRANSLATED  (description, ja)' <<<"$OUT" \
   && ok "an untranslated description is listed once, on ja" || bad "an untranslated description is listed once, on ja (n=$N)"
-echo "$OUT" | grep -q 'same text as in en-GB, en-US' && ok "the untranslated finding names the other locales" \
+grep -q 'same text as in en-GB, en-US' <<<"$OUT" && ok "the untranslated finding names the other locales" \
   || bad "the untranslated finding names the other locales"
 [ "$RC" -eq 0 ] && ok "an untranslated field does not change the exit code" || bad "an untranslated field does not change the exit code (rc=$RC)"
 OUT="$($AUDIT --description "A focused editor with layers." $URLS 2>&1)"
-echo "$OUT" | grep -q 'UNTRANSLATED' && bad "a command line audit compares no languages" || ok "a command line audit compares no languages"
+grep -q 'UNTRANSLATED' <<<"$OUT" && bad "a command line audit compares no languages" || ok "a command line audit compares no languages"
 rm -rf "$T"
 
 # Without the word list the audit stops, never a silent pass

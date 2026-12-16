@@ -1046,7 +1046,7 @@ if grep -q 'Image("hero")' <<<"$OUT"; then ok "a raw-string interpolated Image i
 rm -rf "$R24_DIR" 2>/dev/null || true
 # A run that read nothing is NOT CHECKED with exit 1, never Clean
 OUT=$($AUDIT "/nonexistent/storegate-a11y-$$" 2>&1); RC=$?
-if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "NOT CHECKED. Directory not found" && ! grep -q "Clean." <<<"$OUT"; then
+if [ "$RC" -eq 1 ] && grep -q "NOT CHECKED. Directory not found" <<<"$OUT" && ! grep -q "Clean." <<<"$OUT"; then
   ok "a missing directory is NOT CHECKED with exit 1"
 else
   bad "a missing directory was not NOT CHECKED with exit 1 (rc=$RC). Output:"; echo "$OUT"
@@ -1055,7 +1055,7 @@ EMPTY_DIR="$(mktemp -d)"; mkdir -p "$EMPTY_DIR/node_modules/pkg" "$EMPTY_DIR/web
 printf 'let a = 1\n' > "$EMPTY_DIR/node_modules/pkg/A.swift"
 printf 'export default 1\n' > "$EMPTY_DIR/web/App.tsx"
 OUT=$($AUDIT "$EMPTY_DIR" 2>&1); RC=$?
-if [ "$RC" -eq 1 ] && echo "$OUT" | grep -q "Scanned files. iOS=0 Android=0" && echo "$OUT" | grep -q "NOT CHECKED" && ! grep -q "Clean." <<<"$OUT"; then
+if [ "$RC" -eq 1 ] && grep -q "Scanned files. iOS=0 Android=0" <<<"$OUT" && grep -q "NOT CHECKED" <<<"$OUT" && ! grep -q "Clean." <<<"$OUT"; then
   ok "a folder with no iOS or Android source (dependencies skipped) is NOT CHECKED with exit 1"
 else
   bad "a folder with no iOS or Android source was reported (rc=$RC). Output:"; echo "$OUT"
