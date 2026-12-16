@@ -510,14 +510,31 @@ def platforms_of(values):
     return [] if value in ("", PENDING) else value.split(",")
 
 
-def current_round(values):
+# 「まず登録だけ」（`start --quick`）で後回しにする回。どれも登録後に `start --app <ID> --missing` で答えられる
+# （TRACKED に入っている）質問だけで、ストアでアプリを作る前に決める値（ID・言語・無料/有料・価格）は含めない。
+LATER_ROUNDS = ("regions", "pages", "contacts", "listing", "testers", "declare_data", "declare_detail", "declare_content",
+                "declare_access", "declare_export", "apple_listing")
+
+
+def asked_rounds(quick=False):
+    """The rounds asked before registering, as positions in ROUNDS."""
+    return [number for number, (key, _, _) in enumerate(ROUNDS) if not (quick and key in LATER_ROUNDS)]
+
+
+def current_round(values, quick=False):
     # フォルダは入口の必須項目。ほかの回答があっても、選ばれるまで先へ進まない。
     if values.get("repo", PENDING) == PENDING:
         return 0
-    for number, (_, _, items) in enumerate(ROUNDS):
-        if any(item["key"] not in values and applies(item, values) for item in items):
+    for number in asked_rounds(quick):
+        if any(item["key"] not in values and applies(item, values) for item in ROUNDS[number][2]):
             return number
     return None
+
+
+def deferred(values):
+    """The later rounds that still have a question for this app, by title."""
+    return [title for key, title, items in ROUNDS
+            if key in LATER_ROUNDS and any(unanswered(item, values) for item in items)]
 
 
 def blockers(values):
@@ -938,7 +955,8 @@ def report(draft, screen=False):
     """What `start` returns. `screen` leaves out what only the CLI reader uses and takes seconds to work out: the console
     procedures, the page and source state, the suggestions, the dependency scan and the tool checks."""
     values = draft.get("answers", {})
-    number = current_round(values)
+    quick = bool(draft.get("quick"))
+    number = current_round(values, quick)
     repo = values.get("repo")
     result = {"answers": values, "waits": waits(values), "id_rules": id_rules(platforms_of(values)),
               "procedures": [] if screen else procedures(values),
@@ -951,7 +969,8 @@ def report(draft, screen=False):
               "source": source_state(repo) if not screen and repo not in (None, PENDING) else None, "your_tasks": your_tasks(values),
               "contacts": contacts.summary(values, app_id(values))
               if "contact_public" in values else None,
-              "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING]}
+              "undecided": [FIELDS[key]["title"] for key, value in values.items() if value == PENDING],
+              "quick": quick, "deferred": deferred(values) if quick else []}
     if (number is None or ROUNDS[number][0] not in EARLY_ROUNDS) and values.get("name") not in (None, PENDING):
         rows = confirmation(values)
         result.update(confirmation=rows, confirmation_table=confirmation_table(rows))
@@ -977,8 +996,9 @@ def report(draft, screen=False):
                       if not missing else "未定の項目に答えると登録用ファイルを作れます。")
     else:
         key, title, items = ROUNDS[number]
+        shown = asked_rounds(quick)
         result.update(state="in_progress", blockers=[], notes=notes(values, number),
-                      round={"number": number + 1, "of": len(ROUNDS), "key": key, "title": title,
+                      round={"number": shown.index(number) + 1, "of": len(shown), "key": key, "title": title,
                              "questions": [prefilled(recommended_pages(item, values), found) for item in items
                                            if unanswered(item, values)]},
                       next="`start --answers-json '{...}'` で、この回の質問に答えてください。「未定」でも進めます。")
@@ -1239,7 +1259,8 @@ def _saved_answers(profile):
             if target.get(key) not in (None, ""):
                 found.setdefault(key, target[key])
         for key, name in RENAMED.items():
-            if target.get(key):
+            # 「後で決める」（未回答も同じ値で保存される）は、まだ決めていないので聞き直す。
+            if target.get(key) and target[key] not in ("later", "undecided"):
                 found.setdefault(name, target[key])
         for key, name in LISTS.items():
             if target.get(key):
@@ -1322,7 +1343,7 @@ def apply_missing(profile, release, answers):
                     if name in fresh and name not in current.setdefault("declarations", {}):
                         current["declarations"][name] = answer
                         added.append(f"{platform}.declarations.{name}")
-            elif key not in current and _source_key(key) in fresh:
+            elif (key not in current or key in RENAMED and current[key] in ("later", "undecided")) and _source_key(key) in fresh:
                 current[key] = value
                 added.append(f"{platform}.{key}")
     return updated, added, kept

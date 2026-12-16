@@ -305,6 +305,7 @@ struct SharedDeliveryView: View {
     @State private var showPacket = false
     @State private var showStartGuide = false
     @State private var storeIdsApp: StoreIdsTarget?
+    @State private var missingApp: StoreIdsTarget?
     @State private var aliases: ReleaseAliases
     @State private var aliasTarget: AliasTarget?
     @State private var order: ReleaseOrder
@@ -738,6 +739,9 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $storeIdsApp) { target in
             StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
+        }
+        .sheet(item: $missingApp) { target in
+            MissingQuestionsPane(workspace: workspace, app: target.id) { perform(["list"]) }
         }
         .alert(storedApproval?.title ?? "", isPresented: Binding(get: { storedApproval != nil },
                                                                  set: { if !$0 { storedApproval = nil } }),
@@ -1231,6 +1235,10 @@ struct SharedDeliveryView: View {
                 Button("ストア側のIDを登録…") {
                     if let app = release.id.split(separator: "/").first { storeIdsApp = StoreIdsTarget(id: String(app)) }
                 }
+                Button("あとで答える質問に答える…") {
+                    if let app = release.id.split(separator: "/").first { missingApp = StoreIdsTarget(id: String(app)) }
+                }
+                .launchTowerCheckID("missing-questions")
             }
             .disabled(busy)
             if release.intake?.saved_at != nil && release.intake?.needsReview == true {

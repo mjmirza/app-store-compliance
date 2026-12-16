@@ -81,3 +81,27 @@ struct ProductRows: View {
         .onChange(of: rows) { _, new in answer = StartGuideChoices.encoded(new, repeating: builder.repeating) }
     }
 }
+
+/// One question's answer field: boxes to tick, product rows, a menu or a text field, chosen from what the engine sent.
+struct QuestionInput: View {
+    let question: StartGuideReport.Question
+    var allowsBlank = true
+    @Binding var answer: String
+
+    var body: some View {
+        if let boxes = question.boxes {
+            ChoiceBoxes(title: question.title, choices: boxes, exclusive: question.exclusive ?? [], answer: $answer)
+        } else if let builder = question.builder {
+            ProductRows(builder: builder, answer: $answer)
+        } else if question.options.isEmpty {
+            TextField(question.title, text: $answer, prompt: Text(""))
+                .labelsHidden().textFieldStyle(.roundedBorder).accessibilityLabel(question.title)
+        } else {
+            Picker(question.title, selection: $answer) {
+                if allowsBlank { Text("未記入").tag("") }
+                ForEach(question.options, id: \.value) { option in Text(option.label).tag(option.value) }
+            }
+            .labelsHidden()
+        }
+    }
+}
