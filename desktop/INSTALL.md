@@ -9,7 +9,7 @@
 
 ## 入れる
 
-1. [リリースのページ](https://github.com/TaigaShinohara/StoreGate/releases/latest)を開き、「Assets」の下にある `Launch-Tower-（版）.dmg` を押してダウンロードします。
+1. [リリースのページ](https://github.com/TaigaShinohara/LaunchTower/releases/latest)を開き、「Assets」の下にある `Launch-Tower-（版）.dmg` を押してダウンロードします。
 2. ダウンロードしたファイルをダブルクリックします。窓が開きます。
 3. 窓の中の「Launch Tower」を、隣の「アプリケーション」へドラッグします。
 4. 窓を閉じ、デスクトップに残った「Launch Tower」のディスクを、ゴミ箱へドラッグして取り出します。

@@ -3,18 +3,18 @@
 > Open playbook and pre-submission guard that stops App Store and Google Play rejections. Maps each common rejection to its guideline and fix, tracks app regulation deadlines, and runs inside AI coding tools.
 
 ## Core
-- [Pre-submission checklist](https://taigashinohara.github.io/StoreGate/PRE-SUBMISSION-CHECKLIST.html): every check before you submit
-- [Go/No-Go criteria](https://taigashinohara.github.io/StoreGate/GO-NO-GO.html): when to start and when an app may go to review
-- [Apple rejection map](https://taigashinohara.github.io/StoreGate/APPLE.html): guideline, trigger and fix
-- [Google Play rejection map](https://taigashinohara.github.io/StoreGate/GOOGLE-PLAY.html): policy, trigger and fix
-- [Root causes and appeal playbook](https://taigashinohara.github.io/StoreGate/MISTAKE-PATTERNS.html)
-- [Rejection map by app type](https://taigashinohara.github.io/StoreGate/BY-APP-TYPE.html)
+- [Pre-submission checklist](https://taigashinohara.github.io/LaunchTower/PRE-SUBMISSION-CHECKLIST.html): every check before you submit
+- [Go/No-Go criteria](https://taigashinohara.github.io/LaunchTower/GO-NO-GO.html): when to start and when an app may go to review
+- [Apple rejection map](https://taigashinohara.github.io/LaunchTower/APPLE.html): guideline, trigger and fix
+- [Google Play rejection map](https://taigashinohara.github.io/LaunchTower/GOOGLE-PLAY.html): policy, trigger and fix
+- [Root causes and appeal playbook](https://taigashinohara.github.io/LaunchTower/MISTAKE-PATTERNS.html)
+- [Rejection map by app type](https://taigashinohara.github.io/LaunchTower/BY-APP-TYPE.html)
 
 ## Law
-- [EU rules 2026](https://taigashinohara.github.io/StoreGate/EU-REGULATORY-2026.html)
-- [USA and worldwide rules](https://taigashinohara.github.io/StoreGate/GLOBAL-REGULATORY-2026.html)
-- [Platform mechanics](https://taigashinohara.github.io/StoreGate/PLATFORM-MECHANICS-2026.html)
+- [EU rules 2026](https://taigashinohara.github.io/LaunchTower/EU-REGULATORY-2026.html)
+- [USA and worldwide rules](https://taigashinohara.github.io/LaunchTower/GLOBAL-REGULATORY-2026.html)
+- [Platform mechanics](https://taigashinohara.github.io/LaunchTower/PLATFORM-MECHANICS-2026.html)
 
 ## Data
-- [Rejection patterns JSON](https://github.com/TaigaShinohara/StoreGate/blob/main/data/rejection-patterns.json)
-- [Regulatory deadlines JSON](https://github.com/TaigaShinohara/StoreGate/blob/main/data/regulatory-deadlines.json)
+- [Rejection patterns JSON](https://github.com/TaigaShinohara/LaunchTower/blob/main/data/rejection-patterns.json)
+- [Regulatory deadlines JSON](https://github.com/TaigaShinohara/LaunchTower/blob/main/data/regulatory-deadlines.json)

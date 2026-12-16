@@ -117,7 +117,7 @@ struct LaunchTowerApp: App {
                     ])
                 }
                 Button("プライバシーポリシー") {
-                    if let url = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/docs/desktop-privacy.md") {
+                    if let url = URL(string: "https://github.com/TaigaShinohara/LaunchTower/blob/main/docs/desktop-privacy.md") {
                         NSWorkspace.shared.open(url)
                     }
                 }
@@ -413,7 +413,7 @@ private struct ReleaseWindow: View {
     private func links(_ step: ReleaseStep) -> some View {
         HStack(spacing: 16) {
             if let path = step.referencePath,
-               let url = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/" + path) {
+               let url = URL(string: "https://github.com/TaigaShinohara/LaunchTower/blob/main/" + path) {
                 Link(destination: url) { Label("Launch Towerの資料", systemImage: "book") }
             }
             if let url = step.officialLink {

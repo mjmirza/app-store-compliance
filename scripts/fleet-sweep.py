@@ -446,7 +446,7 @@ def scanning_export(results):
                 "tool": {
                     "driver": {
                         "name": "app-store-compliance",
-                        "informationUri": "https://github.com/TaigaShinohara/StoreGate",
+                        "informationUri": "https://github.com/TaigaShinohara/LaunchTower",
                         "rules": rules,
                     }
                 },

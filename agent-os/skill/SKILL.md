@@ -83,7 +83,7 @@ Run the guard against the project root. Use the copy the install put in your too
 | Factory Droid | `~/.factory/hooks/launchtower-guard.sh` |
 | Auggie | `~/.augment/hooks/launchtower-guard.sh` |
 | Windsurf | `~/.codeium/windsurf/hooks/launchtower-guard.sh` |
-| From a checkout | `~/repositories/StoreGate/agent-os/hooks/launchtower-guard.sh` |
+| From a checkout | `~/repositories/LaunchTower/agent-os/hooks/launchtower-guard.sh` (under `~/repositories/StoreGate/` if it was cloned before the rename) |
 
 ```
 bash <guard path from the table> "/path/to/app/project"

@@ -7,8 +7,8 @@ enum ReleaseLinks {
     static let review = URL(string: "https://developer.apple.com/help/app-store-connect/manage-submissions-to-app-review/submit-an-app/")!
     static let status = URL(string: "https://developer.apple.com/help/app-store-connect/reference/app-information/app-and-submission-statuses/")!
     static let release = URL(string: "https://developer.apple.com/help/app-store-connect/manage-your-apps-availability/select-an-app-store-version-release-option/")!
-    static let checklist = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/docs/PRE-SUBMISSION-CHECKLIST.md")!
-    static let reviewNotes = URL(string: "https://github.com/TaigaShinohara/StoreGate/blob/main/templates/REVIEW-NOTES-TEMPLATE.md")!
+    static let checklist = URL(string: "https://github.com/TaigaShinohara/LaunchTower/blob/main/docs/PRE-SUBMISSION-CHECKLIST.md")!
+    static let reviewNotes = URL(string: "https://github.com/TaigaShinohara/LaunchTower/blob/main/templates/REVIEW-NOTES-TEMPLATE.md")!
 }
 
 struct DeliveryConsole: View {

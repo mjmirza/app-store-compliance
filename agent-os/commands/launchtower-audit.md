@@ -44,4 +44,4 @@ The release-audit script summarizes static checks and always leaves manual verif
 
 - Skill. `~/.claude/skills/app-store-compliance/`
 - Guard. `~/.claude/hooks/launchtower-guard.sh`
-- Public playbook. https://github.com/TaigaShinohara/StoreGate
+- Public playbook. https://github.com/TaigaShinohara/LaunchTower

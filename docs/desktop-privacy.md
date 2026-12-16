@@ -25,4 +25,4 @@ Launch Tower Desktopは、アプリの配信準備をMacで管理するツール
 
 ## お問い合わせ
 
-Launch Towerの扱うデータについては、公開の場に実機記録や認証情報を書かずにお問い合わせください。[Launch Towerの問い合わせ窓口](https://github.com/TaigaShinohara/StoreGate/issues)
+Launch Towerの扱うデータについては、公開の場に実機記録や認証情報を書かずにお問い合わせください。[Launch Towerの問い合わせ窓口](https://github.com/TaigaShinohara/LaunchTower/issues)
