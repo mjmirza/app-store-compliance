@@ -94,6 +94,7 @@ fixplan = _LazyModule("fixplan")
 pages = _LazyModule("pages")
 catalog = _LazyModule("products")
 guide = _LazyModule("start")
+autopilot = _LazyModule("autopilot")
 dependencies = _LazyModule("dependencies")
 contacts = _LazyModule("contacts")
 source_version = _LazyModule("source_version")
@@ -1111,6 +1112,189 @@ def internal_id_taken(db, folder, app, profile):
         if not isinstance(earlier, dict) or Path(str(earlier.get("repo", ""))).expanduser().resolve() != Path(profile["repo"]).expanduser().resolve():
             return "未登録の別のアプリの登録用ファイル（別のフォルダ）"
     return None
+
+
+# `start` の登録後に出す続きの案内。
+REGISTERED_NEXT = "ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"
+
+
+def write_start_files(folder, db, draft):
+    """Write the profile, the release files and an empty listing from a draft's answers. A listing file that exists is
+    never overwritten. Returns the saved draft, the app ID, the folder, the release file names and the files created."""
+    app, profile, releases = guide.files(draft["answers"])
+    refuse_taken_id(db, folder, app, profile)
+    target_folder = folder / "starts" / app
+    target_folder.mkdir(parents=True, exist_ok=True)
+    (target_folder / "profile.json").write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
+    for name, release in releases.items():
+        (target_folder / name).write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n")
+    # 掲載原稿の雛形。本人が書いた原稿を消さないよう、すでにあるファイルは上書きしない。
+    created = []
+    for name, text in guide.listing_files(draft["answers"]).items():
+        path = target_folder / name
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+            created.append(name)
+    (target_folder / guide.PACK_DIR).mkdir(exist_ok=True)
+    draft = {**draft, "written": app}
+    save_config(db, "settings", draft)
+    return draft, app, target_folder, list(releases), created
+
+
+def register_start(folder, db, draft):
+    """Register the files `write_start_files` wrote. Returns the app ID and the release IDs."""
+    app, profile, releases = guide.files(draft["answers"])
+    if not draft.get("written"):
+        raise ValueError("先に --finish で登録用ファイルを作り、内容を確認してください。")
+    refuse_taken_id(db, folder, app, profile)
+    if draft["written"] != app:
+        raise ValueError("回答が変わりました。もう一度 --finish で登録用ファイルを作り直してください。")
+    target_folder = folder / "starts" / app
+    execute(folder, db, argparse.Namespace(command="register", file=target_folder / "profile.json"))
+    ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"] for name in releases]
+    save_config(db, "settings", {**draft, "registered": ids})
+    return app, ids
+
+
+def refuse_taken_id(db, folder, app, profile):
+    if taken := internal_id_taken(db, folder, app, profile):
+        raise ValueError(f"内部ID「{app}」は、{taken}が使っています。上書きしないよう止めました。"
+                         "`start --id <別のID>` で別の内部IDを選んでから、もう一度実行してください（内部IDはストアには出ません。go でも --id が使えます）。")
+
+
+def find_registered(db, target):
+    """The registered app a folder or an app ID names, or None. One folder can hold two apps: then the ID is needed."""
+    profiles = [json.loads(row["data"]) for row in db.execute("SELECT data FROM profiles ORDER BY id")]
+    if named := next((item for item in profiles if item["id"] == target), None):
+        return named
+    path = Path(target).expanduser().resolve()
+    found = [item for item in profiles if Path(item["repo"]).expanduser().resolve() == path]
+    if len(found) > 1:
+        raise ValueError(f"このフォルダには登録済みのアプリが複数あります。フォルダの代わりにアプリIDを指定してください: {', '.join(item['id'] for item in found)}")
+    return found[0] if found else None
+
+
+def go(folder, db, args):
+    """`go`: one sheet of answers, then everything that can run, then what is left divided by who does it."""
+    profile = find_registered(db, args.target)
+    if profile is None:
+        path = Path(args.target).expanduser()
+        if not path.is_dir():
+            raise ValueError("アプリのフォルダか、登録済みのアプリIDを指定してください。")
+        result = go_register(folder, db, args, path.resolve())
+        if isinstance(result, dict):
+            return {"go": result}
+        profile = fetch(db, "profiles", result)
+    elif args.accept:
+        raise ValueError("このアプリは登録済みです。--accept は要りません。")
+    elif args.answers_json is not None:
+        start_missing(folder, db, argparse.Namespace(app=profile["id"], missing=True, finish=False, register=False,
+                                                     answers_json=args.answers_json))
+        profile = fetch(db, "profiles", profile["id"])
+    return {"go": go_run(folder, db, args, profile)}
+
+
+def go_register(folder, db, args, repo):
+    """The sheet while something is still to be answered or seen, or the app ID once it is registered."""
+    identifier = autopilot.draft_id(repo)
+    draft = saved_setting(db, identifier) or {}
+    if draft.get("registered") or not draft:
+        draft = {"id": identifier, "answers": {"repo": str(repo)}}
+    if args.app_id is not None:
+        draft = {**guide.choose_id(draft, args.app_id), "id": identifier}
+        save_config(db, "settings", draft)
+    known = autopilot.account_answers(
+        [json.loads(row["data"]) for row in db.execute("SELECT data FROM profiles ORDER BY id")],
+        [json.loads(row["data"]) for row in db.execute("SELECT data FROM releases ORDER BY id")])
+    page = autopilot.sheet(draft, known)
+    if args.answers_json is not None or args.accept:
+        if args.accept != page["confirmation"]:
+            raise ValueError("回答は、表示した確認票を本人が見た後に、その確認値を --accept に付けて保存します。"
+                             "確認値が違う場合は、内容が変わっています。`go <フォルダ>` で表示し直してください。")
+        try:
+            answers = json.loads(args.answers_json or "{}")
+        except ValueError:
+            raise ValueError("回答をJSONオブジェクトで指定してください。") from None
+        draft = autopilot.accept(draft, page, answers)
+        save_config(db, "settings", draft)
+        page = autopilot.sheet(draft, known)
+        # What was not on the sheet the person saw (a value worked out from a changed answer) is shown before registering.
+        if not page["ask"] and not page["recommended"]:
+            if draft["answers"].get("bundle_confirm") != "yes":
+                draft = {**guide.update(draft, {"bundle_confirm": "yes"}), "id": identifier, "extra": draft["extra"]}
+            draft, app, *_ = write_start_files(folder, db, draft)
+            _, ids = register_start(folder, db, draft)
+            for release_id in ids:
+                release = fetch(db, "releases", release_id)
+                answers = autopilot.release_answers(draft["extra"], draft["answers"], release)
+                if release["track"] == "production" and answers:
+                    save_answers(release, fetch(db, "profiles", app)["targets"][release["platform"]], answers, now())
+                    save_config(db, "releases", release)
+            return app
+    return {"state": "answers_needed", "folder": str(repo), "confirmation": page["confirmation"],
+            "recommended": page["recommended"], "questions": page["ask"], "followups": page["followups"],
+            "follows": page["follows"], "fixed_after_creation": page["fixed"],
+            "owner_steps": [text for text, _ in guide.owner_steps(page["working"]["answers"])]
+            if guide.platforms_of(page["working"]["answers"]) else [],
+            "next": "推奨値（recommended）、質問（questions）、答えによって加わる質問（followups）、自動で決まる値の規則（follows）、作成後に変えられない値（fixed_after_creation）を、1回でまとめて本人に見せてください。"
+                    "本人が答えたら `go <フォルダ> --accept <confirmation> --answers-json '{...}'` で登録し、そのまま手元の作業まで進みます。"
+                    "推奨値を直すときも、同じ --answers-json に書きます。"}
+
+
+def go_run(folder, db, args, profile):
+    """Run what can run for every current version of the app. Nothing is written to a store without --to-store, and a
+    submission still needs the person's approval (per version, or the standing one)."""
+    releases = [json.loads(row["data"]) for row in db.execute(
+        "SELECT data FROM releases WHERE json_extract(data,'$.app')=? AND COALESCE(json_extract(data,'$.archived'),0)=0 ORDER BY id",
+        (profile["id"],))]
+    if not releases:
+        raise ValueError("このアプリには、進められる版がありません。新しい版は update で登録してください。")
+    to_store = bool(args.to_store)
+    rows, done, warnings, held, built = [], [], [], False, {}
+    for release in releases:
+        def run(**flags):
+            options = {"phase": None, "prepare": True, "run": True, "store": False, "build_missing": False, "apply_drafts": False,
+                       "upload_build": False, "submit": False, "device": None, "device_id": None, **flags}
+            return execute(folder, db, argparse.Namespace(command="resume", id=release["id"], **options))["resume"]
+        try:
+            same = (release["platform"], release["version"], release["build"])
+            if same in built and not release.get("artifact"):
+                # The same version on another track ships the same file. The artifact check still reads it for this release.
+                release["artifact"] = built[same]
+                save_config(db, "releases", release)
+            result = run()
+            progress = list(result.get("progress", []))
+            checks = {item["name"]: item["state"] for item in result.get("checks", [])}
+            # An artifact made before the source findings are fixed has to be made again, so the build waits for them.
+            clear = not {"source", "build_preflight"} & {name for name, state in checks.items() if state == "blocked"}
+            build_now = not args.no_build and checks.get("artifact") in ("pending", "blocked") and clear
+            held |= not args.no_build and checks.get("artifact") in ("pending", "blocked") and not clear
+            if build_now or to_store:
+                result = run(build_missing=build_now, store=to_store, apply_drafts=to_store, upload_build=to_store,
+                             submit=to_store)
+                progress += result.get("progress", [])
+            release = fetch(db, "releases", release["id"])
+            if any(item["name"] == "artifact" and item["state"] == "pass" for item in result.get("checks", [])):
+                built[same] = release["artifact"]
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.TimeoutExpired) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "案件の登録・設定を確認してください。"
+            done.append({"id": release["id"], "progress": [{"check": "resume", "outcome": "unconfirmed", "message": message}]})
+            continue
+        rows.append((release, profile["targets"][release["platform"]], result.get("steps", [])))
+        done.append({"id": release["id"], "state": result["state"], "progress": progress})
+        warnings += version_warnings(profile, release).get("version_warnings", [])
+    left = autopilot.handoff(rows)
+    # Answers that stand for work still to do (an address to make, a page to publish) are in `left` already.
+    missing = [item for item in guide.missing_report(profile, releases[0])["missing"] if item["key"] not in autopilot.FOLLOWS]
+    failed = [item["id"] for item in done if "state" not in item]
+    return {"state": "in_progress" if rows else "unconfirmed", "app": profile["id"], "releases": done, "left": left,
+            **({"unanswered": [{"key": item["key"], "title": item["title"]} for item in missing]} if missing else {}),
+            **({"version_warnings": warnings} if warnings else {}),
+            **({"build_held": "ソースか配布設定の指摘を直すまで、ビルドは後回しにしました。"} if held else {}),
+            "store": "ストアの照会・ビルド投入・下書き反映のうち、進められるものを実行しました。結果は releases の progress にあります。審査送信は、本人の承認があるときだけです。" if to_store else
+                     "ストアには接続していません。--to-store を付けると、ストアの照会・ビルド投入・下書き反映まで進め、本人の承認があれば審査へ送信します。",
+            "next": (f"照合できない版があります: {', '.join(failed)}。" if failed else "") + autopilot.outcome(left)}
 
 
 def start_missing(folder, db, args):
@@ -3017,6 +3201,13 @@ def build_parser():
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     first.add_argument("--id", dest="app_id", help="内部IDを指定する。名前から作ったIDを別のアプリがすでに使っているときに使う（ストアには出ない）")
+    going = commands.add_parser("go", help="アプリのフォルダを渡すと、確認票1枚で登録し、手元でできる作業を進め、残りを担当ごとに示す。何度でもやり直せる")
+    going.add_argument("target", help="アプリのフォルダ、または登録済みのアプリID")
+    going.add_argument("--accept", help="本人が見て了承した確認票の確認値（confirmation）")
+    going.add_argument("--answers-json", help="確認票の質問への答えと、推奨値から直す項目をJSONで指定する")
+    going.add_argument("--id", dest="app_id", help="内部IDを指定する（ストアには出ない）")
+    going.add_argument("--no-build", action="store_true", help="ローカルビルドをしない")
+    going.add_argument("--to-store", action="store_true", help="ストアの照会・ビルド投入・下書き反映まで進める。審査への送信は、版ごとの承認か事前承認があるときだけ。公開はしない")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
     plan.add_argument("id", nargs="?", help="登録済みの対象版")
     plan.add_argument("--repo", type=Path, help="登録前に確認するアプリのフォルダ")
@@ -3311,47 +3502,23 @@ def execute(folder, db, args, *, already_locked=False):
             elif answers or args.answers_json is not None:
                 draft = guide.update(draft, answers)
                 save_config(db, "settings", draft)
-        if args.finish or args.register:
-            app, profile, releases = guide.files(draft["answers"])
-            if args.register and not draft.get("written"):
-                raise ValueError("先に --finish で登録用ファイルを作り、内容を確認してください。")
-            if taken := internal_id_taken(db, folder, app, profile):
-                raise ValueError(f"内部ID「{app}」は、{taken}が使っています。上書きしないよう止めました。"
-                                 "`start --id <別のID>` で別の内部IDを選んでから、もう一度実行してください（内部IDはストアには出ません）。")
-            target_folder = folder / "starts" / app
-            if args.finish:
-                target_folder.mkdir(parents=True, exist_ok=True)
-                (target_folder / "profile.json").write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n")
-                for name, release in releases.items():
-                    (target_folder / name).write_text(json.dumps(release, ensure_ascii=False, indent=2) + "\n")
-                # 掲載原稿の雛形。本人が書いた原稿を消さないよう、すでにあるファイルは上書きしない。
-                created = []
-                for name, text in guide.listing_files(draft["answers"]).items():
-                    path = target_folder / name
-                    if not path.exists():
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.write_text(text)
-                        created.append(name)
-                (target_folder / guide.PACK_DIR).mkdir(exist_ok=True)
-                draft = {**draft, "written": app}
-                save_config(db, "settings", draft)
-                return {"start": {**guide.report(draft, screen), "state": "files_ready", "folder": str(target_folder),
-                                  "files": ["profile.json", *releases],
-                                  "listing": {"folder": str(target_folder / guide.LISTING_DIR),
-                                              "pack": str(target_folder / guide.PACK_DIR), "created": created,
-                                              "not_covered": list(guide.NOT_COVERED)},
-                                  "next": "内容を確認し、問題なければ `start --register` を実行してください。"}}
-            if draft["written"] != app:
-                raise ValueError("回答が変わりました。もう一度 --finish で登録用ファイルを作り直してください。")
-            execute(folder, db, argparse.Namespace(command="register", file=target_folder / "profile.json"))
-            ids = [execute(folder, db, argparse.Namespace(command="release", file=target_folder / name))["id"]
-                   for name in releases]
-            save_config(db, "settings", {**draft, "registered": ids})
+        if args.finish:
+            draft, app, target_folder, names, created = write_start_files(folder, db, draft)
+            return {"start": {**guide.report(draft, screen), "state": "files_ready", "folder": str(target_folder),
+                              "files": ["profile.json", *names],
+                              "listing": {"folder": str(target_folder / guide.LISTING_DIR),
+                                          "pack": str(target_folder / guide.PACK_DIR), "created": created,
+                                          "not_covered": list(guide.NOT_COVERED)},
+                              "next": "内容を確認し、問題なければ `start --register` を実行してください。"}}
+        if args.register:
+            app, ids = register_start(folder, db, draft)
             later = (f"後回しにした質問は `start --app {app} --missing` で答えます。"
                      if draft.get("quick") and guide.deferred(draft["answers"]) else "")
             return {"start": {**guide.report(draft, screen), "state": "registered", "releases": ids, "app": app,
-                              "next": later + f"ストア画面でアプリを作ったら、その直後に `store-ids {app}` で不足しているIDと確認場所を表示し、`--values-json` で登録します（Play は開発者IDとアプリID。未登録だと `record-readback` が失敗します）。続きは `resume <ID>` と `kickoff <ID>` で進めます。"}}
+                              "next": later + REGISTERED_NEXT.format(app=app)}}
         return {"start": guide.report(draft, screen)}
+    if command == "go":
+        return go(folder, db, args)
     if command == "update":
         return adopt_update(folder, db, args)
     if command == "tester-check":
