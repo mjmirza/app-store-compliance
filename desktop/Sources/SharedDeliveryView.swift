@@ -178,6 +178,7 @@ private struct SharedResponse: Decodable, Sendable {
     let resume: Resumed?
     let approval_packet: ReleaseApprovalPacket?
     let test_workflow: [HandoffStep]?
+    let go: GoReport?
 
     /// 失敗したビルドの出力を残した場所。
     struct BuildStop: Decodable, Sendable {
@@ -317,6 +318,14 @@ struct SharedDeliveryView: View {
     @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
     @State private var activity: JourneyActivity?
+    /// 追加した直後の版。一覧に出たら選んで、自動の作業を始める。
+    @State private var registered: [String] = []
+    /// ストアの下書きまで進める前の確認。
+    @State private var storeRun: HandsFreeRun?
+    /// ストアの処理や審査を待つ間、状態を自動で読み取る。本人がオンにしたときだけ。
+    @AppStorage("watchStore") private var watchStore = false
+    /// 最後の自動の読み取りの結果。
+    @State private var watchNote: String?
     /// 保存した承認で送る前の確認。
     @State private var storedApproval: StoredApprovalConfirmation?
     /// 実行中の呼び出しを「中止」で止めるための手がかり。
@@ -576,6 +585,8 @@ struct SharedDeliveryView: View {
         let arguments: [String]
         let digest: String
         let text: String
+        /// 承認するものの中身。確認票と同じ形で見せる。
+        let packet: ReleaseApprovalPacket?
     }
 
     var body: some View {
@@ -584,7 +595,7 @@ struct SharedDeliveryView: View {
                 Text("アプリ一覧").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 // 空のときは、右側の主ボタン1つにする。
                 if !releases.isEmpty || !delivery.workspace.projects.isEmpty {
-                    LaunchStartButton { showStartGuide = true }.disabled(busy)
+                    LaunchStartButton { showStartGuide = true }.disabled(busy).launchTowerCheckID("start-guide")
                 }
                 if delivery.loadProblem != nil || delivery.saveProblem != nil {
                     Button("保存の問題を確認…", systemImage: "exclamationmark.triangle") { openMac(nil) }
@@ -654,7 +665,9 @@ struct SharedDeliveryView: View {
                             }
                         }
                     }
-                    if let message = visibleMessage { Text(message).font(.callout).textSelection(.enabled) }
+                    if let message = visibleMessage {
+                        Text(message).font(.callout).textSelection(.enabled).launchTowerCheckID("operation-message")
+                    }
                     if let buildLog, visibleMessage != nil {
                         Button("ビルドのログをFinderで表示") {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: buildLog)])
@@ -735,13 +748,25 @@ struct SharedDeliveryView: View {
             if start { showStartGuide = true; startAdding = false }
         }
         .sheet(isPresented: $showStartGuide) {
-            StartGuidePane(workspace: workspace) { perform(["list"]) }
+            StartGuidePane(workspace: workspace) { added in
+                registered = added
+                perform(["list"])
+            }
         }
         .sheet(item: $storeIdsApp) { target in
             StoreIdsPane(workspace: workspace, app: target.id) { perform(["list"]) }
         }
         .sheet(item: $missingApp) { target in
             MissingQuestionsPane(workspace: workspace, app: target.id) { perform(["list"]) }
+        }
+        .onChange(of: busy) { _, working in if !working { startRegistered() } }
+        .task(id: watchKey) { await watch() }
+        .alert(storeRun?.title ?? "", isPresented: Binding(get: { storeRun != nil }, set: { if !$0 { storeRun = nil } }),
+               presenting: storeRun) { item in
+            Button("下書きまで進める") { startRun(item) }
+            Button("やめる", role: .cancel) {}
+        } message: { _ in
+            Text(HandsFreeRun.message)
         }
         .alert(storedApproval?.title ?? "", isPresented: Binding(get: { storedApproval != nil },
                                                                  set: { if !$0 { storedApproval = nil } }),
@@ -765,15 +790,27 @@ struct SharedDeliveryView: View {
         .sheet(item: $pending) { item in
             VStack(alignment: .leading, spacing: 12) {
                 Text(item.arguments[0] == "submit" ? "審査送信の内容を確認" : "本番公開の内容を確認").font(.title2.bold())
-                ScrollView { Text(item.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if let packet = item.packet {
+                            ApprovalPacketBody(packet: packet, changesTitle: "前に承認した内容から変わったところ")
+                            DisclosureGroup("送信する操作の詳細（技術情報）") { Text(item.text).textSelection(.enabled) }
+                        } else {
+                            Text(item.text).textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .launchTowerCheckID("approval-content")
                 HStack {
                     Spacer()
-                    Button("戻る", role: .cancel) { pending = nil }
-                    Button("承認を保存") {
+                    Button("戻る", role: .cancel) { pending = nil }.keyboardShortcut(.cancelAction)
+                        .launchTowerCheckID("release-sheet-close")
+                    Button("承認だけ保存") {
                         pending = nil
                         perform(item.arguments + ["--save-approval", item.digest])
                     }
-                    Button("この内容で実行") {
+                    Button(item.arguments[0] == "submit" ? "承認して審査に送る" : "承認して公開する") {
                         pending = nil
                         perform(item.arguments + ["--approve", item.digest])
                     }.buttonStyle(.borderedProminent).tint(.launchTowerFill)
@@ -953,6 +990,15 @@ struct SharedDeliveryView: View {
                         .launchTowerCheckID("packet-baseline")
                     Spacer()
                     Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).launchTowerCheckID("release-sheet-close")
+                    // ストアの今の状態と照合してから、承認の画面を開く。ここではまだ何も送らない。
+                    Button(packetAction == "submit" ? "審査送信の承認へ…" : "公開の承認へ…") {
+                        guard let packetID else { return }
+                        showPacket = false
+                        perform([packetAction, packetID])
+                    }
+                    .buttonStyle(.borderedProminent).tint(.launchTowerFill)
+                    .disabled(busy || packetReport == nil)
+                    .launchTowerCheckID("packet-proceed")
                 }
             }
             .padding(22)
@@ -1080,11 +1126,120 @@ struct SharedDeliveryView: View {
                 }
                 Text("やること: \(step.resume_when)").textSelection(.enabled)
                 primaryButton(release, phase: phase, step: step)
+                if step.category == "store_wait" { watchToggle }
             } else {
                 Text(release.next ?? "").font(.title3.bold())
             }
+            if !finished {
+                Divider()
+                FittingRow {
+                    Button("自動で進める") { startRun(handsFree(release, toStore: false)) }
+                        .help("このアプリの進行中の全バージョンで、点検とビルドを続けて行います。ストアには何も送りません。")
+                        .launchTowerCheckID("go-run")
+                    Button("ストアの下書きまで進める…") { storeRun = handsFree(release, toStore: true) }
+                        .launchTowerCheckID("go-store")
+                }
+            }
         }
         .disabled(busy)
+    }
+
+    private func handsFree(_ release: SharedRelease, toStore: Bool) -> HandsFreeRun {
+        HandsFreeRun(app: HandsFreeRun.app(of: release.id), name: aliases[release.id] ?? release.app, toStore: toStore)
+    }
+
+    private func startRun(_ run: HandsFreeRun) {
+        ReleaseNotice.allow()
+        perform(run.arguments)
+    }
+
+    /// 追加した版が一覧に出たら選び、点検とビルドを始める。ストアには接続しない。
+    private func startRegistered() {
+        guard !busy, let first = registered.first(where: { id in releases.contains { $0.id == id } }) else { return }
+        registered = []
+        selectedID = first
+        ReleaseNotice.allow()
+        perform(["go", HandsFreeRun.app(of: first)])
+    }
+
+    private var watchToggle: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle("30分ごとに状態を読み取り、変わったら通知する", isOn: $watchStore)
+                .launchTowerCheckID("watch-store")
+            Text(watchNote ?? "このアプリを開いている間だけ読み取ります。ストアには何も送りません。")
+                .font(.caption).foregroundStyle(Color.subtle)
+        }
+        .onChange(of: watchStore) { _, on in if on { ReleaseNotice.allow() } }
+    }
+
+    /// ストアの処理や審査を待っている版。
+    private var waiting: [(id: String, phase: String)] {
+        releases.compactMap { release in
+            guard let phase = release.workflow?.default_phase,
+                  orderedSteps(release, phase: phase).next?.category == "store_wait" else { return nil }
+            return (release.id, phase)
+        }
+    }
+
+    private var watchKey: String {
+        watchStore ? waiting.map { "\($0.id)#\($0.phase)" }.joined(separator: "\n") : ""
+    }
+
+    private func watch() async {
+        guard !watchKey.isEmpty else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: StoreWatch.interval)
+            // 実行中の操作があれば、終わるのを待つ。
+            while busy, !Task.isCancelled { try? await Task.sleep(for: .seconds(30)) }
+            guard !Task.isCancelled else { return }
+            readWaiting(waiting)
+        }
+    }
+
+    /// 待っている版の状態を読み取る。読み取りで待ちの顔ぶれが変わると見張りは作り直されるので、ここは独立した仕事にする。
+    private func readWaiting(_ targets: [(id: String, phase: String)]) {
+        guard !busy, !targets.isEmpty else { return }
+        busy = true
+        let script = Bundle.main.resourceURL?
+            .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
+        let folder = workspace.path
+        Task {
+            defer {
+                busy = false
+                if listQueue.take() { reloadQueuedList() }
+            }
+            var problem: String?
+            for target in targets {
+                let arguments = ["resume", target.id, "--phase", target.phase, "--store"]
+                let data = try? await Task.detached { try Self.call(script, folder, arguments) }.value
+                let answer = data.flatMap { try? JSONDecoder().decode(SharedResponse.self, from: $0) }
+                guard let result = answer?.resume, let release = releases.first(where: { $0.id == target.id }) else {
+                    problem = answer?.error ?? "ストアの状態を読み取れませんでした。"
+                    continue
+                }
+                if let issue = result.local_issue { problem = issue }
+                let before = status(release).label
+                apply(result)
+                guard let now = releases.first(where: { $0.id == target.id }),
+                      let text = StoreWatch.notice(app: aliases[now.id] ?? now.app, version: now.version,
+                                                   before: before, after: status(now).label) else { continue }
+                ReleaseNotice.post(title: "配信の状態が変わりました", body: text)
+            }
+            let time = Date().formatted(date: .omitted, time: .shortened)
+            watchNote = problem.map { "\(time) に読み取れませんでした: \($0)" } ?? "最後に読み取った時刻 \(time)"
+        }
+    }
+
+    private func apply(_ result: SharedResponse.Resumed) {
+        guard let index = releases.firstIndex(where: { $0.id == result.id }) else { return }
+        releases[index].workflow = result.workflow
+        releases[index].readbacks = result.readbacks
+        releases[index].checks = result.checks
+        releases[index].start_checks = result.environment
+        releases[index].store_conditions = result.store_conditions
+        releases[index].testing = result.testing ?? releases[index].testing
+        // Refresh reconciled request states without initiating a second store call.
+        releases[index].operations = result.operations ?? releases[index].operations
     }
 
     private func stepTitle(_ step: HandoffStep) -> String {
@@ -1104,16 +1259,14 @@ struct SharedDeliveryView: View {
 
     @ViewBuilder private func primaryButton(_ release: SharedRelease, phase: String?, step: HandoffStep) -> some View {
         let command = step.command ?? []
-        let runLabel = ["qa": "登録したテストを実行", "draft": "下書きを作成・保存", "review-draft": "審査の下書きを用意",
-                        "upload-build": "ビルドをアップロード"][command.first ?? ""]
         Group {
-            if step.category == "runnable", let runLabel {
+            if let runLabel = DeliveryCommandText.runLabel(command, category: step.category) {
                 Button(runLabel) { perform(command) }
-            } else if command.first == "resume", command.contains("--store") {
-                Button("ストアの状態を確認") { perform(command) }
             } else if command.first == "approval-packet" {
                 Button("内容を確認…") { openPacket(release, action: command.last ?? "submit") }
-            } else if ["source", "metadata", "screenshots", "artifact", "build_preflight", "conditions", "local_audits"].contains(step.code) {
+            } else if step.code == "artifact" {
+                Button("アプリをビルド") { perform(["build", release.id]) }
+            } else if ["source", "metadata", "screenshots", "build_preflight", "conditions", "local_audits"].contains(step.code) {
                 Button("自動チェックを実行") { perform(["prepare", release.id]) }
                     .launchTowerCheckID("resume-run")
             } else if ["account", "device", "declarations", "checklist", "storefront"].contains(step.code) {
@@ -1185,12 +1338,6 @@ struct SharedDeliveryView: View {
                 perform(arguments)
             }
             .disabled(busy)
-            if let phase {
-                Button("自動でできる作業をまとめて実行") { perform(["resume", release.id, "--phase", phase, "--run"]) }
-                    .disabled(busy)
-                Text("未実施のチェックと、登録済みのテストを順に実行します。ストアには何も送りません。")
-                    .font(.caption).foregroundStyle(Color.subtle)
-            }
         }
         if let testing = release.testing, phase != "production" {
             Divider()
@@ -1496,7 +1643,9 @@ struct SharedDeliveryView: View {
         cancelling = false
         var running = JourneyActivity(arguments: arguments)
         activity = running
+        // `go` はアプリ全体の操作。今見ている版がそのアプリのものなら、結果はその版の上に出す。
         messageRelease = running.release
+            ?? (arguments[0] == "go" ? selectedID.flatMap { HandsFreeRun.app(of: $0) == arguments[1] ? $0 : nil } : nil)
         let checkingPreflight = arguments[0] == "preflight"
         let checkingPacket = arguments[0] == "approval-packet"
         let savingIntake = arguments[0] == "intake"
@@ -1512,6 +1661,10 @@ struct SharedDeliveryView: View {
             defer {
                 running.state = outcome
                 activity = arguments == ["list"] && outcome == .finished ? nil : running
+                // 時間のかかる作業は、ほかのアプリを見ている間に終わったら知らせる。本人が中止したときは出さない。
+                if !cancelling, !NSApp.isActive, ["go", "build"].contains(arguments[0]) {
+                    ReleaseNotice.post(title: running.text, body: message?.components(separatedBy: "\n").first ?? "")
+                }
                 runningControl = nil
                 cancelling = false
                 busy = false
@@ -1542,20 +1695,11 @@ struct SharedDeliveryView: View {
                     if let report = decoded.approval_packet { packetReport = report }
                     return
                 }
-                buildLog = decoded.build_stop?.log ?? decoded.resume?.progress?.compactMap(\.log).first
+                buildLog = decoded.build_stop?.log ?? decoded.go?.log ?? decoded.resume?.progress?.compactMap(\.log).first
                 if arguments[0] == "resume" {
                     message = decoded.error ?? decoded.resume?.local_issue ?? decoded.resume?.message
                         ?? decoded.resume?.progress?.compactMap(\.message).first
-                    if let result = decoded.resume, let index = releases.firstIndex(where: { $0.id == result.id }) {
-                        releases[index].workflow = result.workflow
-                        releases[index].readbacks = result.readbacks
-                        releases[index].checks = result.checks
-                        releases[index].start_checks = result.environment
-                        releases[index].store_conditions = result.store_conditions
-                        releases[index].testing = result.testing ?? releases[index].testing
-                        // Refresh reconciled request states without initiating a second store call.
-                        releases[index].operations = result.operations ?? releases[index].operations
-                    }
+                    if let result = decoded.resume { apply(result) }
                     return
                 }
                 if let onFinish {
@@ -1599,12 +1743,16 @@ struct SharedDeliveryView: View {
                         : document?["summary"] ?? [:]
                     let data = try JSONSerialization.data(withJSONObject: summary,
                                                           options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                    pending = Approval(arguments: preview, digest: digest, text: String(decoding: data, as: UTF8.self))
+                    pending = Approval(arguments: preview, digest: digest, text: String(decoding: data, as: UTF8.self),
+                                       packet: ReleaseApprovalPacket(confirmation: first))
+                } else if let report = decoded.go {
+                    message = report.summary
                 } else if arguments[0] == "verify-publication" {
                     message = decoded.error ?? decoded.message
                 } else if ["store-status", "review-draft", "draft", "upload-build"].contains(arguments[0]) ||
                             (["submit", "publish"].contains(arguments[0]) && decoded.error == nil) {
-                    message = decoded.error ?? String(decoding: first, as: UTF8.self)
+                    message = decoded.error ?? DeliveryCommandText.sendingResult(arguments[0], state: decoded.state)
+                        ?? String(decoding: first, as: UTF8.self)
                 }
                 let directReleaseCommands: Set<String> = [
                     "attest", "check", "build", "qa", "capture", "review-finding", "import-qa", "prepare"

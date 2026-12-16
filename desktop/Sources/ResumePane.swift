@@ -64,6 +64,20 @@ struct ReleaseApprovalPacket: Decodable, Sendable {
     let changes: [Change]
     let sections: [Section]
 
+    init(baseline_at: String? = nil, changes: [Change], sections: [Section]) {
+        self.baseline_at = baseline_at
+        self.changes = changes
+        self.sections = sections
+    }
+
+    /// 送信の確認で返る応答（`submit`・`publish`）から作る。変更がない応答には `changes` がない。
+    init?(confirmation data: Data) {
+        struct Parts: Decodable { let sections: [Section] }
+        struct Changed: Decodable { let changes: [Change] }
+        guard let parts = try? JSONDecoder().decode(Parts.self, from: data), !parts.sections.isEmpty else { return nil }
+        self.init(changes: (try? JSONDecoder().decode(Changed.self, from: data))?.changes ?? [], sections: parts.sections)
+    }
+
     struct Change: Decodable, Identifiable, Sendable {
         let id: String
         let title: String
@@ -183,8 +197,10 @@ struct ResumePane: View {
             if step.state != "complete" {
                 if let impact = step.impact { Text(impact).font(.callout) }
                 if !summarized { Text(step.resume_when).foregroundStyle(Color.subtle) }
-                if let command = step.command, ["qa", "draft", "review-draft"].contains(command.first ?? ""), step.category == "runnable" {
-                    Button(step.title) { run(command) }
+                // 先頭の作業が「次にすること」に出ているときは、同じボタンを繰り返さない。
+                if !summarized, let command = step.command,
+                   let label = DeliveryCommandText.runLabel(command, category: step.category) {
+                    Button(label) { run(command) }
                 }
             }
         }
@@ -194,30 +210,16 @@ struct ResumePane: View {
 
 struct ApprovalPacketBody: View {
     let packet: ReleaseApprovalPacket
+    /// 承認の前に、前回の承認から変わった所を出すときの見出し。
+    var changesTitle: String?
 
     var body: some View {
         if let baseline = packet.baseline_at {
             Text("比べる相手: \(displayTime(baseline)) に保存した内容").foregroundStyle(Color.subtle)
-            if packet.changes.isEmpty {
-                Text("保存した内容から変更はありません")
-            } else {
-                ForEach(packet.changes) { change in
-                    DisclosureGroup {
-                        ForEach(change.values ?? []) { value in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(value.label).font(.headline)
-                                Text("変更前: \(value.before.isEmpty ? "未設定" : value.before.joined(separator: "\n"))")
-                                Text("変更後: \(value.after.isEmpty ? "未設定" : value.after.joined(separator: "\n"))")
-                            }
-                            .textSelection(.enabled)
-                            .padding(.vertical, 4)
-                        }
-                    } label: {
-                        LabeledContent(change.title, value: change.labels.joined(separator: "、"))
-                    }
-                    .launchTowerCheckID("packet-change-\(change.id)")
-                }
-            }
+            if packet.changes.isEmpty { Text("保存した内容から変更はありません") } else { changes }
+        } else if let changesTitle, !packet.changes.isEmpty {
+            Text(changesTitle).font(.headline)
+            changes
         }
         ForEach(packet.sections) { section in
             if section.id == "release" {
@@ -226,6 +228,25 @@ struct ApprovalPacketBody: View {
             } else {
                 DisclosureGroup(section.title) { rows(section).padding(.top, 8) }
             }
+        }
+    }
+
+    private var changes: some View {
+        ForEach(packet.changes) { change in
+            DisclosureGroup {
+                ForEach(change.values ?? []) { value in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(value.label).font(.headline)
+                        Text("変更前: \(value.before.isEmpty ? "未設定" : value.before.joined(separator: "\n"))")
+                        Text("変更後: \(value.after.isEmpty ? "未設定" : value.after.joined(separator: "\n"))")
+                    }
+                    .textSelection(.enabled)
+                    .padding(.vertical, 4)
+                }
+            } label: {
+                LabeledContent(change.title, value: change.labels.joined(separator: "、"))
+            }
+            .launchTowerCheckID("packet-change-\(change.id)")
         }
     }
 

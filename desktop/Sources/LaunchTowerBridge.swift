@@ -83,6 +83,9 @@ final class LaunchTowerBridge: @unchecked Sendable {
             return 7200 + cleanup
         case "resume" where arguments.contains("--run"):
             return 7200 + 7200 + 3600 + cleanup
+        case "go":
+            // 進行中の全バージョンで、点検・ビルド・テスト・送信を続けて行うことがある。
+            return 2 * (7200 + 7200 + 3600) + cleanup
         case "upload-build":
             return 3600 + cleanup
         case "prepare" where arguments.count < 2:
@@ -109,6 +112,7 @@ final class LaunchTowerBridge: @unchecked Sendable {
         }
         if command == "data-safety" { return arguments.contains("--send") }
         if command == "resume" { return arguments.contains("--run") }
+        if command == "go" { return arguments.contains("--to-store") }
         return false
     }
 

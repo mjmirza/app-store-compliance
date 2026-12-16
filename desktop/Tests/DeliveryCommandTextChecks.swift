@@ -14,6 +14,7 @@ struct DeliveryCommandTextChecks {
         try checkWorkspaceDatabaseStamp()
         checkListLoadState()
         checkScreenshotRoute()
+        try checkHandsFree()
         try checkScreenSources()
 
         if failures > 0 {
@@ -150,6 +151,43 @@ struct DeliveryCommandTextChecks {
                "list load: a failed reload of an empty list is not empty either")
     }
 
+    /// 自動で進める操作、画面から押せる作業、待っている間の通知。
+    static func checkHandsFree() throws {
+        expect(DeliveryCommandText.runLabel(["upload-build", "a/ios/1/1/production"], category: "runnable") != nil,
+               "run: an upload that can run has a button")
+        expect(DeliveryCommandText.runLabel(["upload-build", "a/ios/1/1/production"], category: "operator_action") == nil,
+               "run: a step that waits for something has no button")
+        expect(DeliveryCommandText.runLabel(["resume", "a/ios/1/1/production", "--store"], category: "store_wait") != nil,
+               "run: a store read can always be pressed")
+        for action in ["submit", "publish", "approval-packet"] {
+            expect(DeliveryCommandText.runLabel([action, "x"], category: "runnable") == nil, "run: \(action) goes through the packet")
+        }
+        expect(DeliveryCommandText.sendingResult("submit", state: "received") != nil
+               && DeliveryCommandText.sendingResult("draft", state: "received") == nil, "run: only sending has its own result line")
+
+        expect(HandsFreeRun.app(of: "myapp/ios/1.0/1/production") == "myapp", "go: the app comes from the release ID")
+        expect(HandsFreeRun(app: "myapp", name: "App", toStore: false).arguments == ["go", "myapp"], "go: nothing goes to the store")
+        expect(HandsFreeRun(app: "myapp", name: "App", toStore: true).arguments == ["go", "myapp", "--to-store"], "go: drafts on request")
+        expect(HandsFreeRun.message.contains("審査にも送ります"), "go: the confirmation says an approved version is submitted")
+
+        let report = try JSONDecoder().decode(GoReport.self, from: Data(#"""
+        {"state":"in_progress","app":"a","releases":[{"id":"a/ios/1/1/production","progress":[
+          {"check":"source","outcome":"checked"},
+          {"check":"build","outcome":"unconfirmed","message":"ビルドできません","log":"/tmp/build.log"}]}],
+         "left":{"person":[{"code":"account","title":"契約","optional":false},{"code":"x","title":"任意","optional":true}],
+                 "agent":[{"code":"metadata","title":"紹介文","optional":false}],"store":[]},
+         "unanswered":[{"key":"k","title":"質問"}]}
+        """#.utf8))
+        expect(report.log == "/tmp/build.log", "go: the build log is found")
+        expect(report.summary.contains("止まった作業") && report.summary.contains("ビルドできません"), "go: a stopped step is named")
+        expect(report.summary.contains("あなたの作業 1件: 契約") && report.summary.contains("AIエージェントの作業 1件: 紹介文"),
+               "go: what is left is divided by who does it")
+        expect(!report.summary.contains("任意") && !report.summary.contains("ストアの処理待ち"), "go: optional and empty groups are left out")
+
+        expect(StoreWatch.notice(app: "A", version: "1", before: "審査中", after: "公開済み") == "A 1: 公開済み", "watch: a change is told")
+        expect(StoreWatch.notice(app: "A", version: "1", before: "審査中", after: "審査中") == nil, "watch: no change, no notice")
+    }
+
     /// 画面と同梱ファイルが、直した書き方に戻っていないこと。
     static func checkScreenSources() throws {
         let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -161,6 +199,8 @@ struct DeliveryCommandTextChecks {
         expect(!view.contains("\"--use-approval\""), "screen: stored approvals run only through the confirmation")
         expect(view.contains("StoredApprovalConfirmation(") && view.contains(".alert(storedApproval"),
                "screen: the stored approval confirmation is shown")
+        expect(view.contains("perform([\"go\", HandsFreeRun.app(of: first)])") && !view.contains("\"--to-store\""),
+               "screen: registering starts the local work, and store drafts run only through the confirmation")
         expect(!view.contains("配信エンジンを読み込めませんでした"), "screen: launch and unreadable answers are told apart")
         expect(view.contains("case .unavailable(let reason):") && view.contains("読み込みを再試行"),
                "screen: a list that could not be read offers a retry instead of the empty pad")

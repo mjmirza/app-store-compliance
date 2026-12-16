@@ -355,16 +355,17 @@ struct BridgeAndThumbnailChecks {
         expect(LaunchTowerBridge.timeLimit(for: ["upload-build", "x"]) > 3600, "limits: an upload outlasts Transporter's 3600 s")
         expect(LaunchTowerBridge.timeLimit(for: ["resume", "x", "--phase", "test", "--run"]) > 7200 + 3600,
                "limits: resume --run may build, test and upload in a row")
+        expect(LaunchTowerBridge.timeLimit(for: ["go", "x"]) > 2 * 7200, "limits: go may build more than one version")
         expect(LaunchTowerBridge.timeLimit(for: ["list"]) <= 300, "limits: a list does not wait for long")
         expect(LaunchTowerBridge.timeLimit(for: ["prepare"]) > LaunchTowerBridge.timeLimit(for: ["prepare", "x"]),
                "limits: preparing every app waits longer than one app")
         for command in [["submit", "x"], ["publish", "x", "--use-approval"], ["upload-build", "x"], ["draft", "x"],
                         ["review-draft", "x"], ["review-signin", "x"], ["review-contact", "x"],
-                        ["data-safety", "x", "--send"], ["resume", "x", "--phase", "test", "--run"]] {
+                        ["data-safety", "x", "--send"], ["resume", "x", "--phase", "test", "--run"], ["go", "x", "--to-store"]] {
             expect(LaunchTowerBridge.writesToStore(command), "store writes: \(command)")
         }
         for command in [["list"], ["status", "x"], ["store-status", "x"], ["data-safety", "x"], ["prepare", "x"],
-                        ["resume", "x", "--phase", "test", "--store"], ["verify-publication", "x"], ["start", "--screen"]] {
+                        ["resume", "x", "--phase", "test", "--store"], ["verify-publication", "x"], ["start", "--screen"], ["go", "x"]] {
             expect(!LaunchTowerBridge.writesToStore(command), "not a store write: \(command)")
         }
         let store = LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: ["upload-build", "x"])

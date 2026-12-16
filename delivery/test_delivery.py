@@ -616,6 +616,7 @@ class DeliveryTests(unittest.TestCase):
             state.update(checks=[{"name": "qa", "state": "pending", "category": "additional_qa"}], images=[])
             adapter = MockStore()
             plan = dispatch_store(db, release, "submit", adapter, state, {})
+            self.assertIn("sections", plan)  # The Mac app shows these on the approval screen.
             dispatch_store(db, release, "submit", adapter, state, {}, plan["confirmation"], save_approval=True)
             self.assertEqual(adapter.calls, 0)
             self.assertEqual(dispatch_store(db, release, "publish", adapter, state, {}, use_approval=True)["state"],

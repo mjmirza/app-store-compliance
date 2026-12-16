@@ -2930,14 +2930,14 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         elif not matched:
             previous = json.loads(approvals[0]["data"]) if approvals else {}
             return {"state": "approval_changed" if approvals else "confirmation_required",
-                    "confirmation": confirmation, "summary": summary,
+                    "confirmation": confirmation, "summary": summary, "sections": sections,
                     "changes": changes_since(approved_sections(previous["sections"]) if "sections" in previous else None,
                                              approved_sections(sections)),
                     "changed_inputs": [key for key, value in view.items() if value != previous.get("approved", {}).get(key)],
                     **({"standing_refused": refused} if refused else {})}
         approval = confirmation
     if approval is None:
-        return {"state": "confirmation_required", "confirmation": confirmation, "summary": summary}
+        return {"state": "confirmation_required", "confirmation": confirmation, "summary": summary, "sections": sections}
     if approval != confirmation:
         raise StoreError("確認後に内容が変わりました。対象版と差分を確認し直してください。")
     if save_approval:
