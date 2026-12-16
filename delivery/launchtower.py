@@ -2781,10 +2781,36 @@ def approved_view(db, release, action, summary, sections):
 # How long a request without an answer is left alone before the store's "not sent" is believed. Launch Tower's own margin:
 # Apple states no time. Sending again names the same review submission, so it cannot create a second one.
 RESEND_AFTER = timedelta(minutes=10)
+# The same for a build, by how the Transporter run ended. The run itself is cut off after an hour, and Apple's help names
+# 24 hours in processing as the point where something may be wrong (view-builds-and-metadata, read 2026-12-16).
+UPLOAD_AGAIN_AFTER = {"requested": timedelta(hours=24)}
+UPLOAD_CUT_OFF = timedelta(hours=1)
+
+
+def earlier_upload(db, release, adapter, platform, row):
+    """What became of an earlier upload of this build that shows no build in the store. Returns `processing` while Apple
+    has it and `resend` when it never arrived. Raises when Apple refused it, or while it is too early to tell."""
+    seen = apple_results.build_upload(adapter, release, platform)
+    if seen["lookup"] == "unconfirmed":
+        raise ValueError("前回の投入がAppleに届いたかを読み取れません。App Store Connectのビルドのアップロード欄を確認してください。")
+    if seen.get("state") in ("PROCESSING", "COMPLETE"):
+        return "processing"
+    if seen.get("state") == "FAILED" and row["state"] != "failed":
+        save_operation(db, release, "upload-build", row["digest"], "failed", {"upload": seen["id"]})
+        reasons = "／".join(" ".join(filter(None, (item["code"], item["description"]))) for item in seen["errors"])
+        raise ValueError("Appleがこのビルドを受け付けませんでした。" + (f"理由: {reasons}。" if reasons else "理由はApp Store Connectで確認してください。")
+                         + "直してビルドし直せば、同じビルド番号で投入できます。")
+    if row["state"] == "failed":
+        return "resend"
+    left = (datetime.fromisoformat(row["time"]) + UPLOAD_AGAIN_AFTER.get(row["state"], UPLOAD_CUT_OFF) - datetime.now(timezone.utc))
+    if left > timedelta(0):
+        raise ValueError(f"前回の投入は、まだAppleに届いたと確認できません。反映の遅れと区別するため、あと{int(left.total_seconds() // 60) + 1}分待ってから"
+                         "同じ操作をやり直してください。届いていなければ、同じビルドを投入し直します。")
+    return "resend"
 
 
 def submission_outcome(adapter, details, remote):
-    """The store's own word on an earlier submit request, or None when the adapter has none."""
+    """The store's own word on an earlier submit request, or None when the adapter has none. `draft`: it was not sent."""
     read = getattr(adapter, "submission_outcome", None)
     # Google Play names a release by its track and has no version ID.
     return read(details, remote.get("version_id")) if read and (remote.get("version_id") or remote.get("track")) else None
@@ -2799,8 +2825,8 @@ def never_sent(row, details, remote, outcome):
         return False
     left = datetime.fromisoformat(row["time"]) + RESEND_AFTER - datetime.now(timezone.utc)
     if left > timedelta(0):
-        raise StoreError(f"送信の応答を受け取れず、ストアではまだ未送信です。反映の遅れと区別するため、あと{int(left.total_seconds() // 60) + 1}分待ってから"
-                         "同じ操作をやり直してください。未送信のままなら、同じ承認で送り直します。")
+        raise StoreError(f"応答を受け取れず、ストアにはまだ反映されていません。反映の遅れと区別するため、あと{int(left.total_seconds() // 60) + 1}分待ってから"
+                         "同じ操作をやり直してください。反映されないままなら、同じ承認で送り直します。")
     return True
 
 
@@ -2832,6 +2858,9 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
         details = json.loads(previous["data"])
         is_open = previous["state"] in {*OPEN_REQUEST, "received"}
         outcome = submission_outcome(adapter, details, remote) if action == "submit" and is_open else None
+        if action == "publish" and remote.get("state") == "PENDING_DEVELOPER_RELEASE":
+            # Still waiting for the developer's release: the request did not take effect.
+            outcome = "draft"
         if is_open and rejected_since(action, details, remote, release, outcome):
             # The store rejected this version after the request: that request is over. A new submission of the same
             # build needs its own approval, because the state it is compared with (`before`) is the rejection now.
@@ -2844,7 +2873,8 @@ def dispatch_store(db, release, action, adapter, state=None, keys=None, approval
                 return {"state": "received", "remote": remote}
             if never_sent(previous, details, remote, outcome):
                 save_operation(db, release, action, previous["digest"], "not_sent", {**details, "closed_at": now()})
-                turn_fix(db, release, "used", "recorded")
+                if action == "submit":
+                    turn_fix(db, release, "used", "recorded")
                 continue
             raise StoreError("送信結果を確定できません。公式画面で対象版を確認してください。")
         if previous["state"] == "received":
@@ -4290,9 +4320,10 @@ def execute(folder, db, args, *, already_locked=False):
                 raise ValueError("App Store Connectで対象版の編集可能な下書きを確認してください。")
             sha = next(item["sha256"] for item in state["checks"] if item["name"] == "artifact")
             known = history(db, release, "upload-build")
-            if known and known[0]["digest"] != sha:
-                raise ValueError("同じビルド番号で異なる成果物の投入履歴があります。ビルド番号を更新してください。")
             existing = adapter.available_build(release, remote["platform"])
+            # Another file may take the number only when the store has no build of it and the last upload surely failed.
+            if known and known[0]["digest"] != sha and (existing or known[0]["state"] != "failed"):
+                raise ValueError("同じビルド番号で異なる成果物の投入履歴があります。ビルド番号を更新してください。")
             if existing:
                 if not known:
                     raise ValueError("同じ版・ビルド番号がストアにあります。公式画面で成果物を照合してください。")
@@ -4312,10 +4343,9 @@ def execute(folder, db, args, *, already_locked=False):
                     raise ValueError("ストアのビルド紐づけを読み戻せません。")
                 save_operation(db, release, "upload-build", sha, "verified", {})
                 return {"state": "build_verified", "build": release["build"], "remote": readback}
-            # A Transporter run that ended with an error code and left no build in the store may be sent again; a run
-            # whose end is not known (still running, cut off) is reconciled with the store first.
-            if known and known[0]["state"] != "failed":
-                raise ValueError("Transporterの送信結果が未確定です。App Store Connectのビルド処理を照会してください。")
+            # An earlier run is reconciled with the store before the build is sent again.
+            if known and earlier_upload(db, release, adapter, remote["platform"], known[0]) == "processing":
+                return {"state": "processing", "build": release["build"]}
             argv = adapter.transporter(path)
             if problem := transporter_problem(target):
                 raise ValueError(problem)

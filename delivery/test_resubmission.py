@@ -154,7 +154,7 @@ class ResubmissionTests(unittest.TestCase):
 
     def test_a_request_the_store_never_got_is_sent_again_with_the_same_approval(self):
         self.lost("request")
-        with self.assertRaisesRegex(StoreError, "まだ未送信です。.*分待って"):
+        with self.assertRaisesRegex(StoreError, "まだ反映されていません。.*分待って"):
             self.send()
         self.assertEqual(1, len(self.connect.sent))
         self.later(minutes=11)
@@ -243,7 +243,7 @@ class ResubmissionTests(unittest.TestCase):
             self.send()
         self.connect.lose = None
         self.assertEqual("REJECTED", self.connect.version)
-        with self.assertRaisesRegex(StoreError, "まだ未送信"):
+        with self.assertRaisesRegex(StoreError, "まだ反映されていません"):
             self.send()
         self.later(minutes=11)
         self.assertEqual("received", self.send()["state"])

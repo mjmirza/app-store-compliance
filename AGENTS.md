@@ -243,6 +243,14 @@ Registering (`go`, `start --register`, `update`) and every `go` fill the setting
 - `build-settings <app>` shows what was filled, from which file, and what is still `open`. Settle an open one with `--values-json` (`project`, `workspace`, `scheme`, `export_options`, `gradle_task`), and IDs with `store-ids`.
 - The upload certificate is never taken over by itself. `build-settings <app> --certificate-of <signed AAB>` prints its SHA-256 and saves nothing. Show it to the person, and save it with `store-ids` only after they say it is their upload key.
 
+## When a build upload or a publish request has no answer
+
+Run the same command again (`upload-build`, `publish`, or `go --to-store` for the upload). It reads the store first and says how long to wait. Do not start Transporter by hand and do not raise the build number to get past it.
+
+- A publish request is sent again under the same approval only when the version still waits for the developer's release after 10 minutes.
+- An upload is sent again when Apple shows neither the build nor an upload in progress: an hour after a run that was cut off, 24 hours after one Transporter reported as sent.
+- A build Apple refused is reported with its reasons. Fix them and build again; the number may stay the same. Another file never takes the number of a build that may have arrived.
+
 ## When a local build stops
 
 `build`, `resume --run --build-missing` and the Mac app say why, whether waiting helps, and the next step (`delivery/builds.py` `BuildStopped`). Read that before rerunning anything by hand.
