@@ -21,7 +21,7 @@ struct ArchiveInspection: Codable, Equatable, Sendable {
         }
     }
 
-    private static let scope = "このアーカイブをローカルで照合しました。Mac App Store用の署名資格、アップロードしたビルド、実行時の動作は別途確認してください。"
+    private static let scope = "このアーカイブを、このMacで点検しました。Mac App Store用の署名資格、アップロードしたビルド、実行時の動作は別途確認してください。"
     private static let plistLimit = 4 * 1024 * 1024
 
     private static func inspectLocally(_ url: URL) throws -> Self {

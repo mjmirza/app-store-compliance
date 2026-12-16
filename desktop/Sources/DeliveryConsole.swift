@@ -277,7 +277,7 @@ struct CheckCard: View {
                 if key == .source && !project.sourceReady {
                     Text("「ソース点検」で点検を実行し、指摘を解消してください。").foregroundStyle(Color.subtle)
                 } else if needsArchive && !project.hasMatchingArchive && !form.wrappedValue.notApplicable {
-                    Text("先に配布用ビルドの照合を済ませてください。").foregroundStyle(Color.subtle)
+                    Text("先に配布用ビルドの点検を済ませてください。").foregroundStyle(Color.subtle)
                 } else if project.phase.editable {
                     TextField(form.wrappedValue.notApplicable ? "対象外の理由" : "見た画面・項目・結果など", text: form.note, axis: .vertical)
                         .accessibilityLabel(form.wrappedValue.notApplicable ? "対象外の理由" : "確認した結果")

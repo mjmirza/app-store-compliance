@@ -114,7 +114,7 @@ def declaration_questions():
                              YES_NO, "declarations"),
         "regulated": question("regulated", "追加の申告が必要な分野・機能", "当てはまる語をカンマ区切りで: "
                               + ", ".join(f"{code}（{label}）" for code, label in REGULATED.items()), group="declarations"),
-        "age": question("age", "対象年齢", "例　成人向け。ストアの年齢レーティング質問と合わせて照合", AGES, "declarations"),
+        "age": question("age", "対象年齢", "例　成人向け。ストアの年齢レーティングの質問の答えと合っているかを確かめます", AGES, "declarations"),
         "sensitive_content": question("sensitive_content", "年齢制限の質問に当てはまる内容", SENSITIVE_HINT,
                                       (("none", "なし"), ("some", "あり")), "declarations"),
         "ugc": question("ugc", "ユーザーが投稿・共有する内容", "例　利用者が書いた文章や画像を、ほかの利用者が見られる", YES_NO, "declarations"),
@@ -307,7 +307,7 @@ def questions(release):
         for key in ("ads", "data", "data_types", "tracking", "regulated", "age", "sensitive_content", "ugc", "ai", "account_creation"):
             yield asked[key]
         yield question("support", "問い合わせ・診断データの運用", "例　問い合わせへの返信と不具合調査に使い、対応完了後30日以内に削除", SUPPORT, "declarations")
-        yield question("public_support", "公開する問い合わせ窓口", "例　既存の公開用メールまたはサポートURLを案件の設定から参照",
+        yield question("public_support", "公開する問い合わせ窓口", "例　いま公開しているメールまたはサポートURLを、アプリの設定から使う",
                        (("configured", "公開用の窓口は確定済み"), *NA), "declarations")
         yield asked["rights"]
         yield asked["app_access"]
@@ -318,8 +318,8 @@ def questions(release):
         if platform == "ios":
             groups = groups[:2]
         yield question("tester_group", "テストする人", "例　指名済みのテスターだけに案内", (*groups, *NA), "testing")
-        yield question("tester_roster", "テスターの確定状況", "指名済み・クローズドテストの場合は、既存の宛先リストを照合",
-                       (("confirmed", "対象アカウントを照合済み"), *NA), "testing")
+        yield question("tester_roster", "テスターの確定状況", "指名済み・クローズドテストの場合は、いまある宛先リストと合っているかを確かめます",
+                       (("confirmed", "対象のアカウントを確かめた"), *NA), "testing")
         yield question("delivery_method", "参加リンクの届け方", "例　確認済みテスター宛てのメールに参加リンクとビルド番号を記載",
                        (("email", "確認済み宛先へメール"), ("direct", "端末で開ける既存の連絡経路"), *NA), "testing")
         yield question("test_plan", "実機QAの端末と操作", "例　Android QA: PDFを開く, 再起動後に表示（1端末につき1行）",

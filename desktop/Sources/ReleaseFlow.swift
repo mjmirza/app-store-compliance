@@ -46,7 +46,7 @@ enum ReleaseStep: String, CaseIterable, Codable, Identifiable {
         case .scope: "アプリ名、Bundle ID、バージョン、配信先、配信地域が、今回配信する内容と一致している。"
         case .account: "対象アプリをApp Store Connectで開ける。提出権限と、手続きを止めている未対応の契約がないことを確認した。"
         case .source: "対象アプリに必要なチェックを実施し、提出を止める指摘を解消した。"
-        case .listing: "掲載文、スクリーンショット、プライバシー申告、審査メモを今回のバージョンと照合した。"
+        case .listing: "掲載文、スクリーンショット、プライバシー申告、審査メモを今回のバージョンと比べて確かめた。"
         case .archive: "選んだアーカイブのBundle ID、バージョン、ビルド番号が追加したアプリと一致している。"
         case .review: "対象ビルドを選択し、App Store Connectで審査提出済みの状態を確認した。"
         case .publication: "対象の国や地域からストアを表示し、今回のバージョンが公開されていることを確認した。"

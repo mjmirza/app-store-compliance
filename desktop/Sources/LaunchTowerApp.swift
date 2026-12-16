@@ -28,7 +28,7 @@ final class ReleaseStore: ObservableObject {
         let panel = NSOpenPanel()
         panel.title = "配布用アーカイブを選ぶ"
         panel.message = "Xcodeで作成した .xcarchive を選んでください。"
-        panel.prompt = "照合する"
+        panel.prompt = "点検する"
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.treatsFilePackagesAsDirectories = false
@@ -340,7 +340,7 @@ private struct ReleaseWindow: View {
                     .foregroundStyle(Color.subtle)
                     .fixedSize(horizontal: false, vertical: true)
                 if step == .archive {
-                    Text("試作で照合するのは識別情報です。署名・Sandbox・実機動作は未検査です。")
+                    Text("試作で点検するのは識別情報だけです。署名・Sandbox・実機での動作はまだ点検していません。")
                         .font(.callout)
                         .foregroundStyle(Color.subtle)
                 }
@@ -391,7 +391,7 @@ private struct ReleaseWindow: View {
             LabeledContent("バージョン", value: "\(store.progress.expectedArchive.version) ・ ビルド \(store.progress.expectedArchive.build)")
             LabeledContent("配信", value: "日本 ・ 初回 ・ ログインと課金なし")
             if let archive = store.progress.archiveName {
-                LabeledContent("照合した情報", value: archive)
+                LabeledContent("点検した情報", value: archive)
             }
         }
         .font(.callout)

@@ -33,7 +33,7 @@ struct StoreProgressPane: View {
                 Text(revision.areas.map(\.title).sorted().joined(separator: "、"))
                     .foregroundStyle(Color.subtle)
                 if revision.areas.contains(.binary) && project.identity.build == revision.oldBuild {
-                    WorkNotice(text: "新しいビルド番号を保存し、アーカイブを照合してください。")
+                    WorkNotice(text: "新しいビルド番号を保存し、アーカイブを点検してください。")
                     Button("配布用ビルドへ移動") { show(.archive) }
                 }
             }
@@ -101,7 +101,7 @@ struct StoreProgressPane: View {
             Text("下の未確認項目を済ませると、アップロードへ進めます。")
                 .foregroundStyle(Color.subtle)
         } else {
-            Text("送付や選択を案内する前に、保存したアーカイブが未変更か照合します。")
+            Text("送る手順や選ぶ手順を案内する前に、保存したアーカイブが変わっていないかを点検します。")
                 .foregroundStyle(Color.subtle)
             if let archiveIssue { WorkNotice(text: archiveIssue) }
             HStack {
@@ -127,7 +127,7 @@ struct StoreProgressPane: View {
                 let latest = try await ArchiveInspection.inspect(URL(fileURLWithPath: evidence.path))
                 guard latest.sameSignedArtifact(as: evidence),
                       store.current(project.id)?.archive?.sameSignedArtifact(as: evidence) == true else {
-                    archiveIssue = "照合したアーカイブが変わっています。配布用ビルドを選び直し、関係する確認をやり直してください。"
+                    archiveIssue = "点検したアーカイブが変わっています。配布用ビルドを選び直し、関係する確認をやり直してください。"
                     return
                 }
                 verifiedFingerprint = latest.fingerprint
@@ -278,7 +278,7 @@ private struct ObservationSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(action.label).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-            Text("照合先：Apple ID \(project.storeAppID) · バージョン \(project.scope.version) · ビルド \(project.scope.build)")
+            Text("確かめる相手：Apple ID \(project.storeAppID) · バージョン \(project.scope.version) · ビルド \(project.scope.build)")
                 .foregroundStyle(Color.subtle)
                 .fixedSize(horizontal: false, vertical: true)
             Group {
@@ -319,7 +319,7 @@ private struct ObservationSheet: View {
             return
         }
         guard let saved = store.current(project.id)?.archive else {
-            issue = "照合結果がありません。「配布用ビルド」でアーカイブを選んでください。"
+            issue = "点検の結果がありません。「配布用ビルド」でアーカイブを選んでください。"
             return
         }
         checking = true
@@ -331,7 +331,7 @@ private struct ObservationSheet: View {
             guard let latest = try? await ArchiveInspection.inspect(URL(fileURLWithPath: saved.path)),
                   latest.sameSignedArtifact(as: saved),
                   store.current(project.id)?.archive?.sameSignedArtifact(as: saved) == true else {
-                issue = "提出対象のアーカイブが見つからないか、照合時から変わりました。「配布用ビルド」で選び直してください。"
+                issue = "提出対象のアーカイブが見つからないか、点検した後に変わりました。「配布用ビルド」で選び直してください。"
                 return
             }
             persist(observed)
