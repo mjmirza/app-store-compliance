@@ -15,6 +15,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
+- `go <app folder>` registers an app from one sheet of recommended values and questions, runs the audits and the local build, and divides what is left between the agent, the person and the store. Answers about the person are recommended from the apps already registered. Stores are contacted only with `--to-store`, and submission still needs an approval.
 - `standing-approval <ID>` lets the owner allow an app's later versions to go to App Review without approving each one. Off by default, App Store and manual release only, never publishing, and refused when any check is open, a term changed, the version was rejected, or the store's price and territories do not match.
 - The Apple `draft` step adds missing version languages, finds the screenshot placement groups from the picture sizes, and no longer stops a free app for a base territory. A draft with a required item unsent is `partial` and is not added to a review submission.
 - The GitHub repository moves from `TaigaShinohara/StoreGate` to `TaigaShinohara/LaunchTower`, and the documentation site to <https://taigashinohara.github.io/LaunchTower/>. GitHub redirects links and git remotes from the old repository name, but not the old site address. A clone made under the old name keeps working.
