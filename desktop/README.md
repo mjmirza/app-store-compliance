@@ -125,7 +125,7 @@ python3 delivery/launchtower.py status example/ios/1.0.0/1/production
 
 ### Appleの審査連絡先
 
-名・姓・電話番号・メールは、リポジトリの外にある案件専用の `.env` から渡します。たとえば `~/.config/storegate/<アプリID>/.env` を用意し、ファイルの権限を `0600` にします。1Passwordで管理している連絡先は `op://` の参照を使えます。公開マニュアル、チャット、Git、案件の確認票には変数名だけを記録します。
+名・姓・電話番号・メールは、リポジトリの外にある案件専用の `.env` から渡します。たとえば `~/.config/launchtower/<アプリID>/.env` を用意し、ファイルの権限を `0600` にします。1Passwordで管理している連絡先は `op://` の参照を使えます。公開マニュアル、チャット、Git、案件の確認票には変数名だけを記録します。
 
 ```dotenv
 LAUNCHTOWER_REVIEW_CONTACT_FIRST_NAME=""
@@ -137,7 +137,7 @@ LAUNCHTOWER_REVIEW_CONTACT_EMAIL=""
 電話番号は `+` と国番号から始め、数字を続けます。Launch TowerのAppleターゲットに `auth_env` を登録し、承認済みの認証ランナーから対応するApp Store Connect APIトークンを渡します。対象の版とビルドを指定して次を実行します。
 
 ```sh
-op run --env-file="$HOME/.config/storegate/<アプリID>/.env" -- \
+op run --env-file="$HOME/.config/launchtower/<アプリID>/.env" -- \
   python3 delivery/launchtower.py review-contact '<対象版ID>'
 ```
 
