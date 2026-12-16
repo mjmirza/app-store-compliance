@@ -290,6 +290,8 @@ class FakePlay:
             bundle = {"versionCode": 7, "sha256": self.sha}
             return bundle if method == "POST" else {"bundles": []}
         if path.endswith("phoneScreenshots"):
+            if method == "DELETE":
+                self.images.clear()
             if method == "POST":
                 self.images.append({"sha256": digest(media[0])})
             return {"images": list(self.images)}
@@ -307,8 +309,12 @@ class FakePlay:
         if "/listings/" in path:
             if method == "PUT":
                 self.listings[path] = data
+            if path not in self.listings:
+                raise StoreError("なし", status=404)
             return self.listings[path]
-        if path.endswith("/tracks/qa"):
+        if path.endswith("/tracks"):
+            return {"tracks": [{"track": "production"}, {"track": "beta testers"}]}
+        if path.endswith("/tracks/" + self.tracks["track"]):
             if method == "PUT":
                 self.tracks = data
             return self.tracks
@@ -362,13 +368,44 @@ class GoogleStageTests(unittest.TestCase):
             self.stage()
         self.assertEqual(self.play.images, [{"sha256": "f" * 64}])
 
-    def test_existing_release_on_the_track_is_not_replaced(self):
-        existing = {"track": "qa", "releases": [{"versionCodes": ["6"], "name": "1.1", "status": "completed"}]}
-        self.play.tracks = existing
-        with self.assertRaisesRegex(StoreError, "別の配信"):
-            self.stage()
-        self.assertEqual(self.play.tracks, existing)
-        self.assertFalse(any(path.endswith("/tracks/qa") for _, path in self.play.writes))
+    def test_the_live_release_stays_beside_a_draft_and_other_work_is_left_alone(self):
+        live = {"versionCodes": ["6"], "name": "1.1", "status": "completed"}
+        self.play.tracks = {"track": "qa", "releases": [live]}
+        self.stage()
+        self.assertEqual(self.play.tracks["releases"], [{"versionCodes": ["7"], "name": "1.2", "status": "draft"}, live])
+        self.stage()
+        for other in ({**live, "status": "inProgress"}, {**live, "status": "draft"}, {**live, "versionCodes": ["7"]}):
+            with self.subTest(other=other):
+                self.play.tracks = existing = {"track": "qa", "releases": [other]}
+                self.play.writes.clear()
+                with self.assertRaisesRegex(StoreError, "別の配信"):
+                    self.stage()
+                self.assertEqual(self.play.tracks, existing)
+                self.assertFalse(any(path.endswith("/tracks/qa") for _, path in self.play.writes))
+
+    def test_a_closed_track_is_found_by_its_own_name(self):
+        self.release["track"] = "closed"
+        with self.assertRaisesRegex(StoreError, "alpha がありません.*beta testers"):
+            with patch.object(self.play, "request", self.missing("/tracks/alpha")):
+                self.stage()
+        self.release["play_track"] = "beta testers"
+        self.play.tracks = {"track": "beta testers", "releases": []}
+        self.assertEqual(self.stage()["state"], "uncommitted_edit_verified")
+
+    def missing(self, ending):
+        request = self.play.request
+
+        def answer(path, *args, **kwargs):
+            if path.endswith(ending):
+                raise StoreError("なし", status=404)
+            return request(path, *args, **kwargs)
+        return answer
+
+    def test_the_promo_video_survives_a_new_listing(self):
+        path = "/androidpublisher/v3/applications/com.example.app/edits/e1/listings/ja"
+        self.play.listings[path] = {"title": "old", "video": "https://www.youtube.com/watch?v=x"}
+        self.stage()
+        self.assertEqual(("name", "https://www.youtube.com/watch?v=x"), (self.play.listings[path]["title"], self.play.listings[path]["video"]))
 
 
     def test_release_notes_ride_on_the_draft_release_and_are_read_back(self):

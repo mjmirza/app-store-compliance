@@ -26,6 +26,7 @@ OWN_ITEMS = {
     "news_app": ("ニュースアプリの申告", "app"),
     "app_category": ("アプリのカテゴリ・連絡先の設定", "app"),
     "pricing": ("価格と配信国の設定", "release"),
+    "managed_publishing": ("公開の管理（承認後に手動で公開）", "release"),
 }
 # 画面での呼び名・書き方の揺れ。
 ALIASES = {
@@ -70,6 +71,10 @@ def check_value(item, value):
         if not isinstance(value, str) or not value.strip():
             raise ValueError("画面で見た版の状態を指定してください（draft / in_review / approved / published / rejected、またはストアの状態名）。")
         return value.strip()
+    if item == "managed_publishing":
+        if value not in ("on", "off"):
+            raise ValueError("公開の管理は on か off を指定してください。")
+        return value
     if value not in STATUS:
         raise ValueError("状態は " + " / ".join(STATUS) + " のいずれかを指定してください。")
     return value

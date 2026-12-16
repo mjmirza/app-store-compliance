@@ -18,7 +18,7 @@ CODES = {
     "test": ("distribution", "test_approval", "test_audience", "participation", "availability", "installation",
              "device_mismatch", "device_identity", "running_app_mismatch", "test_plan", "test_complete"),
     "review": ("production_access", "storefront", "review_draft", "review", "review_feedback", "store_readback",
-               "store_state", "approval"),
+               "store_state", "managed_publishing", "approval"),
     "publish": ("publication", "complete"),
 }
 STAGE_OF = {code: stage for stage, codes in CODES.items() for code in codes}

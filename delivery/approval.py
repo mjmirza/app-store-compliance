@@ -142,6 +142,8 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
         effect += " 審査承認後に自動公開します。"
     if release["platform"] == "android" and action == "submit":
         effect += " Play Consoleで同時に送信される変更を確認してください。"
+        if release.get("publication") == "manual":
+            effect += " 公開の管理がオフの場合は、審査承認後に自動で公開されます。"
         if release.get("first"):
             effect += " 初回は審査後の公開条件まで確認してください。"
     states = state.get("store_states") or []
