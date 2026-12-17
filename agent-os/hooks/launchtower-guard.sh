@@ -267,7 +267,8 @@ END { for (k=1; k<=NR; k++) print (open ? raw[k] : msk[k]) }
 INERT
   # Match raw with quotes and letter escapes stripped. Only a single simple line led by an inert text command
   # (echo, grep, cat) has quoted spans blanked, and a heredoc body is blanked unless an interpreter consumes it.
-  CMD_MATCH="$( { printf '%s\n' "$CMD" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$CMD"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
+  # Without a temp file bash 3.2 cannot read the program above, and the command is then matched as it stands.
+  CMD_MATCH="$( { [ -n "${INERT_AWK:-}" ] && printf '%s\n' "$CMD" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$CMD"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
     { l=$0
       if (hd) { t=l; sub(/^\t+/, "", t); if (t == hd_end) { hd=0 } else if (!hd_keep) { l="" } ; print l; next }
       if (match(l, /<<-?[ \t]*[\047"]?[A-Za-z_][A-Za-z0-9_]*[\047"]?/) && substr(l, RSTART+2, 1) != "<") {
@@ -1455,7 +1456,8 @@ SCAN_TMP="$(private_dir)" || SCAN_TMP=""
 FILELIST=""; [ -n "$SCAN_TMP" ] && FILELIST="$SCAN_TMP/files"
 FL_BASE="$FILELIST"   # the whole list. A platform block reads $FL_BASE.apple or $FL_BASE.android through use_scope
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
-if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
+# A full disk still creates an empty file, so a byte is written and looked for before the buffer counts as usable.
+if [ -z "$FILELIST" ] || ! (printf 'x\n') 2>/dev/null > "$FILELIST" || ! [ -s "$FILELIST" ] || ! : > "$FILELIST"; then
   NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
   if [ -n "$STDIN_JSON" ]; then echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 2; exit 2; fi
   echo "$NOTE"; exit 1

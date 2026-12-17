@@ -4002,10 +4002,11 @@ rm -f "$D/package.json"
 long_run "ls -la${BS}n$(long_lines 20000)"; RC=$?
 [ "$RC" -eq 0 ] && [ ! -s "$LONG/out" ] && ok "LONG-4 a long command with no submit stays silent" || bad "LONG-4 a long command with no submit stays silent (rc=$RC)"
 # A file size limit of 0 leaves the shell no temp file, as a full or read-only disk does. bash 3.2 keeps a here-string
-# in one, so a check fed by a here-string would read every command as harmless.
+# in one, so a check fed by a here-string would read every command as harmless. The scan itself must not end CLEAR on
+# a file list it could not write.
 printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$LONG_SUBMIT" > "$LONG/in.json"
-( trap '' XFSZ; ulimit -f 0; CLAUDE_PROJECT_DIR="$D" bash "$HERE/launchtower-guard.sh" < "$LONG/in.json" > /dev/null 2>&1 ); RC=$?
-[ "$RC" -eq 2 ] && ok "LONG-5 a submit command is blocked where no temp file can be written" || bad "LONG-5 a submit command is blocked where no temp file can be written (rc=$RC)"
+OUT="$(trap '' XFSZ; ulimit -f 0; CLAUDE_PROJECT_DIR="$D" bash "$HERE/launchtower-guard.sh" < "$LONG/in.json" 2>&1 >/dev/null)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'could not create its scan buffer' <<<"$OUT" && ok "LONG-5 a submit command is blocked where no temp file can be written" || bad "LONG-5 a submit command is blocked where no temp file can be written (rc=$RC)"
 LONG_CUT="$(grep -nE '[|][[:space:]]*(LC_ALL=C )?grep [^|]*(-[A-Za-z]*q|[^2&]>[[:space:]]*/dev/null)' "$HERE/launchtower-guard.sh" | grep -vE '^[0-9]+:[[:space:]]*#' | cut -d: -f1 | tr '\n' ' ')"
 [ -z "$LONG_CUT" ] && ok "LONG-6 no piped grep in the guard stops before the end of its input" || bad "LONG-6 no piped grep in the guard stops before the end of its input (lines $LONG_CUT)"
 rm -rf "$D" "$LONG"
