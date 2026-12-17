@@ -396,7 +396,7 @@ verify() {
         printf 'import Foundation\nlet privacyPolicy = "https://example.com/privacy"\n' > "$fx/App/X.swift"
         printf '<plist><dict><key>NSPrivacyTracking</key><false/><key>NSPrivacyCollectedDataTypes</key><array/><key>NSPrivacyAccessedAPITypes</key><array/></dict></plist>' > "$fx/App/PrivacyInfo.xcprivacy"
         out="$( cd "$fx" && printf '{"tool_name":"Bash","tool_input":{"command":"fastlane deliver"}}' | env -u CLAUDE_PROJECT_DIR bash -c "$reg" 2>&1 )"; rc=$?
-        if [ "$rc" -eq 2 ] && printf '%s\n' "$out" | grep -q 'APPLE-MANIFEST-API-TYPES-EMPTY'; then
+        if [ "$rc" -eq 2 ] && [[ "$out" == *APPLE-MANIFEST-API-TYPES-EMPTY* ]]; then
           good "the registered hook blocks the validator-only privacy manifest fixture"
         else
           fail "the registered hook did not block and report the validator-only privacy manifest fixture (exit $rc, expected 2)"

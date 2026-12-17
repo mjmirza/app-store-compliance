@@ -3983,6 +3983,33 @@ LEFT_OUT="$(bash "$HERE/launchtower-guard.sh" "$D" 2>&1 | grep -E '^Summary\.' )
   || bad "A10-3 a payload folder left under the old name is excluded from the scan ($LEFT_OUT / $BASE_OUT)"
 rm -rf "$D" "$D2"
 
+# Long commands. A long command is judged like a short one. grep -q closed the pipe at its first match, the writer died of SIGPIPE,
+# and pipefail read the match as no match, so a submit followed by thousands of lines passed with exit 0.
+LONG="$(mktemp -d)"; D="$(mk_ios_bad)"; EA="ea""s"; SU="sub""mit"; LONG_SUBMIT="$EA $SU --platform ios"
+long_lines() { local i=0; while [ "$i" -lt "$1" ]; do printf 'echo %s%sn' "$i" "$BS"; i=$((i+1)); done; }
+long_run() {  # $1 command text, JSON escaped. Cut off after 90 seconds, a hook that runs out of time blocks nothing
+  printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" > "$LONG/in.json"
+  CLAUDE_PROJECT_DIR="$D" perl -e 'alarm 90; exec @ARGV' bash "$HERE/launchtower-guard.sh" < "$LONG/in.json" > "$LONG/out" 2>&1
+}
+long_run "$LONG_SUBMIT${BS}n$(long_lines 20000)"; RC=$?
+[ "$RC" -eq 2 ] && ok "LONG-1 a submit command followed by 20000 lines is still blocked" || bad "LONG-1 a submit command followed by 20000 lines is still blocked (rc=$RC)"
+long_run "$(long_lines 8000)$LONG_SUBMIT"; RC=$?
+[ "$RC" -eq 2 ] && ok "LONG-2 a submit command after 8000 lines is blocked before a hook runs out of time" || bad "LONG-2 a submit command after 8000 lines is blocked before a hook runs out of time (rc=$RC)"
+printf '{"scripts":{"rel":"%s"}}' "$LONG_SUBMIT" > "$D/package.json"
+long_run "npm run rel${BS}n$(long_lines 8000)"; RC=$?
+[ "$RC" -eq 2 ] && ok "LONG-3 a wrapped submit followed by 8000 lines is blocked" || bad "LONG-3 a wrapped submit followed by 8000 lines is blocked (rc=$RC)"
+rm -f "$D/package.json"
+long_run "ls -la${BS}n$(long_lines 20000)"; RC=$?
+[ "$RC" -eq 0 ] && [ ! -s "$LONG/out" ] && ok "LONG-4 a long command with no submit stays silent" || bad "LONG-4 a long command with no submit stays silent (rc=$RC)"
+# A file size limit of 0 leaves the shell no temp file, as a full or read-only disk does. bash 3.2 keeps a here-string
+# in one, so a check fed by a here-string would read every command as harmless.
+printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$LONG_SUBMIT" > "$LONG/in.json"
+( trap '' XFSZ; ulimit -f 0; CLAUDE_PROJECT_DIR="$D" bash "$HERE/launchtower-guard.sh" < "$LONG/in.json" > /dev/null 2>&1 ); RC=$?
+[ "$RC" -eq 2 ] && ok "LONG-5 a submit command is blocked where no temp file can be written" || bad "LONG-5 a submit command is blocked where no temp file can be written (rc=$RC)"
+LONG_CUT="$(grep -nE '[|][[:space:]]*(LC_ALL=C )?grep [^|]*(-[A-Za-z]*q|[^2&]>[[:space:]]*/dev/null)' "$HERE/launchtower-guard.sh" | grep -vE '^[0-9]+:[[:space:]]*#' | cut -d: -f1 | tr '\n' ' ')"
+[ -z "$LONG_CUT" ] && ok "LONG-6 no piped grep in the guard stops before the end of its input" || bad "LONG-6 no piped grep in the guard stops before the end of its input (lines $LONG_CUT)"
+rm -rf "$D" "$LONG"
+
 echo ""
 rm -rf "$GUARD_TEST_WORKSPACE"
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
