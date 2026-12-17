@@ -580,9 +580,12 @@ def contexts(profile, target, release, source, images, artifact, *, declared=Non
 def context_keys(profile, target, release, source, images, artifact, *, declared=None, rules=None):
     """(keys, legacy): `legacy` holds, for the evidence in CARRIED, the key the inputs used before gave."""
     identity = [target["platform"], target["bundle"], release["version"], release["build"], release["track"]]
-    store = [identity, target.get("store_id"), target.get("provider"), target.get("auth_env")]
-    if "play_console_app_id" in target:
-        store.extend([target["play_console_developer_id"], target["play_console_app_id"]])
+    def store_ids(named):
+        ids = [identity, named.get("store_id"), named.get("provider"), named.get("auth_env")]
+        if "play_console_app_id" in named:
+            ids.extend([named["play_console_developer_id"], named["play_console_app_id"]])
+        return ids
+    store = store_ids(recorded_target(target))
     local_metadata = release.get("metadata")
     listing = tree_digest(Path(local_metadata)) if local_metadata and Path(local_metadata).is_dir() else None
     assets = [{key: value for key, value in image.items() if key != "path"} for image in images]
@@ -610,7 +613,7 @@ def context_keys(profile, target, release, source, images, artifact, *, declared
                            ([target["java_home"]] if target.get("java_home") else []),
         "metadata": [identity, listing, target["locales"], listing_rules,
                      *(["review_notes"] if review_notes_required(target, release) else [])],
-        "account": store,
+        "account": store_ids(target),  # This one confirms the IDs themselves, so a newly filled ID asks for it again.
         "declaration_plan": [store, declared, terms],
         "device": [identity, artifact_digest],
         "declarations": [store, declared, packaged, terms],
@@ -811,7 +814,7 @@ def artifact_status(target, release, db=None, memo=None):
 
 def testing_scope(target, release):
     if release["platform"] == "ios" or (release["platform"] == "android" and release["track"] != "production"):
-        return fingerprint(list(intake_identity(target).values()))
+        return fingerprint(list(intake_identity(recorded_target(target)).values()))
     return None
 
 
@@ -835,7 +838,7 @@ def testing_status(db, target, release, scope):
 
 
 def qa_gap_scope(target, release, artifact):
-    return fingerprint([intake_identity(target), release["id"], artifact.get("sha256"), release.get("test_plan"),
+    return fingerprint([intake_identity(recorded_target(target)), release["id"], artifact.get("sha256"), release.get("test_plan"),
                         {key: release.get(key) for key in (*BASE, "region_scope")}])
 
 
@@ -866,7 +869,36 @@ def testing_section(db, target, release):
     return {"testing": testing_status(db, target, release, scope)} if scope else {}
 
 
+# The IDs that name the store record. `ids_filled` on a target says which of them were still empty when its records began.
+SCOPE_IDS = ("store_id", "provider", "auth_env", "play_console_developer_id", "play_console_app_id")
+
+
+def scope_ids(target):
+    return {key: target[key] for key in SCOPE_IDS if target.get(key)}
+
+
+def recorded_target(target):
+    """The target as its saved records name it. Filling an ID that was empty does not make it another store record, so
+    the records keep the name they began with. Once an ID is changed, or removed, the link no longer holds."""
+    link = target.get("ids_filled")
+    if not isinstance(link, dict) or link.get("after") != scope_ids(target):
+        return target
+    return {**{key: value for key, value in target.items() if key not in SCOPE_IDS}, **link["before"]}
+
+
+def link_filled_ids(old, new):
+    """Keep `ids_filled` on `new`, the edited form of the same target, when the edit only filled IDs that were empty."""
+    new.pop("ids_filled", None)
+    before, after = scope_ids(old), scope_ids(new)
+    if old.get("bundle") != new.get("bundle") or any(after.get(key) != value for key, value in before.items()):
+        return
+    began = scope_ids(recorded_target(old))
+    if began != after:
+        new["ids_filled"] = {"before": began, "after": after}
+
+
 def readback_scope(target):
+    target = recorded_target(target)
     scope = [target["platform"], target["bundle"], target.get("store_id"), target.get("provider"), target.get("auth_env")]
     if "play_console_app_id" in target:
         scope.extend([target["play_console_developer_id"], target["play_console_app_id"]])
@@ -900,11 +932,13 @@ def save_conditions(db, target, release, args):
     values = validate_requirements(json.loads(args.values_json), release["platform"])
     source = console_source(args.source, target, app_required=bool(values.keys() - {"account", "agreements"}))
     app_scope = readback_scope(target)
-    missing = [name for name in ("store_id", "provider") if not target.get(name)]
+    # The provider name is for Transporter. On the App Store the Apple ID alone names the app, as `store-ids` says.
+    needed = ("store_id", "provider") if release["platform"] == "android" else ("store_id",)
+    missing = [name for name in needed if not target.get(name)]
     if missing:
         raise ValueError(f"アプリ設定に {' と '.join(missing)} が未登録です。"
-                         "store_id はストアのアプリID、provider はストアアカウントを表す半角の識別子"
-                         "（英数字・ハイフン・ピリオド・アンダースコア。例: my-play-account）です。"
+                         "store_id はストアのアプリID" + ("、provider はストアアカウントを表す半角の識別子"
+                         "（英数字・ハイフン・ピリオド・アンダースコア。例: my-play-account）" if "provider" in missing else "") + "です。"
                          "管理画面で照合したうえで `store-ids <ID> --values-json` などで登録してください。")
     release_scope = fingerprint([app_scope, release["id"]])
     timestamp = now()
@@ -1059,6 +1093,9 @@ def replace_profile(db, app, profile, updated):
     """プロファイルを差し替え、確認の対象が変わらない版には保存済みの確認を引き継ぐ。引き継いだ版のIDを返す。"""
     before = {platform: intake_identity(target) for platform, target in profile["targets"].items()}
     after = {platform: intake_identity(target) for platform, target in updated["targets"].items()}
+    for platform, target in updated["targets"].items():
+        if platform in profile["targets"]:
+            link_filled_ids(profile["targets"][platform], target)
     save_config(db, "profiles", updated)
     carried = []
     for row in list(db.execute("SELECT data FROM releases")):
@@ -1172,7 +1209,7 @@ def save_targets(folder, db, app, profile, updated):
     """Check an edited profile the way `register` does, then save it. Returns it with the releases carried over."""
     check = folder / f".profile-{app}.json"
     check.write_text(json.dumps({**updated, "targets": {
-        platform: {key: value for key, value in target.items() if key != "platform"}
+        platform: {key: value for key, value in target.items() if key not in ("platform", "ids_filled")}
         for platform, target in updated["targets"].items()}}))
     try:
         updated = profile_from(check)
@@ -1392,7 +1429,7 @@ def start_missing(folder, db, args):
         if added:
             check = folder / f".start-missing-{args.app}.json"
             check.write_text(json.dumps({**updated, "targets": {
-                platform: {key: value for key, value in target.items() if key != "platform"}
+                platform: {key: value for key, value in target.items() if key not in ("platform", "ids_filled")}
                 for platform, target in updated["targets"].items()}}))
             try:
                 updated = profile_from(check)
@@ -1409,7 +1446,7 @@ VERSION_STATE_ITEMS = (*storestate.DECLARATION_ITEMS,
 
 def version_scopes(db, release):
     """The scopes a release's own store readings sit under: the current target's version scope, and the one each saved
-    version-level reading was written with (setting a store ID later changes the app scope)."""
+    version-level reading was written with (changing a store ID later changes the app scope)."""
     marks = ",".join("?" * len(VERSION_STATE_ITEMS))
     scopes = {row["scope"] for row in db.execute(
         f"SELECT DISTINCT scope FROM store_states WHERE release=? AND item IN ({marks}) AND item NOT IN ({','.join('?' * len(storestate.DECLARATION_ITEMS))})",
@@ -4001,6 +4038,9 @@ def execute(folder, db, args, *, already_locked=False):
             if row and another_app(json.loads(row["data"]), profile, strict=False):
                 raise ValueError(f"アプリID「{profile['id']}」は、フォルダもBundle IDも違う別のアプリがすでに使っています。"
                                  "上書きしないよう止めました。設定ファイルの id を別の値にしてください。")
+            for platform, target in profile["targets"].items():
+                if row and (old := json.loads(row["data"])["targets"].get(platform)):
+                    link_filled_ids(old, target)
             save_config(db, "profiles", profile)
         return {"app": profile["id"]}
     if command == "release":

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from launchtower import ROOT, database, execute, save_config
+from launchtower import ROOT, database, execute, fetch, save_config
 
 CONSOLE = "https://play.google.com/console/u/0/developers/111/app/222/app-dashboard"
 
@@ -56,6 +56,67 @@ class StoreStateTests(unittest.TestCase):
         self.state(release, "ads", "not_applicable")
         self.assertEqual({item["item"] for item in self.state(release)["store_states"]},
                          {"data_safety", "age_rating", "advertising"})
+
+    def drop_ids(self, *names, platform="android"):
+        for name in names:
+            self.profile["targets"][platform].pop(name)
+        save_config(self.db, "profiles", self.profile)
+
+    def fill(self, **ids):
+        return execute(self.folder, self.db, argparse.Namespace(command="store-ids", app="fixture",
+                                                                values_json=json.dumps({"android": ids})))
+
+    def test_filling_an_empty_id_keeps_what_was_recorded_before_it(self):
+        self.drop_ids("play_console_developer_id", "play_console_app_id", "provider")
+        release = self.release("closed")
+        self.call("record-readback", release, surface="running_app", version="1.0.0", build="5", device="Pixel",
+                  note="設定画面で確認", state=None, source=None)
+        self.assertTrue(self.resume(release)["readbacks"]["running_apps"])
+        before = self.resume(release)["testing"]
+        self.fill(play_console_developer_id="111", play_console_app_id="222")
+        after = self.resume(release)
+        self.assertTrue(after["readbacks"]["running_apps"])
+        self.assertEqual(before["stages"], after["testing"]["stages"])
+        # 2回に分けて埋めても、前の記録も途中の記録も残る。
+        self.state(release, "release", "published", version="1.0.0", build="5")
+        self.fill(provider="google")
+        self.state(release, "data_safety", "complete")
+        self.fill(auth_env="PLAY_KEY")
+        last = self.resume(release)
+        self.assertTrue(last["readbacks"]["running_apps"])
+        self.assertEqual("5", last["readbacks"]["test_store"]["build"])
+        self.assertEqual({"data_safety"}, {item["item"] for item in last["store_states"]})
+
+    def test_changing_an_id_does_not_carry_the_records_of_the_other_app(self):
+        self.drop_ids("play_console_developer_id", "play_console_app_id")
+        release = self.release("closed")
+        self.call("record-readback", release, surface="running_app", version="1.0.0", build="5", device="Pixel",
+                  note="設定画面で確認", state=None, source=None)
+        self.fill(play_console_developer_id="111", play_console_app_id="222")
+        profile = fetch(self.db, "profiles", "fixture")
+        target = {key: value for key, value in profile["targets"]["android"].items() if key not in ("platform", "ids_filled")}
+        source = self.folder / "profile.json"
+        for app_id, kept in (("222", True), ("333", False)):
+            source.write_text(json.dumps({"id": "fixture", "name": "Fixture", "repo": str(ROOT), "targets": {
+                "android": {**target, "play_console_app_id": app_id}}}))
+            execute(self.folder, self.db, argparse.Namespace(command="register", file=source))
+            release = self.release("closed")  # 登録先を変えた版は、登録し直すまで何も読めない。
+            self.assertEqual(kept, bool(self.resume(release)["readbacks"]["running_apps"]), app_id)
+
+    def test_an_app_store_declaration_needs_the_apple_id_but_no_transporter_provider(self):
+        self.profile["targets"]["ios"] = {"platform": "ios", "bundle": "org.example.fixture", "locales": ["ja"],
+                                          "build_method": "ci", "store_id": "123"}
+        save_config(self.db, "profiles", self.profile)
+        release = self.release("production", id="fixture/ios/1.0.0/5/production", platform="ios")
+        page = "https://appstoreconnect.apple.com/apps/123/distribution/info"
+        self.assertEqual({"item": "age_rating", "value": "complete"},
+                         self.state(release, "age_rating", "complete", source=page)["recorded"])
+        with self.assertRaises(ValueError):
+            self.state(release, "age_rating", "complete", source=page.replace("123", "999"))
+        self.drop_ids("store_id", platform="ios")
+        with self.assertRaises(ValueError) as refused:
+            self.state(release, "age_rating", "complete", source=page)
+        self.assertNotIn("provider", str(refused.exception))
 
     def account(self, release):
         return next(item for item in self.call("status", release)["checks"] if item["name"] == "account")
