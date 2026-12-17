@@ -11,6 +11,11 @@ HOOK_LOG="${HOME:-}/.claude/hooks/hook-log.sh"
 log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compliance-guard" "$@"; else echo "app-store-compliance-guard: $*" >&2; fi; }
 
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_MAC=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0; CHECKS_INCOMPLETE=""
+# grep on a pipe, read to the end. 0 when a line matches. Every yes or no question about piped text goes through here.
+# With pipefail, a grep that stops at its first match (-q, and GNU grep writing to /dev/null) closes the pipe, the
+# writer dies of SIGPIPE, and a match is read as no match: a long command passed the submit check that way.
+# A here-string is no way out. bash 3.2 keeps it in a temp file, and where none can be made it also reads as no match.
+sees() { local n; n="$(grep -c "$@")"; }
 # Repository guards use their own payload. Global guards may use the shared
 # skill only when its ownership registry names this exact installed guard.
 resolve_helper() {
@@ -99,7 +104,7 @@ elif [ ! -t 0 ]; then
 fi
 # Cursor beforeShellExecution reads a permission object on stdout, prose there is a schema error (cursor.com/docs/hooks).
 IS_CURSOR=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
-printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -qE '"hook_event_name"[[:space:]]*:[[:space:]]*"beforeShellExecution"' && IS_CURSOR=1
+printf '%s' "$STDIN_JSON" | tr -d '\n\r' | sees -E '"hook_event_name"[[:space:]]*:[[:space:]]*"beforeShellExecution"' && IS_CURSOR=1
 cursor_reply() {  # $1 exit code about to be returned. Prints the permission JSON once, on the real stdout
   [ "$IS_CURSOR" -eq 1 ] && [ "$CURSOR_SENT" -eq 0 ] || return 0
   CURSOR_SENT=1
@@ -262,7 +267,8 @@ END { for (k=1; k<=NR; k++) print (open ? raw[k] : msk[k]) }
 INERT
   # Match raw with quotes and letter escapes stripped. Only a single simple line led by an inert text command
   # (echo, grep, cat) has quoted spans blanked, and a heredoc body is blanked unless an interpreter consumes it.
-  CMD_MATCH="$( { printf '%s\n' "$CMD" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$CMD"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
+  # Without a temp file bash 3.2 cannot read the program above, and the command is then matched as it stands.
+  CMD_MATCH="$( { [ -n "${INERT_AWK:-}" ] && printf '%s\n' "$CMD" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$CMD"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
     { l=$0
       if (hd) { t=l; sub(/^\t+/, "", t); if (t == hd_end) { hd=0 } else if (!hd_keep) { l="" } ; print l; next }
       if (match(l, /<<-?[ \t]*[\047"]?[A-Za-z_][A-Za-z0-9_]*[\047"]?/) && substr(l, RSTART+2, 1) != "<") {
@@ -300,17 +306,25 @@ ta'; }
     [ -z "$lane" ] && return 1
     case "$lane" in '$'*|'`'*) return 0 ;; esac
     case "$lane" in *[!A-Za-z0-9_]*) return 1 ;; esac
-    printf '%s' "$lane" | tr '_' '\n' | grep -qixE 'release|beta|ship|internal|deploy|production|prod|publish|submit|upload|appstore|playstore|testflight|distribute' && return 0
+    printf '%s' "$lane" | tr '_' '\n' | sees -ixE 'release|beta|ship|internal|deploy|production|prod|publish|submit|upload|appstore|playstore|testflight|distribute' && return 0
     while IFS= read -r ff; do
       [ -f "$ff" ] || continue
       awk -v n="$lane" '$0 ~ "lane[[:space:]]+:" n "([^A-Za-z0-9_]|$)" { on=1; next } on && /^[[:space:]]*(private_)?lane[[:space:]]+:/ { on=0 } on' "$ff" 2>/dev/null \
-        | grep -qE "$UPLOAD_ACTION_RE" && return 0
+        | sees -E "$UPLOAD_ACTION_RE" && return 0
     done <<FASTFILES
 $(find "$DIR" -maxdepth 3 -name Fastfile -not -path '*/node_modules/*' -not -path '*/.github/hooks/launchtower/*' -not -path '*/.github/hooks/storegate/*' 2>/dev/null | head -5)
 FASTFILES
     return 1
   }
-  submits() { set -- "$(fl_norm "$1")"; printf '%s' "$1" | grep -qiE "$SUBMIT_RE" || printf '%s' "$1" | grep -qE 'gradlew?[[:space:]]+\$' || fastlane_lane_submits "$1"; }
+  submits() { set -- "$(fl_norm "$1")"; printf '%s' "$1" | sees -iE "$SUBMIT_RE" || printf '%s' "$1" | sees -E 'gradlew?[[:space:]]+\$' || fastlane_lane_submits "$1"; }
+  # 0 when the segment cannot pass submits, judged without starting a process, so thousands of plain lines stay cheap.
+  # The same SUBMIT_RE decides. Anything naming fastlane or a gradle variable goes to submits itself.
+  plain_seg() {
+    local rc
+    case "$1" in *fastlane*|*gradle*'$'*) return 1 ;; esac
+    shopt -s nocasematch; [[ "$1" =~ $SUBMIT_RE ]]; rc=$?; shopt -u nocasematch
+    [ "$rc" -eq 1 ]   # 2 is a regex this bash cannot read, never a "no"
+  }
   # What a package script or a make target runs, one level deep, so a wrapped submit is still seen.
   runner_body() {  # $1 one command segment
     local name esc sub pj seg w prev mf targets mfiles
@@ -335,7 +349,7 @@ FASTFILES
       [ -z "$sel" ] && sel="$(printf '%s' "$rseg" | sed -nE 's/.*nx[^;&|]*[[:space:]]run[[:space:]]+([A-Za-z0-9_.@\/-]+):.*/\1/p' | head -1)"
       sub="$(printf '%s' "$rseg" | sed -nE 's/.*[[:space:]](--dir|--prefix|--cwd|-C)[=[:space:]]+([^[:space:]]+).*/\2/p' | head -1)"
       case "$sub" in /*|*..*) sub="" ;; esac
-      all=0; printf '%s' "$rseg" | grep -qE '(^|[^A-Za-z0-9_./-])(turbo|lerna)[[:space:]]|(^|[^A-Za-z0-9_./-])nx[[:space:]]|[[:space:]](-r|--recursive|-ws|--workspaces|foreach)([[:space:]=]|$)' && all=1
+      all=0; printf '%s' "$rseg" | sees -E '(^|[^A-Za-z0-9_./-])(turbo|lerna)[[:space:]]|(^|[^A-Za-z0-9_./-])nx[[:space:]]|[[:space:]](-r|--recursive|-ws|--workspaces|foreach)([[:space:]=]|$)' && all=1
       files="$(find "$DIR" -maxdepth 6 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name node_modules -o -name .git -o -name Pods -o -name build \) -prune \) -o \( -name package.json -o -name project.json \) -print 2>/dev/null | head -200)"
       if [ -n "$sub" ] && [ -f "$DIR/$sub/package.json" ]; then pick="$DIR/$sub/package.json"
       elif [ -n "$sel" ]; then
@@ -351,7 +365,7 @@ FASTFILES
           one="$(printf '%s\n' "$files" | while IFS= read -r f; do
             [ -n "$f" ] || continue; d="$(dirname "$f")"
             if [ "$scoped" -eq 0 ] && { [ "${d##*/}" = "$base" ] || [ "${d%/$s2}" != "$d" ]; }; then echo "$f"; continue; fi
-            tr -d '\n' < "$f" 2>/dev/null | grep -qE "\"name\"[[:space:]]*:[[:space:]]*\"$pat\"" && echo "$f"
+            tr -d '\n' < "$f" 2>/dev/null | sees -E "\"name\"[[:space:]]*:[[:space:]]*\"$pat\"" && echo "$f"
           done)"
           if [ -z "$one" ]; then pick="$files"; break; fi
           pick="$pick
@@ -386,15 +400,15 @@ SELS
     fi
   }
   wrapper_body() {  # every runner and make segment, so a later web build never masks an earlier submit
-    local sg
+    local sg named='(^|[^A-Za-z0-9_./-])(npm|pnpm|bun|yarn|turbo|lerna|nx|make)[[:space:]]'
     runner_body "$CMD_MATCH"
     printf '%s\n' "$CMD_MATCH" | tr ';&|$()`' '\n\n\n\n\n\n\n' | while IFS= read -r sg; do
-      [ -n "$sg" ] && runner_body "$sg"
+      [[ "$sg" =~ $named ]] && runner_body "$sg"   # every pattern in runner_body needs one of these words
     done
   }
   # Cheap exit for the everyday command. Nothing below runs unless a submit tool or a wrapper is named.
-  if ! printf '%s' "$CMD_MATCH" | grep -qiE "$SUBMIT_RE" \
-    && ! printf '%s' "$CMD_MATCH" | grep -qE '(^|[^A-Za-z0-9_./-])(fastlane|npm|pnpm|bun|yarn|make|turbo|nx|lerna)[[:space:]]|gradlew?[[:space:]]+\$'; then
+  if ! printf '%s' "$CMD_MATCH" | sees -iE "$SUBMIT_RE" \
+    && ! printf '%s' "$CMD_MATCH" | sees -E '(^|[^A-Za-z0-9_./-])(fastlane|npm|pnpm|bun|yarn|make|turbo|nx|lerna)[[:space:]]|gradlew?[[:space:]]+\$'; then
     exit 0
   fi
   DIR="${CLAUDE_PROJECT_DIR:-}"
@@ -409,7 +423,7 @@ SELS
   # The target must resolve inside the project root, otherwise the root is scanned as before.
   FIRST="$(printf '%s' "$CMD" | head -1)"
   CD_COUNT="$(printf '%s' "$CMD" | grep -oE '(^|[;&|(][[:space:]]*)(cd|pushd|popd|source|\.)[[:space:]]' | wc -l | tr -d ' ')"
-  if [ "$CD_COUNT" -eq 1 ] && printf '%s' "$FIRST" | grep -qE '^[[:space:]]*cd[[:space:]]+[^&|;]+(&&|;)'; then
+  if [ "$CD_COUNT" -eq 1 ] && printf '%s' "$FIRST" | sees -E '^[[:space:]]*cd[[:space:]]+[^&|;]+(&&|;)'; then
     TARGET="$(printf '%s' "$FIRST" | sed -E 's/^[[:space:]]*cd[[:space:]]+//; s/[[:space:]]*(&&|;).*$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
     TARGET="${TARGET//\$\{CLAUDE_PROJECT_DIR\}/$DIR}"; TARGET="${TARGET//\$CLAUDE_PROJECT_DIR/$DIR}"
     case "$TARGET" in /*) ;; '~'*) TARGET="${HOME:-}${TARGET#\~}" ;; *) TARGET="$DIR/$TARGET" ;; esac
@@ -436,27 +450,34 @@ if [ -n "$CMD" ]; then
   # Each submitting segment is classified on its own. Android only means every submit in the command is Android.
   SEG_SUBMITS=0; SEG_ALL_AND=1
   # Beside an Android submit only a known harmless command keeps it Android only. Anything else may upload to Apple.
-  SAFE_SEG_RE='^(cd|pushd|popd|echo|printf|export|unset|set|true|false|:|test|sleep|ls|pwd|mkdir|rm|cp|mv|cat|touch|tee|grep|head|tail|wc|date|clear)$'
-  SUBST=0; printf '%s' "$CMD" | grep -qE '\$\(|`|<\(|>\(|=\(' && SUBST=1
+  SAFE_WORDS='(cd|pushd|popd|echo|printf|export|unset|set|true|false|:|test|sleep|ls|pwd|mkdir|rm|cp|mv|cat|touch|tee|grep|head|tail|wc|date|clear)'
+  SAFE_SEG_RE="^$SAFE_WORDS\$"; SAFE_LINE_RE="^[ $(printf '\t')({!]*$SAFE_WORDS([ $(printf '\t')]|\$)"
+  SUBST=0; printf '%s' "$CMD" | sees -E '\$\(|`|<\(|>\(|=\(' && SUBST=1
   while IFS= read -r SEG; do
+    # One submit and one segment that is not Android settle it, nothing later changes the answer.
+    [ "$SEG_ALL_AND" -eq 0 ] && [ "$SEG_SUBMITS" -gt 0 ] && break
+    if plain_seg "$SEG"; then
+      [ "$SEG_ALL_AND" -eq 0 ] && continue
+      [ "$SUBST" -eq 0 ] && [[ "$SEG" =~ $SAFE_LINE_RE ]] && continue
+    fi
     W1="$(printf '%s' "$SEG" | awk '{ sub(/^[ \t({!]+/, ""); while (match($0, /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/)) $0 = substr($0, RLENGTH + 1); print $1 }')"
     [ -n "$W1" ] || continue
     if ! submits "$SEG"; then
-      { [ "$SUBST" -eq 0 ] && printf '%s' "$W1" | grep -qE "$SAFE_SEG_RE"; } || SEG_ALL_AND=0
+      { [ "$SUBST" -eq 0 ] && printf '%s' "$W1" | sees -E "$SAFE_SEG_RE"; } || SEG_ALL_AND=0
       continue
     fi
     SEG_SUBMITS=$((SEG_SUBMITS+1))
     SEGN="$(fl_norm "$SEG")"
-    { printf '%s' "$SEGN" | grep -qiE "$AND_TARGET_RE" && ! printf '%s' "$SEGN" | grep -qiE "$IOS_TARGET_RE"; } || SEG_ALL_AND=0
+    { printf '%s' "$SEGN" | sees -iE "$AND_TARGET_RE" && ! printf '%s' "$SEGN" | sees -iE "$IOS_TARGET_RE"; } || SEG_ALL_AND=0
   done <<SEGS
 $(printf '%s\n' "$CMD_MATCH" | tr ';&|' '\n\n\n')
 SEGS
-  if printf '%s' "$CMD" | grep -qiE "$IOS_TARGET_RE"; then
+  if printf '%s' "$CMD" | sees -iE "$IOS_TARGET_RE"; then
     :   # an Apple word anywhere in the command keeps the Apple checks, as on main
   elif [ "$SEG_SUBMITS" -gt 0 ]; then
     [ "$SEG_ALL_AND" -eq 1 ] && CMD_TARGET_ANDROID_ONLY=1
   # A wrapped submit (npm run, make) names no tool in the command itself, so the whole command decides, as before.
-  elif printf '%s' "$CMD" | grep -qiE "$AND_TARGET_RE" && ! printf '%s' "$CMD" | grep -qiE "$IOS_TARGET_RE"; then
+  elif printf '%s' "$CMD" | sees -iE "$AND_TARGET_RE" && ! printf '%s' "$CMD" | sees -iE "$IOS_TARGET_RE"; then
     CMD_TARGET_ANDROID_ONLY=1
   fi
   # Each command in the line is read twice, quoted text kept and quoted text blanked, # comments dropped. A submit is found
@@ -473,18 +494,21 @@ SEGS
       print k sep b }')"
     NQ_SUB=0; NQ_AND=1; NQ_WRAP=0; NQ_WRAP_AND=1
     while IFS="$NQ_SEP" read -r NQK NQB; do
+      # Only the flag for this kind of submit is read below, so the loop ends once it is 0.
+      if [ "$SEG_SUBMITS" -gt 0 ]; then [ "$NQ_AND" -eq 0 ] && break; else [ "$NQ_WRAP_AND" -eq 0 ] && break; fi
+      [[ "$NQK" =~ $SAFE_LINE_RE ]] && plain_seg "$NQK" && continue
       NQW="$(printf '%s' "$NQK" | awk '{ sub(/^[ \t({!]+/, ""); while (match($0, /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/)) $0 = substr($0, RLENGTH + 1); print $1 }')"
       [ -n "$NQW" ] || continue
       if submits "$NQK"; then
         NQ_SUB=$((NQ_SUB+1))
-        printf '%s' "$NQB" | grep -qiE "$AND_TARGET_RE" || NQ_AND=0
+        printf '%s' "$NQB" | sees -iE "$AND_TARGET_RE" || NQ_AND=0
         # the outer arguments of bash -c, sh -c or eval never reach the quoted command, so they name no target
-        printf '%s' "$NQB" | grep -qE '(^|[[:space:]/])(bash|sh|zsh|dash|ksh|fish|eval)([[:space:]]|$)' && NQ_AND=0
+        printf '%s' "$NQB" | sees -E '(^|[[:space:]/])(bash|sh|zsh|dash|ksh|fish|eval)([[:space:]]|$)' && NQ_AND=0
         # a submit seen only inside quotes runs in another program (python -c, ruby -e), which never passes it the outer arguments
         submits "$NQB" || NQ_AND=0
-      elif ! printf '%s' "$NQW" | grep -qE "$SAFE_SEG_RE"; then
+      elif ! printf '%s' "$NQW" | sees -E "$SAFE_SEG_RE"; then
         NQ_AND=0; NQ_WRAP=$((NQ_WRAP+1))
-        printf '%s' "$NQB" | grep -qiE "$AND_TARGET_RE" || NQ_WRAP_AND=0
+        printf '%s' "$NQB" | sees -iE "$AND_TARGET_RE" || NQ_WRAP_AND=0
       fi
     done <<NQSEGS
 $CMD_PAIRS
@@ -498,13 +522,13 @@ NQSEGS
   fi
 fi
 # Android only also needs the 1.0.0 rule, so the Apple checks are never off where 1.0.0 ran them.
-if [ "$CMD_TARGET_ANDROID_ONLY" -eq 1 ] && ! { printf '%s' "$CMD" | grep -qiE 'build[[:space:]]+(apk|appbundle)\b|assembleRelease|bundleRelease|run-android|run:android|--platform[[:space:]]+android\b|capacitor[[:space:]]+android\b|-buildtarget[[:space:]]+android|net[0-9.]+-android|tauri[[:space:]]+android\b' \
-  && ! printf '%s' "$CMD" | grep -qiE '\bios\b|\bipa\b|xcodebuild|altool|notarytool'; }; then
+if [ "$CMD_TARGET_ANDROID_ONLY" -eq 1 ] && ! { printf '%s' "$CMD" | sees -iE 'build[[:space:]]+(apk|appbundle)\b|assembleRelease|bundleRelease|run-android|run:android|--platform[[:space:]]+android\b|capacitor[[:space:]]+android\b|-buildtarget[[:space:]]+android|net[0-9.]+-android|tauri[[:space:]]+android\b' \
+  && ! printf '%s' "$CMD" | sees -iE '\bios\b|\bipa\b|xcodebuild|altool|notarytool'; }; then
   CMD_TARGET_ANDROID_ONLY=0
 fi
 CMD_TARGET_IOS_ONLY=0
-if [ -n "$CMD" ] && printf '%s' "$CMD" | grep -qiE '(-p|--platform)[[:space:]=]+ios([^A-Za-z]|$)' \
-  && ! printf '%s' "$CMD" | grep -qiE 'android|(-p|--platform)[[:space:]=]+all'; then
+if [ -n "$CMD" ] && printf '%s' "$CMD" | sees -iE '(-p|--platform)[[:space:]=]+ios([^A-Za-z]|$)' \
+  && ! printf '%s' "$CMD" | sees -iE 'android|(-p|--platform)[[:space:]=]+all'; then
   CMD_TARGET_IOS_ONLY=1
 fi
 
@@ -1091,7 +1115,7 @@ own_privacy_manifest() {
     -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
     -o -name .venv -o -name venv -o -name site-packages \
     -o -path '*/.claude/worktrees' ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
-    | grep . >/dev/null
+    | sees .
 }
 
 # Tooling that never ships in the app: CI and editor settings, dev-server and bundler configs, end-to-end tests.
@@ -1148,12 +1172,9 @@ release_string_has() {
       *) cat "$f" 2>/dev/null ;;
     esac
   done < <(app_behavior_files) \
-    | LC_ALL=C grep -E "\"[^\"]*($1)[^\"]*\"" >/dev/null 2>&1
-  # NOTE. no `grep -q`. With `set -o pipefail`, `grep -q` exits on the first match and
-  # closes the pipe, so the still-writing awk/cat producer gets SIGPIPE (141) and pipefail
-  # then reports the whole pipeline non-zero even though grep matched. That made this check
-  # silently miss on the CI runner (GNU grep, timing-dependent) while passing on a fast local
-  # machine. Draining all input with plain grep and returning its status is deterministic.
+    | LC_ALL=C sees -E "\"[^\"]*($1)[^\"]*\"" 2>/dev/null
+  # sees, never grep -q: the still-writing awk/cat producer would get SIGPIPE (141) and pipefail would turn a match
+  # into a miss. That made this check silently miss on the CI runner while passing on a fast local machine.
 }
 
 # A scanned file relative to the scanned folder. A preprocessed copy (preprocess_sources) reads as its original.
@@ -1435,7 +1456,8 @@ SCAN_TMP="$(private_dir)" || SCAN_TMP=""
 FILELIST=""; [ -n "$SCAN_TMP" ] && FILELIST="$SCAN_TMP/files"
 FL_BASE="$FILELIST"   # the whole list. A platform block reads $FL_BASE.apple or $FL_BASE.android through use_scope
 # No scan buffer means no scan. Say so rather than end CLEAR on an empty file list.
-if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
+# A full disk still creates an empty file, so a byte is written and looked for before the buffer counts as usable.
+if [ -z "$FILELIST" ] || ! (printf 'x\n') 2>/dev/null > "$FILELIST" || ! [ -s "$FILELIST" ] || ! : > "$FILELIST"; then
   NOTE="NOT CHECKED. The guard could not create its scan buffer in ${TMPDIR:-/tmp}, so nothing was scanned. Point TMPDIR at a writable folder and run it again."
   if [ -n "$STDIN_JSON" ]; then echo "app-store-compliance-guard. $NOTE" >&2; cursor_reply 2; exit 2; fi
   echo "$NOTE"; exit 1
@@ -1445,14 +1467,14 @@ SCAN_ERROR=""
 # ----- the scan of one tree (issue #612). Runs once per app root, or once on the project root -----
 detect_frameworks() {  # sets the IS_<framework> flags for the tree under DIR
 IS_FLUTTER=0; IS_RN=0; IS_IONIC=0
-find_app 12 -name 'pubspec.yaml' | grep . >/dev/null && IS_FLUTTER=1
+find_app 12 -name 'pubspec.yaml' | sees . && IS_FLUTTER=1
 # Scan EVERY package.json within depth (not just the first), so a monorepo root's tooling
 # package.json never shadows a real apps/mobile/package.json deeper in the tree.
 while IFS= read -r pkg; do
   grep -qE '"react-native"|"expo"' "$pkg" 2>/dev/null && IS_RN=1
   grep -qE '"@capacitor/core"|"@capacitor/ios"|"@capacitor/android"|"@ionic/(angular|react|vue)"|"cordova-android"|"cordova-ios"' "$pkg" 2>/dev/null && IS_IONIC=1
 done < <(find_app 12 -name 'package.json' | grep -vE '/(node_modules|ios/Pods)/')
-find_app 12 -name 'capacitor.config.*' | grep . >/dev/null && IS_IONIC=1
+find_app 12 -name 'capacitor.config.*' | sees . && IS_IONIC=1
 # config.xml alone is ambiguous (Maven/NuGet/tooling also use that filename), so require the
 # Cordova widget marker before it counts as a signal.
 while IFS= read -r cfg; do
@@ -1461,14 +1483,14 @@ done < <(find_app 12 -name 'config.xml')
 
 # ----- Unity, .NET MAUI, Tauri mobile, Kotlin Multiplatform (issue #837) -----
 IS_UNITY=0; IS_MAUI=0; IS_TAURI=0; IS_KMP=0
-find_app 6 -name 'ProjectVersion.txt' -path '*/ProjectSettings/*' | grep . >/dev/null && IS_UNITY=1
+find_app 6 -name 'ProjectVersion.txt' -path '*/ProjectSettings/*' | sees . && IS_UNITY=1
 while IFS= read -r cs; do
   grep -qE '<UseMaui>[[:space:]]*true|net[0-9.]+-(ios|android|maccatalyst)' "$cs" 2>/dev/null || continue
   IS_MAUI=1
   grep -qE 'net[0-9.]+-ios' "$cs" 2>/dev/null && IS_IOS=1
   grep -qE 'net[0-9.]+-android' "$cs" 2>/dev/null && IS_AND=1
 done < <(find_app 6 -name '*.csproj')
-find_app 6 -name 'tauri.conf.json' -o -name 'tauri.conf.json5' -o -name 'Tauri.toml' | grep . >/dev/null && IS_TAURI=1
+find_app 6 -name 'tauri.conf.json' -o -name 'tauri.conf.json5' -o -name 'Tauri.toml' | sees . && IS_TAURI=1
 while IFS= read -r g; do
   grep -qE 'kotlin\("multiplatform"\)|org\.jetbrains\.kotlin\.multiplatform|kotlinMultiplatform' "$g" 2>/dev/null && { IS_KMP=1; break; }
 done < <(find_app 6 -name 'build.gradle.kts' -o -name 'build.gradle' -o -name 'libs.versions.toml')
@@ -1541,13 +1563,12 @@ elif grep -Eq 'SDKROOT[[:space:]]*=[[:space:]]*"?macosx|<key>LSMinimumSystemVers
 fi
 
 # ----- platform detection -----
-# Every find below pipes into `grep .`, never `grep -q .`, for the reason in release_string_has:
-# grep -q exits on the first match, find dies of SIGPIPE, and pipefail turns "found" into "missing".
+# Every find below pipes into sees, never `grep -q .`, so find is never cut off and "found" never turns into "missing".
 IS_MAC=0; IS_IOS=0; IS_AND=0; IS_WEB=0  # depth 12, the reach of the manifest probe. depth 4 left packages/mobile/app/ios invisible (issue #612)
-find_app 12 -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'Package.swift' -o -name 'Podfile' | grep . >/dev/null && IS_IOS=1
-find_app 12 -name 'Info.plist' | grep . >/dev/null && IS_IOS=1
-find_app 12 -name 'AndroidManifest.xml' -o -name 'build.gradle' -o -name 'build.gradle.kts' | grep . >/dev/null && IS_AND=1
-find_app 12 -name 'package.json' -o -name 'index.html' -o -name 'webpack.config.js' -o -name 'next.config.js' | grep . >/dev/null && IS_WEB=1
+find_app 12 -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'Package.swift' -o -name 'Podfile' | sees . && IS_IOS=1
+find_app 12 -name 'Info.plist' | sees . && IS_IOS=1
+find_app 12 -name 'AndroidManifest.xml' -o -name 'build.gradle' -o -name 'build.gradle.kts' | sees . && IS_AND=1
+find_app 12 -name 'package.json' -o -name 'index.html' -o -name 'webpack.config.js' -o -name 'next.config.js' | sees . && IS_WEB=1
 
 # ----- cross-platform framework detection -----
 # IS_IOS/IS_AND above still fire on the built artifact. This adds framework-specific checks.
@@ -1674,7 +1695,7 @@ if [ "$IS_RN" -eq 1 ] && [ "$NEEDS_NATIVE" -eq 1 ]; then
       # as values. Without Python or the table, the camera and location modules are matched as text, as before.
       EXPO_ROWS=""
       if tool_ok python3 -c pass; then EXPO_ROWS="$(purpose_rows expo "${EXPO_CFG[@]}" 2>/dev/null)" || EXPO_ROWS=""; fi
-      if printf '%s\n' "$EXPO_ROWS" | grep '^T	read$' >/dev/null; then
+      if printf '%s\n' "$EXPO_ROWS" | sees '^T	read$'; then
         package_purpose_findings "$EXPO_ROWS" high expo
       else
         if ex_dep '"(expo-camera|expo-image-picker|expo-barcode-scanner|react-native-vision-camera)"' && ! ex_cfg 'NSCameraUsageDescription|cameraPermission'; then
@@ -1692,13 +1713,13 @@ if [ "$IS_RN" -eq 1 ] && [ "$NEEDS_NATIVE" -eq 1 ]; then
       # Only the permissions array counts. blockedPermissions removes a permission, it never adds one.
       EX_PERMS="$(cat "${EXPO_CFG[@]}" 2>/dev/null | tr -d '\n\r' | grep -oE "(^|[^A-Za-z])[\"']?permissions[\"']?[[:space:]]*:[[:space:]]*\\[[^]]*\\]")"
       # A JS or TS config may quote a key either way, or not at all.
-      if printf '%s' "$EX_PERMS" | grep -q 'ACCESS_BACKGROUND_LOCATION' || ex_cfg "isAndroidBackgroundLocationEnabled[\"']?[[:space:]]*:[[:space:]]*true"; then
+      if printf '%s' "$EX_PERMS" | sees 'ACCESS_BACKGROUND_LOCATION' || ex_cfg "isAndroidBackgroundLocationEnabled[\"']?[[:space:]]*:[[:space:]]*true"; then
         finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location requested in the Expo app config" "Justify with a core feature and prominent disclosure, or use foreground location."
       fi
-      if printf '%s' "$EX_PERMS" | grep -qE 'READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG'; then
+      if printf '%s' "$EX_PERMS" | sees -E 'READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG'; then
         finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission in the Expo app config" "Use the permissions declaration for an approved core use case, or drop it."
       fi
-      if printf '%s' "$EX_PERMS" | grep -q 'MANAGE_EXTERNAL_STORAGE'; then
+      if printf '%s' "$EX_PERMS" | sees 'MANAGE_EXTERNAL_STORAGE'; then
         finding critical "GOOGLE-PERM-ALL-FILES" "All files access in the Expo app config" "Use scoped storage. Request all files access only for a qualifying use case."
       fi
     fi
@@ -1773,7 +1794,7 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
     purpose_load
     if [ "$PURPOSE_OK" -ne 1 ]; then
       mark_incomplete "the purpose strings the app's packages need were not checked without Python 3"
-    elif ! printf '%s\n' "$PURPOSE_ROWS" | grep '^T	read$' >/dev/null; then
+    elif ! printf '%s\n' "$PURPOSE_ROWS" | sees '^T	read$'; then
       mark_incomplete "the purpose strings the app's packages need were not checked, because data/guard-purpose-strings.json was not found or could not be read beside the guard"
     else
       package_purpose_findings "$PURPOSE_ROWS" critical native
@@ -1800,8 +1821,8 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   fi
   # A Podfile has no extension, so it is outside the source list. Read it directly.
   podfile_below_ios13() {
-    find "$DIR" -maxdepth 4 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules \) -prune \) -o -name Podfile -type f -print 2>/dev/null \
-      | head -5 | while IFS= read -r pf; do grep -Eq "^[[:space:]]*platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)([.][0-9]+)*." "$pf" && echo hit; done | grep -q hit
+    [ -n "$(find "$DIR" -maxdepth 4 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules \) -prune \) -o -name Podfile -type f -print 2>/dev/null \
+      | head -5 | while IFS= read -r pf; do grep -Eq "^[[:space:]]*platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)([.][0-9]+)*." "$pf" && echo hit; done)" ]
   }
   # App Store Connect refuses uploads that target below iOS 13 (Upcoming Requirements page).
   pbx_below_ios13() {  # reads the app target's build settings, never a framework's or a test bundle's
@@ -1863,7 +1884,7 @@ PBXPY
   }
   xcconfig_below_ios13() {
     [ -s "$FILELIST" ] || return 1
-    grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null | grep -q .
+    [ -n "$(grep '[.]xcconfig$' "$FILELIST" | grep -viE '(test|framework|pods)' | tr '\n' '\0' | xargs -0 grep -EIls -e 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.' 2>/dev/null)" ]
   }
   if podfile_below_ios13 || pbx_below_ios13 || xcconfig_below_ios13; then
     finding high "APPLE-MIN-DEPLOYMENT-TARGET-IOS13" "iOS deployment target below iOS 13" "Raise the app target IPHONEOS_DEPLOYMENT_TARGET and the Podfile platform to 13.0 or later. A lower target on a dependency or test target alone is fine. App Store Connect refuses uploads that target an earlier iOS." src 'IPHONEOS_DEPLOYMENT_TARGET(\[[^]]*\])?[[:space:]]*=[[:space:]]*"?(8|9|10|11|12)(\.[0-9]+)*"?[[:space:]]*(;|//|$)|platform[[:space:]]+:ios,[[:space:]]*.(8|9|10|11|12)(\.[0-9]+)*.'
@@ -1871,9 +1892,9 @@ PBXPY
   # App Review runs on an IPv6-only NAT64 network (2.5.5). IPv4-only socket calls fail there.
   # C, C++ and Objective-C++ sit outside the shared source list, so read the app's own ones here.
   native_ipv4_only() {
-    find "$DIR" -maxdepth 8 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules -o -name vendor -o -name Vendor -o -name ThirdParty -o -name third_party -o -name external -o -name External -o -name Carthage -o -name build -o -name .git \) -prune \) \
+    [ -n "$(find "$DIR" -maxdepth 8 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules -o -name vendor -o -name Vendor -o -name ThirdParty -o -name third_party -o -name external -o -name External -o -name Carthage -o -name build -o -name .git \) -prune \) \
       -o -type f \( -name '*.c' -o -name '*.cpp' -o -name '*.cc' -o -name '*.mm' \) -print 2>/dev/null | head -2000 \
-      | tr '\n' '\0' | xargs -0 grep -EIls -e '(^|[^A-Za-z0-9_])(inet_addr|inet_aton|gethostbyname)[[:space:]]*\(' 2>/dev/null | grep -q .
+      | tr '\n' '\0' | xargs -0 grep -EIls -e '(^|[^A-Za-z0-9_])(inet_addr|inet_aton|gethostbyname)[[:space:]]*\(' 2>/dev/null)" ]
   }
   if native_ipv4_only || grep_has '(^|[^A-Za-z0-9_])(inet_addr|inet_aton|gethostbyname)[[:space:]]*\('; then
     finding medium "APPLE-2.5.5-IPV4-ONLY-NETWORKING" "IPv4-only socket API in use" "Replace inet_addr, inet_aton and gethostbyname with getaddrinfo or Network.framework, and test on an IPv6-only NAT64 network (Mac Internet Sharing, Create NAT64 Network)." src '(^|[^A-Za-z0-9_])(inet_addr|inet_aton|gethostbyname)[[:space:]]*\('
@@ -1928,7 +1949,7 @@ PBXPY
   # the binary installs from TestFlight and is still barred from review.
   MANIFEST_VALIDATOR="$(resolve_helper validate-privacy-manifest.py || true)"
   CONTEXT_HELPER="$(resolve_helper guard-context.py || true)"
-  if grep '/PrivacyInfo[.]xcprivacy$' "$FILELIST" | grep . >/dev/null; then
+  if grep '/PrivacyInfo[.]xcprivacy$' "$FILELIST" | sees .; then
     if [ -n "$MANIFEST_VALIDATOR" ] && tool_ok python3 -c pass; then
       while IFS= read -r manifest; do
         [ -n "$manifest" ] || continue
@@ -2210,8 +2231,8 @@ LINKPY
   # Play Console refuses a debuggable APK or app bundle.
   release_manifest_debuggable() {
     [ -s "$FILELIST" ] || return 1
-    grep '/AndroidManifest[.]xml$' "$FILELIST" | grep -vE '/src/(debug|androidTest|test)[^/]*/' | tr '\n' '\0' \
-      | xargs -0 grep -EIls -e "android:debuggable[[:space:]]*=[[:space:]]*[\"']true[\"']" 2>/dev/null | grep -q .
+    [ -n "$(grep '/AndroidManifest[.]xml$' "$FILELIST" | grep -vE '/src/(debug|androidTest|test)[^/]*/' | tr '\n' '\0' \
+      | xargs -0 grep -EIls -e "android:debuggable[[:space:]]*=[[:space:]]*[\"']true[\"']" 2>/dev/null)" ]
   }
   if release_manifest_debuggable; then
     finding critical "ANDROID-DEBUGGABLE-RELEASE" "android:debuggable is true in the manifest" "Remove android:debuggable from the manifest and let the build type set it. Play Console rejects a debuggable APK or app bundle." manifest 'android:debuggable'
@@ -2494,12 +2515,12 @@ has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.confi
   return 1
 }
 rn_dependency() {  # $1 package.json. react-native or expo under "dependencies", never a dev or peer dependency (issue #655)
-  tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | grep -E '"(react-native|expo)"[[:space:]]*:' >/dev/null
+  tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | sees -E '"(react-native|expo)"[[:space:]]*:'
 }
 native_dir_has_project() {  # $1 an ios or android folder. 0 when a project marker sits within four levels
   find "$1" -maxdepth 4 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules -o -name build \) -prune \) \
     -o \( -name 'Info.plist' -o -name '*.xcodeproj' -o -name 'AndroidManifest.xml' -o -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
-    | grep . >/dev/null
+    | sees .
 }
 linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points at an app directory outside the tree.
   # One level only. the target is read with plain find, which never follows a further link, so a cycle cannot loop.
@@ -2541,19 +2562,19 @@ bare_native_apart() {  # $1 candidate dir below $DIR
     */demo/*|*/demos/*|*/example/*|*/examples/*|*/sample/*|*/samples/*|*/playground/*|*/playgrounds/*) return 1 ;;
   esac
   find "$1" -maxdepth 4 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules -o -name build \) -prune \) \
-    -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | grep . >/dev/null || return 1
+    -o \( -name 'Info.plist' -o -name 'AndroidManifest.xml' \) -print 2>/dev/null | sees . || return 1
   # Only a shippable app splits off. a library module or a local native module stays with the app that uses it.
   find "$1" -maxdepth 5 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name Pods -o -name node_modules -o -name build \) -prune \) -o -path '*.xcodeproj/project.pbxproj' -print 2>/dev/null \
-    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | grep . >/dev/null \
+    | while IFS= read -r f; do grep -q 'com\.apple\.product-type\.application' "$f" 2>/dev/null || ! grep -q 'com\.apple\.product-type\.' "$f" 2>/dev/null && echo "$f"; done | sees . \
     || find "$1" -maxdepth 4 \( -type d \( -path '*/.github/hooks/launchtower' -o -path '*/.github/hooks/storegate' -o -name node_modules -o -name build \) -prune \) -o \( -name 'build.gradle' -o -name 'build.gradle.kts' \) -print 2>/dev/null \
-      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | grep . >/dev/null || return 1
+      | while IFS= read -r f; do grep -lE 'com\.android\.application|android\.application' "$f" 2>/dev/null; done | sees . || return 1
   # A native host that embeds the root framework (brownfield) shares its dependencies, so it stays in the root scan.
   grep -rlsE 'RCTBridge|RCTRootView|RCTSurfaceHostingProxyRootView|RCTSurfaceHostingView|RCTReactNativeFactory|RCTAppDelegate|import React$|import React_|ReactActivity|ReactNativeHost|ReactApplication|ReactInstanceManager|DefaultReactNativeHost|RCTDefaultReactNativeFactoryDelegate|ReactNativeDelegate|ExpoAppDelegate|ExpoReactNativeFactory|React-Core|react-native|CodePush|ExpoModulesCore|EXAppDelegate|FlutterEngine|FlutterViewController|Flutter/Flutter\.h|<React/|import Capacitor|Capacitor/Capacitor\.h|CAPBridgeViewController|Cordova/|import Cordova|CDVViewController|CDVPlugin|CDVAppDelegate|import Flutter' "$1" \
     --include='*.swift' --include='*.m' --include='*.mm' --include='*.h' --include='*.kt' --include='*.java' --include='*.gradle' --include='*.kts' --include='Podfile' --include='*.pbxproj' \
-    --exclude-dir=Pods --exclude-dir=node_modules --exclude-dir=build 2>/dev/null | grep . >/dev/null && return 1
+    --exclude-dir=Pods --exclude-dir=node_modules --exclude-dir=build 2>/dev/null | sees . && return 1
   # The root keeps the scan for a platform it has no folder of, or its checks for that platform would vanish.
-  native_dir_has_project "$DIR/ios" || ! find "$1" -maxdepth 4 -name 'Info.plist' -not -path '*/Pods/*' -not -path '*/.github/hooks/launchtower/*' -not -path '*/.github/hooks/storegate/*' 2>/dev/null | grep . >/dev/null || return 1
-  native_dir_has_project "$DIR/android" || ! find "$1" -maxdepth 4 -name 'AndroidManifest.xml' -not -path '*/build/*' -not -path '*/.github/hooks/launchtower/*' -not -path '*/.github/hooks/storegate/*' 2>/dev/null | grep . >/dev/null || return 1
+  native_dir_has_project "$DIR/ios" || ! find "$1" -maxdepth 4 -name 'Info.plist' -not -path '*/Pods/*' -not -path '*/.github/hooks/launchtower/*' -not -path '*/.github/hooks/storegate/*' 2>/dev/null | sees . || return 1
+  native_dir_has_project "$DIR/android" || ! find "$1" -maxdepth 4 -name 'AndroidManifest.xml' -not -path '*/build/*' -not -path '*/.github/hooks/launchtower/*' -not -path '*/.github/hooks/storegate/*' 2>/dev/null | sees . || return 1
   for f in "$DIR"/settings.gradle "$DIR"/settings.gradle.kts "$DIR"/android/settings.gradle "$DIR"/android/settings.gradle.kts \
     "$DIR"/Podfile "$DIR"/ios/Podfile "$DIR"/*.xcworkspace/contents.xcworkspacedata "$DIR"/ios/*.xcworkspace/contents.xcworkspacedata; do
     [ -f "$f" ] && grep -qF -e "$rel" "$f" 2>/dev/null && return 1
@@ -2663,7 +2684,7 @@ if [ -n "$ROOTS" ]; then
   echo "Apps. $(printf '%s\n' "$ROOTS" | grep -c .) app roots, each scanned on its own"
   echo ""
   POOL_FW=""; SPLIT_NATIVE=""
-  if printf '%s\n' "$ROOTS" | sed 's:/$::' | grep -qxF "$PROJECT_ROOT"; then
+  if printf '%s\n' "$ROOTS" | sed 's:/$::' | sees -xF "$PROJECT_ROOT"; then
     NESTED_PRUNE=()
     while IFS= read -r OTHER; do
       [ -n "$OTHER" ] && [ "${OTHER%/}" != "$PROJECT_ROOT" ] || continue
@@ -2688,7 +2709,7 @@ EOF3
   while IFS= read -r ROOT; do
     [ -n "$ROOT" ] || continue
     INHERIT_FW=""
-    if [ -n "$POOL_FW" ] && { [ "${ROOT%/}" = "$PROJECT_ROOT" ] || printf '%s' "$SPLIT_NATIVE" | grep -qxF "${ROOT%/}"; }; then
+    if [ -n "$POOL_FW" ] && { [ "${ROOT%/}" = "$PROJECT_ROOT" ] || printf '%s' "$SPLIT_NATIVE" | sees -xF "${ROOT%/}"; }; then
       INHERIT_FW="$POOL_FW"
     fi
     NESTED_PRUNE=()

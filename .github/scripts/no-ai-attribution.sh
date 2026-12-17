@@ -9,15 +9,16 @@ if ! shas="$(git rev-list "$range")"; then
   echo "::error::could not resolve the commit range $range, so no commit was checked"
   exit 1
 fi
+# Reads its input to the end. With pipefail, grep -q stops at the first match, the writer dies of SIGPIPE, and a long
+# message with an attribution line near its top passed.
+sees() { local n; n="$(grep -c "$@")"; }
 bad=0
-while IFS= read -r sha; do
-  [ -n "$sha" ] || continue
+# A plain word list, not a here-document: bash 3.2 needs a temp file for one, and without it no commit was checked.
+for sha in $shas; do
   who="$(git log -1 --format='%an <%ae>%n%cn <%ce>' "$sha")"
   msg="$(git log -1 --format='%B' "$sha")"
-  if printf '%s\n' "$who" | grep -qiE "$pattern"; then echo "::error::$sha has an AI author or committer"; bad=1; fi
-  if printf '%s\n' "$msg" | grep -qiE "^(co-authored-by|claude-session|generated-with).*($pattern)|claude\.ai/code|noreply@anthropic\.com"; then echo "::error::$sha has an AI attribution line"; bad=1; fi
-done <<EOF
-$shas
-EOF
+  if printf '%s\n' "$who" | sees -iE "$pattern"; then echo "::error::$sha has an AI author or committer"; bad=1; fi
+  if printf '%s\n' "$msg" | sees -iE "^(co-authored-by|claude-session|generated-with).*($pattern)|claude\.ai/code|noreply@anthropic\.com"; then echo "::error::$sha has an AI attribution line"; bad=1; fi
+done
 [ "$bad" -eq 0 ] && echo "No AI attribution found."
 exit "$bad"

@@ -27,6 +27,15 @@ git -C "$R" commit -q --allow-empty -m "third" -m "Co-Authored-By: Claude <norep
 OUT="$(cd "$R" && bash "$CHECK" "$CLEAN" HEAD 2>&1)"; RC=$?
 [ "$RC" -eq 1 ] && grep -q "AI attribution line" <<<"$OUT" && ok "an attribution line in the range fails" || bad "an attribution line in the range fails (rc=$RC)"
 
+THIRD="$(git -C "$R" rev-parse HEAD)"
+{ printf 'fourth\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n'; seq 1 20000; } | git -C "$R" commit -q --allow-empty -F -
+OUT="$(cd "$R" && bash "$CHECK" "$THIRD" HEAD 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && grep -q "AI attribution line" <<<"$OUT" && ok "an attribution line above a very long message fails" || bad "an attribution line above a very long message fails (rc=$RC)"
+
+# A file size limit of 0 leaves the shell no temp file, as a full or read-only disk does.
+OUT="$(cd "$R" && trap '' XFSZ && ulimit -f 0 && bash "$CHECK" "$CLEAN" "$THIRD" 2>&1)"; RC=$?
+[ "$RC" -eq 1 ] && ok "an attribution line fails where no temp file can be written" || bad "an attribution line fails where no temp file can be written (rc=$RC)"
+
 OUT="$(cd "$R" && bash "$CHECK" HEAD HEAD 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && ok "an empty range has nothing to flag" || bad "an empty range has nothing to flag (rc=$RC)"
 
