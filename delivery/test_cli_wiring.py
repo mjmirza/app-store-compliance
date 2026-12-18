@@ -56,6 +56,17 @@ class ChoiceLiteralTests(unittest.TestCase):
             with self.subTest(command=command, option=option):
                 self.assertEqual(choices(self.parser, command, option), values)
 
+    def test_every_command_prints_its_help(self):
+        """A help text with a bare % stops `--help` for that command with a traceback."""
+        def walk(parser, name):
+            with self.subTest(command=name or "(top)"):
+                self.assertTrue(parser.format_help())
+            for action in parser._actions:
+                if isinstance(action, argparse._SubParsersAction):
+                    for child, sub in action.choices.items():
+                        walk(sub, f"{name} {child}".strip())
+        walk(self.parser, "")
+
     def test_update_build_methods_follow_start(self):
         import start
         self.assertEqual(choices(self.parser, "update", "--method"), [key for key, _ in start.METHODS])

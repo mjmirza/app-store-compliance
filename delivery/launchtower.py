@@ -105,6 +105,7 @@ play_account = _LazyModule("play_account")
 listing_copy = _LazyModule("listing_copy")
 distribution = _LazyModule("regions")
 testers = _LazyModule("testers")
+locale_edit = _LazyModule("locale_edit")
 uploads = _LazyModule("uploads")
 updating = _LazyModule("update")
 
@@ -1717,7 +1718,9 @@ def attach_workflow(db, target, release, state, keys=None):
                 missing=missing, unexpected=unexpected, **store_regions))
     if "tester_plan" in target and testing_scope(target, release) is not None:
         plan, ready = target["tester_plan"], target.get("tester_emails", "pending")
-        if plan == "pending" or ready != "ready":
+        # テスター一覧を画面で読み戻して「割り当て済み」と記録した版には、アドレス待ちを出さない（方針が未定なら出す）。
+        assigned = storestate.complete(store_state_report(db, target, release), "tester_list")
+        if plan == "pending" or ready != "ready" and not assigned:
             state["checks"].append(finding(
                 "testers", "blocked" if plan == "pending" else "pending",
                 "テスターが未定です（方針: " + {"self": "A 自分のアカウントだけ", "others": "B 知人・協力者も加える"}.get(plan, "未定") + "）。"
@@ -3563,7 +3566,7 @@ def build_parser():
     device_shot.add_argument("--device", required=True, help="`device-capture list` に出た端末ID（iOSはUUID、Androidはシリアル）")
     device_shot.add_argument("--out", required=True, help="撮った画像を置くフォルダ（Launch Towerの作業領域・リポジトリ・素材パックの外。既存ファイルは上書きしない）")
     device_shot.add_argument("--app", help="起動しているか確認するアプリのバンドルID（Androidはパッケージ名）。起動はしない")
-    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す。--platform android では、エミュレータだけ、SystemUIのデモモードで時刻10:10・Wi-Fi満タン・モバイル回線の表示なし・電池100%・通知アイコンなしに固定し、撮影後にデモモードを終えて sysui_demo_allowed を元の値へ戻す（既にデモモードなら変えずに止める）")
+    device_shot.add_argument("--clean-status-bar", action="store_true", help="撮影の間だけステータスバーを9:41・電波とバッテリー満タンにし、撮影後に元へ戻す。--platform android では、エミュレータだけ、SystemUIのデモモードで時刻10:10・Wi-Fi満タン・モバイル回線の表示なし・電池100%%・通知アイコンなしに固定し、撮影後にデモモードを終えて sysui_demo_allowed を元の値へ戻す（既にデモモードなら変えずに止める）")
     device_shot.add_argument("--language", action="append", help="アプリをこの言語で再起動してから撮る（ja・en-US・zh-Hans の形）。--app と --relaunch が必要。複数回指定すると（最大10個）言語ごとに撮り、<出力先>/<言語>/ に入れる。言語ごとに地域も渡すときは、en=en_GB のように「言語=地域」の形にする。撮影後は言語の指定なしで1回だけ再起動し直す Androidでも複数回指定でき（最大10個。en-GB のように地域も含めた言語タグで、「言語=地域」の形は使えない）、--app と --recreate が必要。アプリを再起動せず、端末のアプリ別言語を言語ごとに一時的に変えて撮り、全部撮り終えた後に元の値へ1回だけ戻す。1つなら <出力先> に、複数なら <出力先>/<言語>/ に入れる")
     device_shot.add_argument("--recreate", action="store_true", help="--platform android で --language を使うために、端末に残るアプリ別言語の設定を一時的に変えて、アプリの画面（Activity）を作り直させてよいと明示する。撮影後に元の値へ戻す。エミュレータだけ（Android 13以降）。変える前に、アプリのAPKをこのMacの一時フォルダへ写し、SDKのaapt2で持つ言語を読む（端末は変えない。写したAPKは読み終えたら消す。aapt2が無ければ確認できなかったと書いて撮る）")
     device_shot.add_argument("--drop-alpha", action="store_true", help="--platform android のとき、撮った画像（NN.png）の横に、アルファチャンネルを外した別ファイル（NN-no-alpha.png。Google Playが求めるアルファなしの24ビットPNG）を新しく作る。全画素が不透明なときだけ作り、透明な画素があれば背景の色を決めずに作らない。元の画像は変えず、既存のファイルは上書きしない。作った後に読み戻し、全画素の色が元と同じことを確かめる")
@@ -3622,6 +3625,11 @@ def build_parser():
     api = commands.add_parser("play-api", help="Google Playの下書きと更新版の審査送信をPlay APIで行うかを、登録済みアプリに設定する")
     api.add_argument("app", help="アプリID（プロファイルのid）")
     api.add_argument("--set", choices=("on", "off"), help="省略すると現在の設定だけ表示")
+    langs = commands.add_parser("locales", help="登録済みアプリの掲載言語を表示し、後から足す・外す（言語コードは各ストアの書き方に直して保存する。掲載文や画像は作らず、ストアにも送らない）")
+    langs.add_argument("app", help="アプリID（プロファイルのid）")
+    langs.add_argument("--platform", choices=("android", "ios", "macos"), help="この対象だけを変える。省略すると、そのアプリの全対象")
+    langs.add_argument("--add", action="append", default=[], metavar="言語", help="足す言語（ja・en-US・ja-JP など、どちらのストアの書き方でもよい）。複数回指定可")
+    langs.add_argument("--remove", action="append", default=[], metavar="言語", help="外す言語。複数回指定可。先頭（既定の言語）は外せない")
     kind = commands.add_parser("play-account", help="Google Playの開発者アカウントの種類（個人・組織）を登録済みアプリに足し、組織限定の申告との突き合わせを表示する")
     kind.add_argument("app", help="アプリID（プロファイルのid）")
     kind.add_argument("--set", choices=("none", "organization", "personal"), help="種類を保存する。省略すると現在の登録と判定だけ表示")
@@ -3678,8 +3686,8 @@ def build_parser():
     conditions.add_argument("--source", required=True)
     states = commands.add_parser("record-store-state", help="管理画面で済ませた作業（掲載文・申告・版の状態など）を、画面で読み戻した結果として項目ごとに台帳へ取り込む。項目を省くと取り込み済みを表示する")
     states.add_argument("id")
-    states.add_argument("item", nargs="?", help="項目名（listing_text / data_safety / age_rating / advertising / health_apps / release など）")
-    states.add_argument("--value", help="画面で読み戻した状態（申告は complete / draft / pending / not_applicable / unknown。release は draft / in_review / approved / published / rejected）")
+    states.add_argument("item", nargs="?", help="項目名（listing_text / tester_list / data_safety / age_rating / advertising / health_apps / release など）")
+    states.add_argument("--value", help="画面で読み戻した状態（申告は complete / draft / pending / not_applicable / unknown。listing_text は、保存して審査へ送った結果待ちに in_review も使える。tester_list は、割り当て済みが complete で、件数は --note に書く。release は draft / in_review / approved / published / rejected）")
     states.add_argument("--source", help="読み戻した管理画面のURL")
     states.add_argument("--note", help="画面で何を確認したか（連絡先・URL・認証情報は書かない）")
     states.add_argument("--version", help="release のとき: 画面で見た版")
@@ -3926,6 +3934,16 @@ def execute(folder, db, args, *, already_locked=False):
             except ValueError:
                 raise ValueError("値をJSONオブジェクトで指定してください。") from None
         return {"build_settings": fill_build_settings(folder, db, args.app, given=given)}
+    if command == "locales":
+        with lock(folder / (args.app + ".lock")):
+            profile = fetch(db, "profiles", args.app)
+            updated = json.loads(json.dumps(profile))
+            changes = locale_edit.apply(updated["targets"], args.platform, args.add, args.remove)
+            carried = replace_profile(db, args.app, profile, updated) if changes else []
+            return {"locales": {"app": args.app, "targets": {name: target["locales"] for name, target in updated["targets"].items()},
+                                "changes": changes, "releases_updated": carried,
+                                "next": "足した言語の掲載文は listing/<platform>/<言語>/ に置きます。`resume <ID>` が、フォルダと登録の食い違いを locale_warnings に出します。"
+                                if changes else "--add <言語> で足し、--remove <言語> で外します。"}}
     if command == "play-account":
         with lock(folder / (args.app + ".lock")):
             profile = fetch(db, "profiles", args.app)

@@ -9,6 +9,9 @@ import privacy_text
 
 # 画面で読み戻せる申告・設定の状態。
 STATUS = ("complete", "draft", "pending", "not_applicable", "unknown")
+# 掲載文だけが取れる状態。保存して審査へ送り、結果を待っている（まだ公開ページには出ていない）。
+IN_REVIEW = "in_review"
+REVIEWED_ITEMS = ("listing_text",)
 
 # 既存の「ストアの申告」（record-store-conditions の declarations）へ渡す項目。
 DECLARATION_ITEMS = {
@@ -20,6 +23,7 @@ DECLARATION_ITEMS = {
 # このモジュールの表に保存する項目（版またはアプリに結びつく）。
 OWN_ITEMS = {
     "listing_text": ("ストア掲載文", "release"),
+    "tester_list": ("テスターの割り当て（件数はメモへ。アドレスは書かない）", "release"),
     "health_apps": ("健康アプリの申告", "app"),
     "financial_features": ("金融機能の申告", "app"),
     "government_apps": ("政府系アプリの申告", "app"),
@@ -32,7 +36,7 @@ OWN_ITEMS = {
 ALIASES = {
     "content_rating": "age_rating", "rating": "age_rating", "ads": "advertising", "data-safety": "data_safety",
     "datasafety": "data_safety", "health": "health_apps", "health_app": "health_apps", "listing": "listing_text",
-    "release_state": "release",
+    "release_state": "release", "testers": "tester_list", "tester": "tester_list",
 }
 RELEASE = "release"
 RELEASE_STATES = {
@@ -75,8 +79,11 @@ def check_value(item, value):
         if value not in ("on", "off"):
             raise ValueError("公開の管理は on か off を指定してください。")
         return value
-    if value not in STATUS:
-        raise ValueError("状態は " + " / ".join(STATUS) + " のいずれかを指定してください。")
+    allowed = (*STATUS, IN_REVIEW) if item in REVIEWED_ITEMS else STATUS
+    if value not in allowed:
+        raise ValueError("状態は " + " / ".join(allowed) + " のいずれかを指定してください。"
+                         + ("" if item in REVIEWED_ITEMS or value != IN_REVIEW else
+                            "（in_review は掲載文 listing_text だけに使えます。版の審査中は release に記録します。）"))
     return value
 
 
@@ -115,3 +122,9 @@ def complete(rows, item):
     """True when the item was read back as done and nothing local changed since."""
     return any(row["item"] == item and row["state"] == "recorded" and row["value"] in ("complete", "not_applicable")
                for row in rows)
+
+
+def in_store(rows, item):
+    """True when the item is on the store's side (done, or saved and sent for review) and nothing local changed since."""
+    return complete(rows, item) or any(row["item"] == item and row["state"] == "recorded" and row["value"] == IN_REVIEW
+                                       for row in rows)
