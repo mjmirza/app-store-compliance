@@ -2309,11 +2309,21 @@ hit_file() {
 }
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
-F_CRIT=(); F_HIGH=(); F_MED=(); FOUND_IDS=""; POOL_PASS=0
+F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; WAIVED=0
+# Repo waivers: $DIR/compliance-waivers.txt carries one finding id per line; a "#" starts a
+# comment, so the reason rides the same line. A waived finding still prints, tagged [WAIVED],
+# and is counted in the summary — it just never raises the severity counts or blocks the run.
+WAIVE_LIST="|"
+if [ -f "$DIR/compliance-waivers.txt" ]; then
+  WAIVE_LIST="|$(LC_ALL=C sed 's/[[:space:]]*#.*$//' "$DIR/compliance-waivers.txt" | tr -d ' \t\r' | grep . | sort -u | tr '\n' '|')"
+fi
 finding() {  # severity id title fix [src|manifest regex | at file:line]. The optional pair names the file that triggered it.
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
   FOUND_IDS="$FOUND_IDS|$1:$2|"
+  case "$WAIVE_LIST" in
+    *"|$2|"*) WAIVED=$((WAIVED+1)); F_WAIVED+=("  [WAIVED]   $2  $3"$'\n'"      waived in compliance-waivers.txt"); return 0 ;;
+  esac
   case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
   case "$1" in
     critical) CRIT=$((CRIT+1)); t="  [CRITICAL] $2  $3" ;;
@@ -2326,8 +2336,8 @@ finding() {  # severity id title fix [src|manifest regex | at file:line]. The op
 }
 flush_findings() {
   local t
-  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"}; do printf '%s\n' "$t"; done
-  F_CRIT=(); F_HIGH=(); F_MED=()
+  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"} ${F_WAIVED[@]+"${F_WAIVED[@]}"}; do printf '%s\n' "$t"; done
+  F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=()
 }
 
 # Cross-platform apps reach StoreKit and Play Billing through a plugin, so the native symbols never
@@ -9037,7 +9047,7 @@ fi
 if [ -n "${TIER3_NOTE:-}" ]; then
   echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
-echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
+echo "Summary. critical=$CRIT high=$HIGH medium=$MED waived=$WAIVED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
 COV_WHY=""
 [ -n "$SCAN_ERROR" ] && COV_WHY="scan error"
