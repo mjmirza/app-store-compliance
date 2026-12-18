@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from launchtower import ROOT, database, execute, fetch, save_config
+import storestate
 
 CONSOLE = "https://play.google.com/console/u/0/developers/111/app/222/app-dashboard"
 
@@ -207,6 +208,41 @@ class StoreStateTests(unittest.TestCase):
         self.assertEqual(self.resume(release)["store_states"][0]["state"], "recorded")
         (metadata / "ja-JP" / "full_description.txt").write_text("Second")
         self.assertEqual(self.resume(release)["store_states"][0]["state"], "stale")
+
+    def test_listing_text_sent_for_review_is_recorded_as_in_review_and_no_other_item_takes_it(self):
+        metadata = self.folder / "listing"
+        (metadata / "ja-JP").mkdir(parents=True)
+        (metadata / "ja-JP" / "full_description.txt").write_text("First")
+        release = self.release("production", metadata=str(metadata))
+        self.assertEqual({"item": "listing_text", "value": "in_review"},
+                         self.state(release, "listing_text", "in_review")["recorded"])
+        rows = self.resume(release)["store_states"]
+        self.assertTrue(storestate.in_store(rows, "listing_text"))
+        self.assertFalse(storestate.complete(rows, "listing_text"))  # 審査中は「済み」ではない。
+        (metadata / "ja-JP" / "full_description.txt").write_text("Second")
+        self.assertFalse(storestate.in_store(self.resume(release)["store_states"], "listing_text"))
+        for item in ("data_safety", "pricing", "tester_list"):
+            with self.assertRaises(ValueError, msg=item):
+                self.state(release, item, "in_review")
+
+    def test_a_tester_list_read_back_as_assigned_clears_the_wait_for_addresses(self):
+        self.profile["targets"]["android"].update(tester_plan="self", tester_count="1", tester_emails="later")
+        save_config(self.db, "profiles", self.profile)
+        release = self.release("closed")
+
+        def testers():
+            return [item["state"] for item in self.resume(release)["checks"] if item["name"] == "testers"]
+        self.assertEqual(["pending"], testers())
+        with self.assertRaises(ValueError):  # アドレスはメモにも残さない。
+            self.state(release, "tester_list", "complete", note="tester@example.com を追加")
+        self.state(release, "testers", "complete", note="リスト1件、ユーザー1件")
+        row = next(item for item in self.resume(release)["store_states"] if item["item"] == "tester_list")
+        self.assertEqual(("complete", "リスト1件、ユーザー1件"), (row["value"], row["note"]))
+        self.assertEqual([], testers())
+        # 方針が未定のままなら、読み戻しがあっても止める。
+        self.profile["targets"]["android"]["tester_plan"] = "pending"
+        save_config(self.db, "profiles", self.profile)
+        self.assertEqual(["blocked"], testers())
 
     def test_release_state_goes_to_the_store_readback_resume_uses(self):
         release = self.release("production")

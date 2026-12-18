@@ -4,7 +4,7 @@ from pathlib import Path
 from flight import flight
 from intake import DISTRIBUTION, unresolved
 from journey import journey
-from storestate import complete as store_state_complete
+from storestate import in_store as store_state_in_store
 
 TEST_LABELS = {
     "distribution": "テスト配信",
@@ -501,8 +501,8 @@ def draft_steps(release, state, receipt, phase):
     identifier = release["id"]
     android = release["platform"] == "android"
     tasks = []
-    # 管理画面で掲載文まで済ませて読み戻した記録があれば、掲載下書きの作業は済んだものとして出さない。
-    listed = store_state_complete(state.get("store_states", []), "listing_text")
+    # 管理画面で掲載文まで済ませて（または審査へ送って）読み戻した記録があれば、掲載下書きの作業は済んだものとして出さない。
+    listed = store_state_in_store(state.get("store_states", []), "listing_text")
     # 差し戻された版は、直した内容を記録したあとだけ、新しい下書きと同じ手順を出す。
     returned = bool(state.get("rejection_fixed")) and receipt.get("state") in REVIEW_REJECTED
     if (phase == "production" and (receipt.get("state") in SUBMISSION_READY or returned)
