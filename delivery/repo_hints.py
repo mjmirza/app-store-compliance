@@ -8,14 +8,16 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ElementTree
 
+import existing_listing
 import suggest
+import xcproj
 from suggest import suggestions
 
 # 名前は小文字で照合する（Tests や Example も読まない）。
 SKIP = suggest.SKIP
 LIMIT = 1024 * 1024
 DEPTH = 8
-NAMES = {"pubspec.yaml", "AndroidManifest.xml", "build.gradle", "build.gradle.kts", "Info.plist", "project.pbxproj",
+NAMES = {"pubspec.yaml", "AndroidManifest.xml", "build.gradle", "build.gradle.kts", "Info.plist", *xcproj.PROJECT_FILES,
          "strings.xml"}
 # Declarations answered with a list of codes: what was found is never the whole list, so the question is still asked
 # with the finding filled in.
@@ -38,7 +40,7 @@ def read(path):
     try:
         if path.stat().st_size > LIMIT:
             return ""
-        return path.read_text(encoding="utf-8", errors="ignore")
+        return xcproj.text_of(path, path.read_text(encoding="utf-8", errors="ignore"))
     except OSError:
         return ""
 
@@ -94,7 +96,7 @@ def platforms(tree):
 
     for path in android_manifests(tree):
         add("android", path)
-    for path in tree.named("project.pbxproj"):
+    for path in tree.named(*xcproj.PROJECT_FILES):
         words = " ".join(SDK.findall(read(path)))
         if "iphoneos" in words:
             add("ios", path)
@@ -113,7 +115,7 @@ def framework(tree, chosen):
     for path in tree.named("pubspec.yaml"):
         if re.search(r"(?m)^\s*sdk:\s*flutter\b", read(path)):
             return "flutter", [tree.at(path)]
-    projects = tree.named("project.pbxproj")
+    projects = tree.named(*xcproj.PROJECT_FILES)
     gradle = [path for path in tree.named("build.gradle", "build.gradle.kts")]
     apple = bool(set(chosen) - {"android"})
     if apple and projects and "android" not in chosen:
@@ -128,12 +130,26 @@ def unresolved(value):
     return "$" in value
 
 
+SETTINGS = re.compile(r"(?s)buildSettings = \{(.*?)\n\s*\};")
+
+
+def app_settings(tree):
+    """[(build settings text, file)] of the app itself: an extension's own name or category is not the app's."""
+    bundle = apple_bundle(tree)
+    return [(block, tree.at(path)) for path in tree.named(*xcproj.PROJECT_FILES) for block in SETTINGS.findall(read(path))
+            if bundle and bundle[0] in BUNDLE_ID.findall(block)]
+
+
+def app_value(tree, pattern):
+    return one([(value.strip(), path) for block, path in app_settings(tree) for value in pattern.findall(block)])
+
+
 def app_name(tree):
     for path in tree.named("Info.plist"):
         value = plist_value(read(path), "CFBundleDisplayName")
         if value and not unresolved(value):
             return value, [tree.at(path)]
-    found = one(matches(tree, DISPLAY_NAME, "project.pbxproj"))
+    found = one(matches(tree, DISPLAY_NAME, *xcproj.PROJECT_FILES)) or app_value(tree, DISPLAY_NAME)
     if found and not unresolved(found[0]):
         return found
     for path in android_manifests(tree):
@@ -155,7 +171,7 @@ def app_name(tree):
 
 
 def apple_bundle(tree):
-    found = [(value, path) for value, path in matches(tree, BUNDLE_ID, "project.pbxproj") if not TEST_BUNDLE.search(value)]
+    found = [(value, path) for value, path in matches(tree, BUNDLE_ID, *xcproj.PROJECT_FILES) if not TEST_BUNDLE.search(value)]
     values = {value for value, _ in found}
     # 拡張機能のIDは本体のIDの下につくので、本体だけを残す。
     main = [(value, path) for value, path in found if not any(value.startswith(other + ".") for other in values)]
@@ -167,6 +183,33 @@ def apple_bundle(tree):
     return one(main)
 
 
+# LSApplicationCategoryType -> the App Store Connect API's category ID. Only the ones that name the same category.
+CATEGORIES = {**{name: name.upper().replace("-", "_") for name in
+                 ("business", "developer-tools", "education", "entertainment", "finance", "games", "lifestyle", "medical", "music",
+                  "news", "productivity", "reference", "sports", "travel", "utilities", "weather", "social-networking")},
+              "photography": "PHOTO_AND_VIDEO", "video": "PHOTO_AND_VIDEO", "graphics-design": "GRAPHICS_AND_DESIGN",
+              "healthcare-fitness": "HEALTH_AND_FITNESS"}
+CATEGORY = re.compile(r'(?m)^\s*INFOPLIST_KEY_LSApplicationCategoryType\s*=\s*"?public\.app-category\.([a-z-]+)"?\s*;')
+EXEMPT = re.compile(r'(?m)^\s*INFOPLIST_KEY_ITSAppUsesNonExemptEncryption\s*=\s*"?(YES|NO)"?\s*;')
+
+
+def app_category(tree):
+    found = app_value(tree, CATEGORY)
+    if not found:
+        found = one([(match[1], tree.at(path)) for path in tree.named("Info.plist")
+                     if (match := re.fullmatch(r"public\.app-category\.([a-z-]+)", plist_value(read(path), "LSApplicationCategoryType")))])
+    return (CATEGORIES[found[0]], found[1]) if found and found[0] in CATEGORIES else None
+
+
+def exempt_encryption(tree):
+    """Where the project itself already says that it uses no non-exempt encryption. A missing key says nothing."""
+    found = app_value(tree, EXEMPT)
+    if found:
+        return found[1] if found[0] == "NO" else None
+    return next(([tree.at(path)] for path in tree.named("Info.plist")
+                 if re.search(r"<key>ITSAppUsesNonExemptEncryption</key>\s*<false\s*/>", read(path))), None)
+
+
 def version_and_build(tree, chosen):
     for path in tree.named("pubspec.yaml"):
         match = PUBSPEC_VERSION.search(read(path))
@@ -175,8 +218,8 @@ def version_and_build(tree, chosen):
             return (match.group(1), where), (match.group(2), where) if match.group(2) else None
     version, build = [], []
     if set(chosen) - {"android"}:
-        version += matches(tree, MARKETING, "project.pbxproj")
-        build += matches(tree, PROJECT_VERSION, "project.pbxproj")
+        version += matches(tree, MARKETING, *xcproj.PROJECT_FILES)
+        build += matches(tree, PROJECT_VERSION, *xcproj.PROJECT_FILES)
         for path in tree.named("Info.plist"):
             text = read(path)
             for found, key in ((version, "CFBundleShortVersionString"), (build, "CFBundleVersion")):
@@ -253,7 +296,11 @@ def find(repo):
         put("sku", bundle[0], bundle[1])
         if package:
             put("package_name", "same" if package[0] == bundle[0] else package[0], package[1])
-    elif not apple and package:
+    if apple and (category := app_category(tree)):
+        put("apple_category", *category)
+    if apple and (places := exempt_encryption(tree)):
+        put("encryption", "exempt", [f"{place} の ITSAppUsesNonExemptEncryption = NO" for place in places])
+    if not apple and package:
         put("bundle", *package)
     for key, found in zip(("version", "build"), version_and_build(tree, chosen)):
         if found:
@@ -266,6 +313,8 @@ def find(repo):
         if match:
             put("default_language", default, [codes[match]])
             break
+    if policy := existing_listing.policy_url(repo):
+        put("pages_place", "existing", [f"{policy[1]} にポリシーのURLが書かれています"])
     for row in suggestions(repo):
         put(row["key"], row["value"], row["evidence"], row["key"] in PARTIAL)
     return result

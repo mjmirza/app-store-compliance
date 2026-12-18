@@ -444,7 +444,7 @@ TRACK_METADATA = {
         "keywords": ["minimum sdk", "target sdk", "ios sdk"],
         "patterns": [r"minimum[ -]sdk", r"target[ -]sdk", r"ios[ -]sdk"],
         "detect_files": [
-            "*.pbxproj",
+            "*.pbxproj", "*.xcproj",
             "*.xcconfig",
             "Package.swift",
             "build.gradle",
@@ -461,7 +461,7 @@ TRACK_METADATA = {
     "Xcode requirements": {
         "keywords": ["xcode requirement", "xcode version"],
         "patterns": [r"xcode[ -]requirement", r"xcode[ -]version"],
-        "detect_files": ["*.pbxproj", "*.xcconfig", "Package.swift"],
+        "detect_files": ["*.pbxproj", "*.xcproj", "*.xcconfig", "Package.swift"],
         "detect_regex": r"Xcode",
         "impact_desc": "Enforced Xcode versions for compiling App Store submissions.",
         "migration_steps": [
@@ -473,7 +473,7 @@ TRACK_METADATA = {
     "Swift requirements": {
         "keywords": ["swift requirement", "swift version", "swift 6", "concurrency"],
         "patterns": [r"swift[ -]requirement", r"swift[ -]version", r"swift[ -]6"],
-        "detect_files": ["*.swift", "*.pbxproj", "Package.swift"],
+        "detect_files": ["*.swift", "*.pbxproj", "*.xcproj", "Package.swift"],
         "detect_regex": r"SWIFT_VERSION|async|await|Task|@MainActor",
         "impact_desc": "Evolving Swift language standards, compiler features, and data-race safety requirements.",
         "migration_steps": [

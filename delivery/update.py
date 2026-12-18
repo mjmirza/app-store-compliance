@@ -81,7 +81,7 @@ def relevant(path):
     if SKIPPED_DIRS & set(parts) or any(part.lower() in ("test", "tests", "androidtest", "debug", "profile") for part in parts[:-1]):
         return None
     name, suffix = parts[-1], Path(path).suffix
-    if suffix in (".plist", ".pbxproj", ".entitlements") or name == "AndroidManifest.xml" or suffix in SCHEMA_SUFFIXES:
+    if suffix in (".plist", ".pbxproj", ".xcproj", ".entitlements") or name == "AndroidManifest.xml" or suffix in SCHEMA_SUFFIXES:
         return suffix or name
     return "model" if ".xcdatamodel" in path and name == "contents" else None
 
@@ -91,7 +91,7 @@ def facts(files):
     found = {"purpose_strings": set(), "entitlements": set(), "android_permissions": set(), "schema": set()}
     for path, text in files.items():
         suffix = Path(path).suffix
-        if suffix in (".plist", ".pbxproj"):
+        if suffix in (".plist", ".pbxproj", ".xcproj"):
             found["purpose_strings"].update(re.findall(r"\b(?:INFOPLIST_KEY_)?(NS[A-Za-z]+UsageDescription)\b", text))
         elif suffix == ".entitlements":
             found["entitlements"].update(re.findall(r"<key>([^<]+)</key>", text))

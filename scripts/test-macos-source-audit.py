@@ -67,6 +67,15 @@ let url = "https://api.host.invalid/live"
         (self.root / "App.xcodeproj/project.pbxproj").write_text("// unresolved build settings")
         self.assertFalse(scanner.audit(self.root)["complete"])
 
+    def test_named_macos_release_of_a_mixed_project_is_complete(self):
+        (self.root / "App.xcodeproj/project.pbxproj").unlink()
+        (self.root / "App.xcodeproj/project.xcproj").write_text('{"targets": [{"build-settings": {"SDKROOT": "macosx",}}, {"build-settings": {"SDKROOT": "iphoneos",}},],}')
+        self.assertFalse(scanner.audit(self.root)["complete"])
+        self.assertEqual(scanner.audit(self.root, True)["platform"], "mixed")
+        self.assertTrue(scanner.audit(self.root, True)["complete"])
+        (self.root / "App.xcodeproj/project.xcproj").write_text('{"targets": [{"build-settings": {"SDKROOT": "iphoneos",}}]}')
+        self.assertFalse(scanner.audit(self.root, True)["complete"])
+
     def test_purpose_and_manifest_errors(self):
         (self.root / "Info.plist").write_bytes(plistlib.dumps({"NSCameraUsageDescription": ""}))
         self.assertIn("APPLE-5.1.1-VAGUE-PURPOSE-STRING", self.rules())

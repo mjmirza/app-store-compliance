@@ -457,6 +457,8 @@ def proposal(draft):
         return []
     found = repo_hints.find(repo)
     for key, value in (("distribution", regions.DEFAULT), ("pages_place", recommended_pages(FIELDS["pages_place"], values)["default"])):
+        if key in found:
+            continue
         found[key] = {"value": value, "evidence": ["Launch Towerの既定"], "partial": False}
     rows = []
     for key in sorted(found, key=answer_order):

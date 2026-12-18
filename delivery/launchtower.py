@@ -22,7 +22,7 @@ import envnames
 from assets import EMPTY_PACK, PLAY_COUNTS, SLOTS, inspect_images
 from approval import approved_sections, changes_since, comparable_sections, packet_sections, section
 from buildlog import BuildLog, secret_values
-from builds import (BuildStopped, aab_certificates, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock,
+from builds import (BuildStopped, aab_certificates, build_commands, build_host, declaration_source, digest, file_identity, git_source, lock, wait_for_host,
                     manifest_digest, run, tree_digest)
 from intake import (CODE_LISTS, code_list, play_console_script, APP_DECLARATIONS, BASE, DECLARATIONS, REUSABLE, WORLDWIDE, apple_declarations, checklist,
                     declaration_questions, identity as intake_identity, open_questions, prefill, registration_matches, save_answers,
@@ -95,6 +95,7 @@ pages = _LazyModule("pages")
 catalog = _LazyModule("products")
 guide = _LazyModule("start")
 autopilot = _LazyModule("autopilot")
+existing_listing = _LazyModule("existing_listing")
 build_settings = _LazyModule("build_settings")
 dependencies = _LazyModule("dependencies")
 contacts = _LazyModule("contacts")
@@ -1361,6 +1362,10 @@ def go_run(folder, db, args, profile):
     settings = fill_build_settings(folder, db, profile["id"])
     profile = fetch(db, "profiles", profile["id"])
     releases = [fetch(db, "releases", release["id"]) for release in releases]
+    # The store texts the app folder already holds go into the listing files that are still empty, before the audit reads them.
+    taken = {release["id"]: filled for release in releases if release.get("metadata")
+             and (filled := existing_listing.fill(profile["repo"], release["platform"], profile["targets"][release["platform"]]["locales"],
+                                                  release["metadata"]))}
     rows, done, warnings, held, built = [], [], [], False, {}
     for release in releases:
         def run(**flags):
@@ -1380,6 +1385,8 @@ def go_run(folder, db, args, profile):
             clear = not {"source", "build_preflight"} & {name for name, state in checks.items() if state == "blocked"}
             build_now = not args.no_build and checks.get("artifact") in ("pending", "blocked") and clear
             held |= not args.no_build and checks.get("artifact") in ("pending", "blocked") and not clear
+            if build_now:
+                wait_for_host((10 if getattr(args, "wait", None) is None else args.wait) * 60)
             if build_now or to_store:
                 result = run(build_missing=build_now, store=to_store, apply_drafts=to_store, upload_build=to_store,
                              submit=to_store)
@@ -1394,13 +1401,15 @@ def go_run(folder, db, args, profile):
         rows.append((release, profile["targets"][release["platform"]], result.get("steps", [])))
         done.append({"id": release["id"], "state": result["state"], "progress": progress})
         warnings += version_warnings(profile, release).get("version_warnings", [])
-    left = autopilot.handoff(rows)
+    left = autopilot.handoff(rows, profile["repo"])
     # Answers that stand for work still to do (an address to make, a page to publish) are in `left` already.
     missing = [item for item in guide.missing_report(profile, releases[0])["missing"] if item["key"] not in autopilot.FOLLOWS]
     failed = [item["id"] for item in done if "state" not in item]
     return {"state": "in_progress" if rows else "unconfirmed", "app": profile["id"], "releases": done, "left": left,
             **({"unanswered": [{"key": item["key"], "title": item["title"]} for item in missing]} if missing else {}),
             **({"version_warnings": warnings} if warnings else {}),
+            **({"listing_taken": {"files": taken, "note": "アプリのフォルダにある文章を、空だった原稿へそのまま写しました。いまのアプリと合うか読み直してください。"}}
+               if taken else {}),
             **({"build_settings": settings} if any(item["filled"] or item["open"] for item in settings.values()) else {}),
             **({"build_held": "ソースか配布設定の指摘を直すまで、ビルドは後回しにしました。"} if held else {}),
             "store": "ストアの照会・ビルド投入・下書き反映のうち、進められるものを実行しました。結果は releases の progress にあります。審査送信は、本人の承認があるときだけです。" if to_store else
@@ -1680,9 +1689,9 @@ def attach_workflow(db, target, release, state, keys=None):
     readbacks = saved_readbacks(db, target, release)
     edit = history(db, release, "play-edit") if release["platform"] == "android" else []
     artifact = next((item for item in state["checks"] if item["name"] == "artifact"), {})
-    if (artifact.get("state") in ("pending", "blocked") and (note := build_failure_note(db, release))
-            and note not in artifact["message"]):
-        artifact["message"] += "\n" + note
+    if artifact.get("state") in ("pending", "blocked") and (note := build_failure_note(db, release)):
+        # A build that failed again in this run replaces what the one before it said.
+        artifact["message"] = artifact["message"].partition("\n前回のビルド（")[0] + "\n" + note
     edit_current = bool(keys and edit and edit[0]["digest"] == fingerprint([target, keys, artifact.get("sha256")]))
     conditions = saved_conditions(db, target, release)
     account_condition = conditions.get("account", {}).get("value")
@@ -2238,6 +2247,9 @@ def run_logged(log, title, argv, repo, timeout, environment, code, cause):
         if known:
             raise BuildStopped(code, f"{cause.format(code=result.returncode)}{known}", PASSWORD_MANAGER_NEXT,
                                wait="decision", excerpt=log.excerpt, log=log.path)
+        if gaps := signing_gaps(result.stdout):
+            raise BuildStopped(code, f"{cause.format(code=result.returncode)}{gaps[0]}", gaps[1],
+                               wait="decision", excerpt=log.excerpt, log=log.path)
         raise BuildStopped(code, cause.format(code=result.returncode), look, excerpt=log.excerpt, log=log.path)
 
 
@@ -2255,6 +2267,32 @@ def password_manager_signin(argv, output):
     if not PASSWORD_MANAGER_FAILURES.search(output) or not (through or b"1password" in output.lower()):
         return ""
     return "1Password の認証を確認できず、署名に使う値を読めませんでした。1Password のロック中かサインイン切れが考えられます。"
+
+
+# xcodebuild's own wording when an export cannot sign for the store (read from Xcode 27 on 2026-12-18).
+NO_PROFILES = re.compile(rb"No profiles for '([A-Za-z0-9.-]+)' were found")
+NO_INSTALLER = b'No signing certificate "Mac Installer Distribution" found'
+SIGNED_OUT = b"Your session has expired. Please log in."
+
+
+def signing_gaps(output):
+    """(what is missing, what the person does about it) when an export stopped at store signing, or None."""
+    output = output or b""
+    causes, steps = [], []
+    bundles = sorted({match.decode() for match in NO_PROFILES.findall(output)})
+    if bundles:
+        causes.append(f"App Store配布用のプロファイルがありません（{'、'.join(bundles)}）")
+        steps.append(f"Apple Developerに、Bundle ID（{'、'.join(bundles)}）とApp Store配布用プロファイルを用意する"
+                     "（ビルドを送ったあとはBundle IDを変えられないので、作る前に本人に確かめる）")
+    if NO_INSTALLER in output:
+        causes.append("Mac App Store用のインストーラ証明書（Mac Installer Distribution）がありません")
+        steps.append("XcodeのSettings → Apple Accounts → Manage Certificatesで、Mac Installer Distributionを作る")
+    if not causes:
+        return None
+    if SIGNED_OUT in output:
+        causes.append("XcodeのApple Accountのサインインが切れています")
+        steps.insert(0, "XcodeのSettings → Apple Accountsでサインインし直す")
+    return f"{autopilot.UNSIGNED}。" + "。".join(causes) + "。", "。".join(steps) + "。終わったら同じ go をやり直すと、続きから進みます。"
 
 
 def record_build(db, release, state, data):
@@ -3519,6 +3557,7 @@ def build_parser():
     going.add_argument("--answers-json", help="確認票の質問への答えと、推奨値から直す項目をJSONで指定する")
     going.add_argument("--id", dest="app_id", help="内部IDを指定する（ストアには出ない）")
     going.add_argument("--no-build", action="store_true", help="ローカルビルドをしない")
+    going.add_argument("--wait", type=int, choices=range(0, 121), metavar="分", help="別のビルドやメモリ不足が収まるのを待つ上限（0〜120分、既定は10分）。過ぎたら理由を示して先へ進む")
     going.add_argument("--to-store", action="store_true", help="ストアの照会・ビルド投入・下書き反映まで進める。審査への送信は、版ごとの承認か事前承認があるときだけ。公開はしない")
     plan = commands.add_parser("fix-plan", help="ガード指摘の修正案を読み取りだけで表示する（ファイルは変更しない）")
     plan.add_argument("id", nargs="?", help="登録済みの対象版")

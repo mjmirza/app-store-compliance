@@ -5,6 +5,8 @@
 import re
 from pathlib import Path
 
+import xcproj
+
 SKIP = {".git", "node_modules", "build", ".gradle", "Pods", ".dart_tool", ".toolchains", ".fvm", ".idea", "DerivedData", ".claude"}
 GRADLE = re.compile(r"""(?m)\bversionName\s*(?:=\s*)?["']([^"'$\r\n]+)["']""")
 PLIST = re.compile(r"<key>CFBundleShortVersionString</key>\s*<string>([^<]+)</string>")
@@ -28,7 +30,7 @@ def _files(repo, names, depth=4):
 def _read(path):
     try:
         with open(path, encoding="utf-8", errors="replace") as handle:
-            return handle.read(LIMIT)
+            return xcproj.text_of(Path(path), handle.read(LIMIT))
     except OSError:
         return ""
 
@@ -58,7 +60,7 @@ def source_versions(repo, platform):
             match = PLIST.search(_read(path))
             if match:
                 add(path, match.group(1))
-        for path in _files(base, {"project.pbxproj"}):
+        for path in _files(base, set(xcproj.PROJECT_FILES)):
             versions = set(MARKETING.findall(_read(path)))
             if len(versions) == 1:
                 add(path, versions.pop())

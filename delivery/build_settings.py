@@ -1,14 +1,17 @@
 """What a local release build needs, read from the app folder. Read-only, no network, no build tool is run.
 
 Only what the project's own files settle is filled in. Anything that could be read two ways is returned in `open` with
-what to decide, never guessed. Signing files and their contents are not read."""
+what to decide, never guessed. Signing files and their contents are not read; of the certificates, only the names of the
+valid signing identities are."""
 from pathlib import Path
 import plistlib
 import re
+import subprocess
 import xml.etree.ElementTree as ElementTree
 from xml.parsers.expat import ExpatError
 
 import repo_hints
+import xcproj
 from repo_hints import read
 
 APP_TYPE = "com.apple.product-type.application"
@@ -110,11 +113,38 @@ def export_options(tree, team):
     return found[0] if len(found) == 1 else None
 
 
-def apple(repo, target, outputs):
+def distribution_team():
+    """The one team this Mac can sign a store build for, or None. Only the public names of the identities are listed."""
+    try:
+        listed = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    teams = set(re.findall(r'"(?:Apple|iPhone) Distribution: [^"\n]*\(([A-Z0-9]{10})\)"', listed.stdout))
+    return teams.pop() if len(teams) == 1 else None
+
+
+def fallback_team(others):
+    """(team, where it was read) when the project names none: the registered Apple apps when they agree, then this Mac."""
+    found = {item["team_id"]: name for name, item in others if item["platform"] != "android" and item.get("team_id")}
+    if found:
+        return (next(iter(found)), f"登録済みの「{next(iter(found.values()))}」と同じ") if len(found) == 1 else None
+    team = distribution_team()
+    return (team, "このMacにある配布用証明書（Apple Distribution）のチーム") if team else None
+
+
+def names_team(repo):
+    """Whether the project says which team signs it. When it does not, the archive is told on the command line."""
+    tree = repo_hints.Folder(repo)
+    configs = [path for folder in (tree.base, *tree.folders) for path in folder.glob("*.xcconfig")]
+    return any(re.search(r'(?m)^\s*"?DEVELOPMENT_TEAM(?:\[[^\]]*\])?"?\s*=\s*"?[A-Z0-9$]', read(path))
+               for path in (*tree.named(*xcproj.PROJECT_FILES), *configs))
+
+
+def apple(repo, target, outputs, others=()):
     tree = repo_hints.Folder(repo)
     values, evidence, undecided, written = {}, {}, {}, {}
     candidates = []
-    for path in tree.named("project.pbxproj"):
+    for path in tree.named(*xcproj.PROJECT_FILES):
         if path.parent.suffix != ".xcodeproj" or path.parent.name == "Pods.xcodeproj":
             continue
         rows = objects(read(path))
@@ -148,6 +178,9 @@ def apple(repo, target, outputs):
         put("team_id", team, f"{where} の DEVELOPMENT_TEAM")
     else:
         team = target.get("team_id", "")
+        if not team and (known := fallback_team(others)):
+            team = known[0]
+            put("team_id", *known)
         undecided["team_id"] = "配布チームをプロジェクトから読み取れません。store-ids で team_id を登録してから、もう一度実行してください。"
     if target["build_method"] != "xcode":
         return values, evidence, undecided, written
@@ -240,7 +273,7 @@ def derive(repo, target, outputs, others=(), *, account=False):
     if target["build_method"] == "ci" or not Path(repo).is_dir():
         return {"values": {}, "evidence": {}, "open": [], "files": {}}
     on_android = target["platform"] == "android"
-    values, evidence, undecided, written = android(repo, target) if on_android else apple(repo, target, Path(outputs))
+    values, evidence, undecided, written = android(repo, target) if on_android else apple(repo, target, Path(outputs), others)
     common, sources = shared(target, others)
     for key, value in common.items():
         if account or key == "bundletool":

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 EXCLUDED = {".git", ".build", ".local", "build", "DerivedData", "node_modules", "Pods",
             "vendor", "Carthage", ".venv", "venv", "Tests", "tests", "test", "__tests__"}
-EXTENSIONS = {".swift", ".m", ".mm", ".h", ".plist", ".pbxproj", ".entitlements", ".xcprivacy", ".xcconfig", ".strings", ".xcstrings", ".stringsdict"}
+EXTENSIONS = {".swift", ".m", ".mm", ".h", ".plist", ".pbxproj", ".xcproj", ".entitlements", ".xcprivacy", ".xcconfig", ".strings", ".xcstrings", ".stringsdict"}
 PLATFORM_FILES = {"AndroidManifest.xml", "build.gradle", "build.gradle.kts", "pubspec.yaml", "package.json", "config.xml"}
 # Required-reason API categories this scan can see in Swift and Objective-C source. @AppStorage and UserDefaults(suiteName:)
 # read and write UserDefaults as UserDefaults.standard does.
@@ -63,9 +63,9 @@ def platform(files):
     mac, mobile = False, False
     for name, data in files:
         text = data.decode("utf-8", errors="replace")
-        if name.endswith((".pbxproj", ".xcconfig")) or name.endswith("Package.swift"):
-            mac |= bool(re.search(r"SDKROOT\s*=\s*[\"]?macosx|SUPPORTED_PLATFORMS\s*=\s*[\"]?macosx|\.macOS\s*\(", text))
-            mobile |= bool(re.search(r"SDKROOT\s*=\s*[\"]?(?:iphone|appletv|watch|xros)|SUPPORTED_PLATFORMS\s*=[^;\n]*(?:iphoneos|iphonesimulator)", text))
+        if name.endswith((".pbxproj", ".xcproj", ".xcconfig")) or name.endswith("Package.swift"):
+            mac |= bool(re.search(r"SDKROOT\"?\s*[=:]\s*[\"]?macosx|SUPPORTED_PLATFORMS\"?\s*[=:]\s*[\"]?macosx|\.macOS\s*\(", text))
+            mobile |= bool(re.search(r"SDKROOT\"?\s*[=:]\s*[\"]?(?:iphone|appletv|watch|xros)|SUPPORTED_PLATFORMS\"?\s*[=:][^;\n]*(?:iphoneos|iphonesimulator)", text))
             mobile |= bool(re.search(r"\.(?:iOS|tvOS|watchOS|visionOS)\s*\(", text))
         if Path(name).name in PLATFORM_FILES:
             mobile = True  # A mixed repository needs its native/mobile targets checked separately.
@@ -102,7 +102,8 @@ def release_text(text):
     return "\n".join(output)
 
 
-def audit(root):
+def audit(root, named_macos=False):
+    """`named_macos`: the caller is auditing the macOS release of a project that also has other targets."""
     root = Path(root).expanduser().resolve(strict=True)
     if not root.is_dir():
         raise ValueError("not a directory")
@@ -201,8 +202,9 @@ def audit(root):
     digest = hashlib.sha256()
     for name, data in sorted(files):
         digest.update(name.encode()); digest.update(b"\0"); digest.update(hashlib.sha256(data).digest())
-    complete = kind == "macos" and not failures
-    if kind != "macos":
+    in_scope = kind == "macos" or named_macos and kind == "mixed"
+    complete = in_scope and not failures
+    if not in_scope:
         failures.append("Mac専用の対象を特定できません。macOSのSDK設定があるアプリのフォルダを指定してください。")
     return dict(findings=findings, fingerprint=digest.hexdigest(), complete=complete,
                 platform=kind, fileCount=len(files), issues=list(dict.fromkeys(failures)))
@@ -213,12 +215,13 @@ def main():
     parser.add_argument("project")
     parser.add_argument("--probe", action="store_true")
     parser.add_argument("--guard-lines", action="store_true")
+    parser.add_argument("--named-macos", action="store_true")
     args = parser.parse_args()
     try:
         if args.probe:
             files, _ = inventory(Path(args.project).expanduser().resolve(strict=True))
             print(platform(files)); return 0
-        result = audit(args.project)
+        result = audit(args.project, args.named_macos)
         if args.guard_lines:
             print("Platforms. macOS=1 iOS=0 Android=0 Web=0")
             for row in result["findings"]:

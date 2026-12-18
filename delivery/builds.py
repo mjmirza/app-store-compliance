@@ -9,12 +9,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+import build_settings
 from jdk import resolve_jdk
 
 
@@ -119,7 +121,7 @@ def git_source(repo):
 # エンタイトルメント、Privacy Manifest、依存ライブラリの宣言とロックファイル、SDKの設定。人が確定した申告は、
 # これらが変わったときだけ失効させる。README、コード、未追跡のメモが変わっても失効させない。
 DECLARATION_NAMES = frozenset({
-    "project.pbxproj", "Package.swift", "Package.resolved", "Podfile", "Podfile.lock", "Cartfile", "Cartfile.resolved",
+    "project.pbxproj", "project.xcproj", "Package.swift", "Package.resolved", "Podfile", "Podfile.lock", "Cartfile", "Cartfile.resolved",
     "InfoPlist.strings", "InfoPlist.xcstrings", "AndroidManifest.xml", "libs.versions.toml", "google-services.json",
     "pubspec.yaml", "pubspec.lock",
     "package.json", "package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb",
@@ -291,6 +293,17 @@ def running_build_problem():
                         "そのビルドが終わってから再実行してください。" + KEEP_OTHERS, wait="wait")
 
 
+def wait_for_host(seconds, step=15):
+    """Wait while another build runs or memory is short, up to `seconds`. Nothing is stopped and nothing is decided here:
+    `build_host` checks again and says why when it is still busy."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        stopped = memory_problem() or running_build_problem()
+        if stopped is None or stopped.info["wait"] != "wait":
+            return
+        time.sleep(min(step, max(0, end - time.monotonic())))
+
+
 @contextmanager
 def build_host(repo, outputs=()):
     scratch = temporary_path()
@@ -326,11 +339,13 @@ def build_commands(profile, target):
             raise ValueError("アプリで承認済みのFlutterビルド手順を登録してください。")
         return [target["build_command"]]
     if kind == "xcode":
+        team = target.get("team_id")
+        signing = [f"DEVELOPMENT_TEAM={team}"] if team and repo.is_dir() and not build_settings.names_team(repo) else []
         return [
             ["xcodebuild", *(["-workspace", target["workspace"]] if target.get("workspace") else ["-project", target["project"]]),
              "-scheme", target["scheme"],
              "-configuration", "Release", "-destination", "generic/platform=" + ("macOS" if target["platform"] == "macos" else "iOS"),
-             "-archivePath", target["archive"], "archive"],
+             "-archivePath", target["archive"], *signing, "archive"],
             ["xcodebuild", "-exportArchive", "-archivePath", target["archive"],
              "-exportOptionsPlist", target["export_options"], "-exportPath", target["export_path"]],
         ]
