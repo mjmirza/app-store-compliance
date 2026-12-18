@@ -287,7 +287,7 @@ def accept(draft, page, answers):
 
 
 # Who does a step. The engine calls the agent's own work "operator"; these are the ones that need the person.
-PERSON_STEPS = {"authentication", "testers", "approval", "account_setup", "device_mismatch"}
+PERSON_STEPS = {"mac_setup", "authentication", "testers", "approval", "account_setup", "device_mismatch"}
 WHO = {"ai": "agent", "operator": "agent", "owner": "person", "tester": "person", "store": "store"}
 LABELS = {"agent": "エージェントの作業", "person": "本人の作業", "store": "ストアの処理待ち"}
 # What to run for the agent's steps, with {id} and {app} filled in, and how it ends. Steps not listed carry their own command or reason.
@@ -321,7 +321,7 @@ PERSON_HOW = {
 # Decisions kept on the app; the step's work belongs to the agent once they are made.
 DECIDED = {"listing_copy": "listing_copy", "public_pages": "public_pages"}
 # The order the agent works in: what would make a later step start over comes first.
-ORDER = ("review_feedback", "source", "build_preflight", "metadata", "public_pages", "artifact", "screenshots", "account", "declarations",
+ORDER = ("mac_setup", "review_feedback", "source", "build_preflight", "metadata", "public_pages", "artifact", "screenshots", "account", "declarations",
          "checklist", "distribution", "storefront")
 FINDING = re.compile(r"^\s*\[(CRITICAL|HIGH)\]\s+([A-Z][A-Z0-9.]*(?:-[A-Z0-9.]+)+)\s+(.*)$", re.M)
 

@@ -96,6 +96,7 @@ catalog = _LazyModule("products")
 guide = _LazyModule("start")
 autopilot = _LazyModule("autopilot")
 existing_listing = _LazyModule("existing_listing")
+apple_signing = _LazyModule("apple_signing")
 build_settings = _LazyModule("build_settings")
 dependencies = _LazyModule("dependencies")
 contacts = _LazyModule("contacts")
@@ -1340,12 +1341,17 @@ def go_register(folder, db, args, repo):
                     save_answers(release, fetch(db, "profiles", app)["targets"][release["platform"]], answers, now())
                     save_config(db, "releases", release)
             return app
+    platforms = guide.platforms_of(page["working"]["answers"])
+    mac = apple_signing.checks(platforms, build_settings.distribution_team()) if {"ios", "macos"} & set(platforms) else []
     return {"state": "answers_needed", "folder": str(repo), "confirmation": page["confirmation"],
+            **({"mac_setup": mac} if mac else {}),
             "recommended": page["recommended"], "questions": page["ask"], "followups": page["followups"],
             "follows": page["follows"], "fixed_after_creation": page["fixed"],
             "owner_steps": [text for text, _ in guide.owner_steps(page["working"]["answers"])]
             if guide.platforms_of(page["working"]["answers"]) else [],
-            "next": "推奨値（recommended）、質問（questions）、答えによって加わる質問（followups）、自動で決まる値の規則（follows）、作成後に変えられない値（fixed_after_creation）を、1回でまとめて本人に見せてください。"
+            "next": ("mac_setup で state が missing の項目は、このMacで本人がすぐに用意するものです。what（何か）と next（手順）を最初に伝えてください。"
+                     if any(row["state"] == "missing" for row in mac) else "") +
+                    "推奨値（recommended）、質問（questions）、答えによって加わる質問（followups）、自動で決まる値の規則（follows）、作成後に変えられない値（fixed_after_creation）を、1回でまとめて本人に見せてください。"
                     "本人が答えたら `go <フォルダ> --accept <confirmation> --answers-json '{...}'` で登録し、そのまま手元の作業まで進みます。"
                     "推奨値を直すときも、同じ --answers-json に書きます。"}
 
@@ -1366,6 +1372,15 @@ def go_run(folder, db, args, profile):
     taken = {release["id"]: filled for release in releases if release.get("metadata")
              and (filled := existing_listing.fill(profile["repo"], release["platform"], profile["targets"][release["platform"]]["locales"],
                                                   release["metadata"]))}
+    # What signing needs is checked before the first build, so the person hears of it now and not after an archive.
+    unbuilt = [release for release in releases if release["platform"] != "android"
+               and profile["targets"][release["platform"]]["build_method"] != "ci"
+               and not (release.get("artifact") and Path(release["artifact"]).exists())]
+    targets = [profile["targets"][release["platform"]] for release in unbuilt]
+    mac = apple_signing.checks({release["platform"] for release in unbuilt},
+                               next((target["team_id"] for target in targets if target.get("team_id")), None),
+                               ask_apple=any(apple_signing.automatic(target.get("export_options")) for target in targets)) if unbuilt else []
+    waiting = {release["id"]: apple_signing.steps(mac, release["platform"]) for release in unbuilt}
     rows, done, warnings, held, built = [], [], [], False, {}
     for release in releases:
         def run(**flags):
@@ -1383,7 +1398,8 @@ def go_run(folder, db, args, profile):
             checks = {item["name"]: item["state"] for item in result.get("checks", [])}
             # An artifact made before the source findings are fixed has to be made again, so the build waits for them.
             clear = not {"source", "build_preflight"} & {name for name, state in checks.items() if state == "blocked"}
-            build_now = not args.no_build and checks.get("artifact") in ("pending", "blocked") and clear
+            build_now = (not args.no_build and checks.get("artifact") in ("pending", "blocked") and clear
+                         and not waiting.get(release["id"]))
             held |= not args.no_build and checks.get("artifact") in ("pending", "blocked") and not clear
             if build_now:
                 wait_for_host((10 if getattr(args, "wait", None) is None else args.wait) * 60)
@@ -1398,7 +1414,7 @@ def go_run(folder, db, args, profile):
             message = str(exc) if isinstance(exc, ValueError) else "案件の登録・設定を確認してください。"
             done.append({"id": release["id"], "progress": [{"check": "resume", "outcome": "unconfirmed", "message": message}]})
             continue
-        rows.append((release, profile["targets"][release["platform"]], result.get("steps", [])))
+        rows.append((release, profile["targets"][release["platform"]], [*waiting.get(release["id"], []), *result.get("steps", [])]))
         done.append({"id": release["id"], "state": result["state"], "progress": progress})
         warnings += version_warnings(profile, release).get("version_warnings", [])
     left = autopilot.handoff(rows, profile["repo"])
@@ -1411,6 +1427,7 @@ def go_run(folder, db, args, profile):
             **({"listing_taken": {"files": taken, "note": "アプリのフォルダにある文章を、空だった原稿へそのまま写しました。いまのアプリと合うか読み直してください。"}}
                if taken else {}),
             **({"build_settings": settings} if any(item["filled"] or item["open"] for item in settings.values()) else {}),
+            **({"mac_setup": mac} if mac else {}),
             **({"build_held": "ソースか配布設定の指摘を直すまで、ビルドは後回しにしました。"} if held else {}),
             "store": "ストアの照会・ビルド投入・下書き反映のうち、進められるものを実行しました。結果は releases の progress にあります。審査送信は、本人の承認があるときだけです。" if to_store else
                      "ストアには接続していません。--to-store を付けると、ストアの照会・ビルド投入・下書き反映まで進め、本人の承認があれば審査へ送信します。",
