@@ -772,9 +772,10 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/performance.md",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/18852573?hl=en",
-      "verified_on": "2026-12-15",
-      "source_note": "Play Console Help (the store operator's own page, primary for Google Play's rules only). The older page 17492799 says it is being replaced by 18852573, which names 15 February 2027, the 10 MB DEX threshold for apps and 25 percent per metric. The earlier 1 February 2027 date had no source. History: 2027-02-01 -> 2027-02-15 on 2026-12-12. Re-read on 15 December 2026: answer 18852573 still names 15 February 2027 for both the memory and the DEX requirement and lists the bitmap thresholds per app state.",
-      "history": "mandatory_date and enforcement_date were 2027-02-01 (exact day not published); corrected to 2027-02-15 on 2026-12-12 from answer 18852573. The bitmap clause, which said apps must not hold bitmaps in memory in non-visible states, was corrected to the per-state thresholds on 2026-12-15."
+      "verified_on": "2026-12-18",
+      "source_note": "Play Console Help (the store operator's own page, primary for Google Play's rules only). The older page 17492799 says it is being replaced by 18852573, which names 15 February 2027, the 10 MB DEX threshold for apps and 25 percent per metric. The earlier 1 February 2027 date had no source. History: 2027-02-01 -> 2027-02-15 on 2026-12-12. Re-read on 15 December 2026: answer 18852573 still names 15 February 2027 for both the memory and the DEX requirement and lists the bitmap thresholds per app state. Re-read on 18 December 2026: the page, now titled Preview: Memory Usage Optimization, still says beginning February 15, 2027 for both the memory and the DEX requirement, keeps the bitmap thresholds (200 MB in user-perceived services and background, 400 MB in cached) and the DEX thresholds (apps over 10 MB, games over 50 MB, 25 percent each), and adds that optimization and shrinking are evaluated only where the numbers are available.",
+      "history": "mandatory_date and enforcement_date were 2027-02-01 (exact day not published); corrected to 2027-02-15 on 2026-12-12 from answer 18852573. The bitmap clause, which said apps must not hold bitmaps in memory in non-visible states, was corrected to the per-state thresholds on 2026-12-15.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on"
     },
     {
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",
@@ -1017,16 +1018,19 @@
     {
       "id": "UK-UNDER16-SOCIAL-MEDIA-2027",
       "jurisdiction": "United Kingdom (UK)",
-      "law": "Under-16 social media ban and functionality restrictions, secondary legislation under the Children's Wellbeing and Schools Act (announced 15 June 2026)",
-      "requirement": "Regulations are to be laid before the end of 2026 and implemented in spring 2027 (exact day not yet published, tracked here as 1 March 2027). User-to-user social platforms must block under-16 accounts. For 16 and 17 year olds livestreaming and stranger contact are off by default, notifications are off from midnight to 6am, autoplay and personalised feeds are off by default. AI romantic companion chatbots must enforce a minimum age of 18.",
-      "effective_date": "2027-03-01",
+      "law": "Online Safety (Restriction on Access to Services by Children Under 16) Regulations 2027, a draft laid in Parliament on 8 December 2026 under section 214A of the Online Safety Act 2023 (under-16 social media restriction announced 15 June 2026)",
+      "requirement": "From 26 May 2027 the provider of a restricted service uses highly effective age assurance to stop a user who has not shown they are 16 or over from accessing the service by an account, for existing and new accounts, and takes all reasonable steps against circumvention. A service is restricted when it is a regulated user-to-user service likely to be accessed by children, one of its main functions is to let users encounter user-generated content, it is not exempt, and it either has an infinite feed when used with an account (Condition A) or has engagement metrics, a recommendation algorithm or time-limited content and a significant function of letting users interact with that content (Condition B). Exempt primary functions include messaging, email and calling, online gaming, e-commerce, professional networking, education or health, audio streaming, navigation and online encyclopaedias. A provider with on average over one million monthly active UK users assesses its scope and notifies Ofcom in writing by 29 April 2027, and Ofcom publishes the first list by 7 May 2027. The instrument is subject to the draft affirmative procedure and is not yet made. Further regulations on stranger contact and livestreaming, overnight curfews and autoplay off by default for 16 and 17 year olds, and persuasive features offered without an account are to be laid no later than May 2027, with no date in force published. The 15 June 2026 announcement also said AI romantic companion chatbots will have to enforce a minimum age of 18, with no instrument or date published.",
+      "effective_date": "2027-05-26",
       "grace_period": "none",
-      "mandatory_date": "2027-03-01",
-      "enforcement_date": "2027-03-01",
+      "mandatory_date": "2027-05-26",
+      "enforcement_date": "2027-05-26",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "critical",
       "source_url": "https://www.gov.uk/government/collections/growing-up-in-the-online-world",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-18",
+      "source_note": "gov.uk collection page (Priority 1, government publication), read on 18 December 2026 with three documents it links. The collection says the Online Safety (Restriction on Access to Services by Children Under 16) Regulations 2027 were laid in Parliament on 8 December 2026. The explanatory memorandum (https://www.gov.uk/government/publications/raising-the-age-of-access-to-social-media-explanatory-memorandum) says the instrument is subject to the draft affirmative procedure, that regulations 1, 4, 5 and 10 come into force the day after it is made and the remaining provisions on 26 May 2027, and gives the scope conditions, the 29 April 2027 notification and the 7 May 2027 list. The press release of 7 December 2026 (https://www.gov.uk/government/news/childhood-first-government-raises-social-media-age-to-16-from-may-2027) gives 26 May 2027, the exempt primary functions and the further regulations to be laid no later than May 2027. The regulations are a draft that Parliament has not yet approved, and the text of the instrument itself was not read. The minimum age of 18 for AI romantic companion chatbots is from the 15 June 2026 press release only and is not in the December documents.",
+      "history": "2026-12-18. mandatory_date, effective_date and enforcement_date were 2027-03-01, a placeholder for the announced spring 2027 with no day published. The draft regulations laid on 8 December 2026 set 26 May 2027 for the key duties. The requirement was narrowed to what the draft instrument covers (under-16 accounts). The 16 and 17 year old defaults and the stranger contact and livestreaming restrictions moved to further regulations with no date published.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1"
     },
     {
       "id": "EU-AI-ACT-MARKING-RETROFIT-2026",
@@ -1615,8 +1619,9 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md",
       "priority": "medium",
       "source_url": "https://www.law.go.kr/LSW/lsRvsRsnListP.do?chrClsCd=010102&lsId=011357",
-      "verified_on": "2026-11-15",
-      "source_note": "Read on the law.go.kr revision-reasons page for Act No. 21910, whose header gives promulgation 8 September 2026 and enforcement 9 March 2027. The Supplementary Provisions text of 21910 was not readable by script."
+      "verified_on": "2026-12-18",
+      "source_note": "Read on the law.go.kr revision-reasons page for Act No. 21910, whose header gives promulgation 8 September 2026 and enforcement 9 March 2027. The Supplementary Provisions text of 21910 was not readable by script. Re-read on 18 December 2026: the same page still heads Act No. 21910 with enforcement 9 March 2027 and promulgation 8 September 2026, and its reasons text names the AI development reuse and the prior risk-factor assessment.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.5"
     },
     {
       "id": "APPLE-ODR-UPLOAD-BLOCK-2027",
@@ -1661,8 +1666,9 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, docs/EU-REGULATORY-2026.md section 3",
       "priority": "critical",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/17594752?hl=en",
-      "verified_on": "2026-11-19",
-      "source_note": "Read on Play Console Help answer 17594752 on 19 November 2026. The 29 October 2026 policy announcement (answer 18100766) links to that page and says only that trader status must be declared in Play Console starting in November 2026. It publishes no day in November and does not state 1 February 2027, so effective_date is the announcement date, not a guessed 1 November. New accounts have no grace: the trader page says they declare immediately on creation. This is not GOOGLE-TECH-QUALITY-FEB-2027 and not EU-DSA-TRADER-STATUS."
+      "verified_on": "2026-12-18",
+      "source_note": "Read on Play Console Help answer 17594752 on 19 November 2026. The 29 October 2026 policy announcement (answer 18100766) links to that page and says only that trader status must be declared in Play Console starting in November 2026. It publishes no day in November and does not state 1 February 2027, so effective_date is the announcement date, not a guessed 1 November. New accounts have no grace: the trader page says they declare immediately on creation. This is not GOOGLE-TECH-QUALITY-FEB-2027 and not EU-DSA-TRADER-STATUS. Re-read on 18 December 2026: the page still says the declaration must be completed by February 1, 2027 regardless of where apps are targeted or distributed, that new accounts declare immediately on creation, and that missing the date may trigger app update blocks and removal from the Play Store globally.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on, docs/EU-REGULATORY-2026.md section 3"
     },
     {
       "id": "GOOGLE-PLAY-MARKETPLACE-DISPLAY-2027",
@@ -1676,8 +1682,9 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, docs/EU-REGULATORY-2026.md section 3",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/17594752?hl=en",
-      "verified_on": "2026-11-19",
-      "source_note": "Read on Play Console Help answer 17594752 on 19 November 2026. The 29 October 2026 policy announcement does not state 1 March 2027. This is the date the store starts displaying trader information, not a second declaration deadline. Existing accounts declare by the date in GOOGLE-PLAY-TRADER-STATUS-2027."
+      "verified_on": "2026-12-18",
+      "source_note": "Read on Play Console Help answer 17594752 on 19 November 2026. The 29 October 2026 policy announcement does not state 1 March 2027. This is the date the store starts displaying trader information, not a second declaration deadline. Existing accounts declare by the date in GOOGLE-PLAY-TRADER-STATUS-2027. Re-read on 18 December 2026: the page's questions still say the online marketplace model in the EEA and the UK is effective March 1, 2027, and list the same items shown to users everywhere and to users in the EEA and the UK from that day.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on, docs/EU-REGULATORY-2026.md section 3"
     },
     {
       "id": "APPLE-CALIFORNIA-SALES-TAX-DIGITAL-2027",
@@ -1722,8 +1729,9 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.9, docs/APPLE.md 2026 changes you must act on, docs/PRE-SUBMISSION-CHECKLIST.md Global specific, docs/BY-APP-TYPE.md, references/guidelines/by-app-type/ai-and-generative-apps.md, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "high",
       "source_url": "https://developer.apple.com/help/app-store-connect/manage-compliance-information/view-china-mainland-compliance-information/",
-      "verified_on": "2026-11-22",
-      "source_note": "Read on Apple App Store Connect Help, View China mainland compliance information, on 22 November 2026. That page states the 31 January 2027 date for existing apps, the Yes and No answers (including disabled or geoblocked), the evidence for each declaration, the four statuses, and that the app is released in other selected countries and regions but stays unavailable in China mainland until verification succeeds. A failed verification is corrected on the App Compliance page and reviewed with the next submitted version. The page does not state the day the declarations appeared, and it does not say that a new app must supply them at submission. TechNode on 17 November 2026 reports the page and, citing IT Home the same day, says a new app must provide the information at submission while existing apps have until 31 January 2027. IT Home says developers reported the new fields the day before. effective_date is the TechNode report date, not a date printed on Apple's page. https://technode.com/2026/11/17/apple-adds-generative-ai-compliance-filings-to-app-store-connect-in-china/ https://www.ithome.com/1/028/158.htm"
+      "verified_on": "2026-12-18",
+      "source_note": "Read on Apple App Store Connect Help, View China mainland compliance information, on 22 November 2026. That page states the 31 January 2027 date for existing apps, the Yes and No answers (including disabled or geoblocked), the evidence for each declaration, the four statuses, and that the app is released in other selected countries and regions but stays unavailable in China mainland until verification succeeds. A failed verification is corrected on the App Compliance page and reviewed with the next submitted version. The page does not state the day the declarations appeared, and it does not say that a new app must supply them at submission. TechNode on 17 November 2026 reports the page and, citing IT Home the same day, says a new app must provide the information at submission while existing apps have until 31 January 2027. IT Home says developers reported the new fields the day before. effective_date is the TechNode report date, not a date printed on Apple's page. https://technode.com/2026/11/17/apple-adds-generative-ai-compliance-filings-to-app-store-connect-in-china/ https://www.ithome.com/1/028/158.htm Re-read on 18 December 2026: the page still says that by January 31, 2027 all existing apps in China mainland must have completed and verified compliance declarations to remain available on the App Store, and that the app is released elsewhere but is not available in China mainland until the compliance information is verified.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.9, docs/APPLE.md 2026 changes you must act on"
     },
     {
       "id": "GOOGLE-PLAY-CALL-LOG-VERIFICATION-2027",
@@ -1737,9 +1745,10 @@
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md, data/rejection-patterns.json",
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/10208820?hl=en",
-      "verified_on": "2026-11-23",
-      "source_note": "Read on Play Console Help answer 10208820 on 23 November 2026. The page says the SMS and Call Log permissions policy will no longer permit account verification via phone call as a use case for READ_CALL_LOG, effective 27 January 2027, and names the Digital Credentials API (directly or through a verification provider built upon it) and the SMS Retriever API. The exceptions table on the same page still lists account verification via phone call. The 29 October 2026 policy announcement (answer 18100766, https://support.google.com/googleplay/android-developer/answer/18100766?hl=en-GB) repeats the 27 January 2027 date and adds the SMS User Consent API as a privacy-preserving alternative for account verification. The 15 July 2026 announcement (answer 17134731, https://support.google.com/googleplay/android-developer/answer/17134731) named the change and did not state 27 January 2027.",
-      "history": "2026-11-23. Added. docs/GOOGLE-PLAY.md and GOOGLE-PERM-SMS-CALLLOG previously said 26 August 2026, taken from the 15 July 2026 announcement, which named the change and did not state a day. Answers 10208820 and 18100766 state 27 January 2027. The September gap-analysis row is left as written, with a correction note."
+      "verified_on": "2026-12-18",
+      "source_note": "Read on Play Console Help answer 10208820 on 23 November 2026. The page says the SMS and Call Log permissions policy will no longer permit account verification via phone call as a use case for READ_CALL_LOG, effective 27 January 2027, and names the Digital Credentials API (directly or through a verification provider built upon it) and the SMS Retriever API. The exceptions table on the same page still lists account verification via phone call. The 29 October 2026 policy announcement (answer 18100766, https://support.google.com/googleplay/android-developer/answer/18100766?hl=en-GB) repeats the 27 January 2027 date and adds the SMS User Consent API as a privacy-preserving alternative for account verification. The 15 July 2026 announcement (answer 17134731, https://support.google.com/googleplay/android-developer/answer/17134731) named the change and did not state 27 January 2027. Re-read on 18 December 2026: answer 10208820 still carries the notice with effective January 27, 2027, its exceptions table still lists account verification via phone call, and its alternatives table lists the Digital Credentials API, the SMS Retriever API, the SMS User Consent API and the Incoming Call Retriever API.",
+      "history": "2026-11-23. Added. docs/GOOGLE-PLAY.md and GOOGLE-PERM-SMS-CALLLOG previously said 26 August 2026, taken from the 15 July 2026 announcement, which named the change and did not state a day. Answers 10208820 and 18100766 state 27 January 2027. The September gap-analysis row is left as written, with a correction note.",
+      "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds you must act on, references/rules/android.md"
     },
     {
       "id": "KR-PIPA-SELF-TRANSMISSION-2027",
@@ -1753,8 +1762,9 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md",
       "priority": "medium",
       "source_url": "https://www.law.go.kr/LSW/lsInfoP.do?lsiSeq=283503",
-      "verified_on": "2026-11-30",
-      "source_note": "law.go.kr loads the decree body by script. The text of Decree No. 36121 was read from its body endpoint for the same lsiSeq. Its Supplementary Provisions put the decree in force six months after promulgation (20 August 2026) and Article 42-2(1)(1) one year after promulgation, and law.go.kr annotates that item [시행일: 2027. 2. 20.]."
+      "verified_on": "2026-12-18",
+      "source_note": "law.go.kr loads the decree body by script. The text of Decree No. 36121 was read from its body endpoint for the same lsiSeq. Its Supplementary Provisions put the decree in force six months after promulgation (20 August 2026) and Article 42-2(1)(1) one year after promulgation, and law.go.kr annotates that item [시행일: 2027. 2. 20.]. Re-read on 18 December 2026 through a rendered copy of the same page: the Supplementary Provisions of Decree No. 36121 (19 February 2026) still put Article 42-2(1)(1) in force one year after promulgation, and Article 42-2(1)(1) keeps the KRW 180 billion, 1 million and 50,000 thresholds and the exclusion of schools and medical institutions. The [시행일: 2027. 2. 20.] annotation was not in the rendered copy, so the day rests on the one-year rule.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.5"
     },
     {
       "id": "ANDROID-DEVELOPER-VERIFICATION-GLOBAL-2027",
