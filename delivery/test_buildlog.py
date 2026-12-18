@@ -191,6 +191,19 @@ class HostTests(unittest.TestCase):
         self.assertIn("他のプロセスは止めません", str(stopped))
         self.assertIsNone(self.problem(builds.memory_problem))
 
+    def test_waiting_ends_when_the_mac_is_free_or_waiting_cannot_help(self):
+        busy = builds.BuildStopped("build_running", "x", "y", wait="wait")
+        unknown = builds.BuildStopped("builds_unknown", "x", "y")
+        for results, sleeps in (([None], 0), ([busy, busy, None], 2), ([busy, unknown], 1)):
+            rows = iter(results)
+            with patch("builds.memory_problem", return_value=None), patch("builds.running_build_problem", lambda: next(rows)), \
+                    patch("builds.time.sleep") as sleep:
+                builds.wait_for_host(60)
+            self.assertEqual(sleeps, sleep.call_count)
+        with patch("builds.memory_problem") as problem:
+            builds.wait_for_host(0)
+        problem.assert_not_called()
+
     def test_unreadable_pressure_is_unknown(self):
         stopped = self.problem(builds.memory_problem, level=b"9\n")
         self.assertEqual("unknown", stopped.info["wait"])
@@ -365,6 +378,11 @@ class BuildFlowTests(unittest.TestCase):
         self.assertEqual("unconfirmed", entry["outcome"])
         self.assertTrue(Path(entry["log"]).is_file())
         self.assertEqual(1, self.artifact_message(result["checks"]).count("前回のビルド"))
+        again = self.resume(run=True, build_missing=True)
+        newest = next(item for item in again["progress"] if item["check"] == "build")["log"]
+        message = self.artifact_message(again["checks"])
+        self.assertEqual(1, message.count("前回のビルド"))
+        self.assertIn(newest, message)
 
     def test_missing_tool_stops_before_anything_runs_and_appears_in_resume_and_doctor(self):
         self.target["build_command"] = ["env", "FLUTTER_BIN=/no/such/flutter", "bash", "build.sh"]

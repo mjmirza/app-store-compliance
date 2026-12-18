@@ -4,12 +4,14 @@ from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest import mock
 
 import build_settings
 from builds import build_commands
 import launchtower
 
 TEAM = "ABCDE12345"
+REAL_TEAM = build_settings.distribution_team
 
 
 def pbxproj(targets, sdk="iphoneos"):
@@ -35,6 +37,10 @@ class Case(unittest.TestCase):
         self.repo = self.base / "app"
         self.repo.mkdir()
         self.out = self.base / "out"
+        # The certificates of the Mac that runs the tests must not decide a result.
+        team = mock.patch.object(build_settings, "distribution_team", return_value=None)
+        self.team = team.start()
+        self.addCleanup(team.stop)
 
     def write(self, name, text):
         path = self.repo / name
@@ -115,6 +121,37 @@ class XcodeTests(Case):
         self.assertIn("team_id", found["open"][0])
         self.assertIn("export_options", self.derive(team_id=TEAM)["values"])
         self.assertEqual([], self.derive(team_id=TEAM)["open"])
+
+    def test_a_missing_team_comes_from_the_other_apps_or_the_one_certificate(self):
+        self.project(signing="")
+        self.team.return_value = "ZZZZZ99999"
+        found = self.derive()
+        self.assertEqual(("ZZZZZ99999", []), (found["values"]["team_id"], found["open"]))
+        self.assertIn("証明書", found["evidence"]["team_id"])
+        other = ("Other", {"platform": "macos", "team_id": TEAM})
+        self.assertEqual(TEAM, self.derive([other])["values"]["team_id"])
+        disagree = self.derive([other, ("Third", {"platform": "ios", "team_id": "YYYYY88888"})])
+        self.assertNotIn("team_id", disagree["values"])
+        self.project()
+        self.assertEqual(TEAM, self.derive()["values"]["team_id"])
+
+    def test_the_archive_is_told_the_team_only_when_the_project_names_none(self):
+        self.project(signing="")
+        target = {"platform": "ios", "build_method": "xcode", "team_id": TEAM, **self.derive(team_id=TEAM)["values"]}
+        command = lambda: build_commands({"repo": str(self.repo)}, target)[0]
+        self.assertIn(f"DEVELOPMENT_TEAM={TEAM}", command())
+        config = self.write("Config/App.xcconfig", "DEVELOPMENT_TEAM = ABCDE12345\n")
+        self.assertNotIn(f"DEVELOPMENT_TEAM={TEAM}", command())
+        config.unlink()
+        self.project()
+        self.assertNotIn(f"DEVELOPMENT_TEAM={TEAM}", command())
+
+    def test_one_distribution_team_is_read_from_the_identity_names(self):
+        row = '  {0}) ABC "Apple Distribution: Example Inc. ({1})"\n'
+        for text, expected in ((row.format(1, TEAM), TEAM), (row.format(1, TEAM) + row.format(2, "ZZZZZ99999"), None),
+                               (f'  1) ABC "Apple Development: Example ({TEAM})"\n', None)):
+            with mock.patch.object(build_settings.subprocess, "run", return_value=mock.Mock(stdout=text)):
+                self.assertEqual(expected, REAL_TEAM())
 
     def test_a_project_that_cannot_be_read_leaves_the_question_open(self):
         for text in ("", "{", "{ objects = { A = ", "{ objects = (1, 2); }"):

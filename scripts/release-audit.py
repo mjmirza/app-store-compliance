@@ -367,6 +367,7 @@ def find_affected_files(target_dir, patterns_dict):
         ".dart",
         ".xcconfig",
         ".pbxproj",
+        ".xcproj",
         ".entitlements",
         ".md",
     }

@@ -7,9 +7,12 @@ is either asked, or recommended with the place in the source it was read from.""
 import hashlib
 import json
 import re
+import shlex
 import shutil
 
+import build_settings
 import dependencies
+import existing_listing
 from intake import PENDING, declaration_questions, question, SUPPORT
 import pages
 import start as guide
@@ -36,7 +39,7 @@ FOLLOWS = {
     "locales": "掲載する言語を書かなければ、既定の言語だけにします",
     "package_name": "Androidのパッケージ名を書かなければ、Bundle IDと同じにします",
     "contact_private": "審査用の連絡先を書かなければ、公開用と同じにします",
-    "contact_ready": "連絡先をアプリ専用にした場合は、まだ作っていないものとして進めます",
+    "contact_ready": "連絡先をアプリ専用にした場合は、アプリのポリシー文書に宛先が書かれていれば用意済み、なければまだ作っていないものとして進めます",
     "listing_languages": "掲載文の下書きの言語は、掲載する言語に合わせます",
     "tester_emails": "テスターのアドレスは、ストア画面に入れる直前に受け取ります",
     "pages_connect": "GitHubとのつなぎ方は、つながっていなければページを公開するときに決めます",
@@ -79,7 +82,7 @@ def device_support(repo, platforms):
     found = {}
     tree = guide.repo_hints.Folder(repo)
     if "ios" in platforms:
-        rows = guide.repo_hints.matches(tree, re.compile(r"TARGETED_DEVICE_FAMILY = \"?([0-9,]+)\"?;"), "project.pbxproj")
+        rows = guide.repo_hints.matches(tree, re.compile(r"TARGETED_DEVICE_FAMILY = \"?([0-9,]+)\"?;"), *guide.repo_hints.xcproj.PROJECT_FILES)
         codes = {value for value, _ in rows}
         if len(codes) == 1 and (code := {"1": "phone", "2": "tablet", "1,2": "both"}.get(codes.pop())):
             found["ios"] = (code, sorted({place for _, place in rows})[:3])
@@ -115,6 +118,8 @@ def recommended(draft, known):
     for key in (*ACCOUNT_KEYS, "apple_account"):
         if key in known:
             put(key, known[key][0], [f"登録済みの「{known[key][1]}」と同じ"])
+    if build_settings.distribution_team():
+        put("apple_account", "have", ["このMacにApp Store配布用の証明書（Apple Distribution）があります。加入者だけが作れます"])
     if shutil.which("xcodebuild"):
         put("mac", "yes", ["このMacに xcodebuild があります"])
     put("pages_status", "live" if values.get("pages_place") == "existing" else "planned", [DEFAULT])
@@ -122,6 +127,8 @@ def recommended(draft, known):
         put("pages_connect", "existing_auth", ["このフォルダはGitHubとつながっています"])
     put("pages_connect", "later", [DEFAULT + "（ページを公開するときに決めます）"])
     if values.get("contact_public") == "app":
+        if policy := existing_listing.policy_with_contact(repo):
+            put("contact_ready", "ready", [f"{policy} に宛先が書かれています"])
         put("contact_ready", "to_create", [DEFAULT + "（アプリごとに作るため）"])
     put("contact_private", "same", [DEFAULT])
     put("listing_copy", "draft", [DEFAULT + "（下書きはエージェントが作ります）"])
@@ -302,7 +309,10 @@ HOW = {
                                " --source <画面のURL> で記録する。オフなら、オンにしてよいかを本人に確かめる"),
     "distribution": ("", "ストア画面で対象トラックの配信を確かめ、record-test <ID> で記録する"),
 }
+# How a build that stopped at store signing begins its reason: certificates, profiles and the Apple sign-in are the person's.
+UNSIGNED = "ストア用の署名ができません"
 PERSON_HOW = {
+    "artifact": "表示された証明書・プロファイル・サインインを、Xcodeか Apple Developer で用意する。パスワードや鍵はチャットに貼らない",
     "authentication": "ストアのAPIキーを、認証ランナー（例 op run）から環境変数で渡せるようにする。キーはチャットに貼らない",
     "device": "提出するビルドを実機で操作し、結果をエージェントに伝える",
     "contacts": "受信できる連絡先メールを用意する。アドレスは、ストア画面に入れる直前にだけ伝える",
@@ -340,10 +350,12 @@ def who(step, target):
     # Undecided is the person's; once decided, writing the text and the pages is the agent's work.
     if code in DECIDED:
         return "person" if target.get(DECIDED[code]) in (None, "", PENDING, "later", "undecided") else "agent"
+    if code == "artifact" and UNSIGNED in (step["reason"] or ""):
+        return "person"
     return "person" if code in PERSON_STEPS else WHO.get(step["owner"], "agent")
 
 
-def handoff(rows):
+def handoff(rows, repo=None):
     """What is left over all versions, divided by who does it. `rows` is [(release, target, steps)]. The same step of two
     versions with the same reason is one entry with a command each. Steps that do not stop a submission are marked."""
     result, seen = {name: [] for name in LABELS}, {}
@@ -370,6 +382,11 @@ def handoff(rows):
             entry["releases"].append(release["id"])
             if command and command not in entry["commands"]:
                 entry["commands"].append(command)
+            if side == "agent" and code == "screenshots" and release["platform"] != "android":
+                # Pictures the app folder already has, with the command that shows the plan. Nothing is imported here.
+                for place, locale in existing_listing.screenshot_folders(repo, target["locales"], release["platform"]) if repo else ():
+                    entry["commands"].append(f"device-capture import {release['id']} --from {shlex.quote(str(place))} --locale {locale}")
+                    entry["found"] = "アプリのフォルダに番号付きの画像があります。commands の import で、使える画像と理由を先に確かめられます（表示だけで、書き込みません）。"
             if code == "metadata" and release.get("metadata"):
                 entry.setdefault("folders", []).append(release["metadata"])
     rank = {code: number for number, code in enumerate(ORDER)}

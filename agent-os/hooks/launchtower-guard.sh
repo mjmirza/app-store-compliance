@@ -640,7 +640,7 @@ android_permission_location() {
 }
 
 # Where a purpose string can live. Info.plist and its strings, build settings, XcodeGen, Expo config.
-CONFIG_FILES_RE='(\.plist|\.pbxproj|\.xcconfig|\.ya?ml|/project\.json|/config\.xml|/Project\.swift|/Tuist/.*\.swift|\.csproj|/app\.json|/app\.config\.[cm]?[jt]s)$'
+CONFIG_FILES_RE='(\.plist|\.pbxproj|\.xcproj|\.xcconfig|\.ya?ml|/project\.json|/config\.xml|/Project\.swift|/Tuist/.*\.swift|\.csproj|/app\.json|/app\.config\.[cm]?[jt]s)$'
 config_has() {  # 0 if regex found in a config file, never in Swift or Kotlin source or a comment there
   [ -s "$FILELIST" ] || return 1
   local out
@@ -840,6 +840,15 @@ def read_pbx(path, text):
         note(m.group(1), value.strip() != '', path, line_of(text, m.start()))
 
 
+XCPROJ_RE = re.compile(r'"(?:INFOPLIST_KEY_)?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]\n]*\])?"[ \t]*:[ \t]*"((?:[^"\\\n]|\\.)*)"')
+
+
+def read_xcproj(path, text):
+    # Xcode 27's JSON project file. It has trailing commas, so it is read by line like the older notation.
+    for m in XCPROJ_RE.finditer(strip_c(text, '"')):
+        note(m.group(1), m.group(2).replace('\\"', '"').strip().strip('"') != '', path, line_of(text, m.start()))
+
+
 def read_xcconfig(path, text):
     for number, line in enumerate(text.split('\n'), 1):
         line = line.split('//', 1)[0]
@@ -880,6 +889,8 @@ def read_config(path):
     text = raw.decode('utf-8', 'replace')
     if name.endswith('.pbxproj'):
         read_pbx(path, text)
+    elif name.endswith('.xcproj'):
+        read_xcproj(path, text)
     elif name.endswith('.xcconfig'):
         read_xcconfig(path, text)
     elif name.endswith('.json'):
@@ -1221,7 +1232,7 @@ scope_lists() {
       }
       if (k == "") {
         f = seg[n]
-        if (f ~ /\.(swift|m|mm|h|plist|pbxproj|xcconfig|entitlements|xcprivacy)$/) k = "apple"
+        if (f ~ /\.(swift|m|mm|h|plist|pbxproj|xcproj|xcconfig|entitlements|xcprivacy)$/) k = "apple"
         else if (f ~ /\.(java|kt)$/ || f == "AndroidManifest.xml") k = "android"
         else k = "shared"
       }
@@ -1373,7 +1384,7 @@ SRC_NAMES=( -name '*.swift' -o -name '*.m' -o -name '*.mm' -o -name '*.h' -o -na
   -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts'
   -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx'
   -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
-  -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
+  -o -name '*.pbxproj' -o -name '*.xcproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
   -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' )
 source_find() {  # $1 a folder, walked through it when it is a link (-H). Prints the files the scan reads
   find -H "$1" -mindepth 1 \( -type d \( "${SRC_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} ${PLATFORM_PRUNE[@]+"${PLATFORM_PRUNE[@]}"} \) -prune \) \
@@ -1537,10 +1548,14 @@ if [[ "$STANDALONE_TARGET" == ios || "$STANDALONE_TARGET" == android ]]; then
   : # Explicitly scoped mobile scans retain the shared cross-platform sources.
 elif [ -n "$mac_helper" ] && tool_ok python3 -c pass; then
   mac_kind="$(python3 "$mac_helper" "$DIR" --probe 2>/dev/null)"
+  # A project with an iOS and a macOS target is read whole when the macOS release was named: the audit then covers more
+  # than the Mac target ships, never less.
+  local mac_scope=()
+  if [ "$mac_kind" = mixed ] && [ "$STANDALONE_TARGET" = macos ]; then mac_kind=macos; mac_scope=(--named-macos); fi
   if [ "$mac_kind" = macos ]; then
     IS_MAC=1; IS_IOS=0; IS_AND=0; IS_WEB=0; NEEDS_NATIVE=0
     ANY_MAC=1; ANY_NATIVE=1
-    mac_rows="$(python3 "$mac_helper" "$DIR" --guard-lines 2>/dev/null)"; mac_rc=$?
+    mac_rows="$(python3 "$mac_helper" "$DIR" --guard-lines ${mac_scope[@]+"${mac_scope[@]}"} 2>/dev/null)"; mac_rc=$?
     [ "$mac_rc" -eq 0 ] || [ "$mac_rc" -eq 2 ] || mark_incomplete "Mac source audit did not complete"
     while IFS=$'\t' read -r sev rule title fix location; do
       case "$sev" in
@@ -1556,7 +1571,7 @@ MACROWS
   elif [ "$mac_kind" = mixed ]; then
     ANY_MAC=1; mark_incomplete "mixed macOS and other targets require a separate Mac app source scope"
   fi
-elif grep -Eq 'SDKROOT[[:space:]]*=[[:space:]]*"?macosx|<key>LSMinimumSystemVersion</key>' "$FILELIST.blob" 2>/dev/null; then
+elif grep -Eq 'SDKROOT"?[[:space:]]*[=:][[:space:]]*"?macosx|<key>LSMinimumSystemVersion</key>' "$FILELIST.blob" 2>/dev/null; then
   mark_incomplete "macOS source helper or Python 3 is missing"
   IS_IOS=0; IS_AND=0; IS_WEB=0; IS_MAC=1; ANY_MAC=1; ANY_NATIVE=1; NEEDS_NATIVE=0
   return
@@ -1828,7 +1843,7 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   pbx_below_ios13() {  # reads the app target's build settings, never a framework's or a test bundle's
     [ -s "$FILELIST" ] || return 1
     local pf
-    pf="$(grep '[.]xcodeproj/project[.]pbxproj$' "$FILELIST")"
+    pf="$(grep -E '[.]xcodeproj/project[.](pbxproj|xcproj)$' "$FILELIST")"
     [ -n "$pf" ] || return 1
     # The target is read only through Python. Without it the check did not run, and the run must not say complete.
     if ! tool_ok python3 -c pass; then
@@ -1859,6 +1874,19 @@ def below(settings):
     return [int(v) < 13 for v in DT_RE.findall(settings)]
 
 
+# The JSON project file of Xcode 27, one build-settings object at a time, in the notation read above. bash 3.2 counts the
+# quotes of this here-document, so a quote inside a pattern is written \x22.
+TEXT = r"\x22(?:[^\x22\\]|\\.)*\x22"
+JSON_BLOCK_RE = re.compile(r"\x22build-settings\x22\s*:\s*\{((?:[^{}\x22]|" + TEXT + r")*)\}")
+JSON_ROW_RE = re.compile(r"\x22([A-Z][A-Za-z0-9_]*(?:\[[^\]]*\])?)\x22\s*:\s*\x22((?:[^\x22\\]|\\.)*)\x22")
+
+
+def blocks(path, text):
+    if path.endswith(".xcproj"):
+        return ["\n".join(f"{k} = {v};" for k, v in JSON_ROW_RE.findall(b)) for b in JSON_BLOCK_RE.findall(text)]
+    return BLOCK_RE.findall(text)
+
+
 for path in sys.argv[1:]:
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -1866,7 +1894,7 @@ for path in sys.argv[1:]:
     except OSError:
         continue
     app, project = [], []
-    for settings in BLOCK_RE.findall(text):
+    for settings in blocks(path, text):
         flags = below(settings)
         if not flags:
             continue

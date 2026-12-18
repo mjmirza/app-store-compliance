@@ -155,7 +155,7 @@ class GoTests(unittest.TestCase):
             calls.append(args)
             return {"resume": {"id": args.id, "state": "waiting", "steps": [], "progress": [],
                                "checks": [{"name": name, "state": state} for name, state in checks.items()]}}
-        with patch.object(launchtower, "execute", fake):
+        with patch.object(launchtower, "execute", fake), patch.object(launchtower, "wait_for_host"):
             return self.go(self.repo, *argv), calls
 
     def test_the_build_waits_for_the_source_and_the_store_needs_its_own_flag(self):

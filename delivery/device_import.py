@@ -58,7 +58,7 @@ import screenshot_sizes
 import store_locales
 from assets import MANIFEST, PNG, SLOTS, inspect_images, inspect_png
 
-SHOT = re.compile(r"(\d{2})\.png")  # the names device_capture writes
+SHOT = re.compile(r"(\d{2})(?:-(?!no-alpha\.)[A-Za-z0-9_-]+)?\.png")  # the names device_capture writes, or the same with a description
 NUMBER = re.compile(r"\d{1,2}")
 FOLDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")  # a language code is a folder name in the pack: nothing else is taken
 SOURCE_LIMIT = device_capture.FILE_LIMIT
@@ -306,6 +306,9 @@ def discover(root):
             for entry in sorted(entries, key=lambda item: item.name):
                 match = SHOT.fullmatch(entry.name)
                 if match and entry.is_file(follow_symlinks=False):
+                    if match[1] in pictures:
+                        raise ValueError(f"撮影フォルダに、番号 {match[1]} の画像が2つあります（{pictures[match[1]].name}、{entry.name}）。"
+                                         "どちらを使うか決めて、1つにしてください。")
                     pictures[match[1]] = Path(entry.path)
                 else:
                     ignored.append(entry.name)
