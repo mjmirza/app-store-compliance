@@ -1290,6 +1290,24 @@ donation_link_location() {
   done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIls -e "$1" 2>/dev/null)
 }
 
+# The first place in the sources that names personal data. In web code a bare `location` is the page's address
+# (window.location) or a position on the screen, so there only the words of the geolocation APIs count.
+personal_data_location() {
+  local file words match
+  while IFS= read -r file; do
+    words='email|phoneNumber|userName|location|coordinates'
+    case "$file" in
+      *.js|*.mjs|*.cjs|*.jsx|*.ts|*.tsx|*.html|*.vue|*.svelte|*.json)
+        words='email|phoneNumber|userName|coordinates|[Gg]eolocation|expo-location|getCurrentPosition|watchPosition|latitude' ;;
+    esac
+    match="$(grep -En -m1 -e "$words" "$file" 2>/dev/null)"
+    if [ -n "$match" ]; then
+      printf '%s:%s' "$(rel_path "$file")" "${match%%:*}"
+      return
+    fi
+  done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIls -e 'email|phoneNumber|userName|[Ll]ocation|coordinates|getCurrentPosition|watchPosition|latitude' 2>/dev/null)
+}
+
 # A finding someone reviewed can be held until a date with a Fleet Sweep waiver (docs/FLEET-SWEEP.md). The ledger is
 # named by LAUNCHTOWER_WAIVERS, the app by LAUNCHTOWER_WAIVER_APP (the project folder's name by default), and
 # scripts/guard-context.py applies Fleet Sweep's own rules: every field filled in, at most 180 days, two waivers for
@@ -2052,9 +2070,10 @@ MANIFEST_RESULTS
     fi
   fi
   finding medium "APPLE-2.3-AGE-RATING-2026" "Verify the 2026 age rating questionnaire" "Answer the updated age rating questions (13 plus, 16 plus, 18 plus) in App Store Connect."
-  if grep_has 'email|phoneNumber|userName|location|coordinates'; then
-    if ! grep_has 'NSPrivacyCollectedDataTypes|privacyNutritionLabels|privacy-nutrition-labels'; then
-      finding high "APPLE-PRIVACY-NUTRITION-LABELS" "Missing Privacy Nutrition Labels data type declarations" "Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes and complete corresponding Nutrition Labels in App Store Connect." src 'email|phoneNumber|userName|location|coordinates'
+  if ! grep_has 'NSPrivacyCollectedDataTypes|privacyNutritionLabels|privacy-nutrition-labels'; then
+    PERSONAL_DATA="$(personal_data_location)"
+    if [ -n "$PERSONAL_DATA" ]; then
+      finding high "APPLE-PRIVACY-NUTRITION-LABELS" "Missing Privacy Nutrition Labels data type declarations" "Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes (an empty array when the app collects nothing) and complete corresponding Nutrition Labels in App Store Connect." path "$PERSONAL_DATA"
     fi
   fi
   use_scope all

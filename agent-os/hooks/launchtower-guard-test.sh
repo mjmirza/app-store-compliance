@@ -614,6 +614,16 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "Project under build/ and test/ parent folders is still scanned" || bad "Project under build/ and test/ parent folders is still scanned (rc=$RC)"
 rm -rf "$P"
 
+# A page address in web code is not a person's location. The geolocation API is.
+D="$(mk_ios_bad_nutrition)"; printf 'import Foundation\n' > "$D/App/X.swift"
+printf 'const search = globalThis.location?.search || location.href;\n' > "$D/App/page.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-PRIVACY-NUTRITION-LABELS' <<<"$OUT" && bad "A page address in JavaScript is not personal data" || ok "A page address in JavaScript is not personal data"
+printf 'navigator.geolocation.getCurrentPosition(done);\n' >> "$D/App/page.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -A1 'APPLE-PRIVACY-NUTRITION-LABELS' <<<"$OUT" | grep -q 'page.js:2' && ok "Geolocation in JavaScript is personal data" || bad "Geolocation in JavaScript is personal data"
+rm -rf "$D"
+
 # 50 NSPrivacyCollectedDataTypes lives in PrivacyInfo.xcprivacy, so declaring it there satisfies the check.
 D="$(mk_ios_bad_nutrition)"
 printf '<plist><dict><key>NSPrivacyCollectedDataTypes</key><array/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
