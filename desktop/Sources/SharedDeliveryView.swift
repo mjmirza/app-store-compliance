@@ -317,6 +317,10 @@ struct SharedDeliveryView: View {
     @State private var cachedVisibleItems: [(id: String, item: ListItem)] = []
     @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
+    /// シンプル表示。初期値は今までの画面で、選んだ表示を覚える。
+    @AppStorage("simpleStatus") private var simple = false
+    /// シンプル表示で、アプリ一覧の列を出している。起動した直後は出しておく。
+    @State private var showList = true
     @State private var activity: JourneyActivity?
     /// 追加した直後の版。一覧に出たら選んで、自動の作業を始める。
     @State private var registered: [String] = []
@@ -402,7 +406,7 @@ struct SharedDeliveryView: View {
                 AppIconFinder.find(folder: source.folder, platform: source.platform).map { (source.key, $0.path) }
             }
         }.value
-        icons = await ThumbnailCache.shared.loadBatch(items: found, maxPixelSize: 128)
+        icons = await ThumbnailCache.shared.loadBatch(items: found, maxPixelSize: 256)
     }
 
     private func status(_ release: SharedRelease) -> (label: String, symbol: String, tone: ReleaseTone) {
@@ -507,6 +511,7 @@ struct SharedDeliveryView: View {
         case .release(let release):
             Button {
                 selectedID = release.id
+                showList = false
             } label: {
                 row(id: id, app: release.app, detail: detail(release),
                     source: release.repo.map { IconSource(folder: $0, platform: release.platform) },
@@ -591,6 +596,8 @@ struct SharedDeliveryView: View {
 
     var body: some View {
         HSplitView {
+            // シンプル表示では、一覧の列をたたむ。「アプリ一覧」で出し、行を選ぶとまたたたむ。
+            if simpleRelease == nil || showList {
             VStack(alignment: .leading, spacing: 12) {
                 Text("アプリ一覧").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 // 空のときは、右側の主ボタン1つにする。
@@ -633,17 +640,28 @@ struct SharedDeliveryView: View {
             }
             .padding(16)
             .frame(minWidth: 200, idealWidth: 290)
+            }
 
             VStack(spacing: 0) {
-            // スクロールしても同じ場所で開閉できるようにする。
-            if hasRail {
-                Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
-                    .buttonStyle(.borderless)
-                    .tint(.secondary)
-                    .launchTowerCheckID("journey-toggle")
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
+            if let release = simpleRelease {
+                simpleStatus(release)
+            } else {
+            // スクロールしても同じ場所で開閉できるようにする。現在地はシンプル表示では出さない。
+            if hasRail && !simple {
+                HStack {
+                    if selected != nil {
+                        Button("シンプル表示", systemImage: "rectangle.compress.vertical") { simple = true; showList = false }
+                            .help("アイコンと次の操作だけの画面にします。")
+                            .launchTowerCheckID("simple-open")
+                    }
+                    Spacer()
+                    Button(showJourney ? "現在地を隠す" : "現在地を表示", systemImage: "sidebar.trailing") { showJourney.toggle() }
+                        .launchTowerCheckID("journey-toggle")
+                }
+                .buttonStyle(.borderless)
+                .tint(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
                 Divider()
             }
             ScrollViewReader { proxy in
@@ -713,11 +731,12 @@ struct SharedDeliveryView: View {
             }
             }
             }
+            }
             .frame(minWidth: 400, maxWidth: .infinity, maxHeight: .infinity)
         }
-        // 案件がないうちは現在地に出すものがない。開閉の好みは変えない。
-        .inspector(isPresented: Binding(get: { showJourney && hasRail && railReady },
-                                        set: { if hasRail { showJourney = $0 } })) {
+        // 案件がないうちは現在地に出すものがない。シンプル表示でも出さない。どちらも開閉の好みは変えない。
+        .inspector(isPresented: Binding(get: { showJourney && hasRail && railReady && !simple },
+                                        set: { if hasRail && !simple { showJourney = $0 } })) {
             JourneyRail(subject: journeySubject, activity: visibleActivity, openStage: openStage,
                         releaseID: selectedID ?? "")
                 .inspectorColumnWidth(min: 210, ideal: 240, max: 320)
@@ -1008,6 +1027,44 @@ struct SharedDeliveryView: View {
 
     private var selected: SharedRelease? { releases.first { $0.id == selectedID } }
 
+    /// シンプル表示で見ているバージョン。今までの画面と、選んだバージョンがないときは nil。
+    private var simpleRelease: SharedRelease? { simple ? selected : nil }
+
+    /// シンプル表示。出すものは `SimpleStatus` が決め、ボタンは「次にすること」と同じものを使う。
+    /// 承認・質問・記録は、今までと同じシートが開く。ここから直接ストアへ送る操作はない。
+    @ViewBuilder private func simpleStatus(_ release: SharedRelease) -> some View {
+        let phase = currentPhase(release)
+        let (askIntake, step, _) = orderedSteps(release, phase: phase)
+        let running: [String]? = activity.flatMap { $0.state == .running ? $0.arguments : nil }
+        let shown: SimpleStatus.Step? = step.map { next in
+            SimpleStatus.Step(title: [stepTitle(next), next.device].compactMap { $0 }.joined(separator: " · "),
+                              state: next.state, category: next.category, reason: next.reason, resumeWhen: next.resume_when)
+        }
+        let flight: Flight? = phase.flatMap { release.workflow?.flight?[$0] }
+        let last = SimpleStatus.Last(message: visibleMessage, failed: visibleActivity?.state == .failed)
+        let display = SimpleStatus.display(release: release.id, busy: busy, running: running, askIntake: askIntake, step: shown,
+                                           fallback: release.next, launched: flight?.state == "launched", phase: phase, last: last)
+        let stop: (() -> Void)? = runningControl == nil ? nil : {
+            cancelling = true
+            runningControl?.cancel()
+        }
+        SimpleStatusView(display: display, name: aliases[release.id] ?? release.app,
+                         scope: "\(release.platformTitle)　\(release.version)（ビルド \(release.build)）",
+                         icon: release.repo.flatMap { icons[IconSource(folder: $0, platform: release.platform).key] },
+                         seed: release.id, cancelling: cancelling, cancel: stop,
+                         back: showList ? nil : { showList = true }, openDetails: { simple = false }) {
+            if askIntake, let intake = release.intake {
+                Button("質問に答える…") { openIntake(intake, release: release) }
+                    .modifier(NextButtonLook(quiet: false))
+                    .launchTowerCheckID("simple-intake")
+            } else if let step, step.state != "complete" {
+                primaryButton(release, phase: phase, step: step, quiet: display.kind == .waiting)
+            } else if step == nil {
+                Button("詳細を見る") { simple = false }.modifier(NextButtonLook(quiet: false))
+            }
+        }
+    }
+
     private func currentPhase(_ release: SharedRelease) -> String? {
         release.workflow.flatMap { selectedPhase ?? $0.default_phase }
     }
@@ -1158,6 +1215,7 @@ struct SharedDeliveryView: View {
         guard !busy, let first = registered.first(where: { id in releases.contains { $0.id == id } }) else { return }
         registered = []
         selectedID = first
+        showList = false
         ReleaseNotice.allow()
         perform(["go", HandsFreeRun.app(of: first)])
     }
@@ -1257,7 +1315,9 @@ struct SharedDeliveryView: View {
         if let console = release.console { Link("公式画面を開く", destination: console) }
     }
 
-    @ViewBuilder private func primaryButton(_ release: SharedRelease, phase: String?, step: HandoffStep) -> some View {
+    /// `quiet` は、待つだけの場面（シンプル表示のストア待ち）で主ボタンの見た目にしないために使う。
+    @ViewBuilder private func primaryButton(_ release: SharedRelease, phase: String?, step: HandoffStep,
+                                            quiet: Bool = false) -> some View {
         let command = step.command ?? []
         Group {
             if let runLabel = DeliveryCommandText.runLabel(command, category: step.category) {
@@ -1291,11 +1351,11 @@ struct SharedDeliveryView: View {
                        "store_build", "store_state", "conditions_draft", "play_review_save", "play_edit_reconcile"].contains(step.code) {
                 Link("ストアの公式画面を開く", destination: console)
             } else {
-                Button("詳細と操作を開く") { showDetails = true }
+                // シンプル表示から押したときは、今までの画面に切り替えてから開く。
+                Button("詳細と操作を開く") { simple = false; showDetails = true }
             }
         }
-        .buttonStyle(.borderedProminent).tint(.launchTowerFill)
-        .controlSize(.large)
+        .modifier(NextButtonLook(quiet: quiet))
     }
 
     private func openPreflight(_ release: SharedRelease) {

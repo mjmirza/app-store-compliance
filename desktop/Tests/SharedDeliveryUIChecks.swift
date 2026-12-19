@@ -28,6 +28,8 @@ struct SharedDeliveryUIChecks {
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Launch Tower Delivery UI Check"
+        // シンプル表示は選んだ表示を覚える。前の実行が途中で止まって残した値では始めない。
+        UserDefaults.standard.removeObject(forKey: "simpleStatus")
         show(window, workspace: workspace)
         window.makeKeyAndOrderFront(nil)
         app.activate()
@@ -45,6 +47,7 @@ struct SharedDeliveryUIChecks {
                 try await checkUnreadableList(window, workspace: workspace)
                 try await check(window, workspace: workspace, board: board)
                 try await checkJourney(window, workspace: workspace)
+                try await checkSimple(window, workspace: workspace)
                 try "pass".write(to: result, atomically: true, encoding: .utf8)
             } catch {
                 saveScreenshot(window, to: workspace.appendingPathComponent("ui-failure.png"))
@@ -224,6 +227,49 @@ struct SharedDeliveryUIChecks {
         try await click("journey-toggle", in: window)
         _ = try await anchor("journey-rail")
         try manager.removeItem(at: live)
+    }
+
+    /// シンプル表示。今までの画面から切り替えられ、一覧はたたまれ、別のバージョンを選べて、詳細へ戻れる。
+    /// 選んだ表示は、画面を作り直しても同じ。
+    private static func checkSimple(_ window: NSWindow, workspace: URL) async throws {
+        defer { UserDefaults.standard.removeObject(forKey: "simpleStatus") }
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        guard DeliveryCheckAnchor.views["simple-title"] == nil else {
+            throw Failure(description: "選ぶ前から、シンプル表示になっています")
+        }
+
+        try await click("simple-open", in: window)
+        _ = try await anchor("simple-title")
+        try await gone("release-\(ios)")
+        try await gone("release-detail-\(android)")
+        try await capture(window, workspace: workspace, name: "simple")
+
+        // 一覧を出して別のバージョンを選ぶと、一覧はまたたたまれる。
+        try await click("simple-back", in: window)
+        try await click("release-\(ios)", in: window)
+        _ = try await anchor("simple-title")
+        try await gone("release-\(ios)")
+
+        // 「詳細」で、選んだバージョンのまま今までの画面に戻る。
+        try await click("simple-details", in: window)
+        _ = try await anchor("release-detail-\(ios)")
+        try await gone("simple-title")
+
+        // 選んだ表示を覚えている。開いた直後は、一覧も出ている。
+        try await click("simple-open", in: window)
+        _ = try await anchor("simple-title")
+        show(window, workspace: workspace)
+        _ = try await anchor("simple-title")
+        _ = try await anchor("release-\(ios)")
+    }
+
+    private static func gone(_ id: String) async throws {
+        for _ in 0..<50 {
+            if DeliveryCheckAnchor.views[id] == nil { return }
+            try await Task.sleep(for: .milliseconds(80))
+        }
+        throw Failure(description: "消えるはずのUI項目が残っています \(id)")
     }
 
     private static func visible(_ id: String) async throws {

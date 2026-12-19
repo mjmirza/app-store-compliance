@@ -70,9 +70,12 @@ struct JourneyActivity: Equatable {
 
     let name: String
     let release: String?
+    /// 実行した操作の引数。シンプル表示が、作業中の短い言葉を決めるのに使う。
+    let arguments: [String]
     var state = State.running
 
     init(arguments: [String]) {
+        self.arguments = arguments
         name = Self.name(arguments)
         release = arguments.count > 1 && arguments[1].contains("/") ? arguments[1] : nil
     }
