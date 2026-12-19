@@ -14,10 +14,15 @@ STORE_UPDATE_URL = "https://clients2.google.com/service/update2/crx"
 
 def verify_draft_crx(archive, downloaded):
     """Compare the ZIP payload of a dashboard CRX, without extracting files."""
+    with open(downloaded, "rb") as content:
+        compare_package(archive, content)
+
+
+def compare_package(archive, downloaded):
     try:
-        with open(downloaded, "rb") as header:
-            if header.read(8) != b"Cr24\x03\x00\x00\x00":
-                raise ValueError("ダッシュボードから取得した CRX3 を指定してください。")
+        downloaded.seek(0)
+        if downloaded.read(8) != b"Cr24\x03\x00\x00\x00":
+            raise ValueError("ダッシュボードから取得した CRX3 を指定してください。")
         with ZipFile(archive) as expected, ZipFile(downloaded) as actual:
             names = set(expected.namelist())
             actual_names = set(actual.namelist())
@@ -60,5 +65,8 @@ def browser_script(repo, archive, publisher, item, resume_revision=None, resume_
         "package": package, "listing": fields["listing"], "privacy": fields["privacy"],
     }
     script = Path(__file__).with_name("chrome_draft_browser.js").read_text(encoding="utf-8")
+    if resume_revision is None:
+        from chrome_draft_compare import start_comparison
+        plan["comparisonUrl"] = start_comparison(package)
     return {"version": package["version"], "sha256": package["sha256"],
             "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan)}, nodeRepl.write)"}

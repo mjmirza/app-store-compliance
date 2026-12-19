@@ -111,8 +111,26 @@ async function updateChromeDraft(cua, agent, plan, report) {
             ]);
             const archive = await download.path({ timeout: 20000 });
             need(archive, "既存 CRX のダウンロードを確認できません。");
-            await tab.markHandoff();
-            return report({ state: "package_comparison_required", revision: uploadedRevision, archive });
+            stage = "package_comparison";
+            need(/^http:\/\/127\.0\.0\.1:\d+\/$/.test(plan.comparisonUrl), "ローカルの CRX 照合を開始できません。");
+            const comparison = await browser.tabs.new();
+            try {
+                await comparison.goto(plan.comparisonUrl);
+                need(await comparison.url() === plan.comparisonUrl, "ローカル照合ページが一致しません。");
+                const form = comparison.playwright;
+                const [input] = await Promise.all([
+                    form.waitForEvent("filechooser", timeout), form.locator('input[type="file"]').click(timeout),
+                ]);
+                await input.setFiles([archive]);
+                await form.getByRole("button", { name: "Compare package", exact: true }).click(timeout);
+                const result = form.getByRole("status");
+                await form.getByText(/^(Package matched|Package comparison failed)$/).waitFor({ timeout: 30000 });
+                need(await result.innerText(timeout) === "Package matched", "ドラフト CRX の内容照合に失敗しました。");
+            } finally {
+                await comparison.close();
+            }
+            await checkDraft();
+            need(await revision() === uploadedRevision, "CRX 照合後にドラフトのリビジョンが変わっています。");
         }
         report({ state: "package_verified", revision: uploadedRevision, version: plan.package.version });
 
