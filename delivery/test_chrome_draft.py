@@ -73,3 +73,49 @@ class DraftPackageTest(unittest.TestCase):
                 else:
                     with post(url.rstrip("/")) as accepted:
                         self.assertEqual(accepted.status, 200)
+
+    def test_audit_requires_comparison_and_redacts_free_text(self):
+        from chrome_draft_evidence import prepare, PAGES
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "test.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("manifest.json", '{"version":"1"}')
+            package = dict(version="1", archive=str(path), sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            audit = prepare(Path(directory), "a" * 32, package, False)
+            result = Path(audit["path"])
+            self.assertEqual(result.stat().st_mode & 0o777, 0o600)
+            url = start_comparison(package, audit)
+            data = dict(state="draft_verified", stage="preflight", pages=sorted(PAGES), issues=[],
+                        revision="4", previousRevision="3", saved=["ja"], differences=0, text="not for logs")
+
+            def send(route, body, kind="application/json"):
+                with urlopen(Request(url + route, data=body, headers={
+                    "Origin": url.rstrip("/"), "Content-Type": kind,
+                }), timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+
+            with self.assertRaises(HTTPError) as rejected:
+                send("evidence", json.dumps(data).encode())
+            rejected.exception.close()
+            self.assertEqual(json.loads(result.read_text())["state"], "pending")
+            crx = b"Cr24\x03" + bytes(7) + path.read_bytes()
+            send("", crx, "application/octet-stream")
+            self.assertTrue(json.loads(result.read_text())["crx_matched"])
+            for change in (dict(pages=[]), dict(issues=["not for logs"])):
+                with self.assertRaises(HTTPError) as rejected:
+                    send("evidence", json.dumps(dict(data, **change)).encode())
+                rejected.exception.close()
+            send("evidence", json.dumps(data).encode())
+            saved = json.loads(result.read_text())
+            self.assertEqual(saved["preflight"], "passed")
+            self.assertEqual(saved["crx_sha256"], hashlib.sha256(crx).hexdigest())
+            self.assertNotIn("not for logs", result.read_text())
+
+    def test_incomplete_and_attention_are_distinct(self):
+        from chrome_draft_evidence import finalize, PAGES
+        record = dict(crx_matched=True)
+        data = dict(state="stopped", stage="listing", pages=[], saved=[], issues=[], differences=0)
+        self.assertEqual(finalize(record, data)["preflight"], "incomplete")
+        data.update(state="draft_verified", stage="preflight", pages=list(PAGES), revision="3",
+                    issues=["privacy.required"])
+        self.assertEqual(finalize(record, data)["preflight"], "attention")
