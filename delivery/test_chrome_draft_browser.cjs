@@ -11,7 +11,7 @@ const root = "https://chrome.google.com/u/2/webstore/devconsole/" + publisher;
 const edit = root + "/" + item + "/edit";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ target = edit, wrongId = false, rejectUpload = false } = {}) {
+function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRevision = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -67,10 +67,12 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false } = {}) 
             getByText: (name) => locator("text", name),
             getByLabel: (name) => locator("label", name),
             domSnapshot: async () => 'option "すべての地域" [selected]',
-            waitForEvent: async () => ({ setFiles: async (files) => {
+            waitForEvent: async (event) => event === "download"
+                ? { path: async () => { events.push("download"); return "/tmp/draft.crx"; } }
+                : ({ setFiles: async (files) => {
                 assert.deepEqual(files, ["/tmp/app.zip"]);
                 events.push("upload");
-                if (!rejectUpload) { revision = "4"; url = edit; }
+                if (!rejectUpload) { if (!sameRevision) revision = "4"; url = edit; }
             } }),
         },
     };
@@ -111,4 +113,12 @@ test("developer registration requires the owner", async () => {
     await f.execute();
     assert.deepEqual(f.events, ["handoff", "other"]);
     assert.equal(f.reports.at(-1).state, "owner_action");
+});
+
+
+test("downloads the current CRX and defers writes when the revision stays the same", async () => {
+    const f = fixture({ sameRevision: true });
+    await f.execute();
+    assert.deepEqual(f.events, ["upload", "download", "handoff"]);
+    assert.deepEqual(f.reports.at(-1), { state: "package_comparison_required", revision: "3", archive: "/tmp/draft.crx" });
 });
