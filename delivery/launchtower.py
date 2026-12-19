@@ -3574,6 +3574,13 @@ def build_parser():
     chrome = commands.add_parser("chrome-trial", help="Chrome ウェブストア初回登録のローカル試運転（送信なし）")
     chrome.add_argument("repo", type=Path)
     chrome.add_argument("archive", type=Path)
+    draft_chrome = commands.add_parser("chrome-draft", help="既存 Chrome ドラフトを更新するブラウザ手順を生成")
+    draft_chrome.add_argument("repo", type=Path)
+    draft_chrome.add_argument("archive", type=Path)
+    draft_chrome.add_argument("--publisher", required=True)
+    draft_chrome.add_argument("--item", required=True)
+    draft_chrome.add_argument("--resume-revision")
+    draft_chrome.add_argument("--resume-crx", type=Path)
     going = commands.add_parser("go", help="アプリのフォルダを渡すと、確認票1枚で登録し、手元でできる作業を進め、残りを担当ごとに示す。何度でもやり直せる")
     going.add_argument("target", help="アプリのフォルダ、または登録済みのアプリID")
     going.add_argument("--accept", help="本人が見て了承した確認票の確認値（confirmation）")
@@ -4587,6 +4594,10 @@ def run_parsed(args):
         if args.command == "chrome-trial":
             import chrome_trial
             return 0, {"chrome_trial": chrome_trial.inspect(args.repo, args.archive)}
+        if args.command == "chrome-draft":
+            import chrome_draft
+            return 0, {"chrome_draft": chrome_draft.browser_script(
+                args.repo, args.archive, args.publisher, args.item, args.resume_revision, args.resume_crx)}
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
         return 0, result
