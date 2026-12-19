@@ -23,6 +23,12 @@ INSTALLER = {
     "name": "installer", "title": "Mac Installer Distribution証明書",
     "what": "Mac App Storeに送るインストーラ（.pkg）に署名するための証明書です。アプリ本体用のApple Distributionとは別で、iPhone版には要りません。",
     "next": CERTIFICATES + "Mac Installer Distribution を選び、一覧に増えたら Done を押す。"}
+PROFILE = {
+    "name": "profile", "title": "App Store配布用プロファイル",
+    "what": "「このBundle IDのアプリを、この開発者がストアに出す」とAppleが認めたファイルです。Bundle IDをApple Developerに登録すると作れます。",
+    "next": "Apple Developer（developer.apple.com/account）のCertificates, Identifiers & Profilesで、Bundle IDを登録し、App Store配布用のプロファイルを作る。"
+            "機能拡張があれば、そのBundle IDにも要る。ビルドを送ったあとはBundle IDを変えられないので、登録の前にIDを確かめる。"}
+STORES = {"ios": "iOS", "macos": "macOS"}
 NAMES = {"distribution": ("Apple Distribution", "iPhone Distribution"),
          "installer": ("3rd Party Mac Developer Installer", "Mac Installer Distribution")}
 # xcodebuild's own wording (read from Xcode 27 on 2026-12-18 signed out, and on 2026-12-19 signed in).
@@ -30,6 +36,8 @@ SIGNED_OUT = re.compile(r"Your session has expired|Failed to log in with account
 SIGNED_IN = re.compile(r"App Store Connect team IDs for account [^\n]*\(\s*\n([^)]*)\)")
 TEAM = re.compile(r"\b[A-Z0-9]{10}\b")
 PROBE_ID = "com.example.launchtower.signincheck"
+# Read on 2026-12-19: an empty app gets this for an ID with no profile Xcode can use, and exports for an ID that has one.
+NO_PROFILE = re.compile(r"No profiles for '([^'\n]+)' were found")
 
 
 def certificates():
@@ -53,23 +61,28 @@ def read_sign_in(output, log, team):
     return "ok" if teams and (not team or team in teams) else "unknown"
 
 
-def sign_in(team):
-    """Ask Xcode to export an empty app. It reads the account before it looks for profiles and always stops there: the ID is
-    made up and nothing may be created in the developer account. Takes about 15 seconds and uses the network."""
+def ask_xcode(team, bundle=PROBE_ID, platform="macos"):
+    """{"sign_in": state, "profile": state}: ask Xcode to export an empty app with this ID. It reads the account, then looks for
+    a profile. Nothing is created in the developer account or sent to a store. About 15 seconds; uses the network."""
+    unread = {"sign_in": "unknown", "profile": "unknown"}
     with tempfile.TemporaryDirectory() as name:
         base = Path(name).resolve()
         archive = base / "Check.xcarchive"
-        contents = archive / "Products/Applications/Check.app/Contents"
-        (contents / "MacOS").mkdir(parents=True)
+        app = archive / "Products/Applications/Check.app"
+        ios = platform == "ios"
+        contents, program = (app, app) if ios else (app / "Contents", app / "Contents/MacOS")
+        program.mkdir(parents=True)
         try:
-            shutil.copyfile("/usr/bin/true", contents / "MacOS/Check")
+            shutil.copyfile("/usr/bin/true", program / "Check")
         except OSError:
-            return "unknown"
-        (contents / "MacOS/Check").chmod(0o755)
-        version = {"CFBundleIdentifier": PROBE_ID, "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"}
+            return unread
+        (program / "Check").chmod(0o755)
+        version = {"CFBundleIdentifier": bundle, "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"}
+        system = ({"MinimumOSVersion": "16.0", "CFBundleSupportedPlatforms": ["iPhoneOS"], "DTPlatformName": "iphoneos", "UIDeviceFamily": [1]}
+                  if ios else {"LSMinimumSystemVersion": "13.0", "CFBundleSupportedPlatforms": ["MacOSX"]})
         for path, data in (
-                (contents / "Info.plist", {**version, "CFBundleExecutable": "Check", "CFBundleName": "Check", "CFBundlePackageType": "APPL",
-                                           "LSMinimumSystemVersion": "13.0", "CFBundleSupportedPlatforms": ["MacOSX"]}),
+                (contents / "Info.plist", {**version, **system, "CFBundleExecutable": "Check", "CFBundleName": "Check",
+                                           "CFBundlePackageType": "APPL"}),
                 (archive / "Info.plist", {"ArchiveVersion": 2, "CreationDate": datetime.now(), "Name": "Check", "SchemeName": "Check",
                                           "ApplicationProperties": {**version, "ApplicationPath": "Applications/Check.app",
                                                                     "Architectures": ["arm64"], "SigningIdentity": ""}}),
@@ -81,7 +94,7 @@ def sign_in(team):
                 ["xcodebuild", "-exportArchive", "-archivePath", str(archive), "-exportOptionsPlist", str(base / "options.plist"),
                  "-exportPath", str(base / "out")], capture_output=True, text=True, errors="replace", timeout=120, cwd=base)
         except (OSError, subprocess.TimeoutExpired):
-            return "unknown"
+            return unread
         output = done.stdout + done.stderr
         log = ""
         # Xcode keeps its own log of the export, with the account in it. Read it and remove it.
@@ -92,7 +105,11 @@ def sign_in(team):
             except OSError:
                 pass
             shutil.rmtree(folder, ignore_errors=True)
-        return read_sign_in(output, log, team)
+        signed_in = read_sign_in(output, log, team)
+        # Without a working sign-in Xcode could not ask Apple, so a profile it did not find says nothing.
+        profile = ("ok" if done.returncode == 0 else
+                   "missing" if signed_in == "ok" and bundle in NO_PROFILE.findall(output) else "unknown")
+        return {"sign_in": signed_in, "profile": profile}
 
 
 def automatic(options):
@@ -103,15 +120,22 @@ def automatic(options):
         return True
 
 
-def checks(platforms, team=None, *, ask_apple=True):
-    """One row for each thing signing needs, with what it is and how to get it. [] away from a Mac with Xcode."""
+def checks(platforms, team=None, *, ask_apple=True, bundles=None):
+    """One row for each thing signing needs, with what it is and how to get it. [] away from a Mac with Xcode.
+    `bundles` is {platform: bundle ID} of the apps about to be built: with it, the store profile of each is checked too."""
     platforms = set(platforms) & {"ios", "macos"}
     if not platforms or sys.platform != "darwin" or not shutil.which("xcodebuild"):
         return []
     held = certificates()
     rows = []
     if ask_apple:
-        rows.append({**SIGN_IN, "state": sign_in(team), "platforms": sorted(platforms)})
+        asked = {platform: ask_xcode(team, bundle, platform) for platform, bundle in sorted((bundles or {}).items())
+                 if platform in platforms and bundle} or {"": ask_xcode(team)}
+        states = {answer["sign_in"] for answer in asked.values()}
+        rows.append({**SIGN_IN, "state": next(state for state in ("missing", "ok", "unknown") if state in states),
+                     "platforms": sorted(platforms)})
+        rows += [{**PROFILE, "title": f"{PROFILE['title']}（{bundles[platform]}、{STORES[platform]}）", "state": answer["profile"],
+                  "platforms": [platform]} for platform, answer in asked.items() if platform]
     for item, needed in ((DISTRIBUTION, platforms), (INSTALLER, platforms & {"macos"})):
         if needed:
             teams = None if held is None else held[item["name"]]
@@ -128,5 +152,5 @@ def steps(rows, platform):
     """The missing things as steps for the person, in the form `autopilot.handoff` reads."""
     return [{"code": "mac_setup", "title": row["title"], "owner": "owner", "state": "waiting",
              "reason": f"{row['title']}がないか、切れています。{row['what']}" if row["name"] == "sign_in" else
-                       f"{row['title']}が、このMacにありません。{row['what']}",
+                       f"{row['title']}が{'見つかりません' if row['name'] == 'profile' else '、このMacにありません'}。{row['what']}",
              "resume_when": row["next"]} for row in missing(rows, platform)]

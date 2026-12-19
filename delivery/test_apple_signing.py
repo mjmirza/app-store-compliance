@@ -38,14 +38,14 @@ class SigningReadinessTests(unittest.TestCase):
             folder.mkdir()
             (folder / "IDEDistribution.verbose.log").write_text(READ)
             with self.found(f'Created bundle at path "{folder}".') as run:
-                self.assertEqual("ok", apple_signing.sign_in(TEAM))
+                self.assertEqual("ok", apple_signing.ask_xcode(TEAM)["sign_in"])
             self.assertFalse(folder.exists())
             self.assertNotIn("-allowProvisioningUpdates", run.call_args.args[0])
 
-    def rows(self, platforms, held, state="ok"):
+    def rows(self, platforms, held, state="ok", profile="unknown", bundles=None):
         with patch("apple_signing.sys.platform", "darwin"), patch("apple_signing.shutil.which", return_value="/usr/bin/xcodebuild"), \
-                patch("apple_signing.certificates", return_value=held), patch("apple_signing.sign_in", return_value=state):
-            return apple_signing.checks(platforms, TEAM)
+                patch("apple_signing.certificates", return_value=held), patch("apple_signing.ask_xcode", return_value={"sign_in": state, "profile": profile}):
+            return apple_signing.checks(platforms, TEAM, bundles=bundles)
 
     def test_the_installer_certificate_is_asked_for_macos_only_and_explained(self):
         rows = self.rows({"ios", "macos"}, {"distribution": {TEAM}, "installer": set()})
@@ -64,6 +64,24 @@ class SigningReadinessTests(unittest.TestCase):
         self.assertEqual([], apple_signing.steps(rows, "macos"))
         self.assertEqual([], self.rows({"android"}, None))
 
+    def test_a_profile_is_missing_only_when_a_signed_in_xcode_said_so(self):
+        said = "error: exportArchive No profiles for 'com.example.app' were found"
+        for output, code, signed_in, state in ((said, 70, "ok", "missing"), (said, 70, "missing", "unknown"), (said, 70, "unknown", "unknown"),
+                                               ("No profiles for 'com.example.other' were found", 70, "ok", "unknown"),
+                                               ("error: offline", 70, "ok", "unknown"), ("** EXPORT SUCCEEDED **", 0, "ok", "ok")):
+            with self.subTest(output=output, signed_in=signed_in), self.found(output, code), \
+                    patch("apple_signing.read_sign_in", return_value=signed_in):
+                self.assertEqual(state, apple_signing.ask_xcode(TEAM, "com.example.app", "ios")["profile"])
+
+    def test_each_platform_names_its_own_missing_profile(self):
+        held = {"distribution": {TEAM}, "installer": {TEAM}}
+        rows = self.rows({"ios", "macos"}, held, profile="missing", bundles={"ios": "com.example.app", "macos": "com.example.app"})
+        for platform, label in (("ios", "iOS"), ("macos", "macOS")):
+            step, = apple_signing.steps(rows, platform)
+            self.assertIn(f"com.example.app、{label}", step["title"])
+            self.assertIn("Bundle ID", step["resume_when"])
+        self.assertNotIn("profile", [row["name"] for row in self.rows({"ios"}, held)])
+
     def test_manual_signing_needs_no_sign_in(self):
         with tempfile.TemporaryDirectory() as name:
             path = Path(name) / "options.plist"
@@ -77,7 +95,7 @@ class GoSigningTests(unittest.TestCase):
         """go_run on one macOS version whose source is clean and that has no artifact, with the sign-in in `state`."""
         calls = []
         release = {"id": "a/macos/1/1/production", "app": "a", "platform": "macos", "version": "1", "build": "1", "track": "production"}
-        profile = {"id": "a", "repo": "/nowhere", "targets": {"macos": {"build_method": "xcode", "team_id": TEAM, "locales": ["ja"]}}}
+        profile = {"id": "a", "repo": "/nowhere", "targets": {"macos": {"build_method": "xcode", "team_id": TEAM, "bundle": "com.example.app", "locales": ["ja"]}}}
 
         def fake(folder, db, args, **rest):
             calls.append(args)
@@ -93,8 +111,9 @@ class GoSigningTests(unittest.TestCase):
                 patch.object(launchtower, "fetch", lambda db, table, name: profile if table == "profiles" else release), \
                 patch.object(launchtower, "version_warnings", return_value={}), \
                 patch("start.missing_report", return_value={"missing": []}), \
-                patch("apple_signing.checks", return_value=rows):
+                patch("apple_signing.checks", return_value=rows) as checked:
             result = launchtower.go_run(Path("/nowhere"), Rows(), argparse.Namespace(to_store=False, no_build=False, wait=0), profile)
+        self.assertEqual({"macos": "com.example.app"}, checked.call_args.kwargs["bundles"])
         return result, [call for call in calls if call.build_missing]
 
     def test_an_expired_sign_in_is_the_persons_first_work_and_no_build_starts(self):
