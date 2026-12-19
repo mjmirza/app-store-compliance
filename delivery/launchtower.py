@@ -3571,6 +3571,9 @@ def build_parser():
     first.add_argument("--finish", action="store_true", help="回答から登録用の設定ファイルを作る（登録はしない）")
     first.add_argument("--register", action="store_true", help="確認した設定ファイルをこの端末の案件として登録する（ストアには何も送らない）")
     first.add_argument("--id", dest="app_id", help="内部IDを指定する。名前から作ったIDを別のアプリがすでに使っているときに使う（ストアには出ない）")
+    chrome = commands.add_parser("chrome-trial", help="Chrome ウェブストア初回登録のローカル試運転（送信なし）")
+    chrome.add_argument("repo", type=Path)
+    chrome.add_argument("archive", type=Path)
     going = commands.add_parser("go", help="アプリのフォルダを渡すと、確認票1枚で登録し、手元でできる作業を進め、残りを担当ごとに示す。何度でもやり直せる")
     going.add_argument("target", help="アプリのフォルダ、または登録済みのアプリID")
     going.add_argument("--accept", help="本人が見て了承した確認票の確認値（confirmation）")
@@ -4581,6 +4584,9 @@ def run_migration(args):
 
 def run_parsed(args):
     try:
+        if args.command == "chrome-trial":
+            import chrome_trial
+            return 0, {"chrome_trial": chrome_trial.inspect(args.repo, args.archive)}
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
         return 0, result
