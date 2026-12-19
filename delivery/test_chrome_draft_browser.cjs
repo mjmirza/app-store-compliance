@@ -23,8 +23,8 @@ function fixture({ disabled = false, warning = false, failAudit = false, target 
     const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
     const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", テスト手順: "/instructions", ステータス: "/status" };
     const plan = { publisher, item, resumeRevision: null, comparisonUrl: "http://127.0.0.1:50505/", package: { archive: "/tmp/app.zip", version: "0.1.0" },
-        listing: { ja: { name: "Test", summary: "概要", description: "新", screenshots: [1] },
-            en: { name: "Test", summary: "Summary", description: "New", screenshots: [1] } },
+        listing: { ja: { name: "Test", summary: "概要", description: "新", screenshotCount: 1 },
+            en: { name: "Test", summary: "Summary", description: "New", screenshotCount: 1 } },
         privacy: { purpose: "用途", policy: "https://example.com/privacy", justifications: {}, selected: ["Web history", "Website content"] } };
 
     const locator = (kind, name) => ({

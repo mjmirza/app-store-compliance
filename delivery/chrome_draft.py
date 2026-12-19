@@ -62,7 +62,11 @@ def browser_script(repo, archive, publisher, item, resume_revision=None, resume_
         raise ValueError("実ストアで確認済みのカテゴリは Art & Design です。")
     plan = {
         "publisher": publisher, "item": item, "resumeRevision": resume_revision,
-        "package": package, "listing": fields["listing"], "privacy": fields["privacy"],
+        "package": package,
+        "listing": {locale: {**{k: entry[k] for k in ("name", "summary", "description")},
+                            "screenshotCount": len(entry["screenshots"])}
+                    for locale, entry in fields["listing"].items()},
+        "privacy": {k: fields["privacy"][k] for k in ("purpose", "policy", "justifications", "selected")},
     }
     script = Path(__file__).with_name("chrome_draft_browser.js").read_text(encoding="utf-8")
     from chrome_draft_compare import start_comparison

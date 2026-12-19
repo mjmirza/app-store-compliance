@@ -196,7 +196,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
             await selectLanguage(locale);
             const entry = plan.listing[locale];
             await p.getByText(entry.summary, { exact: true }).waitFor(timeout);
-            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === entry.screenshots.length,
+            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === entry.screenshotCount,
                 locale + " の既存スクリーンショット枚数が入力案と異なります。");
             if (await value(description) !== entry.description) await description.fill(entry.description, timeout);
             const category = role("combobox", "カテゴリ");
@@ -268,7 +268,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
         for (const locale of ["ja", "en"]) {
             await selectLanguage(locale);
             await p.getByText(plan.listing[locale].summary, { exact: true }).waitFor(timeout);
-            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === plan.listing[locale].screenshots.length,
+            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === plan.listing[locale].screenshotCount,
                 locale + " の保存後の画像枚数が一致しません。");
             if (await role("img", "ショップ アイコン").count() !== 1) issues.push("listing_" + locale + ".icon");
             await inspect("listing_" + locale);
