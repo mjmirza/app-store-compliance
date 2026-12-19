@@ -9,9 +9,10 @@ const publisher = "00000000-0000-0000-0000-000000000000";
 const item = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const root = "https://chrome.google.com/u/2/webstore/devconsole/" + publisher;
 const edit = root + "/" + item + "/edit";
+const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
+function fixture({ disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -21,17 +22,17 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
     const descriptions = { ja: "旧", en: "Old" };
     const events = [];
     const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
-    const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", ステータス: "/status" };
+    const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", テスト手順: "/instructions", ステータス: "/status" };
     const plan = { publisher, item, resumeRevision: null, comparisonUrl: "http://127.0.0.1:50505/", package: { archive: "/tmp/app.zip", version: "0.1.0" },
-        listing: { ja: { name: "Test", summary: "概要", description: "新", screenshots: [1] },
-            en: { name: "Test", summary: "Summary", description: "New", screenshots: [1] } },
+        listing: { ja: { name: "Test", summary: "概要", description: "新", screenshotCount: 1 },
+            en: { name: "Test", summary: "Summary", description: "New", screenshotCount: 1 } },
         privacy: { purpose: "用途", policy: "https://example.com/privacy", justifications: {}, selected: ["Web history", "Website content"] } };
 
     const locator = (kind, name) => ({
         filter: () => locator(kind, name),
         and: (other) => other,
         first: () => locator(kind, name),
-        count: async () => 1,
+        count: async () => ["alert", "invalid"].includes(kind) ? 0 : 1,
         waitFor: async () => {
             if (name === "ストアの掲載情報" && rejectUpload && url.endsWith("/package")) throw Error("upload rejected");
             if (name === "アイテムが保存されました。") assert.ok(saved);
@@ -40,13 +41,15 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
         getAttribute: async () => name === "main.crx"
             ? "/webstore/download/" + item + "/revision/__DRAFT/package/main/crx/" + revision
             : wrongId ? edit.replace(item, "b".repeat(32)) : edit,
-        isEnabled: async () => dirty,
+        isVisible: async () => true,
+        isEnabled: async () => name === "審査のため送信" ? !disabled : dirty,
         evaluate: async (fn) => fn({ value: kind === "label" ? (String(name).includes("単一") ? "用途" : "https://example.com/privacy") : descriptions[locale],
             checked: labelsChecked.has(name) }),
-        evaluateAll: async (fn) => fn([{ checked: true }, { checked: true }, { checked: true }]),
+        evaluateAll: async (fn) => fn(kind === "textbox" ? [{value:"ok"}] : [{ checked: true }, { checked: true }, { checked: true }]),
         fill: async (value) => { descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
         click: async () => {
             if (kind === "link") url = typeof name === "string" && name in pageNames ? edit + pageNames[name] : edit;
+            if (kind === "link" && name === "テスト手順") url = instructions;
             if (kind === "option" && labels.includes(name)) locale = name === labels[0] ? "ja" : "en";
             if (kind === "option" && name === "アート＆デザイン") { category = name; dirty = true; }
             if (kind === "button") {
@@ -66,7 +69,8 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
             getByRole: (kind, { name } = {}) => locator(kind, name),
             getByText: (name) => locator("text", name),
             getByLabel: (name) => locator("label", name),
-            domSnapshot: async () => 'option "すべての地域" [selected]',
+            locator: () => locator("invalid"),
+            domSnapshot: async () => (warning ? "警告" : "") + 'option "すべての地域" [selected]',
             waitForEvent: async (event) => event === "download"
                 ? { path: async () => { events.push("download"); return "/tmp/draft.crx"; } }
                 : ({ setFiles: async (files) => {
@@ -96,11 +100,23 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
             getByText: () => ({ waitFor: async () => {} }),
         },
     };
+    const records = [];
+    const audit = {
+        goto: async (url) => assert.equal(url, plan.comparisonUrl + "evidence"),
+        url: async () => plan.comparisonUrl + "evidence",
+        close: async () => {},
+        playwright: {
+            getByRole: (kind, {name}) => kind === "textbox"
+                ? { fill: async (data) => records.push(JSON.parse(data)) }
+                : { click: async () => assert.equal(name, "Save evidence") },
+            getByText: () => ({ waitFor: async () => { if (failAudit) throw Error(); } }),
+        },
+    };
     const cua = { getBrowser: async () => ({
-        tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab, new: async () => comparison },
+        tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab, new: async () => events.at(-1) === "download" ? comparison : audit },
     }) };
     const execute = () => run(cua, { documentation: { get: async () => "" } }, plan, (result) => reports.push(result));
-    return { events, reports, plan, execute };
+    return { events, reports, plan, execute, records };
 }
 
 test("uploads once, saves both locales, and reads the saved draft", async () => {
@@ -108,7 +124,7 @@ test("uploads once, saves both locales, and reads the saved draft", async () => 
     await f.execute();
     assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "fill:ja", "save", "fill:en", "save", "reload", "deliverable"]);
     assert.deepEqual(f.reports.at(-1), { state: "draft_verified", revision: "4", version: "0.1.0",
-        differences: [], submitted: false, published: false });
+        saved: ["ja", "en"], evidence: "saved", issues: [], preflight: "passed", differences: [], submitted: false, published: false });
     f.plan.resumeRevision = "4";
     f.events.length = 0;
     await f.execute();
@@ -143,7 +159,7 @@ test("same revision verifies the CRX and completes in one browser invocation", a
     assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "fill:ja", "save",
         "fill:en", "save", "reload", "deliverable"]);
     assert.deepEqual(f.reports.at(-1), { state: "draft_verified", revision: "3", version: "0.1.0",
-        differences: [], submitted: false, published: false });
+        saved: ["ja", "en"], evidence: "saved", issues: [], preflight: "passed", differences: [], submitted: false, published: false });
 });
 
 test("a same-revision mismatch stops before any draft write", async () => {
@@ -162,3 +178,29 @@ for (const resume of [false, true]) {
         assert.equal(f.reports.at(-1).stage, "package_comparison");
     });
 }
+
+test("reports dashboard warnings and disabled submission without clicking it", async () => {
+    const f = fixture({ disabled: true, warning: true });
+    await f.execute();
+    assert.equal(f.reports.at(-1).preflight, "attention");
+    assert.ok(f.records[0].issues.includes("listing_en.review_disabled"));
+    assert.ok(f.records[0].issues.includes("privacy.warning"));
+    assert.equal(f.records[0].pages.length, 7);
+});
+
+test("evidence failure cannot report success", async () => {
+    const f = fixture({ failAudit: true });
+    await f.execute();
+    assert.equal(f.reports.at(-1).state, "evidence_failed");
+    assert.equal(f.events.filter(e => e === "upload").length, 1);
+});
+
+test("only accepts test instructions for the expected item", async () => {
+    const f = fixture({ target: instructions });
+    await f.execute();
+    assert.equal(f.reports.at(-1).preflight, "passed");
+    const wrong = fixture({ target: instructions.replace(item, "b".repeat(32)) });
+    await wrong.execute();
+    assert.equal(wrong.reports.at(-1).state, "dashboard_required");
+    assert.deepEqual(wrong.events, []);
+});

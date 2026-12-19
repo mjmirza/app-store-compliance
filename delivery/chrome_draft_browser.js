@@ -3,15 +3,41 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const origin = "https://chrome.google.com";
     const normalizePath = (url) => url.pathname.replace(/^\/u\/\d+(?=\/)/, "").replace(/\/$/, "");
     const publisherPath = root + "/" + plan.publisher;
-    const itemPath = publisherPath + "/" + plan.item + "/edit";
+    const itemRoot = publisherPath + "/" + plan.item;
+    const itemPath = itemRoot + "/edit";
+    const isDraftPage = (path) => path === itemPath || path.startsWith(itemPath + "/") || path === itemRoot + "/testcredentials";
     const browser = await cua.getBrowser({ id: "iab" });
+    let stage = "account", previousRevision, uploadedRevision;
+    const saved = [], pages = [], issues = [], differences = [];
+    const finish = async (outcome) => {
+        const data = { state: outcome.state, stage, previousRevision, revision: uploadedRevision,
+            saved, pages, issues, differences: differences.length };
+        let audit;
+        try {
+            if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(plan.comparisonUrl)) throw Error();
+            audit = await browser.tabs.new();
+            const url = plan.comparisonUrl + "evidence";
+            await audit.goto(url);
+            if (await audit.url() !== url) throw Error();
+            const ui = audit.playwright;
+            await ui.getByRole("textbox", { name: "Audit JSON" }).fill(JSON.stringify(data));
+            await ui.getByRole("button", { name: "Save evidence", exact: true }).click();
+            await ui.getByText("Evidence saved", { exact: true }).waitFor({ timeout: 10000 });
+        } catch {
+            return report({ state: "evidence_failed", outcome, stage, issues });
+        } finally {
+            if (audit) await audit.close();
+        }
+        return report({ ...outcome, saved, issues, evidence: "saved",
+            preflight: outcome.state.startsWith("draft_") ? (issues.length || differences.length ? "attention" : "passed") : "incomplete" });
+    };
     const tabs = await browser.tabs.list();
     const candidates = tabs.filter(({ url }) => {
         if (!url) return false;
         const address = new URL(url);
         if (address.origin !== origin) return false;
         const path = normalizePath(address);
-        return path === publisherPath || path === itemPath || path.startsWith(itemPath + "/");
+        return path === publisherPath || isDraftPage(path);
     });
     if (candidates.length === 0) {
         const ownerTabs = tabs.filter(({ url }) => {
@@ -25,12 +51,12 @@ async function updateChromeDraft(cua, agent, plan, report) {
         if (ownerTabs.length === 1) {
             const ownerTab = await browser.tabs.get(ownerTabs[0].id);
             await ownerTab.markHandoff();
-            await ownerTab.requestUserTakeover(new URL(ownerTabs[0].url).origin === origin ? "other" : "authentication");
-            return report({ state: "owner_action", stage: "account" });
+            await finish({ state: "owner_action", stage: "account" });
+            return ownerTab.requestUserTakeover(new URL(ownerTabs[0].url).origin === origin ? "other" : "authentication");
         }
     }
     if (candidates.length !== 1) {
-        return report({ state: "dashboard_required", reason: "対象の登録済み投稿者のタブを1つ開いてください。" });
+        return finish({ state: "dashboard_required", reason: "対象の登録済み投稿者のタブを1つ開いてください。" });
     }
 
     const tab = await browser.tabs.get(candidates[0].id);
@@ -42,12 +68,23 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const need = (ok, message) => { if (!ok) throw new DraftCheckError(message); };
     const timeout = { timeout: 12000 };
     const snapshot = () => p.domSnapshot();
+    const inspect = async (section) => {
+        const view = section === "instructions" ? "" : await snapshot();
+        if (/警告|注意が必要/.test(view)) issues.push(section + ".warning");
+        if (/エラー|公開できません|送信できません|修正してください|必須項目が未入力/.test(view)) issues.push(section + ".error");
+        if (await p.getByRole("alert").filter({ visible: true }).count()) issues.push(section + ".alert");
+        if (await p.locator('[aria-invalid="true"], :invalid:is(input,textarea,select)').filter({ visible: true }).count())
+            issues.push(section + ".invalid");
+        if (await p.getByRole("textbox", { name: /[*＊]$/ }).filter({ visible: true })
+            .evaluateAll((fields) => fields.some((el) => !el.value.trim()))) issues.push(section + ".required");
+        pages.push(section);
+    };
     const listingName = plan.listing.ja.name;
     const draftStatus = p.getByText(/ステータス:\s*ドラフト\s*ID:/);
     const checkDraft = async () => {
         const url = new URL(await tab.url());
         const path = normalizePath(url);
-        need(url.origin === origin && (path === itemPath || path.startsWith(itemPath + "/")),
+        need(url.origin === origin && isDraftPage(path),
             "対象投稿者・アイテムのダッシュボードを確認してください。");
         await role("heading", listingName).waitFor(timeout);
         await draftStatus.waitFor(timeout);
@@ -66,8 +103,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
         need(path.origin === origin && match?.[1] === plan.item, "ドラフト CRX のリビジョンを読み取れません。");
         return match[2];
     };
-    let stage = "account";
-    let uploadedRevision;
+
     try {
         const current = new URL(await tab.url());
         const listingUrl = new URL(publisherPath, origin);
@@ -87,11 +123,11 @@ async function updateChromeDraft(cua, agent, plan, report) {
 
         stage = "upload";
         await page("パッケージ", "パッケージ");
-        const before = await revision();
+        previousRevision = await revision();
         if (plan.resumeRevision !== null) {
-            need(before === plan.resumeRevision, "保存済みのアップロード結果とリビジョンが一致しません。");
+            need(previousRevision === plan.resumeRevision, "保存済みのアップロード結果とリビジョンが一致しません。");
         } else {
-            report({ state: "upload_starting", previousRevision: before });
+            report({ state: "upload_starting", previousRevision });
             await agent.documentation.get("file-uploads");
             await button("新しいパッケージをアップロード").click(timeout);
             const [chooser] = await Promise.all([
@@ -148,12 +184,13 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 .filter({ visible: true }).first().waitFor(timeout);
         };
         const value = (locator) => locator.evaluate((el) => el.value);
-        const save = async () => {
+        const save = async (locale) => {
             await checkDraft();
             const saveButton = button("下書きとして保存する");
             if (await saveButton.isEnabled()) {
                 await saveButton.click(timeout);
                 await p.getByText("アイテムが保存されました。", { exact: true }).waitFor(timeout);
+                saved.push(locale);
             }
         };
         await page("ストアの掲載情報", "ストアの掲載情報");
@@ -161,7 +198,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
             await selectLanguage(locale);
             const entry = plan.listing[locale];
             await p.getByText(entry.summary, { exact: true }).waitFor(timeout);
-            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === entry.screenshots.length,
+            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === entry.screenshotCount,
                 locale + " の既存スクリーンショット枚数が入力案と異なります。");
             if (await value(description) !== entry.description) await description.fill(entry.description, timeout);
             const category = role("combobox", "カテゴリ");
@@ -169,7 +206,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 await category.click(timeout);
                 await role("option", "アート＆デザイン").click(timeout);
             }
-            await save();
+            await save(locale);
         }
 
         stage = "readback";
@@ -181,7 +218,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 .filter(([key]) => key !== "optional_host_permissions")
                 .map(([key, expected]) => [key + " が必要な理由", expected]),
         ];
-        const differences = [];
+
         const textboxes = p.getByRole("textbox");
         for (const [name, expected] of checks) {
             const field = textboxes.and(p.getByLabel(new RegExp("^" + name)));
@@ -204,6 +241,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
         const certifications = await p.getByRole("checkbox", { name: /^私は/ }).evaluateAll(
             (elements) => elements.length === 3 && elements.every((el) => el.checked ?? el.getAttribute("aria-checked") === "true"));
         if (!certifications) differences.push("本人によるデータ使用の宣誓");
+        await inspect("privacy");
         await page("販売地域", "販売地域");
         for (const label of ["料金なし", "公開"]) {
             if (!await checked(role("radio", label))) differences.push(label);
@@ -216,21 +254,36 @@ async function updateChromeDraft(cua, agent, plan, report) {
             const ax = await axTab.getAXState({ emit: false, disableDiffing: true });
             if (!/\(selected\) すべての地域\s*$/m.test(ax)) differences.push("すべての地域");
         }
+        await inspect("distribution");
+        await page("テスト手順", "テスト手順");
+        await inspect("instructions");
         await page("パッケージ", "パッケージ");
         need(await revision() === uploadedRevision, "読み戻したパッケージのリビジョンが変わっています。");
         await role("cell", plan.package.version).waitFor(timeout);
+        await inspect("package");
         await page("ステータス", null);
         await p.getByText("このドラフトは公開されていません。", { exact: true }).waitFor(timeout);
+        await inspect("status");
         await page("ストアの掲載情報", "ストアの掲載情報");
         await tab.reload();
         await checkDraft();
         for (const locale of ["ja", "en"]) {
             await selectLanguage(locale);
+            await p.getByText(plan.listing[locale].summary, { exact: true }).waitFor(timeout);
+            need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === plan.listing[locale].screenshotCount,
+                locale + " の保存後の画像枚数が一致しません。");
+            if (await role("img", "ショップ アイコン").count() !== 1) issues.push("listing_" + locale + ".icon");
+            await inspect("listing_" + locale);
             need(await value(description) === plan.listing[locale].description, locale + " の保存後の説明が一致しません。");
         }
         need((await role("combobox", "カテゴリ").innerText(timeout)).includes("アート＆デザイン"), "保存後のカテゴリが一致しません。");
+        stage = "preflight";
+        // Observe only. Never open a submission dialog.
+        const review = button("審査のため送信");
+        if (await review.count() !== 1 || !await review.isVisible()) issues.push("listing_en.review_unknown");
+        else if (!await review.isEnabled()) issues.push("listing_en.review_disabled");
         await tab.markDeliverable();
-        return report({ state: differences.length ? "draft_saved_with_differences" : "draft_verified",
+        return finish({ state: differences.length ? "draft_saved_with_differences" : "draft_verified",
             revision: uploadedRevision, version: plan.package.version, differences, submitted: false, published: false });
     } catch (error) {
         // Do not repeat the upload after an uncertain response. Read the revision first.
@@ -238,11 +291,11 @@ async function updateChromeDraft(cua, agent, plan, report) {
         const path = normalizePath(address);
         if (address.origin === "https://accounts.google.com" || (address.origin === origin && path === root + "/register")) {
             await tab.markHandoff();
-            await tab.requestUserTakeover(address.origin === origin ? "other" : "authentication");
-            return report({ state: "owner_action", stage, revision: uploadedRevision });
+            await finish({ state: "owner_action", stage, revision: uploadedRevision });
+            return tab.requestUserTakeover(address.origin === origin ? "other" : "authentication");
         }
         await tab.markHandoff();
-        return report({ state: "stopped", stage, revision: uploadedRevision,
+        return finish({ state: "stopped", stage, revision: uploadedRevision,
             reason: error instanceof DraftCheckError ? error.message : "対象画面または保存結果を確認できません。画面の状態とリビジョンを確認してください。" });
     }
 }

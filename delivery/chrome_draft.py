@@ -45,7 +45,7 @@ def compare_package(archive, downloaded):
         raise ValueError("ダッシュボードの CRX を読み取れません。") from exc
 
 
-def browser_script(repo, archive, publisher, item, resume_revision=None, resume_crx=None):
+def browser_script(repo, archive, publisher, item, resume_revision=None, resume_crx=None, evidence_dir=None):
     if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", publisher):
         raise ValueError("ダッシュボードの投稿者 ID を指定してください。")
     if not re.fullmatch(r"[a-p]{32}", item):
@@ -62,10 +62,16 @@ def browser_script(repo, archive, publisher, item, resume_revision=None, resume_
         raise ValueError("実ストアで確認済みのカテゴリは Art & Design です。")
     plan = {
         "publisher": publisher, "item": item, "resumeRevision": resume_revision,
-        "package": package, "listing": fields["listing"], "privacy": fields["privacy"],
+        "package": package,
+        "listing": {locale: {**{k: entry[k] for k in ("name", "summary", "description")},
+                            "screenshotCount": len(entry["screenshots"])}
+                    for locale, entry in fields["listing"].items()},
+        "privacy": {k: fields["privacy"][k] for k in ("purpose", "policy", "justifications", "selected")},
     }
     script = Path(__file__).with_name("chrome_draft_browser.js").read_text(encoding="utf-8")
     from chrome_draft_compare import start_comparison
-    plan["comparisonUrl"] = start_comparison(package)
-    return {"version": package["version"], "sha256": package["sha256"],
-            "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan)}, nodeRepl.write)"}
+    from chrome_draft_evidence import prepare
+    audit = prepare(evidence_dir or archive.resolve().parent / "chrome-evidence", item, package, resume_revision is not None)
+    plan["comparisonUrl"] = start_comparison(package, audit)
+    return {"evidence": audit["path"], "version": package["version"], "sha256": package["sha256"],
+            "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan, ensure_ascii=False)}, nodeRepl.write)"}
