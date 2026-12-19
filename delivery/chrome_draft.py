@@ -65,8 +65,7 @@ def browser_script(repo, archive, publisher, item, resume_revision=None, resume_
         "package": package, "listing": fields["listing"], "privacy": fields["privacy"],
     }
     script = Path(__file__).with_name("chrome_draft_browser.js").read_text(encoding="utf-8")
-    if resume_revision is None:
-        from chrome_draft_compare import start_comparison
-        plan["comparisonUrl"] = start_comparison(package)
+    from chrome_draft_compare import start_comparison
+    plan["comparisonUrl"] = start_comparison(package)
     return {"version": package["version"], "sha256": package["sha256"],
             "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan)}, nodeRepl.write)"}

@@ -104,14 +104,15 @@ async function updateChromeDraft(cua, agent, plan, report) {
         }
         uploadedRevision = await revision();
         await role("cell", plan.package.version).waitFor(timeout);
-        if (plan.resumeRevision === null && uploadedRevision === before) {
-            // The store can keep the same revision for a repeated upload of identical bytes.
+        // The download URL can retain its number even across version changes.
+        // Always compare current contents, including when resuming without an upload.
+        stage = "package_comparison";
+        {
             const [download] = await Promise.all([
                 p.waitForEvent("download", timeout), link("main.crx").click(timeout),
             ]);
             const archive = await download.path({ timeout: 20000 });
             need(archive, "既存 CRX のダウンロードを確認できません。");
-            stage = "package_comparison";
             need(/^http:\/\/127\.0\.0\.1:\d+\/$/.test(plan.comparisonUrl), "ローカルの CRX 照合を開始できません。");
             const comparison = await browser.tabs.new();
             try {

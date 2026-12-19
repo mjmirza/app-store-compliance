@@ -106,13 +106,13 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
 test("uploads once, saves both locales, and reads the saved draft", async () => {
     const f = fixture();
     await f.execute();
-    assert.deepEqual(f.events, ["upload", "fill:ja", "save", "fill:en", "save", "reload", "deliverable"]);
+    assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "fill:ja", "save", "fill:en", "save", "reload", "deliverable"]);
     assert.deepEqual(f.reports.at(-1), { state: "draft_verified", revision: "4", version: "0.1.0",
         differences: [], submitted: false, published: false });
     f.plan.resumeRevision = "4";
     f.events.length = 0;
     await f.execute();
-    assert.deepEqual(f.events, ["reload", "deliverable"]);
+    assert.deepEqual(f.events, ["download", "compare", "comparison_closed", "reload", "deliverable"]);
 });
 
 test("stops before writing if the item ID differs", async () => {
@@ -152,3 +152,13 @@ test("a same-revision mismatch stops before any draft write", async () => {
     assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "handoff"]);
     assert.equal(f.reports.at(-1).stage, "package_comparison");
 });
+
+for (const resume of [false, true]) {
+    test("rejects mismatched CRX on " + (resume ? "resume" : "changed revision"), async () => {
+        const f = fixture({ mismatch: true });
+        if (resume) f.plan.resumeRevision = "3";
+        await f.execute();
+        assert.deepEqual(f.events, [...(resume ? [] : ["upload"]), "download", "compare", "comparison_closed", "handoff"]);
+        assert.equal(f.reports.at(-1).stage, "package_comparison");
+    });
+}
