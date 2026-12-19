@@ -312,7 +312,8 @@ class RequestTests(unittest.TestCase):
                 "production": {"next": self.step("source")}, "test": {"next": self.step("account")}, "closed": {"next": None}}}}
             launchtower.attach_requests(db, {}, self.RELEASE, state)
             trips = state["workflow"]["journey"]
-            self.assertIn(f"--workspace {folder} fix-plan", trips["production"]["next"]["ask"]["text"])
+            # SQLite names the ledger by its real path, which differs from the temporary folder's name behind a link (macOS).
+            self.assertIn(f"--workspace {Path(folder).resolve()} fix-plan", trips["production"]["next"]["ask"]["text"])
             self.assertIn("Simple Timer の ", trips["production"]["next"]["ask"]["text"])
             self.assertNotIn("ask", trips["test"]["next"])
             memory = sqlite3.connect(":memory:")
