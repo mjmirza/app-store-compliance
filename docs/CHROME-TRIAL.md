@@ -24,3 +24,20 @@ python3 delivery/chrome_rehearsal.py /path/to/repo /path/to/artifacts --minimum-
 ```
 
 npm ci は依存関係の取得にネットワークを使うことがある。test、check、test:browser、test:ux、test:security、test:compat、package の各 npm script を順に実行し、test:compat だけ最低対応版を指定する。実際の版は互換性テスト内で検証すること。進捗は qa.log に残る。ZIP と extension/ が一致し掲載原稿の検査が通ると trial.json ができる。これはローカル検証の結果で、ストアの受付状況は未確認。
+
+## 既存のドラフトを実ストアで更新する
+
+本人がZIPのアップロードと下書き保存を承認しているときに使う。対象は日本語表示のダッシュボードにある、日英の掲載素材が入力済みの未公開ドラフト。以前の ImageCrate では、登録画面が出たアカウントと既存の投稿者を管理するアカウントが別だった。同じ名前で新規登録する前に、登録済みの投稿者のアイテム一覧を確認する。
+
+1. [開発者ダッシュボード](https://chrome.google.com/webstore/devconsole)で投稿者のアイテム一覧を開き、対象投稿者とアイテムの ID を表示されたURLから取得する。アカウント番号 `/u/N/` は選択中のブラウザから取得する。登録画面や本人確認が出たときは本人に操作を戻す。
+2. 試運転で確認したソースとZIPを指定し、次のコマンドを実行する。対象のブラウザタブは1つにしておく。
+
+   ```sh
+   python3 delivery/launchtower.py chrome-draft /path/to/repo /path/to/release.zip --publisher PUBLISHER_ID --item ITEM_ID
+   ```
+
+3. 返ったJSONの `chrome_draft.browser_script` を Codex の `cua_repl` で実行する。これはブラウザツールに渡すスクリプトで、ページの開発者コンソールには貼らない。表示中のアイテムを名前とIDで照合し、パッケージをアップロードしてドラフト CRX のリビジョンと版を確認する。日英の詳しい説明とカテゴリを下書き保存し、ページを開き直して照合する。
+4. 結果が `draft_verified` なら掲載文・カテゴリとパッケージを読み戻し済み。 `draft_saved_with_differences` は保存済みで、既存のプライバシー申告や配布に確認を要する差分が残っている。画像は既存の日英スクリーンショットの枚数を比較する。画像、申告、配布の設定は保持する。宣誓は本人が行う。
+5. 中断時はZIPを直ちに再送しない。先に該当アイテムのパッケージを確認する。同じZIPに対して `package_verified` が出ていれば、そのとき表示されたリビジョンを `--resume-revision` に指定して掲載文と読み戻しから再開できる。結果が不明な場合は、ブラウザのアップロード結果を確認してから再開する。
+
+本人確認・登録・支払い・宣誓のほか、既存アイテムがない場合やダッシュボードの表示が異なる場合は停止する。ブラウザ手順には審査提出・公開の操作がない。公開中のアイテムを更新するには、別の手順と新しい版番号が必要になる。参照したストア公式資料は [既存アイテムの更新](https://developer.chrome.com/docs/webstore/update)。

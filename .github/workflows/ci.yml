@@ -60,6 +60,9 @@ jobs:
       - name: Release audit test
         run: bash scripts/release-audit-test.sh
 
+      - name: Chrome Web Store draft browser workflow
+        run: node --test delivery/test_chrome_draft_browser.cjs
+
       - name: Shared delivery workflow
         run: python3 -m unittest discover -s delivery
 

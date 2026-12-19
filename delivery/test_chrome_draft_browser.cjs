@@ -1,0 +1,114 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const source = fs.readFileSync(path.join(__dirname, "chrome_draft_browser.js"), "utf8");
+const run = new Function("return (" + source + ")")();
+
+const publisher = "00000000-0000-0000-0000-000000000000";
+const item = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const root = "https://chrome.google.com/u/2/webstore/devconsole/" + publisher;
+const edit = root + "/" + item + "/edit";
+const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
+
+function fixture({ target = edit, wrongId = false, rejectUpload = false } = {}) {
+    let url = target;
+    let revision = "3";
+    let locale = "ja";
+    let category = "ツール";
+    let dirty = false;
+    let saved = false;
+    const descriptions = { ja: "旧", en: "Old" };
+    const events = [];
+    const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
+    const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", ステータス: "/status" };
+    const plan = { publisher, item, resumeRevision: null, package: { archive: "/tmp/app.zip", version: "0.1.0" },
+        listing: { ja: { name: "Test", summary: "概要", description: "新", screenshots: [1] },
+            en: { name: "Test", summary: "Summary", description: "New", screenshots: [1] } },
+        privacy: { purpose: "用途", policy: "https://example.com/privacy", justifications: {}, selected: ["Web history", "Website content"] } };
+
+    const locator = (kind, name) => ({
+        filter: () => locator(kind, name),
+        and: (other) => other,
+        first: () => locator(kind, name),
+        count: async () => 1,
+        waitFor: async () => {
+            if (name === "ストアの掲載情報" && rejectUpload && url.endsWith("/package")) throw Error("upload rejected");
+            if (name === "アイテムが保存されました。") assert.ok(saved);
+        },
+        innerText: async () => kind === "combobox" ? (name === "カテゴリ" ? category : labels[locale === "ja" ? 0 : 1]) : "ドラフト " + item,
+        getAttribute: async () => name === "main.crx"
+            ? "/webstore/download/" + item + "/revision/__DRAFT/package/main/crx/" + revision
+            : wrongId ? edit.replace(item, "b".repeat(32)) : edit,
+        isEnabled: async () => dirty,
+        evaluate: async (fn) => fn({ value: kind === "label" ? (String(name).includes("単一") ? "用途" : "https://example.com/privacy") : descriptions[locale],
+            checked: labelsChecked.has(name) }),
+        evaluateAll: async (fn) => fn([{ checked: true }, { checked: true }, { checked: true }]),
+        fill: async (value) => { descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
+        click: async () => {
+            if (kind === "link") url = typeof name === "string" && name in pageNames ? edit + pageNames[name] : edit;
+            if (kind === "option" && labels.includes(name)) locale = name === labels[0] ? "ja" : "en";
+            if (kind === "option" && name === "アート＆デザイン") { category = name; dirty = true; }
+            if (kind === "button") {
+                assert.ok(["新しいパッケージをアップロード", "ファイルを選択", "下書きとして保存する"].includes(name));
+                if (name === "下書きとして保存する") { events.push("save"); saved = true; dirty = false; }
+            }
+        },
+    });
+    const tab = {
+        url: async () => url,
+        goto: async (next) => { url = next; },
+        reload: async () => events.push("reload"),
+        markDeliverable: async () => events.push("deliverable"),
+        markHandoff: async () => events.push("handoff"),
+        requestUserTakeover: async (reason) => events.push(reason),
+        playwright: {
+            getByRole: (kind, { name } = {}) => locator(kind, name),
+            getByText: (name) => locator("text", name),
+            getByLabel: (name) => locator("label", name),
+            domSnapshot: async () => 'option "すべての地域" [selected]',
+            waitForEvent: async () => ({ setFiles: async (files) => {
+                assert.deepEqual(files, ["/tmp/app.zip"]);
+                events.push("upload");
+                if (!rejectUpload) { revision = "4"; url = edit; }
+            } }),
+        },
+    };
+    const reports = [];
+    const cua = { getBrowser: async () => ({ tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab } }) };
+    const execute = () => run(cua, { documentation: { get: async () => "" } }, plan, (result) => reports.push(result));
+    return { events, reports, plan, execute };
+}
+
+test("uploads once, saves both locales, and reads the saved draft", async () => {
+    const f = fixture();
+    await f.execute();
+    assert.deepEqual(f.events, ["upload", "fill:ja", "save", "fill:en", "save", "reload", "deliverable"]);
+    assert.deepEqual(f.reports.at(-1), { state: "draft_verified", revision: "4", version: "0.1.0",
+        differences: [], submitted: false, published: false });
+    f.plan.resumeRevision = "4";
+    f.events.length = 0;
+    await f.execute();
+    assert.deepEqual(f.events, ["reload", "deliverable"]);
+});
+
+test("stops before writing if the item ID differs", async () => {
+    const f = fixture({ wrongId: true });
+    await f.execute();
+    assert.deepEqual(f.events, ["handoff"]);
+    assert.equal(f.reports.at(-1).stage, "account");
+});
+
+test("does not save or retry after an indeterminate upload", async () => {
+    const f = fixture({ rejectUpload: true });
+    await f.execute();
+    assert.deepEqual(f.events, ["upload", "handoff"]);
+    assert.equal(f.reports.at(-1).stage, "upload");
+});
+
+test("developer registration requires the owner", async () => {
+    const f = fixture({ target: "https://chrome.google.com/webstore/devconsole/register" });
+    await f.execute();
+    assert.deepEqual(f.events, ["handoff", "other"]);
+    assert.equal(f.reports.at(-1).state, "owner_action");
+});
