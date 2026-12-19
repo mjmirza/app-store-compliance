@@ -1379,7 +1379,10 @@ def go_run(folder, db, args, profile):
     targets = [profile["targets"][release["platform"]] for release in unbuilt]
     mac = apple_signing.checks({release["platform"] for release in unbuilt},
                                next((target["team_id"] for target in targets if target.get("team_id")), None),
-                               ask_apple=any(apple_signing.automatic(target.get("export_options")) for target in targets)) if unbuilt else []
+                               ask_apple=any(apple_signing.automatic(target.get("export_options")) for target in targets),
+                               bundles={release["platform"]: target.get("bundle") for release, target in zip(unbuilt, targets)
+                                        if target["build_method"] == "xcode" and apple_signing.automatic(target.get("export_options"))}
+                               ) if unbuilt else []
     waiting = {release["id"]: apple_signing.steps(mac, release["platform"]) for release in unbuilt}
     rows, done, warnings, held, built = [], [], [], False, {}
     for release in releases:
