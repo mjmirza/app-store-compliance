@@ -182,6 +182,11 @@ struct DeliveryCommandTextChecks {
         expect(report.summary.contains("止まった作業") && report.summary.contains("ビルドできません"), "go: a stopped step is named")
         expect(report.summary.contains("あなたの作業 1件: 契約") && report.summary.contains("AIエージェントの作業 1件: 紹介文"),
                "go: what is left is divided by who does it")
+        let setup = try JSONDecoder().decode(GoReport.self, from: Data(#"""
+        {"left":{"person":[{"code":"mac_setup","title":"証明書","why":"署名に使います。","do":"＋から選ぶ。","optional":false}]}}
+        """#.utf8))
+        expect(setup.summary.contains("先に用意するもの: 証明書\n署名に使います。\n手順: ＋から選ぶ。"),
+               "go: what signing needs is explained with its steps")
         expect(!report.summary.contains("任意") && !report.summary.contains("ストアの処理待ち"), "go: optional and empty groups are left out")
 
         expect(StoreWatch.notice(app: "A", version: "1", before: "審査中", after: "公開済み") == "A 1: 公開済み", "watch: a change is told")

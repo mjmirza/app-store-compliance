@@ -9,6 +9,7 @@ import subprocess
 import sys
 from xml.parsers.expat import ExpatError
 
+import apple_signing
 import appleauth
 import envnames
 from builds import BUILD_FREE_BYTES, disk_for, memory_problem, run, running_build_problem, temporary_path
@@ -466,6 +467,12 @@ def tool_checks(platforms, target=None, targets=None, repo=None):
         else:
             checks.append(tool_row("xcode", "Xcode", "blocked", "このマシンはMacではないため、iOS/macOSのビルドと署名はできません。",
                                    found=False, next_step="Macを接続してください（Claude Codeの「Macを接続」、またはMacで直接実行）。"))
+        for item in apple_signing.checks(platforms, target.get("team_id"), ask_apple=False):
+            ready = item["state"] == "ok"
+            checks.append(tool_row(item["name"] + "_certificate", item["title"], "pass" if ready else "blocked" if item["state"] == "missing" else "pending",
+                                   "このMacにあります。" if ready else
+                                   ("このMacにありません。" if item["state"] == "missing" else "このMacの証明書を読み取れません。") + item["what"],
+                                   found=ready, next_step="" if ready else item["next"]))
         credentials = bool(appleauth.env_credentials() or appleauth.find_key(target.get("transporter_key_id")))
         checks.append(tool_row(
             "apple_key", "App Store Connect APIキー", "pass" if credentials else "pending",

@@ -49,6 +49,9 @@ struct GoReport: Decodable, Sendable {
     struct Item: Decodable, Sendable {
         let title: String
         let optional: Bool?
+        let code: String?
+        let why: String?
+        let `do`: String?
     }
 
     struct Release: Decodable, Sendable {
@@ -81,6 +84,11 @@ struct GoReport: Decodable, Sendable {
         let reasons = stopped.filter { seen.insert($0).inserted }
         lines.append(reasons.isEmpty ? "自動でできるところまで進めました。" : "自動で進めましたが、途中で止まった作業があります。")
         lines += reasons.prefix(3).map { "・" + $0 }
+        // ビルドの前に本人が用意するもの（サインイン・証明書）は、何なのかと手順まで出す。
+        for item in left?["person"] ?? [] where item.code == "mac_setup" {
+            lines.append("先に用意するもの: \(item.title)")
+            lines += [item.why, item.do.map { "手順: " + $0 }].compactMap { $0 }
+        }
         if let build_held { lines.append(build_held) }
         for (side, label) in [("person", "あなたの作業"), ("agent", "AIエージェントの作業"), ("store", "ストアの処理待ち")] {
             let titles = (left?[side] ?? []).filter { $0.optional != true }.map(\.title)
