@@ -11,7 +11,7 @@ const root = "https://chrome.google.com/u/2/webstore/devconsole/" + publisher;
 const edit = root + "/" + item + "/edit";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRevision = false } = {}) {
+function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -22,7 +22,7 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
     const events = [];
     const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
     const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", ステータス: "/status" };
-    const plan = { publisher, item, resumeRevision: null, package: { archive: "/tmp/app.zip", version: "0.1.0" },
+    const plan = { publisher, item, resumeRevision: null, comparisonUrl: "http://127.0.0.1:50505/", package: { archive: "/tmp/app.zip", version: "0.1.0" },
         listing: { ja: { name: "Test", summary: "概要", description: "新", screenshots: [1] },
             en: { name: "Test", summary: "Summary", description: "New", screenshots: [1] } },
         privacy: { purpose: "用途", policy: "https://example.com/privacy", justifications: {}, selected: ["Web history", "Website content"] } };
@@ -77,7 +77,28 @@ function fixture({ target = edit, wrongId = false, rejectUpload = false, sameRev
         },
     };
     const reports = [];
-    const cua = { getBrowser: async () => ({ tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab } }) };
+    const comparison = {
+        goto: async (url) => assert.equal(url, plan.comparisonUrl),
+        url: async () => plan.comparisonUrl,
+        close: async () => events.push("comparison_closed"),
+        playwright: {
+            locator: (selector) => ({ click: async () => assert.equal(selector, 'input[type="file"]') }),
+            waitForEvent: async (event) => {
+                assert.equal(event, "filechooser");
+                return { setFiles: async (files) => assert.deepEqual(files, ["/tmp/draft.crx"]) };
+            },
+            getByRole: (role, { name } = {}) => {
+                if (role === "status") return { innerText: async () => mismatch ? "Package comparison failed" : "Package matched" };
+                assert.equal(role, "button");
+                assert.equal(name, "Compare package");
+                return { click: async () => events.push("compare") };
+            },
+            getByText: () => ({ waitFor: async () => {} }),
+        },
+    };
+    const cua = { getBrowser: async () => ({
+        tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab, new: async () => comparison },
+    }) };
     const execute = () => run(cua, { documentation: { get: async () => "" } }, plan, (result) => reports.push(result));
     return { events, reports, plan, execute };
 }
@@ -116,9 +137,18 @@ test("developer registration requires the owner", async () => {
 });
 
 
-test("downloads the current CRX and defers writes when the revision stays the same", async () => {
+test("same revision verifies the CRX and completes in one browser invocation", async () => {
     const f = fixture({ sameRevision: true });
     await f.execute();
-    assert.deepEqual(f.events, ["upload", "download", "handoff"]);
-    assert.deepEqual(f.reports.at(-1), { state: "package_comparison_required", revision: "3", archive: "/tmp/draft.crx" });
+    assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "fill:ja", "save",
+        "fill:en", "save", "reload", "deliverable"]);
+    assert.deepEqual(f.reports.at(-1), { state: "draft_verified", revision: "3", version: "0.1.0",
+        differences: [], submitted: false, published: false });
+});
+
+test("a same-revision mismatch stops before any draft write", async () => {
+    const f = fixture({ sameRevision: true, mismatch: true });
+    await f.execute();
+    assert.deepEqual(f.events, ["upload", "download", "compare", "comparison_closed", "handoff"]);
+    assert.equal(f.reports.at(-1).stage, "package_comparison");
 });
