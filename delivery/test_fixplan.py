@@ -60,6 +60,49 @@ class FixPlanTests(unittest.TestCase):
         self.assertIn("android/key.properties", found["file"])
         self.assertNotIn("SECRETVALUE", repr(proposals(self.repo)))
 
+    def xcode(self, settings, plist="<plist><dict></dict></plist>", swift="import SwiftUI"):
+        """An Xcode project with one app target, whose two configurations carry `settings`."""
+        repo = Path(self.repo).parent / "native"
+        blocks = "".join(f"\t\tC{number} = {{\n\t\t\tisa = XCBuildConfiguration;\n\t\t\tbuildSettings = {{\n"
+                         f"\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = com.example.app;\n{lines}\t\t\t}};\n\t\t}};\n"
+                         for number, lines in enumerate(settings))
+        for path, text in {"App.xcodeproj/project.pbxproj": blocks, "App/Info.plist": plist, "App/App.swift": swift,
+                           "AppTests/Policy.swift": "let privacyPolicy = 1"}.items():
+            (repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (repo / path).write_text(text)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        return repo, {item["code"]: item for item in proposals(repo)}
+
+    GENERATED = "\t\t\t\tGENERATE_INFOPLIST_FILE = YES;\n"
+    EXEMPT = "\t\t\t\tINFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;\n"
+
+    def test_an_xcode_project_gets_its_own_proposals_and_no_android_ones(self):
+        repo, found = self.xcode([self.GENERATED, self.GENERATED])
+        self.assertEqual({"APPLE-EXPORT-COMPLIANCE-MISSING", "APPLE-5.1.1-MISSING-PRIVACY-POLICY", "APPLE-PRIVACY-NUTRITION-LABELS"}, set(found))
+        for item in found.values():
+            self.assertEqual("needed", item["state"])
+            self.assertTrue(item["owner_decision"])
+        self.assertEqual("App.xcodeproj/project.pbxproj", found["APPLE-EXPORT-COMPLIANCE-MISSING"]["file"])
+        self.assertIn("INFOPLIST_KEY_", found["APPLE-EXPORT-COMPLIANCE-MISSING"]["change"])
+        before = tree_hash(repo)
+        proposals(repo)
+        self.assertEqual(before, tree_hash(repo))
+
+    def test_an_xcode_key_counts_only_when_every_configuration_has_it(self):
+        half = self.xcode([self.GENERATED + self.EXEMPT, self.GENERATED])[1]
+        self.assertEqual("needed", half["APPLE-EXPORT-COMPLIANCE-MISSING"]["state"])
+        repo = self.xcode([self.GENERATED + self.EXEMPT] * 2, swift="let privacyPolicyURL = 1")[0]
+        (repo / "App/PrivacyInfo.xcprivacy").write_text("<key>NSPrivacyCollectedDataTypes</key><array/>")
+        self.assertEqual({"ok"}, {item["state"] for item in proposals(repo)})
+
+    def test_an_info_plist_xcode_does_not_generate_is_the_file_to_change(self):
+        named = "\t\t\t\tINFOPLIST_FILE = App/Info.plist;\n"
+        found = self.xcode([named, named])[1]["APPLE-EXPORT-COMPLIANCE-MISSING"]
+        self.assertEqual(("needed", "App/Info.plist"), (found["state"], found["file"]))
+        self.assertIn("<false/>", found["change"])
+        found = self.xcode([named, named], plist="<key>ITSAppUsesNonExemptEncryption</key><false/>")[1]
+        self.assertEqual("ok", found["APPLE-EXPORT-COMPLIANCE-MISSING"]["state"])
+
     def test_cli_needs_exactly_one_target(self):
         with tempfile.TemporaryDirectory() as folder, database(Path(folder)) as db:
             for kwargs in ({"id": None, "repo": None}, {"id": "x", "repo": self.repo}):
