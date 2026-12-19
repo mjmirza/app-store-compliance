@@ -346,7 +346,8 @@ def clean(key, value, values=None):
         chosen = sorted({part for part in re.split(r"[\s,、]+", value.lower()) if part})
         waiting = [label for code, label in WAITING.items() if code in chosen]
         if waiting:
-            raise ValueError(f"{'・'.join(waiting)}は準備中のため、まだ選べません。{PLATFORM_CHOICE}")
+            hint = " ローカル試運転は chrome-trial を使えます。" if "chrome_web_store" in chosen else ""
+            raise ValueError(f"{'・'.join(waiting)}は準備中のため、まだ選べません。{PLATFORM_CHOICE}{hint}")
         if not chosen or set(chosen) - set(PLATFORMS):
             raise ValueError(PLATFORM_CHOICE)
         value = ",".join(chosen)
