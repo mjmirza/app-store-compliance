@@ -41,6 +41,8 @@ struct Journey: Decodable, Sendable {
         let device: String?
         let category: String?
         let command: [String]?
+        /// AIアシスタントに頼める作業なら、貼る文面と開くフォルダ。古い出力にはない。
+        let ask: SimpleStatus.Ask?
 
         /// 工程一覧にない一手（テストの前提確認など）も、同じ形で中央に出せるようにする。
         var step: HandoffStep {

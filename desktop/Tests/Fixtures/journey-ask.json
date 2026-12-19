@@ -1,0 +1,61 @@
+{
+ "stages": [
+  {
+   "key": "setup",
+   "title": "アプリの登録",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "preflight",
+   "title": "始める前の確認",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "prepare",
+   "title": "積み込み（点検と素材）",
+   "state": "current",
+   "owner": "ai"
+  },
+  {
+   "key": "build",
+   "title": "ビルド",
+   "state": "upcoming",
+   "owner": "ai"
+  },
+  {
+   "key": "test",
+   "title": "テスト",
+   "state": "upcoming",
+   "owner": "tester"
+  },
+  {
+   "key": "review",
+   "title": "発射判定（ストアの審査）",
+   "state": "upcoming",
+   "owner": "store"
+  },
+  {
+   "key": "publish",
+   "title": "公開",
+   "state": "upcoming",
+   "owner": "owner"
+  }
+ ],
+ "current": "prepare",
+ "turn": "owner",
+ "next": {
+  "code": "metadata",
+  "title": "掲載原稿",
+  "owner": "operator",
+  "state": "blocked",
+  "reason": "ストアの紹介文に、直す指摘が残っています。",
+  "resume_when": "指摘を直すと、点検をやり直せます。",
+  "category": "operator_action",
+  "ask": {
+   "text": "見本アプリ の App Store（iOS）向けの紹介文を、Launch Tower の手順で用意してください。\n\nバージョン: 1.0.12（ビルド 108）\n対象の工程: 掲載原稿",
+   "folder": "/tmp/launchtower-ui-check/listing"
+  }
+ }
+}

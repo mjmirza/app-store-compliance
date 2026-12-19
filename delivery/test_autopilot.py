@@ -224,5 +224,105 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual("APPLE-EXPORT-COMPLIANCE-MISSING not set", autopilot.short("source", text))
 
 
+class RequestTests(unittest.TestCase):
+    """What the Mac app hands to an AI assistant for the next step: a text to paste and a folder to open."""
+    RELEASE = {"id": "timer/ios/1.0/3/production", "app": "timer", "platform": "ios", "version": "1.0", "build": "3"}
+    FINDING = "== Guard ==\n  [HIGH]     APPLE-EXPORT-COMPLIANCE-MISSING  not set\n      fix. x\n"
+
+    def step(self, code, state="blocked", owner="operator", reason=None):
+        return {"code": code, "title": code, "owner": owner, "state": state, "reason": reason or self.FINDING, "resume_when": "確認する"}
+
+    def test_a_finding_becomes_a_text_with_the_commands_of_this_engine_and_ledger(self):
+        with tempfile.TemporaryDirectory() as folder:
+            found = autopilot.request(self.step("source"), self.RELEASE, {}, "Simple Timer", folder, Path(folder, "w s"))
+        self.assertEqual(folder, found["folder"])
+        tool = f"python3 {Path(autopilot.__file__).resolve().with_name('launchtower.py')} --workspace '{folder}/w s' "
+        lines = found["text"].splitlines()
+        self.assertEqual("Simple Timer の App Store（iOS）向けのソースコードの指摘を、Launch Tower の手順で直してください。", lines[0])
+        self.assertIn("バージョン: 1.0（ビルド 3）", lines)
+        self.assertIn("止まっている理由: APPLE-EXPORT-COMPLIANCE-MISSING not set", lines)
+        self.assertIn("進め方: " + autopilot.HOW["source"][1], lines)
+        self.assertIn(tool + "fix-plan timer/ios/1.0/3/production", lines)
+        self.assertIn(tool + "go timer --no-build", lines)
+        self.assertEqual(["- " + rule for rule in autopilot.REQUEST_RULES], lines[-len(autopilot.REQUEST_RULES):])
+        self.assertNotIn("--to-store", found["text"])
+
+    def test_only_work_the_audits_settle_is_handed_over(self):
+        self.assertEqual({"source", "build_preflight", "metadata", "screenshots"}, set(autopilot.ASKED))
+        self.assertLessEqual(set(autopilot.ASKED), set(autopilot.HOW))
+        for code in ("account", "artifact", "public_pages", "review_feedback", "listing_copy", "approval"):
+            with self.subTest(code=code):
+                self.assertIsNone(autopilot.request(self.step(code), self.RELEASE, {"listing_copy": "draft"}, "T"))
+
+    def test_an_audit_that_has_not_run_or_has_passed_is_not_handed_over(self):
+        for state in ("waiting", "ready", "complete"):
+            with self.subTest(state=state):
+                self.assertIsNone(autopilot.request(self.step("source", state), self.RELEASE, {}, "T"))
+        # Pictures that are not there yet are work, not a finding.
+        self.assertIn("text", autopilot.request(self.step("screenshots", "waiting", reason="画像がありません"), self.RELEASE, {}, "T"))
+        self.assertIsNone(autopilot.request(self.step("screenshots", "complete"), self.RELEASE, {}, "T"))
+
+    def test_the_persons_own_step_is_not_handed_over(self):
+        self.assertIsNone(autopilot.request(self.step("source", owner="owner"), self.RELEASE, {}, "T"))
+        unsigned = self.step("artifact", reason=autopilot.UNSIGNED + "。")
+        self.assertIsNone(autopilot.request(unsigned, self.RELEASE, {}, "T"))
+
+    def test_the_listing_request_names_the_folder_the_languages_and_the_rules(self):
+        with tempfile.TemporaryDirectory() as folder:
+            listing, pack = Path(folder, "listing"), Path(folder, "pack")
+            listing.mkdir()
+            release = {**self.RELEASE, "platform": "android", "metadata": str(listing), "pack": str(pack)}
+            target = {"locales": ["ja-JP", "en-US"], "listing_copy": "draft", "listing_tone": "polite"}
+            found = autopilot.request(self.step("metadata"), release, target, "T", folder)
+            lines = found["text"].splitlines()
+            self.assertEqual(str(listing), found["folder"])
+            self.assertEqual("T の Google Play向けの紹介文を、Launch Tower の手順で用意してください。", lines[0])
+            self.assertIn(f"紹介文のフォルダ: {listing}", lines)
+            self.assertIn("掲載する言語: ja-JP、en-US", lines)
+            self.assertIn("文体: 丁寧", lines)
+            for rule in guide.listing_copy.RULES:
+                self.assertIn(rule, found["text"])
+            # Without a workspace the commands use the default one, and a step with no command names only the check.
+            self.assertIn(f"python3 {Path(autopilot.__file__).resolve().with_name('launchtower.py')} go timer --no-build", lines)
+            self.assertNotIn("使うコマンド:", lines)
+            # A folder that is not there is not offered.
+            shots = autopilot.request(self.step("screenshots", "waiting"), release, target, "T", folder)
+            self.assertNotIn("folder", shots)
+            self.assertIn("device-capture --help", shots["text"])
+            # The person who writes the listing gets the folder and no text.
+            self.assertEqual({"folder": str(listing)}, autopilot.request(self.step("metadata"), release, {**target, "listing_copy": "self"}, "T"))
+            self.assertIsNone(autopilot.request(self.step("metadata"), {**release, "metadata": str(pack)}, {"listing_copy": "self"}, "T"))
+
+    def test_the_first_line_uses_the_words_of_the_mac_app(self):
+        # The Mac app shows the first line of the text under its own title for the step, so both name the work alike.
+        screen = Path(autopilot.__file__).resolve().parent.parent.joinpath("desktop", "Sources", "SimpleStatus.swift").read_text(encoding="utf-8")
+        self.assertEqual(set(autopilot.ASKED), set(autopilot.LEAD))
+        for code, (what, verb) in autopilot.LEAD.items():
+            with self.subTest(code=code):
+                self.assertIn(f'case "{code}": AskWords(title: "{what}を', screen)
+                first = autopilot.request(self.step(code), self.RELEASE, {}, "T")["text"].splitlines()[0]
+                self.assertEqual(f"T の App Store（iOS）向けの{what}を、Launch Tower の手順で{verb}ください。", first)
+
+    def test_the_view_puts_the_request_on_the_next_step_only(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            db = sqlite3.connect(Path(folder, "delivery.sqlite3"))
+            self.addCleanup(db.close)
+            state = {"app": "Simple Timer", "repo": folder, "workflow": {"journey": {
+                "production": {"next": self.step("source")}, "test": {"next": self.step("account")}, "closed": {"next": None}}}}
+            launchtower.attach_requests(db, {}, self.RELEASE, state)
+            trips = state["workflow"]["journey"]
+            self.assertIn(f"--workspace {folder} fix-plan", trips["production"]["next"]["ask"]["text"])
+            self.assertIn("Simple Timer の ", trips["production"]["next"]["ask"]["text"])
+            self.assertNotIn("ask", trips["test"]["next"])
+            memory = sqlite3.connect(":memory:")
+            self.addCleanup(memory.close)
+            bare = {"workflow": {"journey": {"production": {"next": self.step("source")}}}}
+            launchtower.attach_requests(memory, {}, self.RELEASE, bare)
+            text = bare["workflow"]["journey"]["production"]["next"]["ask"]["text"]
+            self.assertNotIn("--workspace", text)
+            self.assertIn("timer の ", text)
+
+
 if __name__ == "__main__":
     unittest.main()

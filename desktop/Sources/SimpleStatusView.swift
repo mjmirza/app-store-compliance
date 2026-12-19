@@ -67,6 +67,16 @@ struct SimpleStatusView<Action: View>: View {
                 if let detail = display.detail {
                     Text(detail).foregroundStyle(Color.subtle).multilineTextAlignment(.center).lineLimit(3)
                 }
+                if let quote = display.quote {
+                    // コピーされる文面の1行目。画面の言葉と区別するため、ガラスの面に乗せる。
+                    Text(quote).font(.callout).lineLimit(3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 14)
+                        .readingGlass(radius: 16)
+                        .accessibilityLabel("頼む文面: \(quote)")
+                        .launchTowerCheckID("simple-quote")
+                }
                 controls.padding(.top, 6)
                 if let note = display.note {
                     Text(note).font(.callout).foregroundStyle(Color.subtle).multilineTextAlignment(.center).lineLimit(3)

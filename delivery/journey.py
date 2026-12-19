@@ -31,6 +31,9 @@ INTAKE = {"code": "intake", "title": "最初の質問に答える", "owner": "ow
           "reason": "開始時の確認リストがまだ保存されていません。", "resume_when": "最初の質問に答えて保存する。"}
 # 画面が「次にすること」をこの一手だけで描けるよう、工程の中身も渡す。
 NEXT_FIELDS = ("code", "title", "owner", "state", "reason", "resume_when", "device", "category", "command")
+# 画面に直す手段がなく、AIアシスタントに貼る文面を次の一手に添える工程（autopilot.request）。どれも、go がやり直す監査で
+# 片づく。公開の記録や本人の回答で片づく工程（ポリシーのページ、差し戻しへの対応）は入れない。
+ASKED = ("source", "build_preflight", "metadata", "screenshots")
 
 
 def stage_of(phase, item):

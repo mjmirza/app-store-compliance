@@ -17,6 +17,7 @@ struct SimpleStatusChecks {
         checkTurnAndWaiting()
         checkDone()
         checkLastResult()
+        try checkAsk()
         try checkScreenSources()
 
         if failures > 0 {
@@ -27,15 +28,18 @@ struct SimpleStatusChecks {
     }
 
     static func step(_ title: String = "ビルドを作る", state: String = "ready", category: String? = "runnable",
-                     reason: String = "ビルドがまだありません。", resumeWhen: String = "ビルドを作って記録する。") -> SimpleStatus.Step {
-        SimpleStatus.Step(title: title, state: state, category: category, reason: reason, resumeWhen: resumeWhen)
+                     reason: String = "ビルドがまだありません。", resumeWhen: String = "ビルドを作って記録する。",
+                     code: String = "artifact", ask: SimpleStatus.Ask? = nil) -> SimpleStatus.Step {
+        SimpleStatus.Step(title: title, state: state, category: category, reason: reason, resumeWhen: resumeWhen,
+                          code: code, ask: ask)
     }
 
     static func display(release: String = android, busy: Bool = false, running: [String]? = nil, askIntake: Bool = false,
                         step: SimpleStatus.Step? = step(), fallback: String? = nil, launched: Bool = false,
-                        phase: String? = "test", last: SimpleStatus.Last = .none) -> SimpleStatus.Display {
+                        phase: String? = "test", last: SimpleStatus.Last = .none,
+                        handed: SimpleStatus.Handed? = nil) -> SimpleStatus.Display {
         SimpleStatus.display(release: release, busy: busy, running: running, askIntake: askIntake, step: step,
-                             fallback: fallback, launched: launched, phase: phase, last: last)
+                             fallback: fallback, launched: launched, phase: phase, last: last, handed: handed)
     }
 
     /// 作業中の言葉は短い「〜中」。配信エンジンのコマンド名や引数は出さない。
@@ -165,6 +169,92 @@ struct SimpleStatusChecks {
         expect(doneNote.kind == .done && doneNote.note == "公開を確認しました", "last: a finished version keeps the note")
     }
 
+    /// AIアシスタントに頼める作業。最初は頼むか自分でやるかを選び、どちらかを押した後は「できた」が主ボタンになる。
+    static func checkAsk() throws {
+        func labels(_ buttons: [SimpleStatus.AskButton]) -> [String] {
+            buttons.map { "\($0.action.rawValue):\($0.label):\($0.main ? "main" : "quiet")" }
+        }
+        let both = SimpleStatus.Ask(text: "頼む文面\n\n対象の工程: 掲載原稿", folder: "/tmp/listing")
+        let listing = step("ストアの紹介文", state: "blocked", category: "operator_action", reason: "== 点検 ==\n[HIGH] X",
+                           resumeWhen: "紹介文の根拠を確認する。", code: "metadata", ask: both)
+        expect(display(step: listing) == SimpleStatus.Display(kind: .turn, title: "紹介文を用意する", detail: SimpleStatus.askDetail,
+                                                              attention: nil, note: nil, locked: false, quote: "頼む文面"),
+               "ask: the work, in the screen's words, with the first line of what is copied and not the audit's raw line")
+        expect(labels(SimpleStatus.askButtons(both, code: "metadata", title: "ストアの紹介文", handed: nil))
+               == ["copy:頼む文面をコピー:main", "open:自分で書く:quiet"], "ask: copy the request, or do it yourself")
+
+        let copied = display(step: listing, handed: .copied)
+        expect(copied.note == SimpleStatus.copiedNote && copied.attention == nil, "ask: copying is answered at once")
+        expect(labels(SimpleStatus.askButtons(both, code: "metadata", title: "ストアの紹介文", handed: .copied))
+               == ["done:紹介文ができた:main", "copy:もう一度コピー:quiet"], "ask: after copying, done is the main button")
+        let opened = display(step: listing, handed: .opened)
+        expect(opened.note == SimpleStatus.openedNote, "ask: opening the folder is answered at once")
+        expect(labels(SimpleStatus.askButtons(both, code: "metadata", title: "ストアの紹介文", handed: .opened))
+               == ["done:紹介文ができた:main", "open:もう一度開く:quiet"], "ask: after opening, done is the main button")
+
+        // 文面だけ、フォルダだけ。紹介文を自分で書くと決めている人には、文面が付かない。
+        let textOnly = SimpleStatus.Ask(text: "頼む文面", folder: nil)
+        expect(display(step: step("ソースコードのチェック", state: "blocked", code: "source", ask: textOnly)).quote == "頼む文面",
+               "ask: a request of one line is quoted whole")
+        expect(display().quote == nil, "ask: a step with no request quotes nothing")
+        expect(labels(SimpleStatus.askButtons(textOnly, code: "source", title: "ソースコードのチェック", handed: nil))
+               == ["copy:頼む文面をコピー:main"], "ask: without a folder there is only the request")
+        expect(labels(SimpleStatus.askButtons(textOnly, code: "source", title: "ソースコードのチェック", handed: .opened))
+               == ["copy:頼む文面をコピー:main"], "ask: a folder that was never offered was not opened")
+        let folderOnly = SimpleStatus.Ask(text: nil, folder: "/tmp/listing")
+        let own = display(step: step("ストアの紹介文", state: "blocked", category: "operator_action", code: "metadata", ask: folderOnly))
+        expect(own.title == "紹介文を用意する" && own.detail == nil && own.quote == nil,
+               "ask: the person who writes the text is not told to ask an assistant")
+        expect(labels(SimpleStatus.askButtons(folderOnly, code: "metadata", title: "ストアの紹介文", handed: nil))
+               == ["open:フォルダを開く:main"], "ask: the folder is the main button for the person who writes")
+        expect(labels(SimpleStatus.askButtons(folderOnly, code: "metadata", title: "ストアの紹介文", handed: .copied))
+               == ["open:フォルダを開く:main"], "ask: nothing was copied when there is no request")
+        expect(labels(SimpleStatus.askButtons(folderOnly, code: "metadata", title: "ストアの紹介文", handed: .opened))
+               == ["done:紹介文ができた:main", "open:もう一度開く:quiet"], "ask: the person who writes also says when it is done")
+
+        // 中身のない ask は、頼める作業として扱わない。
+        let empty = display(step: step("ストアの紹介文", state: "blocked", category: "operator_action", reason: "指摘があります。",
+                                       code: "metadata", ask: SimpleStatus.Ask(text: nil, folder: nil)))
+        expect(empty.title == "ストアの紹介文" && empty.attention == "指摘があります。", "ask: an empty request changes nothing")
+        expect(SimpleStatus.askButtons(SimpleStatus.Ask(text: nil, folder: nil), code: "metadata", title: "x", handed: nil).isEmpty,
+               "ask: an empty request has no button")
+
+        // 直前の失敗、ほかのアプリの作業中。
+        let failed = display(step: listing, last: SimpleStatus.Last(message: "点検に失敗しました。", failed: true), handed: .copied)
+        expect(failed.attention == "点検に失敗しました。" && failed.note == SimpleStatus.copiedNote, "ask: a failure is still the reason")
+        let result = display(step: listing, last: SimpleStatus.Last(message: "自動でできるところまで進めました。", failed: false))
+        expect(result.note == "自動でできるところまで進めました。", "ask: the last result stays a quiet note until a button is pressed")
+        let locked = display(busy: true, running: ["go", "other"], step: listing, handed: .copied)
+        expect(locked.locked && locked.note == SimpleStatus.lockedNote && locked.title == "紹介文を用意する", "ask: locked by another app's work")
+        let working = display(busy: true, running: ["go", "fixture"], step: listing, handed: .copied)
+        expect(working.kind == .working && working.title == "点検とビルド中" && working.note == nil, "ask: after done, only the working word")
+
+        // 言葉は作業ごと。知らない作業は配信エンジンの題名のまま出す。コマンドの文字は出さない。
+        let words = ["source": ["ソースコードの指摘を直す", "指摘を直した", "自分で直す"],
+                     "build_preflight": ["配布設定の指摘を直す", "指摘を直した", "自分で直す"],
+                     "metadata": ["紹介文を用意する", "紹介文ができた", "自分で書く"],
+                     "screenshots": ["掲載画像を用意する", "画像ができた", "自分で用意する"],
+                     "something_new": ["新しい作業", "できた", "自分でやる"]]
+        for (code, expected) in words {
+            let found = SimpleStatus.askWords(code, title: "新しい作業")
+            expect([found.title, found.done, found.own] == expected, "ask: words for \(code)")
+            for handed in [nil, SimpleStatus.Handed.copied, .opened] {
+                for button in SimpleStatus.askButtons(both, code: code, title: "新しい作業", handed: handed) {
+                    expect(!button.label.contains("go") && !button.label.contains("--") && !button.label.contains("/"),
+                           "ask: \(code) shows no command text (\(button.label))")
+                }
+            }
+        }
+
+        // 配信エンジンの出力の形。
+        let decoder = JSONDecoder()
+        let full = try decoder.decode(SimpleStatus.Ask.self,
+                                      from: Data(#"{"text":"頼む文面\n\n対象の工程: 掲載原稿","folder":"/tmp/listing"}"#.utf8))
+        expect(full == both, "ask: decodes the text and the folder")
+        let folder = try decoder.decode(SimpleStatus.Ask.self, from: Data(#"{"folder":"/tmp/listing"}"#.utf8))
+        expect(folder == folderOnly, "ask: decodes a folder alone")
+    }
+
     /// 画面のファイルが、決めた書き方から外れていないか。
     static func checkScreenSources() throws {
         let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -177,6 +267,21 @@ struct SimpleStatusChecks {
         expect(screen.contains("SimpleStatus.display(") && screen.contains("primaryButton(release, phase: phase, step: step, quiet:"),
                "screen: the simple view shows the same next step and the same button as the existing screen")
 
+        // 頼める作業は、配信エンジンが次の一手に付けたものだけ。「できた」は、ストアに何も送らない点検とビルドをやり直す。
+        expect(try read("Sources/JourneyRail.swift").contains("let ask: SimpleStatus.Ask?"), "journey: the next step carries the request")
+        expect(screen.contains("SimpleStatus.askButtons("), "screen: the request buttons come from the model")
+        if let start = screen.range(of: "private func runAsk("), let end = screen.range(of: "\n    }\n", range: start.upperBound..<screen.endIndex) {
+            let body = String(screen[start.lowerBound..<end.upperBound])
+            expect(body.contains("startRun(handsFree(release, toStore: false))"), "screen: done runs the local checks again")
+            for forbidden in ["toStore: true", "perform(", "\"submit\"", "\"publish\"", "--to-store"] {
+                expect(!body.contains(forbidden), "screen: a request button sends nothing to a store (\(forbidden))")
+            }
+            expect(body.contains("NSPasteboard.general.setString(text, forType: .string)") && body.contains("NSWorkspace.shared.open("),
+                   "screen: the request is copied and the folder is opened")
+        } else {
+            expect(false, "screen: the request buttons have one place that runs them")
+        }
+
         // シンプル表示は見せ方だけ。操作の実行と、ストアへ送る引数は持たない。
         let view = try read("Sources/SimpleStatusView.swift")
         for forbidden in ["perform(", "LaunchTowerBridge", "\"--approve\"", "\"--use-approval\"", "\"--to-store\"", "\"submit\"", "\"publish\""] {
@@ -185,6 +290,8 @@ struct SimpleStatusChecks {
         expect(view.contains("accessibilityReduceMotion") && view.contains("reduceMotion ? nil :"),
                "view: the ring does not turn with reduced motion")
         expect(view.components(separatedBy: "repeatForever").count == 2, "view: the working ring is the only loop")
+        expect(view.contains("if let quote = display.quote") && view.contains(".readingGlass("),
+               "view: the first line of the request is shown on the app's own glass")
         expect(!view.contains("%") && !view.contains("残り"), "view: no percentage or remaining time")
 
         let model = try read("Sources/SimpleStatus.swift")

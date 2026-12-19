@@ -321,6 +321,8 @@ struct SharedDeliveryView: View {
     @AppStorage("simpleStatus") private var simple = false
     /// シンプル表示で、アプリ一覧の列を出している。起動した直後は出しておく。
     @State private var showList = true
+    /// シンプル表示で、AIアシスタントに頼む文面をコピーした・フォルダを開いた工程。画面を閉じるまでしか覚えない。
+    @State private var handed: HandedStep?
     @State private var activity: JourneyActivity?
     /// 追加した直後の版。一覧に出たら選んで、自動の作業を始める。
     @State private var registered: [String] = []
@@ -350,6 +352,12 @@ struct SharedDeliveryView: View {
 
     private var listPlaceholder: ListLoadState.Placeholder {
         listLoad.placeholder(hasReleases: !releases.isEmpty, hasProjects: !delivery.workspace.projects.isEmpty)
+    }
+
+    /// 頼んだ工程（版と工程コード）と、その渡し方。
+    private struct HandedStep: Equatable {
+        let key: String
+        let via: SimpleStatus.Handed
     }
 
     /// 現在地パネルから中央への移動先。
@@ -1036,14 +1044,24 @@ struct SharedDeliveryView: View {
         let phase = currentPhase(release)
         let (askIntake, step, _) = orderedSteps(release, phase: phase)
         let running: [String]? = activity.flatMap { $0.state == .running ? $0.arguments : nil }
+        // AIアシスタントに頼める作業かどうかは、配信エンジンが次の一手に付けた `ask` だけで決める。
+        let upcoming: Journey.Next? = phase.flatMap { release.workflow?.journey?[$0]?.next }
+        let ask: SimpleStatus.Ask? = step.flatMap { chosen in upcoming?.code == chosen.code ? upcoming?.ask : nil }
+        let askKey = "\(release.id)#\(step?.code ?? "")"
+        let via: SimpleStatus.Handed? = handed?.key == askKey ? handed?.via : nil
         let shown: SimpleStatus.Step? = step.map { next in
             SimpleStatus.Step(title: [stepTitle(next), next.device].compactMap { $0 }.joined(separator: " · "),
-                              state: next.state, category: next.category, reason: next.reason, resumeWhen: next.resume_when)
+                              state: next.state, category: next.category, reason: next.reason, resumeWhen: next.resume_when,
+                              code: next.code, ask: ask)
         }
         let flight: Flight? = phase.flatMap { release.workflow?.flight?[$0] }
         let last = SimpleStatus.Last(message: visibleMessage, failed: visibleActivity?.state == .failed)
         let display = SimpleStatus.display(release: release.id, busy: busy, running: running, askIntake: askIntake, step: shown,
-                                           fallback: release.next, launched: flight?.state == "launched", phase: phase, last: last)
+                                           fallback: release.next, launched: flight?.state == "launched", phase: phase, last: last,
+                                           handed: via)
+        let askButtons: [SimpleStatus.AskButton] = step.flatMap { chosen in
+            ask.map { SimpleStatus.askButtons($0, code: chosen.code, title: stepTitle(chosen), handed: via) }
+        } ?? []
         let stop: (() -> Void)? = runningControl == nil ? nil : {
             cancelling = true
             runningControl?.cancel()
@@ -1057,12 +1075,51 @@ struct SharedDeliveryView: View {
                 Button("質問に答える…") { openIntake(intake, release: release) }
                     .modifier(NextButtonLook(quiet: false))
                     .launchTowerCheckID("simple-intake")
+            } else if let ask, !askButtons.isEmpty {
+                HStack(spacing: 12) {
+                    ForEach(askButtons) { button in
+                        Button(button.label) { runAsk(button.action, ask: ask, key: askKey, release: release) }
+                            .modifier(NextButtonLook(quiet: !button.main))
+                            .launchTowerCheckID("simple-ask-\(button.action.rawValue)")
+                    }
+                }
             } else if let step, step.state != "complete" {
                 primaryButton(release, phase: phase, step: step, quiet: display.kind == .waiting)
             } else if step == nil {
                 Button("詳細を見る") { simple = false }.modifier(NextButtonLook(quiet: false))
             }
         }
+    }
+
+    /// 頼める作業のボタン。コピーできた・開けたときだけ「できた」へ進める。「できた」は、点検とビルドをやり直すだけで、
+    /// ストアには何も送らない。
+    private func runAsk(_ action: SimpleStatus.AskAction, ask: SimpleStatus.Ask, key: String, release: SharedRelease) {
+        switch action {
+        case .copy:
+            guard let text = ask.text else { return }
+            NSPasteboard.general.clearContents()
+            if NSPasteboard.general.setString(text, forType: .string) {
+                handed = HandedStep(key: key, via: .copied)
+            } else {
+                report("コピーできませんでした。もう一度押してください。", release: release)
+            }
+        case .open:
+            guard let folder = ask.folder else { return }
+            if NSWorkspace.shared.open(URL(fileURLWithPath: folder, isDirectory: true)) {
+                handed = HandedStep(key: key, via: .opened)
+            } else {
+                report("フォルダを開けませんでした。", release: release)
+            }
+        case .done:
+            handed = nil
+            startRun(handsFree(release, toStore: false))
+        }
+    }
+
+    /// 配信エンジンを通らない操作の結果を、その版の上に出す。
+    private func report(_ text: String, release: SharedRelease) {
+        message = text
+        messageRelease = release.id
     }
 
     private func currentPhase(_ release: SharedRelease) -> String? {

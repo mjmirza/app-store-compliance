@@ -22,6 +22,49 @@ enum SimpleStatus {
         let category: String?
         let reason: String
         let resumeWhen: String
+        var code: String = ""
+        /// AIアシスタントに頼める作業なら、その中身。
+        var ask: Ask?
+    }
+
+    /// AIアシスタントに頼める作業（配信エンジンの `journey.next.ask`）。どの作業が頼めるかは配信エンジンが決める。
+    struct Ask: Decodable, Equatable, Sendable {
+        /// AIアシスタントに貼る文面。紹介文を自分で書くと決めている人には付かない。
+        let text: String?
+        /// 自分でやるときに開くフォルダ。
+        let folder: String?
+
+        var isEmpty: Bool { text == nil && folder == nil }
+    }
+
+    /// 頼める作業で、どちらを押したか。押した後は「できた」を出す。
+    enum Handed: Equatable, Sendable {
+        case copied
+        case opened
+    }
+
+    enum AskAction: String, Equatable, Sendable {
+        case copy
+        case open
+        case done
+    }
+
+    struct AskButton: Equatable, Identifiable, Sendable {
+        let action: AskAction
+        let label: String
+        /// 主ボタンか。1つ目だけが主ボタン。
+        let main: Bool
+
+        var id: String { action.rawValue }
+    }
+
+    /// 頼める作業の言葉。
+    struct AskWords: Equatable, Sendable {
+        let title: String
+        /// 終わったことを伝えるボタン。
+        let done: String
+        /// 自分でやるほうのボタン。
+        let own: String
     }
 
     struct Display: Equatable, Sendable {
@@ -35,6 +78,8 @@ enum SimpleStatus {
         let note: String?
         /// ほかのアプリの作業が動いていて、いまは操作できない。
         let locked: Bool
+        /// AIアシスタントに頼む文面の1行目。コピーされるものを、枠に入れて見せる。
+        var quote: String? = nil
     }
 
     /// 直前の操作の結果。
@@ -46,14 +91,18 @@ enum SimpleStatus {
     }
 
     static let lockedNote = "ほかのアプリの作業が終わると、操作できます。"
+    static let askDetail = "AIアシスタントに頼めます。"
+    static let copiedNote = "コピーしました。AIアシスタントに貼り付けてください。"
+    static let openedNote = "フォルダを開きました。"
 
     /// - Parameters:
     ///   - release: 見ているバージョンのID（`アプリ/配信先/版/ビルド/トラック`）。
     ///   - busy: 配信エンジンの操作が動いているか。
     ///   - running: 動いている操作の引数。自動の読み取りや一覧の読み直しでは nil。
     ///   - launched: このバージョンの公開を確認済みか（発射台の `launched`）。
+    ///   - handed: 頼める作業で、文面のコピーかフォルダを開くかを済ませたか。
     static func display(release: String, busy: Bool, running: [String]?, askIntake: Bool, step: Step?, fallback: String?,
-                        launched: Bool, phase: String?, last: Last) -> Display {
+                        launched: Bool, phase: String?, last: Last, handed: Handed? = nil) -> Display {
         if busy, concerns(running, release: release) {
             return Display(kind: .working, title: workingTitle(running), detail: nil, attention: nil, note: nil, locked: false)
         }
@@ -75,12 +124,49 @@ enum SimpleStatus {
             let title = fallback.flatMap(firstLine) ?? "状況を読み取れません"
             return Display(kind: .turn, title: title, detail: nil, attention: failure, note: note, locked: busy)
         }
+        if let ask = step.ask, !ask.isEmpty {
+            // 点検の出力の1行目は出さない。何が指摘されたかは、頼む文面と「詳細」にある。
+            let pressed = handed == .copied ? copiedNote : handed == .opened ? openedNote : nil
+            return Display(kind: .turn, title: askWords(step.code, title: step.title).title,
+                           detail: ask.text == nil ? nil : askDetail, attention: failure,
+                           note: busy ? lockedNote : pressed ?? note, locked: busy, quote: ask.text.flatMap(firstLine))
+        }
         let detail = firstLine(step.resumeWhen)
         if step.category == "store_wait" {
             return Display(kind: .waiting, title: step.title, detail: detail, attention: failure, note: note, locked: busy)
         }
         let blocked = step.state == "blocked" ? firstLine(step.reason) : nil
         return Display(kind: .turn, title: step.title, detail: detail, attention: failure ?? blocked, note: note, locked: busy)
+    }
+
+    /// 頼める作業の題名とボタンの言葉。知らない作業は、配信エンジンの題名のまま出す。
+    static func askWords(_ code: String, title: String) -> AskWords {
+        switch code {
+        case "source": AskWords(title: "ソースコードの指摘を直す", done: "指摘を直した", own: "自分で直す")
+        case "build_preflight": AskWords(title: "配布設定の指摘を直す", done: "指摘を直した", own: "自分で直す")
+        case "metadata": AskWords(title: "紹介文を用意する", done: "紹介文ができた", own: "自分で書く")
+        case "screenshots": AskWords(title: "掲載画像を用意する", done: "画像ができた", own: "自分で用意する")
+        default: AskWords(title: title, done: "できた", own: "自分でやる")
+        }
+    }
+
+    /// 頼める作業のボタン。最初は「頼む文面をコピー」と自分でやるほう。どちらかを押した後は、「できた」と同じ操作のやり直し。
+    static func askButtons(_ ask: Ask, code: String, title: String, handed: Handed?) -> [AskButton] {
+        let words = askWords(code, title: title)
+        if handed == .copied, ask.text != nil {
+            return [AskButton(action: .done, label: words.done, main: true),
+                    AskButton(action: .copy, label: "もう一度コピー", main: false)]
+        }
+        if handed == .opened, ask.folder != nil {
+            return [AskButton(action: .done, label: words.done, main: true),
+                    AskButton(action: .open, label: "もう一度開く", main: false)]
+        }
+        var buttons: [AskButton] = []
+        if ask.text != nil { buttons.append(AskButton(action: .copy, label: "頼む文面をコピー", main: true)) }
+        if ask.folder != nil {
+            buttons.append(AskButton(action: .open, label: ask.text == nil ? "フォルダを開く" : words.own, main: buttons.isEmpty))
+        }
+        return buttons
     }
 
     /// 動いている操作を、短い言葉にする。配信エンジンのコマンド名は出さない。
