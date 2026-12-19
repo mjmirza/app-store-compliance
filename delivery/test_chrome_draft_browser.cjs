@@ -9,6 +9,7 @@ const publisher = "00000000-0000-0000-0000-000000000000";
 const item = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const root = "https://chrome.google.com/u/2/webstore/devconsole/" + publisher;
 const edit = root + "/" + item + "/edit";
+const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
 function fixture({ disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
@@ -48,6 +49,7 @@ function fixture({ disabled = false, warning = false, failAudit = false, target 
         fill: async (value) => { descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
         click: async () => {
             if (kind === "link") url = typeof name === "string" && name in pageNames ? edit + pageNames[name] : edit;
+            if (kind === "link" && name === "テスト手順") url = instructions;
             if (kind === "option" && labels.includes(name)) locale = name === labels[0] ? "ja" : "en";
             if (kind === "option" && name === "アート＆デザイン") { category = name; dirty = true; }
             if (kind === "button") {
@@ -191,4 +193,14 @@ test("evidence failure cannot report success", async () => {
     await f.execute();
     assert.equal(f.reports.at(-1).state, "evidence_failed");
     assert.equal(f.events.filter(e => e === "upload").length, 1);
+});
+
+test("only accepts test instructions for the expected item", async () => {
+    const f = fixture({ target: instructions });
+    await f.execute();
+    assert.equal(f.reports.at(-1).preflight, "passed");
+    const wrong = fixture({ target: instructions.replace(item, "b".repeat(32)) });
+    await wrong.execute();
+    assert.equal(wrong.reports.at(-1).state, "dashboard_required");
+    assert.deepEqual(wrong.events, []);
 });

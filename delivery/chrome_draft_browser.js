@@ -3,7 +3,9 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const origin = "https://chrome.google.com";
     const normalizePath = (url) => url.pathname.replace(/^\/u\/\d+(?=\/)/, "").replace(/\/$/, "");
     const publisherPath = root + "/" + plan.publisher;
-    const itemPath = publisherPath + "/" + plan.item + "/edit";
+    const itemRoot = publisherPath + "/" + plan.item;
+    const itemPath = itemRoot + "/edit";
+    const isDraftPage = (path) => path === itemPath || path.startsWith(itemPath + "/") || path === itemRoot + "/testcredentials";
     const browser = await cua.getBrowser({ id: "iab" });
     let stage = "account", previousRevision, uploadedRevision;
     const saved = [], pages = [], issues = [], differences = [];
@@ -35,7 +37,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
         const address = new URL(url);
         if (address.origin !== origin) return false;
         const path = normalizePath(address);
-        return path === publisherPath || path === itemPath || path.startsWith(itemPath + "/");
+        return path === publisherPath || isDraftPage(path);
     });
     if (candidates.length === 0) {
         const ownerTabs = tabs.filter(({ url }) => {
@@ -82,7 +84,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const checkDraft = async () => {
         const url = new URL(await tab.url());
         const path = normalizePath(url);
-        need(url.origin === origin && (path === itemPath || path.startsWith(itemPath + "/")),
+        need(url.origin === origin && isDraftPage(path),
             "対象投稿者・アイテムのダッシュボードを確認してください。");
         await role("heading", listingName).waitFor(timeout);
         await draftStatus.waitFor(timeout);
