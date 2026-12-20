@@ -20,7 +20,9 @@ function makeBrowser(context, notify) {
             getAXState: snapshot,
             playwright: {
                 domSnapshot: snapshot,
-                getByRole: page.getByRole.bind(page),
+                // The distribution article and its country selector share the same title.
+                getByRole: (role, options) => role === "heading" && options?.name === "販売地域"
+                    ? page.getByRole(role, { ...options, level: 2 }) : page.getByRole(role, options),
                 getByLabel: page.getByLabel.bind(page),
                 getByText: page.getByText.bind(page),
                 locator: page.locator.bind(page),
