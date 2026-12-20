@@ -12,7 +12,7 @@ const edit = root + "/" + item + "/edit";
 const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
+function fixture({ discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -34,6 +34,7 @@ function fixture({ disabled = false, warning = false, failAudit = false, target 
         first: () => locator(kind, name),
         count: async () => ["alert", "invalid"].includes(kind) ? 0 : 1,
         waitFor: async () => {
+            if (discovery === "wrongSummary" && name === "Summary") throw Error();
             if (name === "ストアの掲載情報" && rejectUpload && url.endsWith("/package")) throw Error("upload rejected");
             if (name === "アイテムが保存されました。") assert.ok(saved);
         },
@@ -112,8 +113,37 @@ function fixture({ disabled = false, warning = false, failAudit = false, target 
             getByText: () => ({ waitFor: async () => { if (failAudit) throw Error(); } }),
         },
     };
+    const pending = [];
+    if (discovery) {
+        plan.item = plan.publisher = null;
+        const base = "https://chrome.google.com/webstore/devconsole";
+        const alternate = base + "/register?authuser=2&pageId=none";
+        const makeProbe = (registered, second = false) => ({
+            ...tab,
+            id: "probe",
+            goto: async (next) => {
+                assert.equal(next, second ? alternate : base);
+                if (registered) url = root;
+            },
+            url: async () => registered ? url : base + "/register",
+            getAXState: async () => "link Value: accounts.google.com/Logout\nlink Value: " + alternate.slice(8),
+            close: async () => {},
+            playwright: { ...tab.playwright, getByRole: (kind, options = {}) => {
+                const name = options.name;
+                if (String(name).includes("Google アカウント")) return { click: async () => {} };
+                if (kind === "listbox") return { getByRole: () => ({ count: async () => 1 }) };
+                if (name === "次のページ") return { waitFor: async () => {}, isEnabled: async () => discovery === "paging" };
+                if (kind === "link" && name instanceof RegExp) {
+                    assert.ok(name.test("Test バージョン 0.1.1"));
+                    return { ...locator(kind, name), count: async () => discovery === "duplicate" ? 2 : 1 };
+                }
+                return locator(kind, name);
+            } },
+        });
+        pending.push(makeProbe(false), makeProbe(discovery !== "none", true));
+    }
     const cua = { getBrowser: async () => ({
-        tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab, new: async () => events.at(-1) === "download" ? comparison : audit },
+        tabs: { list: async () => [{ url, id: "tab" }], get: async () => tab, new: async () => pending.shift() || (events.at(-1) === "download" ? comparison : audit) },
     }) };
     const execute = () => run(cua, { documentation: { get: async () => "" } }, plan, (result) => reports.push(result));
     return { events, reports, plan, execute, records };
@@ -204,3 +234,21 @@ test("only accepts test instructions for the expected item", async () => {
     assert.equal(wrong.reports.at(-1).state, "dashboard_required");
     assert.deepEqual(wrong.events, []);
 });
+
+test("discovers a registered session from registration without IDs", async () => {
+    const f = fixture({ discovery: "one" });
+    await f.execute();
+    assert.equal(f.reports[0].sessions, 2);
+    assert.equal(f.reports.at(-1).preflight, "passed");
+    assert.equal(f.records[0].item, item);
+    assert.equal(f.events.filter(e => e === "upload").length, 1);
+});
+
+for (const discovery of ["duplicate", "paging", "none", "wrongSummary"]) {
+    test("discovery stops before uploading: " + discovery, async () => {
+        const f = fixture({ discovery });
+        await f.execute();
+        assert.equal(f.reports.at(-1).preflight, "incomplete");
+        assert.ok(!f.events.includes("upload"));
+    });
+}

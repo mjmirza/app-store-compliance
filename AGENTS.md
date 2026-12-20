@@ -12,7 +12,7 @@ For an app that is not registered yet, use `go` (next section) when you work for
 
 ## Update an existing Chrome Web Store draft
 
-When the person explicitly authorizes an actual Chrome Web Store upload and draft save, use `chrome-draft` with the existing publisher and item IDs verified in the developer dashboard. Run its browser script in the signed-in in-app browser. The workflow only handles an existing unpublished draft, uses the package revision and saved fields for readback, and never creates a publisher or item, submits, or publishes. Keep sign-in, registration, payment and certifications with the person. See [Chrome draft procedure](docs/CHROME-TRIAL.md#既存のドラフトを実ストアで更新する).
+When the person explicitly authorizes an actual Chrome Web Store upload and draft save, use `chrome-draft <repo> <zip>` to discover and verify a unique existing draft through the signed-in dashboard. Pass both IDs only to target an explicitly verified dashboard tab. Run its browser script in the signed-in in-app browser. The workflow only handles an existing unpublished draft, uses the package revision and saved fields for readback, and never creates a publisher or item, submits, or publishes. Keep sign-in, registration, payment and certifications with the person. See [Chrome draft procedure](docs/CHROME-TRIAL.md#既存のドラフトを実ストアで更新する).
 
 ## Go from a folder to the store with one sheet
 

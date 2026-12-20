@@ -39,6 +39,15 @@ def finalize(record, data):
     if not isinstance(data, dict) or data.get("state") not in STATES or data.get("stage") not in STAGES:
         raise ValueError("invalid outcome")
     result = dict(record, state=data["state"], stage=data["stage"])
+    if "item" in record:
+        item = data.get("item", record["item"])
+        if item is not None and (not isinstance(item, str) or not re.fullmatch("[a-p]{32}", item)):
+            raise ValueError("invalid item")
+        if record["item"] and item != record["item"]:
+            raise ValueError("item changed")
+        if not item and result["state"].startswith("draft_"):
+            raise ValueError("missing item")
+        result.update(item=item, discovery="automatic" if record["item"] is None else "explicit")
     for key in ("previousRevision", "revision"):
         if key in data:
             if not isinstance(data[key], str) or not re.fullmatch("[0-9]{1,20}", data[key]):

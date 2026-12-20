@@ -119,3 +119,20 @@ class DraftPackageTest(unittest.TestCase):
         data.update(state="draft_verified", stage="preflight", pages=list(PAGES), revision="3",
                     issues=["privacy.required"])
         self.assertEqual(finalize(record, data)["preflight"], "attention")
+
+    def test_discovery_rejects_partial_target_and_records_only_item(self):
+        from chrome_draft import browser_script
+        from chrome_draft_evidence import finalize
+        for args in ({"publisher": "a"}, {"item": "a" * 32}):
+            with self.assertRaisesRegex(ValueError, "両方"):
+                browser_script(None, None, **args)
+        data = dict(state="stopped", stage="account", pages=[], saved=[], issues=[], differences=0,
+                    item="a" * 32, account="not for logs")
+        result = finalize({"item": None}, data)
+        self.assertEqual(result["discovery"], "automatic")
+        self.assertEqual(result["item"], data["item"])
+        self.assertNotIn("account", result)
+        with self.assertRaises(ValueError):
+            finalize({"item": "b" * 32}, data)
+        with self.assertRaises(ValueError):
+            finalize({"item": None}, dict(data, item="not for logs"))

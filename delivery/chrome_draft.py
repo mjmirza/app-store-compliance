@@ -45,10 +45,12 @@ def compare_package(archive, downloaded):
         raise ValueError("ダッシュボードの CRX を読み取れません。") from exc
 
 
-def browser_script(repo, archive, publisher, item, resume_revision=None, resume_crx=None, evidence_dir=None):
-    if not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", publisher):
+def browser_script(repo, archive, publisher=None, item=None, resume_revision=None, resume_crx=None, evidence_dir=None):
+    if (publisher is None) != (item is None):
+        raise ValueError("投稿者 ID とアイテム ID は両方指定するか、両方省略してください。")
+    if publisher is not None and not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", publisher):
         raise ValueError("ダッシュボードの投稿者 ID を指定してください。")
-    if not re.fullmatch(r"[a-p]{32}", item):
+    if item is not None and not re.fullmatch(r"[a-p]{32}", item):
         raise ValueError("ダッシュボードの拡張機能 ID を指定してください。")
     if resume_revision is not None and not re.fullmatch(r"[0-9]+", resume_revision):
         raise ValueError("アップロード後に記録したパッケージのリビジョン番号を指定してください。")
