@@ -538,6 +538,8 @@ struct SharedDeliveryUIChecks {
         guard try calls().last == ["go", "fixture"] else { throw Failure(description: "自動で進める操作が実行されていません") }
 
         // 登録すると、登録した版に移って自動の作業が始まる。
+        // 結果の表示後も一覧の再読み込み中は「アプリを追加」が無効。操作の終了を待つ。
+        try await gone("operation-cancel")
         try await click("start-guide", in: window)
         try await click("guide-finish", in: window)
         try await click("guide-register", in: window)
