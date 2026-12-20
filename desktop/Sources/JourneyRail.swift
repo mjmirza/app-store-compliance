@@ -41,6 +41,8 @@ struct Journey: Decodable, Sendable {
         let device: String?
         let category: String?
         let command: [String]?
+        /// AIアシスタントに頼める作業なら、貼る文面と開くフォルダ。古い出力にはない。
+        let ask: SimpleStatus.Ask?
 
         /// 工程一覧にない一手（テストの前提確認など）も、同じ形で中央に出せるようにする。
         var step: HandoffStep {
@@ -70,9 +72,12 @@ struct JourneyActivity: Equatable {
 
     let name: String
     let release: String?
+    /// 実行した操作の引数。シンプル表示が、作業中の短い言葉を決めるのに使う。
+    let arguments: [String]
     var state = State.running
 
     init(arguments: [String]) {
+        self.arguments = arguments
         name = Self.name(arguments)
         release = arguments.count > 1 && arguments[1].contains("/") ? arguments[1] : nil
     }

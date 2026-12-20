@@ -6,6 +6,7 @@ the person, the stores and the testers. Nothing here writes a file, opens the ne
 is either asked, or recommended with the place in the source it was read from."""
 import hashlib
 import json
+from pathlib import Path
 import re
 import shlex
 import shutil
@@ -14,6 +15,7 @@ import build_settings
 import dependencies
 import existing_listing
 from intake import PENDING, declaration_questions, question, SUPPORT
+from journey import ASKED
 import pages
 import start as guide
 
@@ -393,6 +395,65 @@ def handoff(rows, repo=None):
     for items in result.values():
         items.sort(key=lambda item: (item["optional"], rank.get(item["code"], rank["account"])))
     return result
+
+
+# The store a release goes to, as a request names it.
+STORE_OF = {"ios": "App Store（iOS）", "macos": "App Store（macOS）", "android": "Google Play"}
+# The steps whose work is in a folder of the release, not in the app folder.
+LISTED = {"metadata": "紹介文", "screenshots": "掲載画像"}
+# The first line of a request: the work, and what to do with it. The Mac app shows this line under its own title for the
+# step, so both use the same words (a test keeps them alike).
+LEAD = {"source": ("ソースコードの指摘", "直して"), "build_preflight": ("配布設定の指摘", "直して"),
+        "metadata": ("紹介文", "用意して"), "screenshots": ("掲載画像", "用意して")}
+# What every request ends with: the actions that stay with the person, and what goes into no file and no chat.
+REQUEST_RULES = ("ストアへの送信と公開、規約や申告への同意、IDの登録はしないでください。必要になったら、私に知らせてください。",
+                 "パスワード・鍵・連絡先のアドレスは、ファイルにもこの会話にも書かないでください。",
+                 "終わったら、変えたファイルと、残った指摘を短く知らせてください。")
+
+
+def request(step, release, target, name, repo=None, workspace=None):
+    """What the Mac app offers for a step it has no means for (journey.ASKED): {"text": what the person pastes into an AI
+    assistant, "folder": where they do the work by hand}, or None. The text is the agent's part of `handoff` for this one
+    step, with each command spelled out for this engine and this ledger. An audit that has not run is the app's own work,
+    and a person who writes the listing gets no text. Nothing is read from the app folder, and nothing is saved."""
+    code = step["code"]
+    if code not in ASKED or step["state"] == "complete" or who(step, target) != "agent":
+        return None
+    if code != "screenshots" and step["state"] != "blocked":
+        return None
+    place = release.get({"metadata": "metadata", "screenshots": "pack"}[code]) if code in LISTED else repo
+    found = {"folder": str(place)} if place and Path(place).is_dir() else {}
+    if code == "metadata" and target.get("listing_copy") == "self":
+        return found or None
+    command, how = HOW[code]
+    tool = "python3 " + shlex.quote(str(Path(__file__).resolve().with_name("launchtower.py")))
+    if workspace:
+        tool += " --workspace " + shlex.quote(str(workspace))
+    command = command.replace("{id}", shlex.quote(release["id"])).replace("{app}", shlex.quote(release["app"]))
+    store = STORE_OF.get(release["platform"], release["platform"])
+    what, verb = LEAD[code]
+    lines = [f"{name} の {store}向けの{what}を、Launch Tower の手順で{verb}ください。", "",
+             f"バージョン: {release['version']}（ビルド {release['build']}）",
+             f"対象の工程: {step['title']}", f"止まっている理由: {short(code, step['reason'])}", f"進め方: {how}"]
+    if code == "metadata":
+        tone = dict(guide.listing_copy.TONES).get(guide.listing_copy.decision(target)["tone"])
+        if tone and tone != dict(guide.listing_copy.TONES)["none"]:
+            lines.append(f"文体: {tone}")
+        if target.get("locales"):
+            lines.append("掲載する言語: " + "、".join(target["locales"]))
+        lines.append("守る条件: " + "。".join(guide.listing_copy.RULES) + "。")
+    lines += ["", f"Launch Tower でのID: {release['id']}"]
+    if repo:
+        lines.append(f"アプリのフォルダ: {repo}")
+    if code in LISTED and found:
+        lines.append(f"{LISTED[code]}のフォルダ: {found['folder']}")
+    if command:
+        # A command family with no argument lists its own commands.
+        lines += ["", "使うコマンド:", f"{tool} {command if ' ' in command else command + ' --help'}"]
+    lines += ["", "終わったら、次で点検をやり直してください（ビルドはしません）:", f"{tool} go {shlex.quote(release['app'])} --no-build",
+              "", "決まり:"]
+    lines += ["- " + rule for rule in REQUEST_RULES]
+    return {**found, "text": "\n".join(lines)}
 
 
 def outcome(left):

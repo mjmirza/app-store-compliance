@@ -34,6 +34,7 @@ import privacy_text
 import standing
 import storestate
 import workspace_location
+from journey import ASKED
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -1833,7 +1834,22 @@ def attach_workflow(db, target, release, state, keys=None):
     state["rejection_fixed"] = bool(rejection_fix(db, target, release))
     state["published_record"] = published_record(db, release, readback_scope(target))
     state["workflow"] = workflows(release, state, readbacks)
+    attach_requests(db, target, release, state)
     return state
+
+
+def attach_requests(db, target, release, state):
+    """Adds `ask` to the next step of each phase when the Mac app hands that step over (journey.ASKED): the text to paste
+    into an AI assistant and the folder to open. It is part of the view and nothing is saved. autopilot is loaded only
+    for a release that stands on such a step."""
+    for trip in state["workflow"]["journey"].values():
+        step = trip["next"]
+        if step and step["code"] in ASKED:
+            ledger = db.execute("PRAGMA database_list").fetchone()[2]
+            found = autopilot.request(step, release, target, state.get("app") or release["app"], state.get("repo"),
+                                      Path(ledger).parent if ledger else None)
+            if found:
+                step["ask"] = found
 
 
 def incomplete_snapshot(db, target, release, message):
