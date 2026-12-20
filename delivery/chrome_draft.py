@@ -46,7 +46,9 @@ def compare_package(archive, downloaded):
 
 
 def browser_script(repo, archive, publisher=None, item=None, resume_revision=None, resume_crx=None, evidence_dir=None,
-                   *, upload_images=False, apply_privacy=False, apply_distribution=None):
+                   *, upload_images=False, apply_privacy=False, apply_distribution=None, create_new=False):
+    if create_new and any(v is not None for v in (publisher, item, resume_revision, resume_crx)):
+        raise ValueError("初回作成と ID 指定・再開は併用できません。")
     if (publisher is None) != (item is None):
         raise ValueError("投稿者 ID とアイテム ID は両方指定するか、両方省略してください。")
     if publisher is not None and not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", publisher):
@@ -71,6 +73,8 @@ def browser_script(repo, archive, publisher=None, item=None, resume_revision=Non
                     for locale, entry in fields["listing"].items()},
         "privacy": {k: fields["privacy"][k] for k in ("purpose", "policy", "justifications", "selected")},
     }
+    if create_new:
+        plan["createNew"] = True
     if upload_images:
         images = {key: fields[key] for key in ("icon", "promo") if key in fields}
         images.update({locale: entry["screenshots"] for locale, entry in fields["listing"].items()})
@@ -91,7 +95,7 @@ def browser_script(repo, archive, publisher=None, item=None, resume_revision=Non
     from chrome_draft_compare import start_comparison
     from chrome_draft_evidence import prepare
     audit = prepare(evidence_dir or archive.resolve().parent / "chrome-evidence", item, package, resume_revision is not None,
-                    images=upload_images, privacy=apply_privacy, distribution=apply_distribution is not None)
+                    create=create_new, images=upload_images, privacy=apply_privacy, distribution=apply_distribution is not None)
     plan["comparisonUrl"] = start_comparison(package, audit)
     return {"evidence": audit["path"], "version": package["version"], "sha256": package["sha256"],
             "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan, ensure_ascii=False)}, nodeRepl.write)"}

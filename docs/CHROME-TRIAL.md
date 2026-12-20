@@ -70,3 +70,9 @@ CLI の `chrome_draft.evidence` は実行ごとに新しい JSON を指す。ZIP
 ```sh
 python3 delivery/launchtower.py chrome-draft /path/to/repo /path/to/release.zip --upload-images --apply-privacy --apply-distribution public-all-free
 ```
+
+## 初回アイテムの作成（A2）
+
+本人が初回作成を明示した場合に限り、上の chrome-draft に `--create-new` を付ける。ID 指定や再開とは併用できない。通常の探索が失敗しても作成には切り替えない。
+日本語の投稿者一覧が一意で、アーカイブを含む全件の件数と表示名を確認でき、日英の名前に一致・包含する候補がない場合にだけ新しいアイテムを追加する。ページ分割や空であると明示されない空画面では停止する。改名前の別名や同時操作は検出できないので、既存アプリの移行や並行実行には使わない。
+ZIP は一度だけ送り、遷移先の投稿者・アイテム・ドラフト表示を確認して CRX 照合へ進む。作成結果が不明なら再送せず一覧を確認し、作成済みなら通常の更新手順を使う。本人の宣誓・審査提出・公開は行わない。

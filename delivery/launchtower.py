@@ -3577,6 +3577,7 @@ def build_parser():
     draft_chrome = commands.add_parser("chrome-draft", help="既存 Chrome ドラフトを更新するブラウザ手順を生成")
     draft_chrome.add_argument("repo", type=Path)
     draft_chrome.add_argument("archive", type=Path)
+    draft_chrome.add_argument("--create-new", action="store_true", help="初回作成を明示承認した場合のみ。既存候補があれば停止")
     draft_chrome.add_argument("--publisher", help="ID を両方省略するとログイン済みの投稿者を自動探索")
     draft_chrome.add_argument("--item", help="ID を両方省略するとログイン済みの投稿者を自動探索")
     draft_chrome.add_argument("--evidence-dir", type=Path, help="検査記録の保存先（既定は ZIP 横の chrome-evidence）")
@@ -4604,7 +4605,7 @@ def run_parsed(args):
             return 0, {"chrome_draft": chrome_draft.browser_script(
                 args.repo, args.archive, args.publisher, args.item, args.resume_revision, args.resume_crx, args.evidence_dir,
                 upload_images=args.upload_images, apply_privacy=args.apply_privacy,
-                apply_distribution=args.apply_distribution)}
+                apply_distribution=args.apply_distribution, create_new=args.create_new)}
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
         return 0, result

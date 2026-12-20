@@ -31,6 +31,61 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const listingName = plan.listing.ja.name;
     const itemName = new RegExp("^" + listingName.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&") + " バージョン [0-9.]+$");
     const timeout = { timeout: 12000 };
+    // Creation is a distinct, explicitly requested operation. Never infer it from a failed lookup.
+    const create = plan.createNew === true;
+    if (create && (!automatic || plan.resumeRevision !== null)) return finish({ state: "stopped" });
+    const initialItem = async ({ probe, publisher }) => {
+        const ui = probe.playwright;
+        const button = name => ui.getByRole("button", { name, exact: true });
+        const before = new URL(await probe.url());
+        const empty = ui.getByText(/^(?:アイテムはありません|アイテムがありません|アイテムが見つかりませんでした)。?$/);
+        const emptyAccount = async () => await empty.isVisible()
+            && await ui.getByRole("table").getByRole("link").count() === 0
+            && await button("次のページ").count() === 0;
+        const archive = button("アーカイブ済み");
+        if (await archive.getAttribute("aria-pressed") === "false") {
+            await archive.click(timeout);
+            // Wait for any visible loading indicator to clear before reading the rows.
+            await ui.getByRole("progressbar").waitFor({ state: "hidden", ...timeout });
+        }
+        if (await archive.getAttribute("aria-pressed") !== "true") throw Error();
+        const key = name => name.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{Cf}]/gu, "");
+        const targets = Object.values(plan.listing).map(entry => key(entry.name));
+        const checkInventory = async () => {
+            const address = new URL(await probe.url());
+            if (address.origin !== origin || address.pathname !== before.pathname
+                || normalizePath(address) !== root + "/" + publisher
+                || await archive.getAttribute("aria-pressed") !== "true"
+            ) throw Error();
+            if (await emptyAccount()) return;
+            if (await button("前のページ").isEnabled() || await button("次のページ").isEnabled()) throw Error();
+            const range = await ui.getByRole("navigation", { name: "アイテムのページ間の移動" }).innerText(timeout);
+            const names = await ui.getByRole("table", { name: "アイテム" }).getByRole("link")
+                .evaluateAll(links => links.map(link => link.innerText.trim()));
+            const n = names.length;
+            if (range.replace(/\s/g, "").replace(/^navigate_before|navigate_next$/g, "") !== n + "件中" + (n ? 1 : 0) + "～" + n + "件のアイテム") throw Error();
+            for (const label of names) {
+                const name = key(label.match(/^(.+?)\s+バージョン\s+[0-9.]+$/s)?.[1] || "");
+                if (!name || targets.some(t => !t || name.includes(t) || t.includes(name))) throw Error();
+            }
+        };
+        await checkInventory();
+        await agent.documentation.get("file-uploads");
+        await checkInventory();
+        await button("新しいアイテムを追加").click(timeout);
+        const [chooser] = await Promise.all([
+            ui.waitForEvent("filechooser", timeout), button("ファイルを選択").click(timeout),
+        ]);
+        if (new URL(await probe.url()).href !== before.href) throw Error();
+        stage = "create";
+        await chooser.setFiles([plan.package.archive]);
+        await ui.getByRole("heading", { name: "ストアの掲載情報", exact: true }).waitFor({ timeout: 60000 });
+        const after = new URL(await probe.url());
+        const item = after.pathname.match(/\/([a-p]{32})\/edit(?:\/listing)?\/?$/)?.[1];
+        if (after.origin !== origin || !item || !after.pathname.startsWith(before.pathname.replace(/\/$/, "") + "/" + item + "/edit"))
+            throw Error();
+        return { probe, publisher, item };
+    };
     let discovered;
     if (automatic) {
         const probes = [];
@@ -90,9 +145,14 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 const ui = probe.playwright;
                 await ui.getByRole("heading", { name: "アイテム", exact: true }).waitFor(timeout);
                 const next = ui.getByRole("button", { name: "次のページ", exact: true });
-                await next.waitFor(timeout);
-                if (await next.isEnabled() || await ui.getByRole("listbox", { name: "投稿者のアカウント メニューを切り替え" })
+                if (!create) await next.waitFor(timeout);
+                if ((!create && await next.isEnabled()) || await ui.getByRole("listbox", { name: "投稿者のアカウント メニューを切り替え" })
                     .getByRole("option").count() !== 1) throw Error();
+                if (create) {
+                    if (matches.size) throw Error();
+                    matches.set(publisher, { probe, publisher });
+                    continue;
+                }
                 const links = ui.getByRole("link", { name: itemName });
                 const count = await links.count();
                 if (!count) continue;
@@ -105,11 +165,18 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 matches.set(publisher + "/" + item, { publisher, item, probe });
             }
             if (matches.size !== 1) throw Error();
-            const match = [...matches.values()][0];
+            const candidate = [...matches.values()][0];
+            const match = create ? await initialItem(candidate) : candidate;
             keep = discovered = match.probe;
             plan = { ...plan, publisher: match.publisher, item: match.item };
-            report({ state: "draft_discovered", sessions: probes.length, matches: matches.size });
+            report({ state: create ? "draft_created" : "draft_discovered", sessions: probes.length, matches: matches.size });
         } catch {
+            if (stage === "create") {
+                keep = [...matches.values()][0].probe;
+                await keep.markHandoff();
+                return finish({ state: "stopped", reason: "作成結果が不明です。再送せず既存一覧を確認してください。" });
+            }
+            if (create) return finish({ state: "dashboard_required", reason: "初回作成の対象または重複の有無を確認できません。" });
             return finish({ state: "dashboard_required", reason: "登録済み投稿者のドラフトを一意に確認できません。" });
         } finally {
             for (const probe of probes) if (probe !== keep) await probe.close();
@@ -191,20 +258,22 @@ async function updateChromeDraft(cua, agent, plan, report) {
     };
 
     try {
-        const current = new URL(await tab.url());
-        const listingUrl = new URL(publisherPath, origin);
-        const accountPrefix = current.pathname.match(/^\/u\/\d+(?=\/)/)?.[0] ?? "";
-        listingUrl.pathname = accountPrefix + publisherPath;
-        if (normalizePath(current) !== publisherPath) await tab.goto(listingUrl.href);
-        await role("heading", "アイテム").waitFor(timeout);
-        // Match the actual link destination as well as the listing name and status.
-        const itemLinks = p.getByRole("link", { name: itemName });
-        need(await itemLinks.count() === 1, "アイテム一覧で対象名を一意に確認できません。");
-        const itemLink = itemLinks.first();
-        const href = new URL(await itemLink.getAttribute("href", timeout), origin);
-        need(href.origin === origin && normalizePath(href) === itemPath, "一覧のアイテム ID が一致しません。");
-        need(await p.getByRole("row").filter({ has: itemLinks, hasText: "ドラフト" }).count() === 1, "既存の未公開ドラフトが必要です。");
-        await itemLink.click(timeout);
+        if (!create) {
+            const current = new URL(await tab.url());
+            const listingUrl = new URL(publisherPath, origin);
+            const accountPrefix = current.pathname.match(/^\/u\/\d+(?=\/)/)?.[0] ?? "";
+            listingUrl.pathname = accountPrefix + publisherPath;
+            if (normalizePath(current) !== publisherPath) await tab.goto(listingUrl.href);
+            await role("heading", "アイテム").waitFor(timeout);
+            // Match the actual link destination as well as the listing name and status.
+            const itemLinks = p.getByRole("link", { name: itemName });
+            need(await itemLinks.count() === 1, "アイテム一覧で対象名を一意に確認できません。");
+            const itemLink = itemLinks.first();
+            const href = new URL(await itemLink.getAttribute("href", timeout), origin);
+            need(href.origin === origin && normalizePath(href) === itemPath, "一覧のアイテム ID が一致しません。");
+            need(await p.getByRole("row").filter({ has: itemLinks, hasText: "ドラフト" }).count() === 1, "既存の未公開ドラフトが必要です。");
+            await itemLink.click(timeout);
+        }
         await checkDraft();
 
         const language = role("combobox", "言語");
@@ -226,20 +295,22 @@ async function updateChromeDraft(cua, agent, plan, report) {
         }
         stage = "upload";
         await page("パッケージ", "パッケージ");
-        previousRevision = await revision();
-        if (plan.resumeRevision !== null) {
-            need(previousRevision === plan.resumeRevision, "保存済みのアップロード結果とリビジョンが一致しません。");
-        } else {
-            report({ state: "upload_starting", previousRevision });
-            await agent.documentation.get("file-uploads");
-            await button("新しいパッケージをアップロード").click(timeout);
-            const [chooser] = await Promise.all([
-                p.waitForEvent("filechooser", timeout), button("ファイルを選択").click(timeout),
-            ]);
-            await chooser.setFiles([plan.package.archive]);
-            // A successful upload returned to Listing during the live trial.
-            await role("heading", "ストアの掲載情報").waitFor({ timeout: 60000 });
-            await page("パッケージ", "パッケージ");
+        if (!create) {
+            previousRevision = await revision();
+            if (plan.resumeRevision !== null) {
+                need(previousRevision === plan.resumeRevision, "保存済みのアップロード結果とリビジョンが一致しません。");
+            } else {
+                report({ state: "upload_starting", previousRevision });
+                await agent.documentation.get("file-uploads");
+                await button("新しいパッケージをアップロード").click(timeout);
+                const [chooser] = await Promise.all([
+                    p.waitForEvent("filechooser", timeout), button("ファイルを選択").click(timeout),
+                ]);
+                await chooser.setFiles([plan.package.archive]);
+                // A successful upload returned to Listing during the live trial.
+                await role("heading", "ストアの掲載情報").waitFor({ timeout: 60000 });
+                await page("パッケージ", "パッケージ");
+            }
         }
         uploadedRevision = await revision();
         await role("cell", plan.package.version).waitFor(timeout);
