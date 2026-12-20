@@ -325,8 +325,8 @@ struct SharedDeliveryView: View {
     @State private var cachedVisibleItems: [(id: String, item: ListItem)] = []
     @State private var cachedAllIDs: [String] = []
     @AppStorage("showJourneyRail") private var showJourney = true
-    /// シンプル表示。初期値は今までの画面で、選んだ表示を覚える。
-    @AppStorage("simpleStatus") private var simple = false
+    /// 表示をまだ選んでいないときはシンプル表示。保存済みの選択を優先する。
+    @AppStorage("simpleStatus") private var simple = true
     /// シンプル表示で、アプリ一覧の列を出している。起動した直後は出しておく。
     @State private var showList = true
     /// シンプル表示で、AIアシスタントに頼む文面をコピーした・フォルダを開いた工程。画面を閉じるまでしか覚えない。

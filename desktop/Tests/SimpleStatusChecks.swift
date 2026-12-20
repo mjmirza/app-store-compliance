@@ -410,8 +410,8 @@ struct SimpleStatusChecks {
             try String(contentsOf: desktop.appendingPathComponent(path), encoding: .utf8)
         }
         let screen = try read("Sources/SharedDeliveryView.swift")
-        expect(screen.contains("@AppStorage(\"simpleStatus\") private var simple = false"),
-               "screen: the existing screen stays the default until the simple one is chosen")
+        expect(screen.contains("@AppStorage(\"simpleStatus\") private var simple = true"),
+               "screen: simple view is the default and the choice is remembered")
         expect(screen.contains("SimpleStatus.display(") && screen.contains("primaryButton(release, phase: phase, step: step, quiet:"),
                "screen: the simple view shows the same next step and the same button as the existing screen")
 

@@ -28,8 +28,8 @@ struct SharedDeliveryUIChecks {
         let window = NSWindow(contentRect: NSRect(x: 50, y: 50, width: 1120, height: 1020),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = "Launch Tower Delivery UI Check"
-        // シンプル表示は選んだ表示を覚える。前の実行が途中で止まって残した値では始めない。
-        UserDefaults.standard.removeObject(forKey: "simpleStatus")
+        // 詳細表示の検査は、前回「詳細」を選んだ状態から始める。未選択の状態は checkSimple で確認する。
+        UserDefaults.standard.set(false, forKey: "simpleStatus")
         show(window, workspace: workspace)
         window.makeKeyAndOrderFront(nil)
         app.activate()
@@ -229,20 +229,23 @@ struct SharedDeliveryUIChecks {
         try manager.removeItem(at: live)
     }
 
-    /// シンプル表示。今までの画面から切り替えられ、一覧はたたまれ、別のバージョンを選べて、詳細へ戻れる。
+    /// 未選択なら一覧付きのシンプル表示で開き、アプリを選ぶと一覧がたたまれる。
     /// 選んだ表示は、画面を作り直しても同じ。
     private static func checkSimple(_ window: NSWindow, workspace: URL, board: NSPasteboard) async throws {
         defer { UserDefaults.standard.removeObject(forKey: "simpleStatus") }
+        window.contentView = nil
+        UserDefaults.standard.removeObject(forKey: "simpleStatus")
         show(window, workspace: workspace)
-        _ = try await anchor("release-detail-\(android)")
-        guard DeliveryCheckAnchor.views["simple-title"] == nil else {
-            throw Failure(description: "選ぶ前から、シンプル表示になっています")
-        }
-
-        try await click("simple-open", in: window)
-        _ = try await anchor("simple-title")
-        try await gone("release-\(ios)")
+        try await visible("simple-title")
+        try await visible("release-\(android)")
+        try await visible("release-\(ios)")
         try await gone("release-detail-\(android)")
+        try await capture(window, workspace: workspace, name: "simple-initial")
+
+        // 最初から選択されているアプリをもう一度押しても一覧は閉じる。
+        try await click("release-\(android)", in: window)
+        try await visible("simple-title")
+        try await gone("release-\(ios)")
         try await capture(window, workspace: workspace, name: "simple")
 
         // 一覧を出して別のバージョンを選ぶと、一覧はまたたたまれる。
@@ -256,9 +259,19 @@ struct SharedDeliveryUIChecks {
         _ = try await anchor("release-detail-\(ios)")
         try await gone("simple-title")
 
-        // 選んだ表示を覚えている。開いた直後は、一覧も出ている。
+        // 「詳細」は初期値と異なる。再度開いても選択が失われない。
+        show(window, workspace: workspace)
+        _ = try await anchor("release-detail-\(android)")
+        try await gone("simple-title")
+        try await capture(window, workspace: workspace, name: "saved-detail")
+
+        // 「シンプル表示」に切り替えた直後は一覧が閉じ、開き直すと一覧も出る。
         try await click("simple-open", in: window)
         _ = try await anchor("simple-title")
+        try await gone("release-\(ios)")
+        guard UserDefaults.standard.object(forKey: "simpleStatus") as? Bool == true else {
+            throw Failure(description: "シンプル表示の選択が保存されていません")
+        }
         show(window, workspace: workspace)
         _ = try await anchor("simple-title")
         _ = try await anchor("release-\(ios)")
