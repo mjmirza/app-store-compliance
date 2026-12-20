@@ -2,15 +2,11 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const root = "/webstore/devconsole";
     const origin = "https://chrome.google.com";
     const normalizePath = (url) => url.pathname.replace(/^\/u\/\d+(?=\/)/, "").replace(/\/$/, "");
-    const publisherPath = root + "/" + plan.publisher;
-    const itemRoot = publisherPath + "/" + plan.item;
-    const itemPath = itemRoot + "/edit";
-    const isDraftPage = (path) => path === itemPath || path.startsWith(itemPath + "/") || path === itemRoot + "/testcredentials";
     const browser = await cua.getBrowser({ id: "iab" });
     let stage = "account", previousRevision, uploadedRevision;
     const saved = [], pages = [], issues = [], differences = [];
     const finish = async (outcome) => {
-        const data = { state: outcome.state, stage, previousRevision, revision: uploadedRevision,
+        const data = { item: plan.item, state: outcome.state, stage, previousRevision, revision: uploadedRevision,
             saved, pages, issues, differences: differences.length };
         let audit;
         try {
@@ -31,7 +27,99 @@ async function updateChromeDraft(cua, agent, plan, report) {
         return report({ ...outcome, saved, issues, evidence: "saved",
             preflight: outcome.state.startsWith("draft_") ? (issues.length || differences.length ? "attention" : "passed") : "incomplete" });
     };
-    const tabs = await browser.tabs.list();
+    const automatic = plan.publisher === null && plan.item === null;
+    const listingName = plan.listing.ja.name;
+    const itemName = new RegExp("^" + listingName.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&") + " バージョン [0-9.]+$");
+    const timeout = { timeout: 12000 };
+    let discovered;
+    if (automatic) {
+        const probes = [];
+        const matches = new Map();
+        const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+        const open = async (url) => {
+            const probe = await browser.tabs.new();
+            probes.push(probe);
+            await probe.goto(url);
+            return probe;
+        };
+        let keep;
+        try {
+            const first = await open(origin + root);
+            const initial = new URL(await first.url());
+            if (initial.origin === "https://accounts.google.com") {
+                keep = first;
+                await first.markHandoff();
+                await finish({ state: "owner_action", stage });
+                return first.requestUserTakeover("authentication");
+            }
+            if (initial.origin !== origin || !normalizePath(initial).startsWith(root + "/")) throw Error();
+            const menu = first.playwright.getByRole("button", { name: /^Google アカウント/ });
+            await menu.click(timeout);
+            // Only follow the switch links exposed by Google's visible account widget.
+            let choices;
+            for (let i = 0; i < 5; i++) {
+                const ax = await first.getAXState({ emit: false, disableDiffing: true });
+                if (!ax.includes("accounts.google.com/Logout")) continue;
+                choices = new Set();
+                for (const [, path] of ax.matchAll(/link .*?Value: (chrome\.google\.com\/(?:u\/\d+\/)?webstore\/devconsole[^\s,]*)/g)) {
+                    const url = new URL("https://" + path);
+                    if (!url.searchParams.has("authuser")) continue;
+                    if (url.origin !== origin || normalizePath(url) !== normalizePath(initial)
+                        || !/^\d+$/.test(url.searchParams.get("authuser"))
+                        || [...url.searchParams.keys()].some(k => !["authuser", "pageId"].includes(k))) throw Error();
+                    choices.add(url.href);
+                }
+                break;
+            }
+            if (!choices || choices.size > 10) throw Error();
+            await menu.click(timeout);
+            for (const url of choices) await open(url);
+            for (const probe of probes) {
+                const address = new URL(await probe.url());
+                const path = normalizePath(address);
+                if (address.origin === "https://accounts.google.com") {
+                    keep = probe;
+                    await probe.markHandoff();
+                    await finish({ state: "owner_action", stage });
+                    return probe.requestUserTakeover("authentication");
+                }
+                if (address.origin !== origin) throw Error();
+                if (path === root + "/register") continue;
+                const publisher = path.slice(root.length + 1);
+                if (!path.startsWith(root + "/") || !uuid.test(publisher)) throw Error();
+                const ui = probe.playwright;
+                await ui.getByRole("heading", { name: "アイテム", exact: true }).waitFor(timeout);
+                const next = ui.getByRole("button", { name: "次のページ", exact: true });
+                await next.waitFor(timeout);
+                if (await next.isEnabled() || await ui.getByRole("listbox", { name: "投稿者のアカウント メニューを切り替え" })
+                    .getByRole("option").count() !== 1) throw Error();
+                const links = ui.getByRole("link", { name: itemName });
+                const count = await links.count();
+                if (!count) continue;
+                if (count !== 1 || await ui.getByRole("row").filter({ has: links, hasText: "ドラフト" }).count() !== 1)
+                    throw Error();
+                const href = new URL(await links.first().getAttribute("href", timeout), origin);
+                const item = normalizePath(href).split("/").at(-2);
+                if (href.origin !== origin || !/^[a-p]{32}$/.test(item)
+                    || normalizePath(href) !== path + "/" + item + "/edit") throw Error();
+                matches.set(publisher + "/" + item, { publisher, item, probe });
+            }
+            if (matches.size !== 1) throw Error();
+            const match = [...matches.values()][0];
+            keep = discovered = match.probe;
+            plan = { ...plan, publisher: match.publisher, item: match.item };
+            report({ state: "draft_discovered", sessions: probes.length, matches: matches.size });
+        } catch {
+            return finish({ state: "dashboard_required", reason: "登録済み投稿者のドラフトを一意に確認できません。" });
+        } finally {
+            for (const probe of probes) if (probe !== keep) await probe.close();
+        }
+    }
+    const publisherPath = root + "/" + plan.publisher;
+    const itemRoot = publisherPath + "/" + plan.item;
+    const itemPath = itemRoot + "/edit";
+    const isDraftPage = (path) => path === itemPath || path.startsWith(itemPath + "/") || path === itemRoot + "/testcredentials";
+    const tabs = discovered ? [{ id: discovered.id, url: await discovered.url() }] : await browser.tabs.list();
     const candidates = tabs.filter(({ url }) => {
         if (!url) return false;
         const address = new URL(url);
@@ -59,14 +147,13 @@ async function updateChromeDraft(cua, agent, plan, report) {
         return finish({ state: "dashboard_required", reason: "対象の登録済み投稿者のタブを1つ開いてください。" });
     }
 
-    const tab = await browser.tabs.get(candidates[0].id);
+    const tab = discovered || await browser.tabs.get(candidates[0].id);
     const p = tab.playwright;
     const role = (r, name) => p.getByRole(r, { name, exact: true });
     const link = (name) => role("link", name);
     const button = (name) => role("button", name);
     class DraftCheckError extends Error {}
     const need = (ok, message) => { if (!ok) throw new DraftCheckError(message); };
-    const timeout = { timeout: 12000 };
     const snapshot = () => p.domSnapshot();
     const inspect = async (section) => {
         const view = section === "instructions" ? "" : await snapshot();
@@ -79,7 +166,6 @@ async function updateChromeDraft(cua, agent, plan, report) {
             .evaluateAll((fields) => fields.some((el) => !el.value.trim()))) issues.push(section + ".required");
         pages.push(section);
     };
-    const listingName = plan.listing.ja.name;
     const draftStatus = p.getByText(/ステータス:\s*ドラフト\s*ID:/);
     const checkDraft = async () => {
         const url = new URL(await tab.url());
@@ -112,7 +198,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
         if (normalizePath(current) !== publisherPath) await tab.goto(listingUrl.href);
         await role("heading", "アイテム").waitFor(timeout);
         // Match the actual link destination as well as the listing name and status.
-        const itemLinks = p.getByRole("link", { name: new RegExp("^" + listingName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + " バージョン ") });
+        const itemLinks = p.getByRole("link", { name: itemName });
         need(await itemLinks.count() === 1, "アイテム一覧で対象名を一意に確認できません。");
         const itemLink = itemLinks.first();
         const href = new URL(await itemLink.getAttribute("href", timeout), origin);
@@ -121,6 +207,23 @@ async function updateChromeDraft(cua, agent, plan, report) {
         await itemLink.click(timeout);
         await checkDraft();
 
+        const language = role("combobox", "言語");
+        const lexicon = { ja: "日本語 – ja （デフォルト）", en: "英語 – en" };
+        const selectLanguage = async (locale) => {
+            if (!(await language.innerText(timeout)).includes(lexicon[locale])) {
+                await language.click(timeout);
+                await role("option", lexicon[locale]).click(timeout);
+            }
+            await p.getByText(locale === "ja" ? "日本語 – ja" : "英語 – en", { exact: true })
+                .filter({ visible: true }).first().waitFor(timeout);
+        };
+        if (automatic) {
+            await page("ストアの掲載情報", "ストアの掲載情報");
+            for (const locale of ["ja", "en"]) {
+                await selectLanguage(locale);
+                await p.getByText(plan.listing[locale].summary, { exact: true }).waitFor(timeout);
+            }
+        }
         stage = "upload";
         await page("パッケージ", "パッケージ");
         previousRevision = await revision();
@@ -173,16 +276,6 @@ async function updateChromeDraft(cua, agent, plan, report) {
 
         stage = "listing";
         const description = p.getByRole("textbox", { name: /^説明/ });
-        const language = role("combobox", "言語");
-        const lexicon = { ja: "日本語 – ja （デフォルト）", en: "英語 – en" };
-        const selectLanguage = async (locale) => {
-            if (!(await language.innerText(timeout)).includes(lexicon[locale])) {
-                await language.click(timeout);
-                await role("option", lexicon[locale]).click(timeout);
-            }
-            await p.getByText(locale === "ja" ? "日本語 – ja" : "英語 – en", { exact: true })
-                .filter({ visible: true }).first().waitFor(timeout);
-        };
         const value = (locator) => locator.evaluate((el) => el.value);
         const save = async (locale) => {
             await checkDraft();
