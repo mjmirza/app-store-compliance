@@ -34,6 +34,14 @@ NEXT_FIELDS = ("code", "title", "owner", "state", "reason", "resume_when", "devi
 # 画面に直す手段がなく、AIアシスタントに貼る文面を次の一手に添える工程（autopilot.request）。どれも、go がやり直す監査で
 # 片づく。公開の記録や本人の回答で片づく工程（ポリシーのページ、差し戻しへの対応）は入れない。
 ASKED = ("source", "build_preflight", "metadata", "screenshots")
+# 本人が選ぶだけで片づく工程。次の一手に質問を添え、シンプル表示がその場でボタンとして出す（autopilot.question）。
+DECIDED = ("public_pages", "listing_copy", "contacts", "testers")
+# 本人がストアの画面でする工程。次の一手がこの中にあれば、同じ段階に残っている分を `at_store` にまとめて返し、
+# ストアを開くのを1回で済ませる。済んだことの記録（読み戻して記録する、ストアを読み取る）は、工程ごとのまま変えない。
+AT_STORE = ("registration", "account", "account_setup", "store_connection", "declarations", "store_declarations",
+            "child_law_attestation", "store_regions", "distribution", "test_approval", "production_access", "storefront",
+            "store_build", "store_state", "managed_publishing", "play_review_save", "play_edit_reconcile")
+PERSON = {"owner", "operator"}
 
 
 def stage_of(phase, item):
@@ -92,5 +100,12 @@ def journey(phase, steps, non_gating, intake_pending=False):
         later = state == "upcoming" and sum(item["state"] == "blocked" for item in remaining.get(key, []))
         stages.append({"key": key, "title": title, "state": state, "owner": owner if key == current else "none",
                        "attention": later or 0})
-    return {"stages": stages, "current": current, "turn": owner,
-            "next": {field: chosen[field] for field in NEXT_FIELDS if field in chosen} if chosen else None}
+    following = {field: chosen[field] for field in NEXT_FIELDS if field in chosen} if chosen else None
+    if chosen and at_store(chosen):
+        together = [chosen, *(item for item in remaining.get(current, []) if item is not chosen and at_store(item))]
+        following["at_store"] = [{"code": item["code"], "title": item["title"]} for item in together]
+    return {"stages": stages, "current": current, "turn": owner, "next": following}
+
+
+def at_store(item):
+    return item["code"] in AT_STORE and item["owner"] in PERSON

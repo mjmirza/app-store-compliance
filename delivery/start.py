@@ -1326,11 +1326,21 @@ def _identity_values(profile, release):
     return values
 
 
-def missing_questions(profile, release):
+def _open_questions(profile, release):
     saved = _saved_answers(profile)
     values = {**_identity_values(profile, release), **saved}
-    return values, [recommended_pages(item, values) for _, _, items in ROUNDS for item in items
+    return values, [item for _, _, items in ROUNDS for item in items
                     if item["key"] in TRACKED and item["key"] not in saved and applies(item, values)]
+
+
+def missing_questions(profile, release):
+    values, items = _open_questions(profile, release)
+    return values, [recommended_pages(item, values) for item in items]
+
+
+def open_keys(profile, release):
+    """The keys `--missing` asks, in its order. Unlike `missing_questions` it reads nothing from the app folder."""
+    return [item["key"] for item in _open_questions(profile, release)[1]]
 
 
 def missing_report(profile, release):

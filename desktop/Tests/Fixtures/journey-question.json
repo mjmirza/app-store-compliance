@@ -1,0 +1,75 @@
+{
+ "stages": [
+  {
+   "key": "setup",
+   "title": "アプリの登録",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "preflight",
+   "title": "始める前の確認",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "prepare",
+   "title": "積み込み（点検と素材）",
+   "state": "current",
+   "owner": "owner"
+  },
+  {
+   "key": "build",
+   "title": "ビルド",
+   "state": "upcoming",
+   "owner": "ai"
+  },
+  {
+   "key": "test",
+   "title": "テスト",
+   "state": "upcoming",
+   "owner": "tester"
+  },
+  {
+   "key": "review",
+   "title": "発射判定（ストアの審査）",
+   "state": "upcoming",
+   "owner": "store"
+  },
+  {
+   "key": "publish",
+   "title": "公開",
+   "state": "upcoming",
+   "owner": "owner"
+  }
+ ],
+ "current": "prepare",
+ "turn": "owner",
+ "next": {
+  "code": "public_pages",
+  "title": "ポリシーとサポートページの置き場所",
+  "owner": "owner",
+  "state": "blocked",
+  "reason": "プライバシーポリシーとサポートページの置き場所が未定です。",
+  "resume_when": "ポリシーとサポートページの置き場所の根拠を対象版で確認する。",
+  "category": "owner_action",
+  "question": {
+   "key": "pages_place",
+   "title": "ポリシーとサポートのページを、どこに置きますか？",
+   "options": [
+    {
+     "value": "existing",
+     "label": "すでにあるURL"
+    },
+    {
+     "value": "github_pages",
+     "label": "GitHub Pages"
+    },
+    {
+     "value": "own_site",
+     "label": "自分のサイト"
+    }
+   ]
+  }
+ }
+}

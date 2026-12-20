@@ -98,6 +98,25 @@ class JourneyTest(unittest.TestCase):
                          {"code": "qa", "title": "qa", "owner": "tester", "state": "blocked", "reason": "r",
                           "resume_when": "w", "device": "Pixel", "command": ["qa", "x"]})
 
+    def test_store_screen_work_of_the_current_stage_is_listed_together(self):
+        steps = [step("account"), step("registration", "owner"), step("source", "ai", "ready"),
+                 step("declarations"), step("storefront")]
+        following = journey("production", steps, NON_GATING)["next"]
+        # The next step first, then the rest of the same stage. Later stages cannot be done on this visit.
+        self.assertEqual(following["at_store"], [{"code": "account", "title": "account"},
+                                                 {"code": "registration", "title": "registration"}])
+        later = journey("production", [step("declarations"), step("checklist"), step("store_declarations", state="complete"),
+                                       step("child_law_attestation", "owner", "blocked"), step("storefront")], NON_GATING)["next"]
+        self.assertEqual([item["code"] for item in later["at_store"]], ["child_law_attestation", "declarations"])
+        # Work that is not the person's, not on a store's screen, or does not gate is left out.
+        for chosen in (step("source", "ai", "ready"), step("checklist"), step("review", "store"), step("conditions", "owner")):
+            with self.subTest(code=chosen["code"]):
+                self.assertNotIn("at_store", journey("production", [chosen, step("account", "ai", "ready")], NON_GATING)["next"])
+        extra = step("declarations", check_category="additional_qa")
+        self.assertEqual([item["code"] for item in journey("production", [step("store_declarations"), extra], NON_GATING)["next"]["at_store"]],
+                         ["store_declarations"])
+        self.assertNotIn("at_store", journey("production", [step("account")], NON_GATING, intake_pending=True)["next"])
+
     def test_later_blocked_work_is_counted_without_moving_the_position(self):
         result = journey("production", [step("source", "ai", "ready"), step("review_feedback", state="blocked"),
                                         step("store_state", state="blocked"), step("upload_build")], NON_GATING)
