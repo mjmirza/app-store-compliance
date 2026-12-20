@@ -145,7 +145,7 @@ class ComparisonHandler(BaseHTTPRequestHandler):
             remaining -= len(chunk)
 
 
-def start_comparison(package, audit=None):
+def start_comparison(package, audit=None, *, lifetime=300):
     """Serve a single comparison on an ephemeral loopback port."""
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
@@ -155,7 +155,7 @@ def start_comparison(package, audit=None):
         with ZipFile(path) as archive:
             expanded = sum(entry.file_size for entry in archive.infolist())
         settings = {
-            "audit": audit, "archive": str(path), "sha256": package["sha256"],
+            "audit": audit, "lifetime": lifetime, "archive": str(path), "sha256": package["sha256"],
             "max_bytes": max(expanded, path.stat().st_size) + 8 * 1024 * 1024,
         }
         worker = subprocess.Popen(
@@ -181,7 +181,7 @@ def serve_comparison(fd, settings):
         server.compared = False
         server.audit = settings.get("audit")
         server.timeout = 1
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + settings.get("lifetime", 300)
         while not server.finished and time.monotonic() < deadline:
             server.handle_request()
 

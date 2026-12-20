@@ -78,3 +78,34 @@ class ChromeGo(unittest.TestCase):
                 prepare_run(self.repo, self.workspace)
             qa.assert_called_once()
             script.assert_not_called()
+
+
+class ChromeDriver(unittest.TestCase):
+    def test_readback_and_exit_status_must_agree(self):
+        from chrome_driver import result, PAGES
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "draft.json"
+            plan = {"package": {"sha256": "digest", "version": "1"}}
+            prepared = {"qa": {"commit": "abc"}, "chrome_draft": {"plan": plan, "evidence": str(path)}}
+            record = dict(state="draft_verified", preflight="passed", readback=True, crx_matched=True,
+                          zip_sha256="digest", version="1", mode="upload", item="a" * 32, qa={"commit": "abc"},
+                          pages=list(PAGES), issues=[], differences=0, submitted=False, published=False)
+            path.write_text(json.dumps(record))
+            self.assertEqual(result(prepared, 0)[0], 0)
+            self.assertEqual(result(prepared, 2)[1]["state"], "owner_action")
+            self.assertNotEqual(result(prepared, 1)[0], 0)
+            for change in [dict(crx_matched=False), dict(qa={}), dict(pages=[]), dict(issues=["warning"]),
+                           dict(mode="create"), dict(submitted=True), dict(published=True), dict(zip_sha256="bad")]:
+                path.write_text(json.dumps(dict(record, **change)))
+                self.assertNotEqual(result(prepared, 0)[0], 0)
+
+    def test_folder_command_defaults_to_live_existing_only(self):
+        import launchtower
+        with patch("chrome_driver.execute", return_value=(0, {})) as driver:
+            launchtower.run_parsed(launchtower.parse(["chrome-go", "/project"]))
+            driver.assert_called_once()
+            self.assertFalse(driver.call_args.kwargs["create_new"])
+        with patch("chrome_rehearsal.prepare_run", return_value={}) as prepare, patch("chrome_driver.execute") as driver:
+            launchtower.run_parsed(launchtower.parse(["chrome-go", "/project", "--prepare-only"]))
+            prepare.assert_called_once()
+            driver.assert_not_called()

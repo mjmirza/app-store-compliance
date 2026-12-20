@@ -86,5 +86,6 @@ python3 delivery/launchtower.py chrome-go /path/to/repo
 ```
 
 1. 未コミット変更を検出すると停止する。HEAD のコピーで QA、ZIP 作成と照合、掲載素材検査を通し、QA 後も同じ HEAD であることを確認する。出力は作業領域の chrome-runs 以下に毎回分ける。作業領域に空白など URL エンコードされる文字がある場合は、npm スクリプトのパス誤認を避けるため `~/.launchtower/chrome-runs` に分ける。
-2. `browser_pending` はブラウザ実行待ち。Codex が上記の手順で `chrome_draft.browser_script` を一度実行する。既定では既存ドラフトだけを対象に、画像の不足分と申告・配布の差分も反映する。初回作成を別途承認された場合だけ `--create-new` を使う。
-3. `chrome_draft.evidence` で QA のコミット・実行項目、CRX 一致、7画面の読み戻し、`draft_verified` と `preflight: passed` を確認する。宣誓不足や要確認の表示があれば残件を報告する。審査送信ボタンは押さない。
+2. このコマンドは実際に Chrome を開き、既存の未公開ドラフトに ZIP を送信する。通常版 Google Chrome と Node.js 20 以上、npm が必要。ブラウザ操作用の playwright-core はアプリの依存関係から分離し、固定版の整合性を検証して一時配置する。作業領域の `chrome-store-profile` は登録済みの Google アカウント1つだけで使う。初回・期限切れ時は表示された Chrome で本人がログインする。最大30分待ち、一覧に戻ると自動で続行する。他のプロファイルの Cookie は移さない。専用プロファイルは共有、コミット、証跡へのコピーをしない。
+3. 名前・ID・日英の概要を確認後、既存ドラフトにパッケージを送り、画像の不足分と申告・配布の差分を反映する。ローカル照合ページは本人確認を含め最長35分。処理後に専用 Chrome は閉じる。成功は終了コード0、`draft_verified`、`draft.preflight` が `passed` の場合。出力の `evidence` に QA のコミット・実行項目、CRX 一致、7画面の読み戻しを記録する。宣誓不足や不明な結果では停止し、自動再送しない。審査送信ボタンは押さない。
+4. 従来のブラウザ手順だけを生成する場合は `--prepare-only` を指定する。この場合だけ `browser_pending` を返す。初回作成は本人が別途明示したときに限り `--create-new` を指定する。
