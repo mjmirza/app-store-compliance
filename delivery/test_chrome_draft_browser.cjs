@@ -14,6 +14,7 @@ const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
 function fixture({ distributionGap = false, privacyGap = false, emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
+    let archived = false;
     let revision = "3";
     let locale = "ja";
     let category = "ツール";
@@ -90,6 +91,7 @@ function fixture({ distributionGap = false, privacyGap = false, emptyImages = fa
                 return;
             }
             if (kind === "button") {
+                if (name === "新しいアイテムを追加") return events.push("add");
                 assert.ok(["新しいパッケージをアップロード", "ファイルを選択", "下書きとして保存する"].includes(name));
                 if (name === "下書きとして保存する") { events.push("save"); saved = true; dirty = false; }
             }
@@ -172,10 +174,22 @@ function fixture({ distributionGap = false, privacyGap = false, emptyImages = fa
             url: async () => registered ? url : base + "/register",
             getAXState: async () => "link Value: accounts.google.com/Logout\nlink Value: " + alternate.slice(8),
             close: async () => {},
-            playwright: { ...tab.playwright, getByRole: (kind, options = {}) => {
+            playwright: { ...tab.playwright, getByText: name => String(name).includes("アイテムはありません")
+                ? { isVisible: async () => discovery === "empty" } : locator("text", name), getByRole: (kind, options = {}) => {
                 const name = options.name;
                 if (String(name).includes("Google アカウント")) return { click: async () => {} };
                 if (kind === "listbox") return { getByRole: () => ({ count: async () => 1 }) };
+                if (name === "アーカイブ済み") return { getAttribute: async () => String(archived), click: async () => { archived = true; } };
+                if (name === "アイテムのページ間の移動")
+                    return { innerText: async () => discovery === "partial" ? "10 件中 1～1 件のアイテム"
+                        : "navigate_before\n1 件中 1～1 件のアイテム\nnavigate_next" };
+                if (discovery === "empty" && name === "次のページ") return { count: async () => 0 };
+                if (discovery === "empty" && kind === "table") return { getByRole: () => ({ count: async () => 0 }) };
+                if (kind === "table") return { getByRole: () => ({ evaluateAll: async fn => {
+                    assert.ok(archived);
+                    const title = discovery === "one" ? "Ｔｅｓｔ" : "Other";
+                    return fn([{ innerText: title + "\nバージョン 1" }]);
+                } }) };
                 if (name === "次のページ") return { waitFor: async () => {}, isEnabled: async () => discovery === "paging" };
                 if (kind === "link" && name instanceof RegExp) {
                     assert.ok(name.test("Test バージョン 0.1.1"));
@@ -344,4 +358,31 @@ test("fills all three sections and reads back the draft in one run", async () =>
     assert.equal(f.events.filter(e => e === "upload").length, 1);
     assert.equal(f.reports.at(-1).submitted, false);
     assert.equal(f.reports.at(-1).published, false);
+});
+
+for (const discovery of ["one", "partial", "paging", "none"]) {
+    test("initial creation blocks duplicates or incomplete inventory: " + discovery, async () => {
+        const f = fixture({ discovery });
+        f.plan.createNew = true;
+        await f.execute();
+        assert.equal(f.reports.at(-1).state, "dashboard_required");
+        assert.ok(!f.events.includes("add") && !f.events.includes("upload"));
+    });
+}
+for (const rejectUpload of [true, false]) {
+    test("initial item uploads exactly once including uncertain result: " + rejectUpload, async () => {
+        const f = fixture({ discovery: "new", rejectUpload });
+        f.plan.createNew = true;
+        await f.execute();
+        assert.deepEqual(f.events.filter(e => ["add", "upload"].includes(e)), ["add", "upload"]);
+        assert.equal(f.reports.at(-1).state, rejectUpload ? "stopped" : "draft_verified");
+        assert.equal(f.events.includes("download"), !rejectUpload);
+    });
+}
+
+test("explicit empty inventory permits first upload", async () => {
+    const f = fixture({ discovery: "empty" });
+    f.plan.createNew = true;
+    await f.execute();
+    assert.equal(f.reports.at(-1).state, "draft_verified");
 });

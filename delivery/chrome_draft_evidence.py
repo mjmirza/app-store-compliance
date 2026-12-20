@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import tempfile
 
-STAGES = {"account", "upload", "package_comparison", "listing", "readback", "preflight"}
+STAGES = {"account", "create", "upload", "package_comparison", "listing", "readback", "preflight"}
 STATES = {"dashboard_required", "owner_action", "stopped", "draft_verified", "draft_saved_with_differences"}
 PAGES = {"listing_ja", "listing_en", "privacy", "distribution", "package", "status", "instructions"}
 ISSUES = {"alert", "invalid", "required", "warning", "error", "icon", "review_disabled", "review_unknown"}
@@ -24,12 +24,12 @@ def write_record(path, record):
             Path(out.name).unlink(missing_ok=True)
 
 
-def prepare(directory, item, package, resume, *, images=False, privacy=False, distribution=False):
+def prepare(directory, item, package, resume, *, create=False, images=False, privacy=False, distribution=False):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(dir=directory, prefix="draft-", suffix=".json", delete=False) as out:
         path = Path(out.name)
     record = dict(item=item, version=package["version"], zip_sha256=package["sha256"],
-                  mode="resume" if resume else "upload", state="pending", crx_matched=False,
+                  mode="create" if create else "resume" if resume else "upload", state="pending", crx_matched=False,
                   enabled=dict(images=images, privacy=privacy, distribution=distribution),
                   submitted=False, published=False)
     write_record(path, record)
