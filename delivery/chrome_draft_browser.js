@@ -390,17 +390,55 @@ async function updateChromeDraft(cua, agent, plan, report) {
         if (!certifications) differences.push("本人によるデータ使用の宣誓");
         await inspect("privacy");
         await page("販売地域", "販売地域");
-        for (const label of ["料金なし", "公開"]) {
-            if (!await checked(role("radio", label))) differences.push(label);
+        const regionState = async () => {
+            const region = await snapshot();
+            if (/checkbox "すべての地域" \[checked\]/.test(region)
+                || /option "すべての地域" \[selected\]/.test(region)) return true;
+            const option = role("option", "すべての地域");
+            if (await option.count() === 1) {
+                const selected = await option.getAttribute("aria-selected", timeout);
+                if (selected === "true" || selected === "false") return selected === "true";
+            }
+            const ax = await tab.getAXState({ emit: false, disableDiffing: true });
+            if (/\(selected\) すべての地域\s*$/m.test(ax)) return true;
+            return null;
+        };
+        const distributionFields = async (apply) => {
+            let changed = false;
+            for (const label of ["料金なし", "公開"]) {
+                const field = role("radio", label);
+                if (await checked(field)) continue;
+                if (!apply) { differences.push(label); continue; }
+                await checkDraft();
+                await field.click(timeout);
+                need(await checked(field), "料金または公開範囲を選択できません。");
+                changed = true;
+            }
+            const all = await regionState();
+            if (all !== true) {
+                if (!apply) differences.push("すべての地域");
+                else {
+                    need(all === false, "販売地域の選択状態が不明です。");
+                    await checkDraft();
+                    await role("option", "すべての地域").click(timeout);
+                    need(await regionState() === true, "全地域の選択を確認できません。");
+                    changed = true;
+                }
+            }
+            return changed;
+        };
+        if (plan.distribution) {
+            const { price, visibility, regions } = plan.distribution;
+            need(price === "free" && visibility === "public" && regions === "all", "未対応の配布設定です。");
+            if (await distributionFields(true)) {
+                await save("distribution");
+                need(saved.includes("distribution"), "配布設定の保存を確認できません。");
+                await tab.reload();
+                await role("heading", "販売地域").waitFor(timeout);
+                await checkDraft();
+            }
         }
-        const region = await snapshot();
-        if (!/checkbox "すべての地域" \[checked\]/.test(region)
-                && !/option "すべての地域" \[selected\]/.test(region)) {
-            // The custom region control is exposed as selected in the AX tree.
-            const axTab = await cua.getTab(tab.id, { browser: "iab" });
-            const ax = await axTab.getAXState({ emit: false, disableDiffing: true });
-            if (!/\(selected\) すべての地域\s*$/m.test(ax)) differences.push("すべての地域");
-        }
+        await distributionFields(false);
         await inspect("distribution");
         await page("テスト手順", "テスト手順");
         await inspect("instructions");
