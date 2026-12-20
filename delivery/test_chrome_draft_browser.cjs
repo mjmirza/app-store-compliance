@@ -38,8 +38,8 @@ function fixture({ distributionGap = false, privacyGap = false, emptyImages = fa
             en: { name: "Test", summary: "Summary", description: "New", screenshotCount: 1 } },
         privacy: { purpose: "用途", policy: "https://example.com/privacy", justifications: {}, selected: ["Web history", "Website content"] } };
 
-    const locator = (kind, name) => ({
-        filter: () => locator(kind, name),
+    const locator = (kind, name, visible = false) => ({
+        filter: options => locator(kind, name, options.visible),
         and: (other) => other,
         first: () => locator(kind, name),
         count: async () => {
@@ -47,6 +47,7 @@ function fixture({ distributionGap = false, privacyGap = false, emptyImages = fa
             return ["alert", "invalid"].includes(kind) ? 0 : 1;
         },
         waitFor: async () => {
+            if (name === "このドラフトは公開されていません。") assert.equal(visible, true);
             if (discovery === "wrongSummary" && name === "Summary") throw Error();
             if (name === "ストアの掲載情報" && rejectUpload && url.endsWith("/package")) throw Error("upload rejected");
             if (name === "アイテムが保存されました。") assert.ok(saved);

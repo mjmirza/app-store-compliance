@@ -524,7 +524,9 @@ module.exports = async function updateChromeDraft(cua, agent, plan, report) {
         await role("cell", plan.package.version).waitFor(timeout);
         await inspect("package");
         await page("ステータス", null);
-        await p.getByText("このドラフトは公開されていません。", { exact: true }).waitFor(timeout);
+        // Chrome keeps another copy of this message in a hidden tab panel.
+        await p.getByText("このドラフトは公開されていません。", { exact: true })
+            .filter({ visible: true }).waitFor(timeout);
         await inspect("status");
         await page("ストアの掲載情報", "ストアの掲載情報");
         await tab.reload();
