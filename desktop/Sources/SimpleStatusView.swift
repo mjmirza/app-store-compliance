@@ -185,7 +185,7 @@ private struct WorkingRing: View {
 }
 
 /// アプリのアイコン。見つからないときは、一覧と同じ点線の仮アイコン。
-private struct SimpleAppIcon: View {
+struct SimpleAppIcon: View {
     let icon: NSImage?
     let name: String
     let seed: String

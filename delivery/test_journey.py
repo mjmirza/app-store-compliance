@@ -54,7 +54,9 @@ class JourneyTest(unittest.TestCase):
     def test_approval_for_publication_belongs_to_publish(self):
         for action, expected in (("submit", "review"), ("publish", "publish")):
             approval = step("approval", "owner", command=["approval-packet", "x", "--action", action])
-            self.assertEqual(journey("production", [approval], NON_GATING)["current"], expected)
+            result = journey("production", [approval], NON_GATING)
+            self.assertEqual(result["current"], expected)
+            self.assertEqual(result["next"].get("review_summary", False), action == "submit")
 
     def test_everything_complete(self):
         self.check(journey("production", [step("complete", "none", "complete")], NON_GATING),

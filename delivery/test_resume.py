@@ -159,6 +159,33 @@ class ResumeTests(unittest.TestCase):
         with patch("launchtower.device_readback", return_value=result):
             self.assertEqual(self.resume(release, device="Phone", device_id="fixture")["state"], "complete")
 
+    def test_review_summary_distinguishes_local_baseline_from_approval(self):
+        release = self.release(price="free", publication="automatic")
+
+        def packet(baseline=False, action="submit"):
+            return self.call("approval-packet", release, action=action, baseline=baseline)["approval_packet"]
+
+        first = packet()
+        summary = first["review_summary"]
+        self.assertIsNone(summary["source"])
+        self.assertEqual([row["label"] for row in summary["rows"]], ["提出先", "予定地域", "価格", "公開方式"])
+        self.assertNotIn("production", summary["rows"][0]["value"])
+        self.assertEqual(summary["rows"][2]["value"], "無料")
+        self.assertIn("自動公開", summary["effect"])
+        self.assertNotIn("review_summary", packet(action="publish"))
+        self.assertEqual(packet(True)["review_summary"]["source"], "保存した比較基準")
+        self.assertFalse(self.db.execute("SELECT 1 FROM operations").fetchall())
+        save_operation(self.db, release, "authorization-submit", "fixture", "approved",
+                       {"sections": first["sections"] + [{"id": "live_terms", "title": "価格", "rows": []}]})
+        release = self.release(price="JPY 300", publication="manual")
+        changed = packet(True)
+        self.assertEqual(changed["changes"], [])
+        summary = changed["review_summary"]
+        self.assertEqual(summary["source"], "前回の承認")
+        self.assertEqual([item["id"] for item in summary["changes"]], ["release"])
+        self.assertIn("価格", summary["changes"][0]["labels"])
+        self.assertNotIn("自動公開", summary["effect"])
+
     def test_approval_packet_compares_content_without_granting_approval(self):
         metadata = self.folder / "metadata"
         current = metadata / "ja"

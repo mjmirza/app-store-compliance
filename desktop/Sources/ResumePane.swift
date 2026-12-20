@@ -63,8 +63,23 @@ struct ReleaseApprovalPacket: Decodable, Sendable {
     let baseline_at: String?
     let changes: [Change]
     let sections: [Section]
+    let review_summary: ReviewSummary?
+
+    var hasReviewContent: Bool {
+        let ids = Set(sections.filter { !$0.rows.isEmpty }.map(\.id))
+        return ["release", "artifact", "listing", "images", "store"].allSatisfy(ids.contains)
+            && sections.contains { $0.id == "checks" } && sections.contains { $0.id == "evidence" }
+    }
+
+    struct ReviewSummary: Decodable, Sendable {
+        let rows: [Section.Row]
+        let effect: String
+        let source: String?
+        let changes: [Change]
+    }
 
     init(baseline_at: String? = nil, changes: [Change], sections: [Section]) {
+        self.review_summary = nil
         self.baseline_at = baseline_at
         self.changes = changes
         self.sections = sections
@@ -208,10 +223,39 @@ struct ResumePane: View {
     }
 }
 
+struct ReviewSummaryView: View {
+    let summary: ReleaseApprovalPacket.ReviewSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(summary.rows, id: \.label) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 20) {
+                    Text(row.label).foregroundStyle(Color.subtle).fixedSize()
+                    Spacer(minLength: 0)
+                    Text(row.value).multilineTextAlignment(.trailing)
+                }
+            }
+            Divider()
+            if let source = summary.source {
+                Text("\(source)との違い").font(.headline)
+                if summary.changes.isEmpty { Text("手元の確認票に変更はありません。") }
+                ApprovalPacketBody(packet: ReleaseApprovalPacket(changes: summary.changes, sections: [])).changes
+            } else {
+                Text("比較できる前回の承認はありません。").foregroundStyle(Color.subtle)
+            }
+            Divider()
+            Text(summary.effect).fontWeight(.medium)
+        }
+        .textSelection(.enabled)
+        .launchTowerCheckID("simple-review-summary")
+    }
+}
+
 struct ApprovalPacketBody: View {
     let packet: ReleaseApprovalPacket
     /// 承認の前に、前回の承認から変わった所を出すときの見出し。
     var changesTitle: String?
+    var expanded = false
 
     var body: some View {
         if let baseline = packet.baseline_at {
@@ -222,7 +266,7 @@ struct ApprovalPacketBody: View {
             changes
         }
         ForEach(packet.sections) { section in
-            if section.id == "release" {
+            if expanded || section.id == "release" {
                 Text(section.title).font(.headline)
                 rows(section)
             } else {
@@ -231,7 +275,7 @@ struct ApprovalPacketBody: View {
         }
     }
 
-    private var changes: some View {
+    var changes: some View {
         ForEach(packet.changes) { change in
             DisclosureGroup {
                 ForEach(change.values ?? []) { value in

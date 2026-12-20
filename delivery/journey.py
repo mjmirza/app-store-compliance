@@ -101,6 +101,10 @@ def journey(phase, steps, non_gating, intake_pending=False):
         stages.append({"key": key, "title": title, "state": state, "owner": owner if key == current else "none",
                        "attention": later or 0})
     following = {field: chosen[field] for field in NEXT_FIELDS if field in chosen} if chosen else None
+    if phase == "production" and chosen and chosen["code"] == "approval":
+        command = chosen.get("command") or []
+        if len(command) == 4 and command[0] == "approval-packet" and command[2:] == ["--action", "submit"]:
+            following["review_summary"] = True
     if chosen and at_store(chosen):
         together = [chosen, *(item for item in remaining.get(current, []) if item is not chosen and at_store(item))]
         following["at_store"] = [{"code": item["code"], "title": item["title"]} for item in together]

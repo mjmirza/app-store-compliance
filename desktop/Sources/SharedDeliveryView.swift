@@ -272,6 +272,14 @@ struct SharedDeliveryView: View {
     @State private var messageRelease: String?
     @State private var buildLog: String?
     @State private var pending: Approval?
+    @State private var review: InlineReview?
+
+    private struct InlineReview {
+        let releaseID: String
+        let local: ReleaseApprovalPacket
+        var confirmation: Approval?
+        var playDetails = false
+    }
     @State private var showEvidence = false
     @State private var evidenceCheck = "account"
     @State private var evidenceNote = ""
@@ -604,6 +612,19 @@ struct SharedDeliveryView: View {
         let text: String
         /// 承認するものの中身。確認票と同じ形で見せる。
         let packet: ReleaseApprovalPacket?
+
+        init(arguments: [String], digest: String, response: Data, changed: Bool = false) throws {
+            self.arguments = Array(arguments.prefix(2))
+            self.digest = digest
+            self.packet = ReleaseApprovalPacket(confirmation: response)
+            let document = try JSONSerialization.jsonObject(with: response) as? [String: Any]
+            let summary: Any = changed
+                ? ["summary": document?["summary"] ?? [:], "changes": document?["changes"] ?? []]
+                : document?["summary"] ?? [:]
+            let data = try JSONSerialization.data(withJSONObject: summary,
+                                                   options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            self.text = String(decoding: data, as: UTF8.self)
+        }
     }
 
     var body: some View {
@@ -656,7 +677,11 @@ struct SharedDeliveryView: View {
 
             VStack(spacing: 0) {
             if let release = simpleRelease {
-                simpleStatus(release)
+                if let review, review.releaseID == release.id, !busy {
+                    reviewView(release, review)
+                } else {
+                    simpleStatus(release)
+                }
             } else {
             // スクロールしても同じ場所で開閉できるようにする。現在地はシンプル表示では出さない。
             if hasRail && !simple {
@@ -807,7 +832,8 @@ struct SharedDeliveryView: View {
         } message: { item in
             Text(item.message)
         }
-        .onChange(of: selectedID) { _, _ in selectedPhase = nil; showDetails = false; showFullReason = false; jump = Jump() }
+        .onChange(of: simple) { _, _ in review = nil }
+        .onChange(of: selectedID) { _, _ in review = nil; selectedPhase = nil; showDetails = false; showFullReason = false; jump = Jump() }
         .sheet(item: $testEntry) { target in
             if let release = releases.first(where: { $0.id == target.release }), let testing = release.testing {
                 TestEntrySheet(
@@ -1043,7 +1069,7 @@ struct SharedDeliveryView: View {
     private var simpleRelease: SharedRelease? { simple ? selected : nil }
 
     /// シンプル表示。出すものは `SimpleStatus` が決め、ボタンは「次にすること」と同じものを使う。
-    /// 承認・質問・記録は、今までと同じシートが開く。ここから直接ストアへ送る操作はない。
+    /// 審査への提出だけは要約から全文へ進む。公開は従来の確認票を開く。
     @ViewBuilder private func simpleStatus(_ release: SharedRelease) -> some View {
         let phase = currentPhase(release)
         let (askIntake, step, _) = orderedSteps(release, phase: phase)
@@ -1097,12 +1123,91 @@ struct SharedDeliveryView: View {
                 questionButtons(question, release: release)
             } else if let step, step.state != "complete", let store, let console = release.console, !(shown?.atStore.isEmpty ?? true) {
                 storeWork(release, phase: phase, step: step, store: store, console: console, key: storeKey)
+            } else if upcoming?.review_summary == true, phase == "production", release.track == "production",
+                      upcoming?.code == "approval",
+                      upcoming?.command == ["approval-packet", release.id, "--action", "submit"] {
+                Button("内容を確認…") {
+                    perform(["approval-packet", release.id, "--action", "submit"], inlineReview: true)
+                }
+                .modifier(NextButtonLook(quiet: false))
+                .launchTowerCheckID("simple-review-open")
             } else if let step, step.state != "complete" {
                 primaryButton(release, phase: phase, step: step, quiet: display.kind == .waiting)
             } else if step == nil {
                 Button("詳細を見る") { simple = false }.modifier(NextButtonLook(quiet: false))
             }
         }
+    }
+
+    private func reviewView(_ release: SharedRelease, _ current: InlineReview) -> some View {
+        let confirmed = current.confirmation
+        let full = confirmed != nil || current.playDetails
+        return VStack(spacing: 0) {
+            HStack {
+                Button("戻る", systemImage: "chevron.left") {
+                    if full { review = InlineReview(releaseID: release.id, local: current.local) }
+                    else { review = nil }
+                }
+                .launchTowerCheckID("simple-review-back")
+                Spacer()
+                Button("詳細") { simple = false }
+            }
+            .buttonStyle(.borderless).tint(.primary).padding()
+            ScrollView {
+                VStack(spacing: 16) {
+                    if !full {
+                        SimpleAppIcon(icon: release.repo.flatMap { icons[IconSource(folder: $0, platform: release.platform).key] },
+                                      name: release.app, seed: release.id)
+                            .frame(width: 76, height: 76)
+                    }
+                    Text("審査に提出する内容を確認").font(.title.bold()).accessibilityAddTraits(.isHeader)
+                    Text("\(release.app)　\(release.platformTitle)　\(release.version)（ビルド \(release.build)）")
+                    if full {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ApprovalPacketBody(packet: confirmed?.packet ?? current.local, expanded: true)
+                            if let confirmed {
+                                DisclosureGroup("送信する操作の詳細（技術情報）") {
+                                    Text(confirmed.text).textSelection(.enabled)
+                                }
+                            }
+                        }
+                        .launchTowerCheckID("simple-review-full")
+                        if current.playDetails {
+                            Text("この版の提出内容を確認し、Play Consoleで審査に提出してください。")
+                            if let url = release.console { Link("Play Consoleを開く", destination: url) }
+                        } else if let confirmed {
+                            FittingRow {
+                                Button("承認だけ保存") { submitReviewed(confirmed, saveOnly: true) }
+                                    .launchTowerCheckID("simple-review-save")
+                                Button("承認して審査に提出") { submitReviewed(confirmed, saveOnly: false) }
+                                    .modifier(NextButtonLook(quiet: false))
+                                    .launchTowerCheckID("simple-review-submit")
+                            }
+                        }
+                    } else if let summary = current.local.review_summary {
+                        ReviewSummaryView(summary: summary)
+                        Button("確認票を読む") {
+                            if release.platform == "android" { review?.playDetails = true }
+                            else { perform(["submit", release.id], inlineReview: true) }
+                        }
+                        .modifier(NextButtonLook(quiet: false))
+                        .launchTowerCheckID("simple-review-read")
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: full ? 620 : 480)
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .id(full)
+        }
+    }
+
+    private func submitReviewed(_ item: Approval, saveOnly: Bool) {
+        guard !busy, let selectedID, review?.releaseID == selectedID,
+              item.arguments == ["submit", selectedID], review?.confirmation?.digest == item.digest else { return }
+        review = nil
+        perform(item.arguments + [saveOnly ? "--save-approval" : "--approve", item.digest])
     }
 
     /// その場の質問。選択肢は同じ重さで縦に並べ、どれかを勧める見た目にしない。
@@ -1828,6 +1933,10 @@ struct SharedDeliveryView: View {
     }
 
     private func perform(_ arguments: [String], onFinish: ((String?) -> Void)? = nil) {
+        perform(arguments, inlineReview: false, onFinish: onFinish)
+    }
+
+    private func perform(_ arguments: [String], inlineReview: Bool, onFinish: ((String?) -> Void)? = nil) {
         if arguments == ["list"], !listQueue.request(whileBusy: busy) {
             // 実行中に来た読み直し（追加したアプリの反映など）は捨てずに、終わった後に行う。
             return
@@ -1909,6 +2018,33 @@ struct SharedDeliveryView: View {
                     if let result = decoded.preflight { preflightReport = result }
                     return
                 }
+                if inlineReview {
+                    guard simple, let selectedID, selectedID == arguments[1] else { return }
+                    if let error = decoded.error {
+                        review = nil
+                        message = error
+                        return
+                    }
+                    if checkingPacket, let packet = decoded.approval_packet, packet.hasReviewContent,
+                       packet.review_summary != nil {
+                        review = InlineReview(releaseID: arguments[1], local: packet)
+                        return
+                    }
+                    // 確認だけの応答に限る。保存済みの承認を使う呼び出しは行わない。
+                    guard arguments == ["submit", selectedID], let current = review, current.releaseID == selectedID,
+                          decoded.state == "confirmation_required", let digest = decoded.confirmation, !digest.isEmpty,
+                          let approval = try? Approval(arguments: arguments, digest: digest, response: first),
+                          let packet = approval.packet, packet.hasReviewContent,
+                          Set(current.local.sections.map(\.id)).isSubset(of: Set(packet.sections.map(\.id))) else {
+                        review = nil
+                        outcome = .failed
+                        message = DeliveryCommandText.sendingResult("submit", state: decoded.state)
+                            ?? "確認票を読み取れませんでした。詳細で状態を確認してください。"
+                        return
+                    }
+                    review?.confirmation = approval
+                    return
+                }
                 if checkingPacket {
                     packetError = decoded.error
                     if let report = decoded.approval_packet { packetReport = report }
@@ -1955,15 +2091,8 @@ struct SharedDeliveryView: View {
                     if decoded.state == "approval_changed" {
                         message = "承認後に配信内容が変わりました。確認票を見直してください。"
                     }
-                    let preview = Array(arguments.prefix(2))
-                    let document = try JSONSerialization.jsonObject(with: first) as? [String: Any]
-                    let summary: Any = decoded.state == "approval_changed"
-                        ? ["summary": document?["summary"] ?? [:], "changes": document?["changes"] ?? []]
-                        : document?["summary"] ?? [:]
-                    let data = try JSONSerialization.data(withJSONObject: summary,
-                                                          options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
-                    pending = Approval(arguments: preview, digest: digest, text: String(decoding: data, as: UTF8.self),
-                                       packet: ReleaseApprovalPacket(confirmation: first))
+                    pending = try Approval(arguments: arguments, digest: digest, response: first,
+                                           changed: decoded.state == "approval_changed")
                 } else if let report = decoded.go {
                     message = report.summary
                 } else if arguments[0] == "verify-publication" {
@@ -2042,7 +2171,10 @@ struct SharedDeliveryView: View {
                 let error = (error as? EngineFailure) == .launch
                     ? LaunchTowerBridge.launchFailureMessage
                     : LaunchTowerBridge.unknownOutcomeMessage(.unreadable, arguments: arguments)
-                if savingIntake {
+                if inlineReview {
+                    review = nil
+                    message = error
+                } else if savingIntake {
                     intakeError = error
                 } else if checkingPreflight {
                     preflightError = error

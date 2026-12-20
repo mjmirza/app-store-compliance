@@ -26,6 +26,9 @@ def overlay(output):
     try:
         document = json.loads(output)
         releases = document.get("releases", []) + ([document["resume"]] if document.get("resume") else [])
+        # 操作後の status は一覧の中ではなく、版そのものを返す。
+        if document.get("workflow"):
+            releases.append(document)
         for release in releases:
             workflow = release.get("workflow")
             if not workflow:
