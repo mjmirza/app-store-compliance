@@ -12,7 +12,7 @@ const edit = root + "/" + item + "/edit";
 const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ privacyGap = false, emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
+function fixture({ distributionGap = false, privacyGap = false, emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -28,6 +28,11 @@ function fixture({ privacyGap = false, emptyImages = false, discovery, disabled 
     if (privacyGap) {
         labelsChecked.delete("ウェブ履歴");
         labelsChecked.add("位置情報");
+    }
+    let allRegions = !distributionGap;
+    if (distributionGap) {
+        labelsChecked.delete("料金なし");
+        labelsChecked.delete("公開");
     }
     const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", テスト手順: "/instructions", ステータス: "/status" };
     const plan = { publisher, item, resumeRevision: null, comparisonUrl: "http://127.0.0.1:50505/", package: { archive: "/tmp/app.zip", version: "0.1.0" },
@@ -49,7 +54,7 @@ function fixture({ privacyGap = false, emptyImages = false, discovery, disabled 
             if (name === "アイテムが保存されました。") assert.ok(saved);
         },
         innerText: async () => kind === "combobox" ? (name === "カテゴリ" ? category : labels[locale === "ja" ? 0 : 1]) : "ドラフト " + item,
-        getAttribute: async () => name === "main.crx"
+        getAttribute: async () => name === "すべての地域" ? String(allRegions) : name === "main.crx"
             ? "/webstore/download/" + item + "/revision/__DRAFT/package/main/crx/" + revision
             : wrongId ? edit.replace(item, "b".repeat(32)) : edit,
         isVisible: async () => true,
@@ -61,6 +66,14 @@ function fixture({ privacyGap = false, emptyImages = false, discovery, disabled 
             if (kind === "label") { purpose = value; dirty = true; events.push("purpose"); return; }
             descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
         click: async () => {
+            if (kind === "radio" || name === "すべての地域") {
+                assert.ok(url.endsWith("/distribution"));
+                assert.ok(["料金なし", "公開", "すべての地域"].includes(name));
+                if (name === "すべての地域") allRegions = !allRegions;
+                else labelsChecked.add(name);
+                events.push(name);
+                dirty = true;
+            }
             if (kind === "checkbox") {
                 assert.ok(["ウェブ履歴", "位置情報"].includes(name));
                 if (labelsChecked.has(name)) labelsChecked.delete(name);
@@ -94,7 +107,7 @@ function fixture({ privacyGap = false, emptyImages = false, discovery, disabled 
             getByText: (name) => locator("text", name),
             getByLabel: (name) => locator("label", name),
             locator: () => locator("invalid"),
-            domSnapshot: async () => (warning ? "警告" : "") + 'option "すべての地域" [selected]',
+            domSnapshot: async () => (warning ? "警告" : "") + (allRegions ? 'option "すべての地域" [selected]' : ""),
             waitForEvent: async (event) => event === "download"
                 ? { path: async () => { events.push("download"); return "/tmp/draft.crx"; } }
                 : ({ setFiles: async (files) => {
@@ -306,4 +319,29 @@ test("writes only approved privacy differences and reloads without certifying", 
             apply ? ["purpose", "位置情報", "ウェブ履歴"] : []);
         assert.equal(f.events.filter(e => e === "reload").length, apply ? 2 : 1);
     }
+});
+
+test("distribution changes require an explicit plan, save once, and do not toggle an existing selection", async () => {
+    for (const gap of [true, false]) for (const apply of [true, false]) {
+        const f = fixture({ distributionGap: gap });
+        if (apply) f.plan.distribution = { price: "free", visibility: "public", regions: "all" };
+        await f.execute();
+        const labels = ["料金なし", "公開", "すべての地域"];
+        assert.deepEqual(f.events.filter(e => labels.includes(e)), gap && apply ? labels : []);
+        assert.equal(f.records[0].saved.includes("distribution"), gap && apply);
+        assert.equal(f.reports.at(-1).preflight, gap && !apply ? "attention" : "passed");
+    }
+});
+
+test("fills all three sections and reads back the draft in one run", async () => {
+    const f = fixture({ discovery: "one", emptyImages: true, privacyGap: true, distributionGap: true });
+    f.plan.images = { icon: "icon.png", promo: "promo.png", ja: ["ja.png"], en: ["en.png"] };
+    f.plan.applyPrivacy = true;
+    f.plan.distribution = { price: "free", visibility: "public", regions: "all" };
+    await f.execute();
+    assert.deepEqual(f.records[0].saved, ["ja", "en", "privacy", "distribution"]);
+    assert.equal(f.reports.at(-1).preflight, "passed");
+    assert.equal(f.events.filter(e => e === "upload").length, 1);
+    assert.equal(f.reports.at(-1).submitted, false);
+    assert.equal(f.reports.at(-1).published, false);
 });

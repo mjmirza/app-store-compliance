@@ -60,3 +60,13 @@ CLI の `chrome_draft.evidence` は実行ごとに新しい JSON を指す。ZIP
 ### プライバシーの反映
 
 本人が確認した store/dashboard.md に限り `--apply-privacy` を付ける。単一用途、表示されている必須の権限理由、ポリシー URL とデータ種別9項目の差分を入力し、変更時に保存して再読み込みする。ImageCrate の画面にない optional_host_permissions とリモートコードの欄は操作しない。リモートコードなしの原稿のみ対応。本人の宣誓は読み取りに限定し、未確認なら attention を返す。証跡の saved に privacy があれば保存済み。
+
+### 配布設定の反映
+
+一般公開・全地域・無料の指定がある場合のみ `--apply-distribution public-all-free` を付ける。未公開ドラフトの「販売地域」で、料金なし・公開・すべての地域を選択する。全地域の状態が不明なときは切り替えない。変更時は下書き保存し、再読み込み後に3項目を再確認する。証跡の saved に distribution があれば保存済み。「公開」は配布先の選択で、審査送信・公開の実行は含まない。
+
+3項目とも承認済みの場合の実行例
+
+```sh
+python3 delivery/launchtower.py chrome-draft /path/to/repo /path/to/release.zip --upload-images --apply-privacy --apply-distribution public-all-free
+```

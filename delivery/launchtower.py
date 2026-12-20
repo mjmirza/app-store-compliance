@@ -3582,6 +3582,8 @@ def build_parser():
     draft_chrome.add_argument("--evidence-dir", type=Path, help="検査記録の保存先（既定は ZIP 横の chrome-evidence）")
     draft_chrome.add_argument("--upload-images", action="store_true", help="確認済みの掲載画像を空き枠へ追加")
     draft_chrome.add_argument("--apply-privacy", action="store_true", help="確認済みのプライバシー申告を反映（宣誓を除く）")
+    draft_chrome.add_argument("--apply-distribution", choices=["public-all-free"],
+                              help="一般公開・全地域・無料を未公開の下書きに反映")
     draft_chrome.add_argument("--resume-revision")
     draft_chrome.add_argument("--resume-crx", type=Path)
     going = commands.add_parser("go", help="アプリのフォルダを渡すと、確認票1枚で登録し、手元でできる作業を進め、残りを担当ごとに示す。何度でもやり直せる")
@@ -4601,7 +4603,8 @@ def run_parsed(args):
             import chrome_draft
             return 0, {"chrome_draft": chrome_draft.browser_script(
                 args.repo, args.archive, args.publisher, args.item, args.resume_revision, args.resume_crx, args.evidence_dir,
-                upload_images=args.upload_images, apply_privacy=args.apply_privacy)}
+                upload_images=args.upload_images, apply_privacy=args.apply_privacy,
+                apply_distribution=args.apply_distribution)}
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
         return 0, result

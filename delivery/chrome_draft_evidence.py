@@ -24,12 +24,13 @@ def write_record(path, record):
             Path(out.name).unlink(missing_ok=True)
 
 
-def prepare(directory, item, package, resume):
+def prepare(directory, item, package, resume, *, images=False, privacy=False, distribution=False):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(dir=directory, prefix="draft-", suffix=".json", delete=False) as out:
         path = Path(out.name)
     record = dict(item=item, version=package["version"], zip_sha256=package["sha256"],
                   mode="resume" if resume else "upload", state="pending", crx_matched=False,
+                  enabled=dict(images=images, privacy=privacy, distribution=distribution),
                   submitted=False, published=False)
     write_record(path, record)
     return dict(path=str(path), record=record)
@@ -55,7 +56,7 @@ def finalize(record, data):
             result[key] = data[key]
     for key in ("saved", "pages", "issues"):
         entries = data[key]
-        allowed = {"saved": {"ja", "en", "privacy"}, "pages": PAGES,
+        allowed = {"saved": {"ja", "en", "privacy", "distribution"}, "pages": PAGES,
                    "issues": {p + "." + issue for p in PAGES for issue in ISSUES}}[key]
         if not isinstance(entries, list) or not set(entries) <= allowed:
             raise ValueError("invalid check")
