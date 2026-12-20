@@ -29,3 +29,47 @@ class ChromeQA(unittest.TestCase):
                 self.assertTrue(call.kwargs["check"])
                 self.assertEqual(call.kwargs["env"]["CHROME_EXECUTABLE"],
                                  str(Path(sys.executable).resolve()) if step == "test:compat" else "current")
+
+
+class ChromeGo(unittest.TestCase):
+    def setUp(self):
+        import subprocess
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.workspace = Path(folder.name).resolve()
+        self.repo = self.workspace / "project"
+        (self.repo / "extension").mkdir(parents=True)
+        (self.repo / "extension/manifest.json").write_text('{"minimum_chrome_version":"116.1"}')
+        for args in [["init", "-q"], ["add", "extension"], ["-c", "user.name=QA", "-c", "user.email=test@example.com",
+                     "-c", "commit.gpgSign=false", "commit", "-qm", "test"]]:
+            subprocess.run(["git", *args], cwd=self.repo, check=True)
+        self.chrome = self.workspace / "chrome-browsers/116/chrome"
+        self.chrome.parent.mkdir(parents=True)
+        self.chrome.touch()
+
+    def test_folder_only(self):
+        from chrome_rehearsal import prepare_run
+        archive = self.repo / "dist/test.zip"
+        with patch("chrome_rehearsal.rehearse", return_value=(self.workspace, self.repo, archive)) as qa, \
+                patch("chrome_draft.browser_script", return_value={}) as script:
+            result = prepare_run(self.repo, self.workspace)
+            self.assertEqual(qa.call_args.args[0].minimum_chrome, self.chrome)
+            self.assertEqual(result["state"], "browser_pending")
+            self.assertEqual(script.call_args.args, (self.repo, archive))
+            opts = script.call_args.kwargs
+            self.assertEqual(opts["qa"]["steps"], list(STEPS))
+            self.assertTrue(opts["upload_images"] and opts["apply_privacy"])
+            self.assertEqual(opts["apply_distribution"], "public-all-free")
+            self.assertFalse(opts["create_new"])
+
+    def test_no_script_after_failed_qa_or_dirty_project(self):
+        from chrome_rehearsal import prepare_run
+        with patch("chrome_rehearsal.rehearse", side_effect=ValueError("QA")) as qa, \
+                patch("chrome_draft.browser_script") as script:
+            with self.assertRaisesRegex(ValueError, "QA"):
+                prepare_run(self.repo, self.workspace)
+            (self.repo / "untracked").touch()
+            with self.assertRaisesRegex(ValueError, "未コミット"):
+                prepare_run(self.repo, self.workspace)
+            qa.assert_called_once()
+            script.assert_not_called()

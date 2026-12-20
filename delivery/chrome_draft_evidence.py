@@ -24,7 +24,7 @@ def write_record(path, record):
             Path(out.name).unlink(missing_ok=True)
 
 
-def prepare(directory, item, package, resume, *, create=False, images=False, privacy=False, distribution=False):
+def prepare(directory, item, package, resume, *, qa=None, create=False, images=False, privacy=False, distribution=False):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     with tempfile.NamedTemporaryFile(dir=directory, prefix="draft-", suffix=".json", delete=False) as out:
         path = Path(out.name)
@@ -32,6 +32,8 @@ def prepare(directory, item, package, resume, *, create=False, images=False, pri
                   mode="create" if create else "resume" if resume else "upload", state="pending", crx_matched=False,
                   enabled=dict(images=images, privacy=privacy, distribution=distribution),
                   submitted=False, published=False)
+    if qa is not None:
+        record["qa"] = qa
     write_record(path, record)
     return dict(path=str(path), record=record)
 
