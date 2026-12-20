@@ -3241,6 +3241,33 @@ def verify_publication(db, profile, release):
     return {"state": "verified" if outcome == "pass" else "unconfirmed", **evidence}
 
 
+def review_summary(db, release, sections, baseline):
+    """Summarize the local packet only. Live terms are read again before approval."""
+    fields = next(item["rows"] for item in sections if item["id"] == "release")
+    values = {row["label"]: row["value"] for row in fields}
+    rows = [{"label": "提出先", "value": values["対象"].removesuffix(" · production")},
+            {"label": "予定地域", "value": values["予定地域"]},
+            {"label": "価格", "value": "無料" if values["価格"] == "free" else values["価格"]},
+            {"label": "公開方式", "value": values["公開方式"]}]
+    effect = next(row["value"] for item in sections if item["id"] == "store"
+                  for row in item["rows"] if row["label"] == "操作")
+    if release.get("publication") == "manual" and release["platform"] != "android":
+        effect = "審査に通った後、公開には別の承認が必要です。"
+    approvals = history(db, release, "authorization-submit")
+    prior = json.loads(approvals[0]["data"]).get("sections") if approvals else None
+    if prior:
+        source = "前回の承認"
+    else:
+        prior = baseline.get("sections")
+        source = "保存した比較基準" if prior else None
+
+    def local(items):
+        return approved_sections([item for item in items if item["id"] != "live_terms"])
+
+    return {"rows": rows, "effect": effect, "source": source,
+            "changes": changes_since(local(prior), local(sections)) if prior else []}
+
+
 def approval_packet(db, profile, release, action, save_baseline):
     state, keys = snapshot(db, profile, release)
     target = profile["targets"][release["platform"]]
@@ -3252,9 +3279,11 @@ def approval_packet(db, profile, release, action, save_baseline):
         record(db, release, name, readback_scope(target), "saved",
                {"message": "", "sections": sections, "recorded_at": recorded_at})
         previous = {"sections": sections, "recorded_at": recorded_at}
-    return {"approval_packet": {"action": action, "sections": sections,
-                                "baseline_at": previous.get("recorded_at"),
-                                "changes": changes_since(previous.get("sections"), sections)}}
+    packet = {"action": action, "sections": sections, "baseline_at": previous.get("recorded_at"),
+              "changes": changes_since(previous.get("sections"), sections)}
+    if action == "submit" and release["track"] == "production":
+        packet["review_summary"] = review_summary(db, release, sections, previous)
+    return {"approval_packet": packet}
 
 
 UPLOAD_DESTINATION = {"android": "Play Consoleの対象トラックのリリース画面（App bundleのアップロード欄）"}

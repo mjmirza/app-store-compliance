@@ -4,6 +4,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+- Macのシンプル表示で、審査に提出する版の配信条件と変更点を確認できるようにしました。App Storeでは確認票の全文を開いてから、承認だけを保存するか、審査に提出するかを選べます。
+
 - Macアプリの審査ボタンと確認画面の表現を「審査に提出」に統一しました。
 
 ### Upstream sync

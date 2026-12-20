@@ -47,6 +47,7 @@ struct Journey: Decodable, Sendable {
         let question: SimpleStatus.Question?
         /// ストアの画面でする工程なら、いまの段階でまとめてできる作業（この工程が先頭）。古い出力にはない。
         let at_store: [Together]?
+        let review_summary: Bool?
 
         struct Together: Decodable, Sendable {
             let code: String

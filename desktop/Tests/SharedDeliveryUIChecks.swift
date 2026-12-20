@@ -265,6 +265,81 @@ struct SharedDeliveryUIChecks {
         try await checkSimpleAsk(window, workspace: workspace, board: board)
         try await checkSimpleQuestion(window, workspace: workspace)
         try await checkSimpleStore(window, workspace: workspace)
+        try await checkSimpleReview(window, workspace: workspace)
+    }
+
+    /// 実際のローカル確認票と合成したストア応答を組み合わせ、承認の対象と引数を照合する。
+    private static func checkSimpleReview(_ window: NSWindow, workspace: URL) async throws {
+        let live = workspace.appendingPathComponent("journey-fixture.json")
+        let answer = workspace.appendingPathComponent("submit-fixture.json")
+        let log = workspace.appendingPathComponent("calls.jsonl")
+        func calls() throws -> [[String]] {
+            try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+                .map { try JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        let next: [String: Any] = ["code": "approval", "title": "審査への提出の本人確認", "owner": "owner",
+                                   "state": "waiting", "review_summary": true,
+                                   "command": ["approval-packet", ios, "--action", "submit"]]
+        let journey: [String: Any] = ["phase": "production", "current": "review", "turn": "owner",
+                                      "stages": [], "next": next]
+        try JSONSerialization.data(withJSONObject: journey).write(to: live)
+        defer {
+            try? FileManager.default.removeItem(at: live)
+            try? FileManager.default.removeItem(at: answer)
+        }
+        let packet = try cli(workspace, ["approval-packet", ios])["approval_packet"] as? [String: Any]
+        guard let sections = packet?["sections"] else { throw Failure(description: "確認票がありません") }
+        func respond(_ result: [String: Any]) throws {
+            try JSONSerialization.data(withJSONObject: result).write(to: answer, options: .atomic)
+        }
+        var expected = try calls()
+        try respond(["state": "confirmation_required", "confirmation": "preview", "sections": sections])
+        show(window, workspace: workspace)
+        try await click("release-\(ios)", in: window)
+        try await click("simple-review-open", in: window)
+        _ = try await anchor("simple-review-summary")
+        guard try calls() == expected, window.attachedSheet == nil,
+              DeliveryCheckAnchor.views["simple-review-submit"] == nil,
+              DeliveryCheckAnchor.views["simple-review-save"] == nil else {
+            throw Failure(description: "全文の確認前に承認へ進みました")
+        }
+        try await capture(window, workspace: workspace, name: "review-summary")
+        try await click("simple-review-read", in: window)
+        _ = try await anchor("simple-review-full")
+        expected.append(["submit", ios])
+        try await capture(window, workspace: workspace, name: "review-full")
+        try await click("simple-review-back", in: window)
+        _ = try await anchor("simple-review-summary")
+        guard try calls() == expected, window.attachedSheet == nil else {
+            throw Failure(description: "戻る操作で承認しました")
+        }
+        for (button, flag) in [("save", "--save-approval"), ("submit", "--approve")] {
+            let digest = "current-\(button)"
+            try respond(["state": "confirmation_required", "confirmation": digest, "sections": sections])
+            try await click("simple-review-read", in: window)
+            _ = try await anchor("simple-review-full")
+            expected.append(["submit", ios])
+            guard try calls() == expected else { throw Failure(description: "全文を開くだけで承認しました") }
+            try respond(button == "save" ? ["state": "approval_saved"] : ["error": "確認後に内容が変わりました。"])
+            if button == "save" {
+                let submit = try await anchor("simple-review-submit")
+                submit.scrollToVisible(submit.bounds)
+                try await capture(window, workspace: workspace, name: "review-actions")
+            }
+            try await click("simple-review-\(button)", in: window)
+            expected.append(["submit", ios, flag, digest])
+            _ = try await anchor("simple-review-open")
+            guard try calls() == expected else { throw Failure(description: "承認の種類・版・確認値が違います") }
+            if button == "save" { try await click("simple-review-open", in: window) }
+        }
+        _ = try await anchor("simple-attention")
+        try await click("simple-review-open", in: window)
+        try respond(["state": "confirmation_required", "confirmation": "incomplete", "sections": []])
+        try await click("simple-review-read", in: window)
+        _ = try await anchor("simple-attention")
+        guard DeliveryCheckAnchor.views["simple-review-submit"] == nil, window.attachedSheet == nil else {
+            throw Failure(description: "全文のない確認票で承認できます")
+        }
     }
 
     /// その場の質問。選択肢が同じ重さのボタンで並び、押すと、その答えだけを保存する。応答は合成で、設定は変えない。
