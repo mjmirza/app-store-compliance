@@ -47,7 +47,7 @@ def run_parent(workspace):
     return Path.home() / ".launchtower" / "chrome-runs"
 
 
-def prepare_run(repo, workspace, *, create_new=False):
+def prepare_run(repo, workspace, *, create_new=False, standalone=False):
     """QA and prepare one browser invocation. Only the signed-in browser can execute it."""
     from chrome_draft import browser_script
     from chrome_qa import STEPS
@@ -88,7 +88,8 @@ def prepare_run(repo, workspace, *, create_new=False):
         raise ValueError("QA 後の Git 状態を確認できません。") from exc
     qa = dict(commit=revision, steps=list(STEPS), minimum_chrome=major, state="passed")
     draft = browser_script(source, archive, evidence_dir=output / "chrome-evidence", upload_images=True,
-                           apply_privacy=True, apply_distribution="public-all-free", create_new=create_new, qa=qa)
+                           apply_privacy=True, apply_distribution="public-all-free", create_new=create_new, qa=qa,
+                           standalone=standalone)
     return {"qa": dict(qa, log=str(output / "qa.log"), packet=str(output / "trial.json")),
             "chrome_draft": draft, "state": "browser_pending"}
 

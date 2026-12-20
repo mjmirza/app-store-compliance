@@ -46,7 +46,7 @@ def compare_package(archive, downloaded):
 
 
 def browser_script(repo, archive, publisher=None, item=None, resume_revision=None, resume_crx=None, evidence_dir=None,
-                   *, upload_images=False, apply_privacy=False, apply_distribution=None, create_new=False, qa=None):
+                   *, upload_images=False, apply_privacy=False, apply_distribution=None, create_new=False, qa=None, standalone=False):
     if create_new and any(v is not None for v in (publisher, item, resume_revision, resume_crx)):
         raise ValueError("初回作成と ID 指定・再開は併用できません。")
     if (publisher is None) != (item is None):
@@ -96,6 +96,9 @@ def browser_script(repo, archive, publisher=None, item=None, resume_revision=Non
     from chrome_draft_evidence import prepare
     audit = prepare(evidence_dir or archive.resolve().parent / "chrome-evidence", item, package, resume_revision is not None,
                     qa=qa, create=create_new, images=upload_images, privacy=apply_privacy, distribution=apply_distribution is not None)
-    plan["comparisonUrl"] = start_comparison(package, audit)
+    plan["comparisonUrl"] = start_comparison(package, audit, lifetime=2100 if standalone else 300)
+    if standalone:
+        return {"evidence": audit["path"], "plan": plan}
+    script = script.removeprefix("module.exports = ")
     return {"evidence": audit["path"], "version": package["version"], "sha256": package["sha256"],
             "browser_script": f"await ({script.strip()})(cua, agent, {json.dumps(plan, ensure_ascii=False)}, nodeRepl.write)"}

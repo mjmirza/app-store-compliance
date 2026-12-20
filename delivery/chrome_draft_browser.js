@@ -1,4 +1,4 @@
-async function updateChromeDraft(cua, agent, plan, report) {
+module.exports = async function updateChromeDraft(cua, agent, plan, report) {
     const root = "/webstore/devconsole";
     const origin = "https://chrome.google.com";
     const normalizePath = (url) => url.pathname.replace(/^\/u\/\d+(?=\/)/, "").replace(/\/$/, "");
@@ -95,6 +95,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
             const probe = await browser.tabs.new();
             probes.push(probe);
             await probe.goto(url);
+            if (browser.dedicatedProfile) await probe.awaitAccount();
             return probe;
         };
         let keep;
@@ -108,26 +109,31 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 return first.requestUserTakeover("authentication");
             }
             if (initial.origin !== origin || !normalizePath(initial).startsWith(root + "/")) throw Error();
-            const menu = first.playwright.getByRole("button", { name: /^Google アカウント/ });
-            await menu.click(timeout);
-            // Only follow the switch links exposed by Google's visible account widget.
-            let choices;
-            for (let i = 0; i < 5; i++) {
-                const ax = await first.getAXState({ emit: false, disableDiffing: true });
-                if (!ax.includes("accounts.google.com/Logout")) continue;
-                choices = new Set();
-                for (const [, path] of ax.matchAll(/link .*?Value: (chrome\.google\.com\/(?:u\/\d+\/)?webstore\/devconsole[^\s,]*)/g)) {
-                    const url = new URL("https://" + path);
-                    if (!url.searchParams.has("authuser")) continue;
-                    if (url.origin !== origin || normalizePath(url) !== normalizePath(initial)
-                        || !/^\d+$/.test(url.searchParams.get("authuser"))
-                        || [...url.searchParams.keys()].some(k => !["authuser", "pageId"].includes(k))) throw Error();
-                    choices.add(url.href);
+            // The standalone driver owns a dedicated, single-account Chrome profile.
+            // Shared in-app sessions still need the account picker.
+            const choices = new Set();
+            if (!browser.dedicatedProfile) {
+                const menu = first.playwright.getByRole("button", { name: /^Google アカウント/ });
+                await menu.click(timeout);
+                // Only follow the switch links exposed by Google's visible account widget.
+                let loaded = false;
+                for (let i = 0; i < 5; i++) {
+                    const ax = await first.getAXState({ emit: false, disableDiffing: true });
+                    if (!ax.includes("accounts.google.com/Logout")) continue;
+                    loaded = true;
+                    for (const [, path] of ax.matchAll(/link .*?Value: (chrome\.google\.com\/(?:u\/\d+\/)?webstore\/devconsole[^\s,]*)/g)) {
+                        const url = new URL("https://" + path);
+                        if (!url.searchParams.has("authuser")) continue;
+                        if (url.origin !== origin || normalizePath(url) !== normalizePath(initial)
+                            || !/^\d+$/.test(url.searchParams.get("authuser"))
+                            || [...url.searchParams.keys()].some(k => !["authuser", "pageId"].includes(k))) throw Error();
+                        choices.add(url.href);
+                    }
+                    break;
                 }
-                break;
+                if (!loaded || choices.size > 10) throw Error();
+                await menu.click(timeout);
             }
-            if (!choices || choices.size > 10) throw Error();
-            await menu.click(timeout);
             for (const url of choices) await open(url);
             for (const probe of probes) {
                 const address = new URL(await probe.url());

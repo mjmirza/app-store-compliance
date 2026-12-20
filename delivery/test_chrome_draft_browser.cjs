@@ -1,9 +1,6 @@
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const test = require("node:test");
-const source = fs.readFileSync(path.join(__dirname, "chrome_draft_browser.js"), "utf8");
-const run = new Function("return (" + source + ")")();
+const run = require("./chrome_draft_browser.js");
 
 const publisher = "00000000-0000-0000-0000-000000000000";
 const item = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -385,4 +382,28 @@ test("explicit empty inventory permits first upload", async () => {
     f.plan.createNew = true;
     await f.execute();
     assert.equal(f.reports.at(-1).state, "draft_verified");
+});
+
+test("standalone waits for authentication and reuses the same profile", async () => {
+    const { makeBrowser } = require("./chrome_driver.cjs");
+    const states = [];
+    let address = "https://accounts.google.com/signin";
+    let waits = 0;
+    const page = {
+        url: () => address, bringToFront: async () => {},
+        getByLabel() {}, getByRole() {}, getByText() {}, locator() {}, waitForEvent() {},
+        waitForURL: async match => {
+            assert.ok(!match(new URL("https://example.com/webstore/devconsole/" + publisher)));
+            assert.ok(!match(new URL(edit)));
+            address = root;
+            assert.ok(match(new URL(address)));
+            waits++;
+        },
+    };
+    const browser = makeBrowser({ pages: () => [page] }, s => states.push(s));
+    const tab = await browser.tabs.new();
+    await tab.awaitAccount();
+    await tab.awaitAccount();
+    assert.deepEqual(states, ["authentication", "authenticated"]);
+    assert.equal(waits, 1);
 });
