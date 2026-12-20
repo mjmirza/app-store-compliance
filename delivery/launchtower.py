@@ -3574,6 +3574,9 @@ def build_parser():
     chrome = commands.add_parser("chrome-trial", help="Chrome ウェブストア初回登録のローカル試運転（送信なし）")
     chrome.add_argument("repo", type=Path)
     chrome.add_argument("archive", type=Path)
+    chrome_go = commands.add_parser("chrome-go", help="信頼済みプロジェクトの QA から Chrome 下書き準備まで（日英・一般公開・全地域・無料）")
+    chrome_go.add_argument("repo", type=Path)
+    chrome_go.add_argument("--create-new", action="store_true", help="初回作成が明示承認された場合のみ")
     draft_chrome = commands.add_parser("chrome-draft", help="既存 Chrome ドラフトを更新するブラウザ手順を生成")
     draft_chrome.add_argument("repo", type=Path)
     draft_chrome.add_argument("archive", type=Path)
@@ -4600,6 +4603,9 @@ def run_parsed(args):
         if args.command == "chrome-trial":
             import chrome_trial
             return 0, {"chrome_trial": chrome_trial.inspect(args.repo, args.archive)}
+        if args.command == "chrome-go":
+            import chrome_rehearsal
+            return 0, chrome_rehearsal.prepare_run(args.repo, args.workspace.resolve(), create_new=args.create_new)
         if args.command == "chrome-draft":
             import chrome_draft
             return 0, {"chrome_draft": chrome_draft.browser_script(

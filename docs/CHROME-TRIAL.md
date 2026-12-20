@@ -76,3 +76,15 @@ python3 delivery/launchtower.py chrome-draft /path/to/repo /path/to/release.zip 
 本人が初回作成を明示した場合に限り、上の chrome-draft に `--create-new` を付ける。ID 指定や再開とは併用できない。通常の探索が失敗しても作成には切り替えない。
 日本語の投稿者一覧が一意で、アーカイブを含む全件の件数と表示名を確認でき、日英の名前に一致・包含する候補がない場合にだけ新しいアイテムを追加する。ページ分割や空であると明示されない空画面では停止する。改名前の別名や同時操作は検出できないので、既存アプリの移行や並行実行には使わない。
 ZIP は一度だけ送り、遷移先の投稿者・アイテム・ドラフト表示を確認して CRX 照合へ進む。作成結果が不明なら再送せず一覧を確認し、作成済みなら通常の更新手順を使う。本人の宣誓・審査提出・公開は行わない。
+
+## フォルダから提出直前まで（A6）
+
+信頼済みの上記 npm プロジェクトで、掲載原稿・画像・申告・一般公開・全地域・無料と実ストア下書きの更新が確認済みの場合に使う。最低対応版 Chrome for Testing の実行ファイルを Launch Tower の作業領域の `chrome-browsers/<メジャー番号>/chrome` に置く。既存の実行ファイルへのシンボリックリンクも使える。
+
+```sh
+python3 delivery/launchtower.py chrome-go /path/to/repo
+```
+
+1. 未コミット変更を検出すると停止する。HEAD のコピーで QA、ZIP 作成と照合、掲載素材検査を通し、QA 後も同じ HEAD であることを確認する。出力は作業領域の chrome-runs 以下に毎回分ける。作業領域に空白など URL エンコードされる文字がある場合は、npm スクリプトのパス誤認を避けるため `~/.launchtower/chrome-runs` に分ける。
+2. `browser_pending` はブラウザ実行待ち。Codex が上記の手順で `chrome_draft.browser_script` を一度実行する。既定では既存ドラフトだけを対象に、画像の不足分と申告・配布の差分も反映する。初回作成を別途承認された場合だけ `--create-new` を使う。
+3. `chrome_draft.evidence` で QA のコミット・実行項目、CRX 一致、7画面の読み戻し、`draft_verified` と `preflight: passed` を確認する。宣誓不足や要確認の表示があれば残件を報告する。審査送信ボタンは押さない。
