@@ -12,7 +12,7 @@ const edit = root + "/" + item + "/edit";
 const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
+function fixture({ privacyGap = false, emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
@@ -24,6 +24,11 @@ function fixture({ emptyImages = false, discovery, disabled = false, warning = f
     const descriptions = { ja: "旧", en: "Old" };
     const events = [];
     const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
+    let purpose = privacyGap ? "" : "用途";
+    if (privacyGap) {
+        labelsChecked.delete("ウェブ履歴");
+        labelsChecked.add("位置情報");
+    }
     const pageNames = { パッケージ: "/package", ストアの掲載情報: "/listing", プライバシー: "/privacy", 販売地域: "/distribution", テスト手順: "/instructions", ステータス: "/status" };
     const plan = { publisher, item, resumeRevision: null, comparisonUrl: "http://127.0.0.1:50505/", package: { archive: "/tmp/app.zip", version: "0.1.0" },
         listing: { ja: { name: "Test", summary: "概要", description: "新", screenshotCount: 1 },
@@ -49,11 +54,20 @@ function fixture({ emptyImages = false, discovery, disabled = false, warning = f
             : wrongId ? edit.replace(item, "b".repeat(32)) : edit,
         isVisible: async () => true,
         isEnabled: async () => name === "審査のため送信" ? !disabled : dirty,
-        evaluate: async (fn) => fn({ value: kind === "label" ? (String(name).includes("単一") ? "用途" : "https://example.com/privacy") : descriptions[locale],
+        evaluate: async (fn) => fn({ value: kind === "label" ? (String(name).includes("単一") ? purpose : "https://example.com/privacy") : descriptions[locale],
             checked: labelsChecked.has(name) }),
         evaluateAll: async (fn) => fn(kind === "textbox" ? [{value:"ok"}] : [{ checked: true }, { checked: true }, { checked: true }]),
-        fill: async (value) => { descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
+        fill: async (value) => {
+            if (kind === "label") { purpose = value; dirty = true; events.push("purpose"); return; }
+            descriptions[locale] = value; dirty = true; events.push("fill:" + locale); },
         click: async () => {
+            if (kind === "checkbox") {
+                assert.ok(["ウェブ履歴", "位置情報"].includes(name));
+                if (labelsChecked.has(name)) labelsChecked.delete(name);
+                else labelsChecked.add(name);
+                dirty = true;
+                events.push(name);
+            }
             if (kind === "link") url = typeof name === "string" && name in pageNames ? edit + pageNames[name] : edit;
             if (kind === "link" && name === "テスト手順") url = instructions;
             if (kind === "option" && labels.includes(name)) locale = name === labels[0] ? "ja" : "en";
@@ -278,5 +292,18 @@ test("adds missing assets in order and skips populated slots", async () => {
         assert.equal(f.reports.at(-1).preflight, "passed");
         assert.deepEqual(f.records[0].imagesAdded, emptyImages ? ["icon", "promo", "ja1", "en1"] : []);
         assert.deepEqual(f.events.filter(e => e.endsWith(".png")), emptyImages ? ["icon.png", "promo.png", "ja.png", "en.png"] : []);
+    }
+});
+
+test("writes only approved privacy differences and reloads without certifying", async () => {
+    for (const apply of [false, true]) {
+        const f = fixture({ privacyGap: true });
+        f.plan.applyPrivacy = apply;
+        await f.execute();
+        assert.equal(f.reports.at(-1).preflight, apply ? "passed" : "attention");
+        assert.equal(f.records[0].saved.includes("privacy"), apply);
+        assert.deepEqual(f.events.filter(e => ["purpose", "ウェブ履歴", "位置情報"].includes(e)),
+            apply ? ["purpose", "位置情報", "ウェブ履歴"] : []);
+        assert.equal(f.events.filter(e => e === "reload").length, apply ? 2 : 1);
     }
 });

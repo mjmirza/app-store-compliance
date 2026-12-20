@@ -55,7 +55,7 @@ def finalize(record, data):
             result[key] = data[key]
     for key in ("saved", "pages", "issues"):
         entries = data[key]
-        allowed = {"saved": {"ja", "en"}, "pages": PAGES,
+        allowed = {"saved": {"ja", "en", "privacy"}, "pages": PAGES,
                    "issues": {p + "." + issue for p in PAGES for issue in ISSUES}}[key]
         if not isinstance(entries, list) or not set(entries) <= allowed:
             raise ValueError("invalid check")

@@ -46,7 +46,7 @@ def compare_package(archive, downloaded):
 
 
 def browser_script(repo, archive, publisher=None, item=None, resume_revision=None, resume_crx=None, evidence_dir=None,
-                   *, upload_images=False):
+                   *, upload_images=False, apply_privacy=False):
     if (publisher is None) != (item is None):
         raise ValueError("投稿者 ID とアイテム ID は両方指定するか、両方省略してください。")
     if publisher is not None and not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", publisher):
@@ -79,6 +79,10 @@ def browser_script(repo, archive, publisher=None, item=None, resume_revision=Non
                [images["icon"], *images["ja"], *images["en"], *([images["promo"]] if "promo" in images else [])]):
             raise ValueError("store/ 外の画像は送信できません。")
         plan["images"] = images
+    if apply_privacy:
+        if fields["privacy"]["remote_code"] != "No, I am not using remote code.":
+            raise ValueError("リモートコードの申告を確認してください。")
+        plan["applyPrivacy"] = True
     script = Path(__file__).with_name("chrome_draft_browser.js").read_text(encoding="utf-8")
     from chrome_draft_compare import start_comparison
     from chrome_draft_evidence import prepare

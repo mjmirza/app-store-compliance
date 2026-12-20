@@ -341,11 +341,6 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 .map(([key, expected]) => [key + " が必要な理由", expected]),
         ];
 
-        const textboxes = p.getByRole("textbox");
-        for (const [name, expected] of checks) {
-            const field = textboxes.and(p.getByLabel(new RegExp("^" + name)));
-            if (await field.count() !== 1 || await value(field) !== expected) differences.push(name);
-        }
         const dataLabels = {
             "Personally identifiable information": "個人を特定できる情報",
             "Health information": "健康に関する情報",
@@ -356,10 +351,40 @@ async function updateChromeDraft(cua, agent, plan, report) {
             "Website content": "ウェブサイトのコンテンツ", "Web history": "ウェブ履歴",
         };
         const checked = (locator) => locator.evaluate((el) => el.checked ?? el.getAttribute("aria-checked") === "true");
-        for (const [key, label] of Object.entries(dataLabels)) {
-            const field = role("checkbox", label);
-            if (await field.count() !== 1 || await checked(field) !== plan.privacy.selected.includes(key)) differences.push(label);
+        const privacyFields = async (apply) => {
+            let changed = false;
+            const textboxes = p.getByRole("textbox");
+            for (const [name, expected] of checks) {
+                const field = textboxes.and(p.getByLabel(new RegExp("^" + name)));
+                if (await field.count() === 1 && await value(field) === expected) continue;
+                if (!apply) { differences.push(name); continue; }
+                need(await field.count() === 1, "プライバシーの入力欄を確認できません。");
+                await checkDraft();
+                await field.fill(expected, timeout);
+                need(await value(field) === expected, "申告文を入力できません。");
+                changed = true;
+            }
+            for (const [key, label] of Object.entries(dataLabels)) {
+                const field = role("checkbox", label);
+                const expected = plan.privacy.selected.includes(key);
+                if (await field.count() === 1 && await checked(field) === expected) continue;
+                if (!apply) { differences.push(label); continue; }
+                need(await field.count() === 1, "データの取扱い欄を確認できません。");
+                await checkDraft();
+                await field.click(timeout);
+                need(await checked(field) === expected, "データの取扱いを選択できません。");
+                changed = true;
+            }
+            return changed;
+        };
+        if (plan.applyPrivacy && await privacyFields(true)) {
+            await save("privacy");
+            need(saved.includes("privacy"), "申告の保存を確認できません。");
+            await tab.reload();
+            await role("heading", "プライバシー").waitFor(timeout);
+            await checkDraft();
         }
+        await privacyFields(false);
         const certifications = await p.getByRole("checkbox", { name: /^私は/ }).evaluateAll(
             (elements) => elements.length === 3 && elements.every((el) => el.checked ?? el.getAttribute("aria-checked") === "true"));
         if (!certifications) differences.push("本人によるデータ使用の宣誓");
