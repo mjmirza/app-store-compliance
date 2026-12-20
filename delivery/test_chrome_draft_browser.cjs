@@ -384,26 +384,27 @@ test("explicit empty inventory permits first upload", async () => {
     assert.equal(f.reports.at(-1).state, "draft_verified");
 });
 
-test("standalone waits for authentication and reuses the same profile", async () => {
-    const { makeBrowser } = require("./chrome_driver.cjs");
-    const states = [];
-    let address = "https://accounts.google.com/signin";
-    let waits = 0;
-    const page = {
-        url: () => address, bringToFront: async () => {},
-        getByLabel() {}, getByRole() {}, getByText() {}, locator() {}, waitForEvent() {},
-        waitForURL: async match => {
-            assert.ok(!match(new URL("https://example.com/webstore/devconsole/" + publisher)));
-            assert.ok(!match(new URL(edit)));
-            address = root;
-            assert.ok(match(new URL(address)));
-            waits++;
-        },
-    };
-    const browser = makeBrowser({ pages: () => [page] }, s => states.push(s));
-    const tab = await browser.tabs.new();
-    await tab.awaitAccount();
-    await tab.awaitAccount();
-    assert.deepEqual(states, ["authentication", "authenticated"]);
-    assert.equal(waits, 1);
-});
+for (const mode of ["signed-in", "first-login", "denied"]) {
+    test("isolated Chrome authentication before any upload: " + mode, async () => {
+        const { authenticatedBrowser } = require("./chrome_driver.cjs");
+        let signedIn = mode === "signed-in";
+        const events = [];
+        const page = {
+            goto: async url => assert.equal(url, "https://chrome.google.com/webstore/devconsole"),
+            url: () => signedIn ? root : "https://accounts.google.com/signin",
+            waitForURL: async match => {
+                assert.ok(!match(new URL("https://example.com/webstore/devconsole/" + publisher)));
+                assert.ok(!match(new URL(edit)));
+                assert.ok(match(new URL(page.url())));
+            },
+        };
+        const context = { pages: () => [page], close: async () => events.push("close") };
+        const result = await authenticatedBrowser(async () => context, async () => {
+            events.push("native");
+            signedIn = mode === "first-login";
+        });
+        assert.equal(result, signedIn ? context : null);
+        assert.deepEqual(events, mode === "signed-in" ? [] : mode === "denied"
+            ? ["close", "native", "close"] : ["close", "native"]);
+    });
+}
