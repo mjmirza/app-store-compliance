@@ -408,3 +408,13 @@ for (const mode of ["signed-in", "first-login", "denied"]) {
             ? ["close", "native", "close"] : ["close", "native"]);
     });
 }
+
+test("standalone distinguishes the distribution article from its region heading", async () => {
+    const { makeBrowser } = require("./chrome_driver.cjs");
+    const page = { getByLabel() {}, getByText() {}, locator() {}, waitForEvent() {},
+        getByRole: (role, options) => ({role, options}) };
+    const tab = await makeBrowser({ pages: () => [page] }, () => {}).tabs.new();
+    const label = {name: "販売地域", exact: true};
+    assert.deepEqual(tab.playwright.getByRole("heading", label).options, {...label, level: 2});
+    assert.deepEqual(tab.playwright.getByRole("link", label).options, label);
+});
