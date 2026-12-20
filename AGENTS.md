@@ -12,7 +12,7 @@ For an app that is not registered yet, use `go` (next section) when you work for
 
 ## Update an existing Chrome Web Store draft
 
-When the person explicitly authorizes an actual Chrome Web Store upload and draft save, use `chrome-draft` with the existing publisher and item IDs verified in the developer dashboard. Run its browser script in the signed-in in-app browser. The workflow only handles an existing unpublished draft, uses the package revision and saved fields for readback, and never creates a publisher or item, submits, or publishes. Keep sign-in, registration, payment and certifications with the person. See [Chrome draft procedure](docs/CHROME-TRIAL.md#既存のドラフトを実ストアで更新する).
+When the person explicitly authorizes an actual Chrome Web Store upload and draft save, use `chrome-go <repo>` for trusted QA projects with confirmed bilingual copy, images, declarations and public worldwide free distribution, or `chrome-draft <repo> <zip>` for a prebuilt ZIP, to discover and verify a unique existing draft through the signed-in dashboard. Pass both IDs only to target an explicitly verified dashboard tab. chrome-go runs Chrome directly with a dedicated profile. Only run a browser script in the in-app browser for chrome-draft or chrome-go --prepare-only. Default to existing unpublished drafts with automatic discovery. Only use `--create-new` when the person explicitly requests first item creation. Never retry uncertain creation. Verify the downloaded CRX and saved fields. Never create a publisher, submit, or publish. Keep sign-in, registration, payment and certifications with the person. See [Chrome draft procedure](docs/CHROME-TRIAL.md#既存のドラフトを実ストアで更新する).
 
 ## Go from a folder to the store with one sheet
 

@@ -3590,11 +3590,21 @@ def build_parser():
     chrome = commands.add_parser("chrome-trial", help="Chrome ウェブストア初回登録のローカル試運転（送信なし）")
     chrome.add_argument("repo", type=Path)
     chrome.add_argument("archive", type=Path)
+    chrome_go = commands.add_parser("chrome-go", help="信頼済みプロジェクトの QA から Chrome 実ストア下書き保存・検査まで（日英・一般公開・全地域・無料）")
+    chrome_go.add_argument("repo", type=Path)
+    chrome_go.add_argument("--prepare-only", action="store_true", help="ブラウザを開かず従来の手順を生成")
+    chrome_go.add_argument("--create-new", action="store_true", help="初回作成が明示承認された場合のみ")
     draft_chrome = commands.add_parser("chrome-draft", help="既存 Chrome ドラフトを更新するブラウザ手順を生成")
     draft_chrome.add_argument("repo", type=Path)
     draft_chrome.add_argument("archive", type=Path)
-    draft_chrome.add_argument("--publisher", required=True)
-    draft_chrome.add_argument("--item", required=True)
+    draft_chrome.add_argument("--create-new", action="store_true", help="初回作成を明示承認した場合のみ。既存候補があれば停止")
+    draft_chrome.add_argument("--publisher", help="ID を両方省略するとログイン済みの投稿者を自動探索")
+    draft_chrome.add_argument("--item", help="ID を両方省略するとログイン済みの投稿者を自動探索")
+    draft_chrome.add_argument("--evidence-dir", type=Path, help="検査記録の保存先（既定は ZIP 横の chrome-evidence）")
+    draft_chrome.add_argument("--upload-images", action="store_true", help="確認済みの掲載画像を空き枠へ追加")
+    draft_chrome.add_argument("--apply-privacy", action="store_true", help="確認済みのプライバシー申告を反映（宣誓を除く）")
+    draft_chrome.add_argument("--apply-distribution", choices=["public-all-free"],
+                              help="一般公開・全地域・無料を未公開の下書きに反映")
     draft_chrome.add_argument("--resume-revision")
     draft_chrome.add_argument("--resume-crx", type=Path)
     going = commands.add_parser("go", help="アプリのフォルダを渡すと、確認票1枚で登録し、手元でできる作業を進め、残りを担当ごとに示す。何度でもやり直せる")
@@ -4610,10 +4620,19 @@ def run_parsed(args):
         if args.command == "chrome-trial":
             import chrome_trial
             return 0, {"chrome_trial": chrome_trial.inspect(args.repo, args.archive)}
+        if args.command == "chrome-go":
+            import chrome_rehearsal
+            workspace_path = args.workspace.resolve()
+            if args.prepare_only:
+                return 0, chrome_rehearsal.prepare_run(args.repo, workspace_path, create_new=args.create_new)
+            import chrome_driver
+            return chrome_driver.execute(args.repo, workspace_path, create_new=args.create_new)
         if args.command == "chrome-draft":
             import chrome_draft
             return 0, {"chrome_draft": chrome_draft.browser_script(
-                args.repo, args.archive, args.publisher, args.item, args.resume_revision, args.resume_crx)}
+                args.repo, args.archive, args.publisher, args.item, args.resume_revision, args.resume_crx, args.evidence_dir,
+                upload_images=args.upload_images, apply_privacy=args.apply_privacy,
+                apply_distribution=args.apply_distribution, create_new=args.create_new)}
         with database(args.workspace.resolve()) as db:
             result = execute(args.workspace.resolve(), db, args)
         return 0, result
