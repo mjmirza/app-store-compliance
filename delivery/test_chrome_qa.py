@@ -47,6 +47,11 @@ class ChromeGo(unittest.TestCase):
         self.chrome.parent.mkdir(parents=True)
         self.chrome.touch()
 
+    def test_run_folder_avoids_percent_encoded_paths(self):
+        from chrome_rehearsal import run_parent
+        self.assertEqual(run_parent(Path("/work/clean")), Path("/work/clean/chrome-runs"))
+        self.assertEqual(run_parent(Path("/Library/Application Support")), Path.home() / ".launchtower/chrome-runs")
+
     def test_folder_only(self):
         from chrome_rehearsal import prepare_run
         archive = self.repo / "dist/test.zip"

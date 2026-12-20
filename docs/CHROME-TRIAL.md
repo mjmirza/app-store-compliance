@@ -85,6 +85,6 @@ ZIP は一度だけ送り、遷移先の投稿者・アイテム・ドラフト�
 python3 delivery/launchtower.py chrome-go /path/to/repo
 ```
 
-1. 未コミット変更を検出すると停止する。HEAD のコピーで QA、ZIP 作成と照合、掲載素材検査を通し、QA 後も同じ HEAD であることを確認する。出力は作業領域の chrome-runs 以下に毎回分ける。
+1. 未コミット変更を検出すると停止する。HEAD のコピーで QA、ZIP 作成と照合、掲載素材検査を通し、QA 後も同じ HEAD であることを確認する。出力は作業領域の chrome-runs 以下に毎回分ける。作業領域に空白など URL エンコードされる文字がある場合は、npm スクリプトのパス誤認を避けるため `~/.launchtower/chrome-runs` に分ける。
 2. `browser_pending` はブラウザ実行待ち。Codex が上記の手順で `chrome_draft.browser_script` を一度実行する。既定では既存ドラフトだけを対象に、画像の不足分と申告・配布の差分も反映する。初回作成を別途承認された場合だけ `--create-new` を使う。
 3. `chrome_draft.evidence` で QA のコミット・実行項目、CRX 一致、7画面の読み戻し、`draft_verified` と `preflight: passed` を確認する。宣誓不足や要確認の表示があれば残件を報告する。審査送信ボタンは押さない。

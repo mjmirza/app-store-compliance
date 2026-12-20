@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+from urllib.parse import quote
 import subprocess
 import sys
 import tempfile
@@ -39,6 +40,13 @@ def rehearse(args, *, announce=print):
     return output, source, archive
 
 
+def run_parent(workspace):
+    # Some npm checks pass URL.pathname directly to Node, including encoded spaces.
+    if quote(str(workspace)) == str(workspace):
+        return workspace / "chrome-runs"
+    return Path.home() / ".launchtower" / "chrome-runs"
+
+
 def prepare_run(repo, workspace, *, create_new=False):
     """QA and prepare one browser invocation. Only the signed-in browser can execute it."""
     from chrome_draft import browser_script
@@ -67,7 +75,7 @@ def prepare_run(repo, workspace, *, create_new=False):
     minimum = workspace / "chrome-browsers" / major / "chrome"
     if not minimum.is_file():
         raise ValueError(f"最低対応版 Chrome の実行ファイルまたはリンクが必要です。{minimum}")
-    parent = workspace / "chrome-runs"
+    parent = run_parent(workspace)
     parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     args = argparse.Namespace(repo=repo, output_parent=parent, minimum_chrome=minimum,
                               visibility="public", regions="all", price="free")
