@@ -27,42 +27,71 @@ function makeBrowser(context, notify) {
                 waitForEvent: page.waitForEvent.bind(page),
             },
             awaitAccount: async () => {
-                const signedIn = url => url.origin === "https://chrome.google.com"
-                    && /^\/(?:u\/\d+\/)?webstore\/devconsole\/[a-f0-9-]{36}\/?$/.test(url.pathname);
-                if (signedIn(new URL(page.url()))) return;
-                const account = new URL(page.url());
-                if (!["https://accounts.google.com", "https://chrome.google.com"].includes(account.origin)) throw Error();
-                if (account.origin === "https://chrome.google.com") {
-                    await page.waitForURL(url => signedIn(url) || url.origin === "https://accounts.google.com"
-                        || url.pathname.endsWith("/register"), { timeout: 30000, waitUntil: "domcontentloaded" });
-                    if (signedIn(new URL(page.url()))) return;
+                if (!await dashboardReady(page)) {
+                    notify("owner_action");
+                    throw Error();
                 }
-                if (new URL(page.url()).origin === "https://accounts.google.com" || new URL(page.url()).pathname.endsWith("/register")) {
-                    notify("authentication");
-                    await page.bringToFront();
-                }
-                await page.waitForURL(signedIn, { timeout: 1800000, waitUntil: "domcontentloaded" });
-                notify("authenticated");
             },
         };
     } } };
+}
+
+const dashboard = "https://chrome.google.com/webstore/devconsole";
+async function dashboardReady(page) {
+    const ready = url => url.origin === "https://chrome.google.com"
+        && /^\/(?:u\/\d+\/)?webstore\/devconsole\/[a-f0-9-]{36}\/?$/.test(url.pathname);
+    await page.waitForURL(url => ready(url) || url.origin === "https://accounts.google.com"
+        || (url.origin === "https://chrome.google.com" && url.pathname.endsWith("/register")),
+        { timeout: 30000, waitUntil: "domcontentloaded" });
+    return ready(new URL(page.url()));
+}
+
+function nativeSignIn(profile) {
+    // No automation, debugging port, or request for credentials during owner authentication.
+    const chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+    console.error("本人確認待ち。通常起動の専用 Chrome でログインし、一覧が開いたらその Chrome を ⌘Q で終了してください。");
+    const child = require("node:child_process").spawn(chrome, [
+        "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", dashboard,
+    ], { stdio: "ignore" });
+    return new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", code => code === 0 ? resolve() : reject(Error()));
+    });
+}
+
+async function authenticatedBrowser(launch, signIn) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const context = await launch();
+        try {
+            const page = context.pages()[0] || await context.newPage();
+            await page.goto(dashboard, { waitUntil: "domcontentloaded" });
+            if (await dashboardReady(page)) return context;
+        } catch (error) {
+            await context.close();
+            throw error;
+        }
+        await context.close();
+        if (!attempt) await signIn();
+    }
+    return null;
 }
 
 async function main() {
     const plan = JSON.parse(fs.readFileSync(0, "utf8"));
     if (plan.publisher !== null || plan.item !== null || plan.resumeRevision !== null) throw Error();
     const { chromium } = require(process.argv[2]);
-    const context = await chromium.launchPersistentContext(process.argv[3], {
+    const profile = process.argv[3];
+    const context = await authenticatedBrowser(() => chromium.launchPersistentContext(profile, {
         channel: "chrome", headless: false, locale: "ja-JP", acceptDownloads: true,
         chromiumSandbox: true, viewport: null,
-    });
+        ignoreDefaultArgs: ["--use-mock-keychain", "--password-store=basic"],
+    }), () => nativeSignIn(profile));
+    if (!context) {
+        process.exitCode = 2;
+        return;
+    }
     let waiting = false;
-    const notify = state => {
-        if (state === "authentication" || state === "owner_action") {
-            waiting = true;
-            console.error("本人確認待ち。専用 Chrome で登録済みのアカウントにログインしてください。");
-        } else if (state === "authenticated") waiting = false;
-    };
+    const notify = state => { if (state === "owner_action") waiting = true; };
     process.exitCode = 1;
     try {
         const browser = makeBrowser(context, notify);
@@ -79,7 +108,7 @@ async function main() {
     }
 }
 
-module.exports = { makeBrowser };
+module.exports = { makeBrowser, authenticatedBrowser };
 if (require.main === module) {
     process.exitCode = 3;
     main().catch(() => console.error("Chrome の処理が停止しました。自動再送は行いません。"));
