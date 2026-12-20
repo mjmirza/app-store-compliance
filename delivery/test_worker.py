@@ -4,9 +4,11 @@ What must hold: the first line says the worker is ready; every request line gets
 command does (print, read the input, start a child process, change the environment, set a signal handler, raise
 SystemExit) can corrupt an answer, swallow the next request or leak into the next request; a request cut off before its
 newline is never run."""
+import inspect
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -18,6 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import launchtower
+import workflow
 
 ROOT = Path(__file__).resolve().parent
 SCRIPT = ROOT / "launchtower.py"
@@ -108,6 +111,63 @@ class InProcessWorkerTests(unittest.TestCase):
             _, answers = self.serve(lines([{"args": ["list"]}, {"args": ["list"]}]), folder)
         self.assertEqual(run.call_count, 1)
         self.assertEqual(answers[1:], [{"error": launchtower.WORKER_STOPPED}])
+
+    def test_progress_is_written_before_the_answer_and_only_when_asked(self):
+        def command(parsed):
+            launchtower.announce("build", {"id": "timer/ios/1.0/3/production"})
+            launchtower.announce("store")
+            return 0, {"done": True}
+
+        asked, plain = {"args": ["list"], "progress": True}, {"args": ["list"]}
+        with tempfile.TemporaryDirectory() as folder, patch.object(launchtower, "run_parsed", side_effect=command):
+            answers = io.BytesIO()
+            # "progress" has to be true itself, and asking once does not carry to the next request.
+            launchtower.serve_worker(Path(folder), io.BytesIO(lines([asked, plain, {**plain, "progress": "yes"}])), answers)
+        raw = answers.getvalue().splitlines()
+        self.assertEqual([json.loads(line) for line in raw[1:]], [
+            ["progress", {"stage": "build", "release": "timer/ios/1.0/3/production"}], ["progress", {"stage": "store"}],
+            {"done": True}, {"done": True}, {"done": True}])
+        # The Mac app tells the two apart by how the line starts; an answer is always an object.
+        self.assertTrue(all(line.startswith(b'["progress",') for line in raw[1:3]))
+        self.assertTrue(all(line.startswith(b"{") for line in raw[3:]))
+        self.assertIsNone(launchtower.LISTENER)
+
+    def test_progress_nobody_can_read_does_not_fail_the_command(self):
+        def gone(stage, release):
+            raise BrokenPipeError
+
+        with patch.object(launchtower, "LISTENER", gone):
+            launchtower.announce("build")
+        with patch.object(launchtower, "LISTENER", None):
+            launchtower.announce("build")
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(launchtower, "run_parsed", side_effect=SystemExit(143)):
+            self.serve(lines([{"args": ["list"], "progress": True}]), folder)
+        self.assertIsNone(launchtower.LISTENER)
+
+    def test_every_announced_part_has_a_working_word_in_the_mac_app(self):
+        source = inspect.getsource(launchtower)
+        named = set(re.findall(r'announce\("([a-z_]+)"', source))
+        # The audits and the runnable tasks are announced by their own names.
+        checks = [{"name": name, "state": "pending"} for name in (
+            "source", "build_preflight", "metadata", "qa", "artifact", "screenshots", "conditions", *launchtower.MANUAL)]
+        with tempfile.TemporaryDirectory() as folder:
+            audits = set(workflow.pending_audits({"metadata": folder}, {"checks": checks}, ("pending",)))
+        chosen = re.search(r"task = next\(.*?\), None\)", inspect.getsource(launchtower.resume_release), re.S).group(0)
+        tasks = {code for group in re.findall(r'item\["code"\] (?:in \{([^}]+)\}|== ("[a-z_]+"))', chosen)
+                 for code in re.findall(r'"([a-z_]+)"', "".join(group))}
+        self.assertEqual(named, {"store", "device", "build", "build_wait", "approval"})
+        self.assertEqual(audits, {"source", "build_preflight", "metadata"})
+        self.assertEqual(len(tasks), 8)
+        self.assertEqual(named | audits | tasks, set(launchtower.STAGES))
+        screen = (Path(launchtower.__file__).resolve().parents[1] / "desktop/Sources/SimpleStatus.swift").read_text(encoding="utf-8")
+        table = re.search(r"static func stageTitle\(.*?\]\[name\]", screen, re.S).group(0)
+        words = dict(re.findall(r'"([a-z_]+)": "([^"]+)"', table))
+        self.assertEqual(set(words), set(launchtower.STAGES))
+        # A working word is short and says what is going on, never a command or a count.
+        for word in words.values():
+            self.assertLessEqual(len(word), 12, word)
+            self.assertTrue(word.endswith(("中", "待ち")), word)
 
     def test_an_answer_that_is_not_json_is_reported_not_half_written(self):
         with tempfile.TemporaryDirectory() as folder, \

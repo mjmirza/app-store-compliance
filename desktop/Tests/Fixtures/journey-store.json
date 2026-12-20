@@ -1,0 +1,67 @@
+{
+ "stages": [
+  {
+   "key": "setup",
+   "title": "アプリの登録",
+   "state": "done",
+   "owner": "none"
+  },
+  {
+   "key": "preflight",
+   "title": "始める前の確認",
+   "state": "current",
+   "owner": "owner"
+  },
+  {
+   "key": "prepare",
+   "title": "積み込み（点検と素材）",
+   "state": "upcoming",
+   "owner": "ai"
+  },
+  {
+   "key": "build",
+   "title": "ビルド",
+   "state": "upcoming",
+   "owner": "ai"
+  },
+  {
+   "key": "test",
+   "title": "テスト",
+   "state": "upcoming",
+   "owner": "tester"
+  },
+  {
+   "key": "review",
+   "title": "発射判定（ストアの審査）",
+   "state": "upcoming",
+   "owner": "store"
+  },
+  {
+   "key": "publish",
+   "title": "公開",
+   "state": "upcoming",
+   "owner": "owner"
+  }
+ ],
+ "current": "preflight",
+ "turn": "owner",
+ "next": {
+  "code": "account",
+  "title": "アカウントと契約",
+  "owner": "operator",
+  "state": "waiting",
+  "reason": "アプリ登録、契約、アカウント権限と対象ストアIDの照合",
+  "resume_when": "アカウントと契約の根拠を対象版で確認する。",
+  "category": "operator_action",
+  "at_store": [
+   {
+    "code": "account",
+    "title": "アカウントと契約"
+   },
+   {
+    "code": "account_setup",
+    "title": "ストアの認証・契約"
+   }
+  ]
+ }
+}

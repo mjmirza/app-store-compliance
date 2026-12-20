@@ -323,6 +323,10 @@ struct SharedDeliveryView: View {
     @State private var showList = true
     /// シンプル表示で、AIアシスタントに頼む文面をコピーした・フォルダを開いた工程。画面を閉じるまでしか覚えない。
     @State private var handed: HandedStep?
+    /// シンプル表示で、ストアの管理画面を開いた段階（版・フェーズ・段階）。画面を閉じるまでしか覚えない。
+    @State private var storeOpened: String?
+    /// 動いている操作の、いまの部分（配信エンジンの途中の知らせ）。操作が終わると消す。
+    @State private var stage: SimpleStatus.Stage?
     @State private var activity: JourneyActivity?
     /// 追加した直後の版。一覧に出たら選んで、自動の作業を始める。
     @State private var registered: [String] = []
@@ -1044,21 +1048,27 @@ struct SharedDeliveryView: View {
         let phase = currentPhase(release)
         let (askIntake, step, _) = orderedSteps(release, phase: phase)
         let running: [String]? = activity.flatMap { $0.state == .running ? $0.arguments : nil }
-        // AIアシスタントに頼める作業かどうかは、配信エンジンが次の一手に付けた `ask` だけで決める。
-        let upcoming: Journey.Next? = phase.flatMap { release.workflow?.journey?[$0]?.next }
-        let ask: SimpleStatus.Ask? = step.flatMap { chosen in upcoming?.code == chosen.code ? upcoming?.ask : nil }
+        // 頼める作業・その場の質問・ストアでまとめてする作業は、配信エンジンが次の一手に付けたものだけで決める。
+        let journey: Journey? = phase.flatMap { release.workflow?.journey?[$0] }
+        let upcoming: Journey.Next? = step.flatMap { chosen in journey?.next?.code == chosen.code ? journey?.next : nil }
+        let ask: SimpleStatus.Ask? = upcoming?.ask
+        let question: SimpleStatus.Question? = upcoming?.question
         let askKey = "\(release.id)#\(step?.code ?? "")"
         let via: SimpleStatus.Handed? = handed?.key == askKey ? handed?.via : nil
+        // 開く先（管理画面のURL）がないときは、ストアを開く流れにしない。
+        let store: String? = release.console == nil ? nil : SimpleStatus.storeName(platform: release.platform)
+        let storeKey = "\(release.id)#\(phase ?? "")#\(journey?.current ?? "")"
         let shown: SimpleStatus.Step? = step.map { next in
             SimpleStatus.Step(title: [stepTitle(next), next.device].compactMap { $0 }.joined(separator: " · "),
                               state: next.state, category: next.category, reason: next.reason, resumeWhen: next.resume_when,
-                              code: next.code, ask: ask)
+                              code: next.code, ask: ask, question: question,
+                              atStore: (upcoming?.at_store ?? []).map { stepTitle(code: $0.code, title: $0.title) })
         }
         let flight: Flight? = phase.flatMap { release.workflow?.flight?[$0] }
         let last = SimpleStatus.Last(message: visibleMessage, failed: visibleActivity?.state == .failed)
         let display = SimpleStatus.display(release: release.id, busy: busy, running: running, askIntake: askIntake, step: shown,
                                            fallback: release.next, launched: flight?.state == "launched", phase: phase, last: last,
-                                           handed: via)
+                                           handed: via, stage: stage, store: store, storeOpened: storeOpened == storeKey)
         let askButtons: [SimpleStatus.AskButton] = step.flatMap { chosen in
             ask.map { SimpleStatus.askButtons($0, code: chosen.code, title: stepTitle(chosen), handed: via) }
         } ?? []
@@ -1083,11 +1093,81 @@ struct SharedDeliveryView: View {
                             .launchTowerCheckID("simple-ask-\(button.action.rawValue)")
                     }
                 }
+            } else if let question {
+                questionButtons(question, release: release)
+            } else if let step, step.state != "complete", let store, let console = release.console, !(shown?.atStore.isEmpty ?? true) {
+                storeWork(release, phase: phase, step: step, store: store, console: console, key: storeKey)
             } else if let step, step.state != "complete" {
                 primaryButton(release, phase: phase, step: step, quiet: display.kind == .waiting)
             } else if step == nil {
                 Button("詳細を見る") { simple = false }.modifier(NextButtonLook(quiet: false))
             }
+        }
+    }
+
+    /// その場の質問。選択肢は同じ重さで縦に並べ、どれかを勧める見た目にしない。
+    /// この画面で聞かない質問（続きの質問など）は、今までの質問のシートを開く。
+    @ViewBuilder private func questionButtons(_ question: SimpleStatus.Question, release: SharedRelease) -> some View {
+        if question.asksHere {
+            VStack(spacing: 8) {
+                ForEach(question.options) { option in
+                    Button { answer(question.key, with: option.value, release: release) } label: {
+                        Text(option.label).frame(maxWidth: .infinity)
+                    }
+                    .modifier(NextButtonLook(quiet: true))
+                    .launchTowerCheckID("simple-answer-\(option.value)")
+                }
+            }
+            .frame(width: 320)
+        } else {
+            Button("質問に答える…") { missingApp = StoreIdsTarget(id: SimpleStatus.app(of: release.id)) }
+                .modifier(NextButtonLook(quiet: false))
+                .launchTowerCheckID("simple-question-sheet")
+        }
+    }
+
+    /// ストアの画面でする作業。まずストアを開く。開いた後は、その工程の今までの確かめ方（ストアの読み取りか、記録）を出す。
+    @ViewBuilder private func storeWork(_ release: SharedRelease, phase: String?, step: HandoffStep, store: String,
+                                        console: URL, key: String) -> some View {
+        if storeOpened == key {
+            HStack(spacing: 12) {
+                if let phase, SimpleStatus.confirmedByStore.contains(step.code) {
+                    // 済んだかどうかは、ストアを読み取って確かめる。押しただけで済んだことにはしない。
+                    Button("終わった") {
+                        storeOpened = nil
+                        perform(["resume", release.id, "--phase", phase, "--store"])
+                    }
+                    .modifier(NextButtonLook(quiet: false))
+                    .launchTowerCheckID("simple-store-done")
+                } else {
+                    primaryButton(release, phase: phase, step: step)
+                }
+                Button("もう一度開く") { openStore(console, key: key, release: release) }
+                    .modifier(NextButtonLook(quiet: true))
+                    .launchTowerCheckID("simple-store-again")
+            }
+        } else {
+            Button("\(store)を開く") { openStore(console, key: key, release: release) }
+                .modifier(NextButtonLook(quiet: false))
+                .launchTowerCheckID("simple-store-open")
+        }
+    }
+
+    /// その場の質問の答えを保存する。`start --app <ID> --missing` と同じ保存で、決まっている値は変えない。
+    /// ストアには何も送らない。保存の後、一覧を読み直して次の一手へ進む。
+    private func answer(_ key: String, with value: String, release: SharedRelease) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [key: value]) else { return }
+        perform(["start", "--app", SimpleStatus.app(of: release.id), "--missing", "--answers-json",
+                 String(decoding: data, as: UTF8.self)])
+    }
+
+    /// ストアの管理画面をブラウザで開く。開けたときだけ、済んだことを伝えるボタンへ進める。
+    private func openStore(_ console: URL, key: String, release: SharedRelease) {
+        if NSWorkspace.shared.open(console) {
+            message = nil
+            storeOpened = key
+        } else {
+            report("ブラウザで開けませんでした。", release: release)
         }
     }
 
@@ -1358,7 +1438,11 @@ struct SharedDeliveryView: View {
     }
 
     private func stepTitle(_ step: HandoffStep) -> String {
-        ["source", "metadata", "artifact", "storefront"].contains(step.code) ? checkTitle(step.code) : step.title
+        stepTitle(code: step.code, title: step.title)
+    }
+
+    private func stepTitle(code: String, title: String) -> String {
+        ["source", "metadata", "artifact", "storefront"].contains(code) ? checkTitle(code) : title
     }
 
     /// 理由コードごとに、その場で進められる操作を1つ出す。
@@ -1772,10 +1856,26 @@ struct SharedDeliveryView: View {
         let script = Bundle.main.resourceURL?
             .appendingPathComponent("LaunchTowerTools/delivery/launchtower.py").path ?? ""
         let folder = workspace.path
+        // 続けて行う作業（`go` と `resume`）は、どの部分が始まったかを途中で受け取り、シンプル表示の言葉にする。
+        stage = nil
+        let stages: AsyncStream<SimpleStatus.Stage>.Continuation?
+        let onProgress: (@Sendable (String, String?) -> Void)?
+        if ["go", "resume"].contains(arguments[0]) {
+            let (notes, feed) = AsyncStream.makeStream(of: SimpleStatus.Stage.self, bufferingPolicy: .bufferingNewest(1))
+            stages = feed
+            onProgress = { name, release in _ = feed.yield(SimpleStatus.Stage(name: name, release: release)) }
+            // 終わった操作の知らせが遅れて届いても、次の操作の表示にしない。
+            Task { for await note in notes where runningControl === control { stage = note } }
+        } else {
+            stages = nil
+            onProgress = nil
+        }
         Task {
             // 途中で抜けた場合も含め、成否が分からないままの「実行中」を残さない。
             var outcome = JourneyActivity.State.failed
             defer {
+                stages?.finish()
+                stage = nil
                 running.state = outcome
                 activity = arguments == ["list"] && outcome == .finished ? nil : running
                 // 時間のかかる作業は、ほかのアプリを見ている間に終わったら知らせる。本人が中止したときは出さない。
@@ -1790,7 +1890,9 @@ struct SharedDeliveryView: View {
             do {
                 let first: Data
                 do {
-                    first = try await Task.detached { try Self.call(script, folder, arguments, control: control) }.value
+                    first = try await Task.detached {
+                        try Self.call(script, folder, arguments, control: control, onProgress: onProgress)
+                    }.value
                 } catch {
                     throw EngineFailure.launch
                 }
@@ -2009,8 +2111,10 @@ struct SharedDeliveryView: View {
     }
 
     private nonisolated static func call(_ script: String, _ folder: String, _ arguments: [String],
-                                         control: LaunchTowerCallControl? = nil) throws -> Data {
-        try LaunchTowerBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control)
+                                         control: LaunchTowerCallControl? = nil,
+                                         onProgress: (@Sendable (String, String?) -> Void)? = nil) throws -> Data {
+        try LaunchTowerBridge.shared.call(script: script, workspace: folder, arguments: arguments, control: control,
+                                          onProgress: onProgress)
     }
 
     private struct ListFailure: Error {

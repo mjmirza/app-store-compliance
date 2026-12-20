@@ -325,5 +325,73 @@ class RequestTests(unittest.TestCase):
             self.assertIn("timer の ", text)
 
 
+class QuestionTests(unittest.TestCase):
+    """What the Mac app's simple view asks on its own screen: one open question of the step, as two or three buttons."""
+    RELEASE = {"id": "timer/ios/1.0/3/production", "app": "timer", "platform": "ios", "version": "1.0", "build": "3"}
+
+    def profile(self, **target):
+        return {"id": "timer", "name": "Simple Timer", "repo": "/nowhere",
+                "targets": {"ios": {"platform": "ios", "bundle": "com.example.timer", "build_method": "xcode", **target}}}
+
+    def ask(self, code, state="blocked", **target):
+        return autopilot.question({"code": code, "state": state}, self.profile(**target), self.RELEASE)
+
+    def test_an_undecided_answer_is_asked_with_its_own_choices(self):
+        found = self.ask("public_pages", public_pages="later")
+        self.assertEqual(("pages_place", "ポリシーとサポートのページを、どこに置きますか？"), (found["key"], found["title"]))
+        self.assertEqual(["existing", "github_pages", "own_site"], [item["value"] for item in found["options"]])
+        self.assertEqual(found, self.ask("public_pages"))  # an answer that was never given is as open as "later"
+        self.assertEqual(["draft", "self"], [item["value"] for item in self.ask("listing_copy", listing_copy="later")["options"]])
+        self.assertEqual(["self", "others"], [item["value"] for item in self.ask("testers", tester_plan="pending")["options"]])
+        contact = self.ask("contacts", contact_public="pending")
+        self.assertEqual(["app", "shared", "personal"], [item["value"] for item in contact["options"]])
+        self.assertIn("ストアに表示されます", contact["detail"])
+        self.assertNotIn("detail", found)
+
+    def test_a_follow_up_goes_to_the_sheet_and_a_settled_step_asks_nothing(self):
+        # The place is decided; whether the pages are live is answered on the sheet with every open question.
+        self.assertEqual({"key": "pages_connect", "options": []},
+                         self.ask("public_pages", "waiting", public_pages="github_pages", public_pages_status="planned"))
+        self.assertEqual({"key": "pages_status", "options": []},
+                         self.ask("public_pages", "waiting", public_pages="own_site", public_pages_status="planned"))
+        self.assertEqual("contact_private", self.ask("contacts", contact_public="shared")["key"])
+        self.assertIsNone(self.ask("public_pages", public_pages="existing", public_pages_status="live", public_pages_connect="gh_login"))
+        self.assertIsNone(self.ask("listing_copy", listing_copy="self"))
+        self.assertIsNone(self.ask("public_pages", "complete", public_pages="later"))
+        self.assertIsNone(self.ask("account"))
+
+    def test_the_buttons_are_the_choices_of_the_question_without_decide_later(self):
+        self.assertEqual(set(autopilot.QUESTIONS), set(launchtower.DECIDED))
+        for code, (keys, title, _, words) in autopilot.QUESTIONS.items():
+            with self.subTest(code=code):
+                choices = [item["value"] for item in guide.FIELDS[keys[0]]["options"]]
+                self.assertEqual(set(words), set(choices) - autopilot.UNDECIDED)
+                self.assertTrue(2 <= len(words) <= 3 and title.endswith("？"))
+                self.assertTrue(all(key in guide.TRACKED for key in keys))
+                # Every button is short enough for the screen, and none is an address, a URL or a code.
+                self.assertTrue(all(0 < len(label) <= 12 and "@" not in label and "://" not in label for label in words.values()))
+
+    def test_a_choice_without_words_sends_the_person_to_the_sheet(self):
+        longer = [*guide.FIELDS["tester_plan"]["options"], {"value": "team", "label": "社内の全員"}]
+        with patch.dict(guide.FIELDS["tester_plan"], {"options": longer}):
+            self.assertEqual({"key": "tester_plan", "options": []}, self.ask("testers", tester_plan="pending"))
+
+    def test_the_view_puts_the_question_on_the_next_step_and_the_answer_settles_it(self):
+        with tempfile.TemporaryDirectory() as folder, launchtower.database(Path(folder)) as db:
+            launchtower.save_config(db, "profiles", self.profile(public_pages="later"))
+            state = {"workflow": {"journey": {
+                "production": {"next": {"code": "public_pages", "state": "blocked"}},
+                "test": {"next": {"code": "account", "state": "waiting"}}, "closed": {"next": None}}}}
+            launchtower.attach_requests(db, {}, self.RELEASE, state)
+            trips = state["workflow"]["journey"]
+            self.assertEqual("pages_place", trips["production"]["next"]["question"]["key"])
+            self.assertNotIn("question", trips["test"]["next"])
+            # The same answer the sheet would save: only the question's own key, and the question is not asked again.
+            profile = launchtower.fetch(db, "profiles", "timer")
+            updated, added, kept = guide.apply_missing(profile, self.RELEASE, {"pages_place": "github_pages"})
+            self.assertEqual((["ios.public_pages"], []), (added, kept))
+            self.assertEqual("pages_connect", autopilot.question({"code": "public_pages", "state": "waiting"}, updated, self.RELEASE)["key"])
+
+
 if __name__ == "__main__":
     unittest.main()

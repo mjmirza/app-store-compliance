@@ -175,9 +175,14 @@ final class LaunchTowerBridge: @unchecked Sendable {
     /// 応答が途切れたとき、上限時間を過ぎたとき、`control` で中止したときは、`error` と `"outcome": "unknown"` を持つ
     /// JSON を返す。単発の起動が何も返さなかったときも同じ（原因は分からないので、挙げない）。
     /// 例外を投げるのは、配信エンジンを起動できなかったとき（処理は実行されていない）だけ。
-    func call(script: String, workspace: String, arguments: [String], control: LaunchTowerCallControl? = nil) throws -> Data {
+    /// `onProgress` を渡すと、長い処理のどの部分が始まったかを、応答の前に受け取る（工程の名前と、対象のバージョン）。
+    /// 知らせが来るのは常駐ワーカーで実行したときだけで、来なくても応答は変わらない。呼び出したスレッドで呼ばれる。
+    func call(script: String, workspace: String, arguments: [String], control: LaunchTowerCallControl? = nil,
+              onProgress: ((_ stage: String, _ release: String?) -> Void)? = nil) throws -> Data {
         let key = Key(script: script, workspace: workspace)
-        var request = try JSONSerialization.data(withJSONObject: ["args": arguments])
+        var body: [String: Any] = ["args": arguments]
+        if onProgress != nil { body["progress"] = true }
+        var request = try JSONSerialization.data(withJSONObject: body)
         request.append(0x0A)
         let limit = settings.timeLimitOverride ?? Self.timeLimit(for: arguments)
         let deadline = Date().addingTimeInterval(limit)
@@ -201,10 +206,17 @@ final class LaunchTowerBridge: @unchecked Sendable {
                 continue
             }
             do {
-                let answer = try worker.readLine(deadline: deadline, maxBytes: settings.maxAnswerBytes, control: control,
-                                                 pollInterval: settings.cancelPollInterval)
-                checkin(worker, key)
-                return answer
+                while true {
+                    let line = try worker.readLine(deadline: deadline, maxBytes: settings.maxAnswerBytes, control: control,
+                                                   pollInterval: settings.cancelPollInterval)
+                    // 途中の知らせは、頼んだときだけ届く。応答はいつもオブジェクトなので、この形の行は応答ではない。
+                    if let onProgress, line.starts(with: Self.progressPrefix) {
+                        if let note = Self.progressNote(line) { onProgress(note.stage, note.release) }
+                        continue
+                    }
+                    checkin(worker, key)
+                    return line
+                }
             } catch let failure as Failure where failure == .timedOut || failure == .cancelled {
                 // 上限を過ぎた・中止した処理は止める。どこまで実行されたか分からないので、やり直さない。
                 worker.stop()
@@ -216,6 +228,16 @@ final class LaunchTowerBridge: @unchecked Sendable {
             }
         }
         return try runOneShot(key, arguments, deadline: deadline, limit: limit, control: control)
+    }
+
+    /// 途中の知らせの行の始まり（`delivery/launchtower.py` の serve_worker と同じ形）。
+    static let progressPrefix = Data(#"["progress","#.utf8)
+
+    /// `["progress", {"stage": "build", "release": "<ID>"}]` の中身。読めない行は nil。
+    static func progressNote(_ line: Data) -> (stage: String, release: String?)? {
+        guard let parts = try? JSONSerialization.jsonObject(with: line) as? [Any], parts.count == 2,
+              let note = parts[1] as? [String: Any], let stage = note["stage"] as? String, !stage.isEmpty else { return nil }
+        return (stage, note["release"] as? String)
     }
 
     /// 待機中のワーカーの入力を閉じる。実行中のワーカーは、応答を返した後に閉じる。以後の呼び出しは新しいワーカーを起こす。

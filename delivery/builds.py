@@ -293,14 +293,17 @@ def running_build_problem():
                         "そのビルドが終わってから再実行してください。" + KEEP_OTHERS, wait="wait")
 
 
-def wait_for_host(seconds, step=15):
+def wait_for_host(seconds, step=15, waiting=None):
     """Wait while another build runs or memory is short, up to `seconds`. Nothing is stopped and nothing is decided here:
-    `build_host` checks again and says why when it is still busy."""
+    `build_host` checks again and says why when it is still busy. `waiting` is called once, when there is a wait."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         stopped = memory_problem() or running_build_problem()
         if stopped is None or stopped.info["wait"] != "wait":
             return
+        if waiting:
+            waiting()
+            waiting = None
         time.sleep(min(step, max(0, end - time.monotonic())))
 
 

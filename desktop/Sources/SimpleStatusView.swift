@@ -77,6 +77,24 @@ struct SimpleStatusView<Action: View>: View {
                         .accessibilityLabel("頼む文面: \(quote)")
                         .launchTowerCheckID("simple-quote")
                 }
+                if !display.list.isEmpty {
+                    // ストアでまとめてする作業。印は、現在地の「これから」と同じ点線の丸。
+                    VStack(spacing: 0) {
+                        ForEach(Array(display.list.enumerated()), id: \.offset) { index, item in
+                            if index > 0 { Divider() }
+                            HStack(spacing: 12) {
+                                Image(systemName: "circle.dotted").foregroundStyle(Color.subtle).accessibilityHidden(true)
+                                Text(item).lineLimit(2)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 42)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
+                    .readingGlass(radius: 16)
+                    .launchTowerCheckID("simple-store-list")
+                }
                 controls.padding(.top, 6)
                 if let note = display.note {
                     Text(note).font(.callout).foregroundStyle(Color.subtle).multilineTextAlignment(.center).lineLimit(3)

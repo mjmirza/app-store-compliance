@@ -18,6 +18,9 @@ struct SimpleStatusChecks {
         checkDone()
         checkLastResult()
         try checkAsk()
+        checkStages()
+        try checkQuestion()
+        checkStore()
         try checkScreenSources()
 
         if failures > 0 {
@@ -29,17 +32,20 @@ struct SimpleStatusChecks {
 
     static func step(_ title: String = "ビルドを作る", state: String = "ready", category: String? = "runnable",
                      reason: String = "ビルドがまだありません。", resumeWhen: String = "ビルドを作って記録する。",
-                     code: String = "artifact", ask: SimpleStatus.Ask? = nil) -> SimpleStatus.Step {
+                     code: String = "artifact", ask: SimpleStatus.Ask? = nil, question: SimpleStatus.Question? = nil,
+                     atStore: [String] = []) -> SimpleStatus.Step {
         SimpleStatus.Step(title: title, state: state, category: category, reason: reason, resumeWhen: resumeWhen,
-                          code: code, ask: ask)
+                          code: code, ask: ask, question: question, atStore: atStore)
     }
 
     static func display(release: String = android, busy: Bool = false, running: [String]? = nil, askIntake: Bool = false,
                         step: SimpleStatus.Step? = step(), fallback: String? = nil, launched: Bool = false,
                         phase: String? = "test", last: SimpleStatus.Last = .none,
-                        handed: SimpleStatus.Handed? = nil) -> SimpleStatus.Display {
+                        handed: SimpleStatus.Handed? = nil, stage: SimpleStatus.Stage? = nil, store: String? = nil,
+                        storeOpened: Bool = false) -> SimpleStatus.Display {
         SimpleStatus.display(release: release, busy: busy, running: running, askIntake: askIntake, step: step,
-                             fallback: fallback, launched: launched, phase: phase, last: last, handed: handed)
+                             fallback: fallback, launched: launched, phase: phase, last: last, handed: handed, stage: stage,
+                             store: store, storeOpened: storeOpened)
     }
 
     /// 作業中の言葉は短い「〜中」。配信エンジンのコマンド名や引数は出さない。
@@ -255,6 +261,148 @@ struct SimpleStatusChecks {
         expect(folder == folderOnly, "ask: decodes a folder alone")
     }
 
+    /// 続けて行う作業の途中では、いまの部分の言葉を出す。配信エンジンが知らせた名前（`launchtower.STAGES`）を使う。
+    static func checkStages() {
+        func stage(_ name: String, _ release: String? = android) -> SimpleStatus.Stage { SimpleStatus.Stage(name: name, release: release) }
+        let go = ["go", "fixture"]
+        expect(SimpleStatus.workingTitle(go, stage: stage("build"), release: android) == "ビルド中", "stage: the build")
+        expect(SimpleStatus.workingTitle(go, stage: stage("build_wait"), release: android) == "ビルドの開始待ち", "stage: waiting to build")
+        expect(SimpleStatus.workingTitle(go, stage: stage("source"), release: android) == "点検中", "stage: the source audit")
+        expect(SimpleStatus.workingTitle(go, stage: stage("metadata"), release: android) == "紹介文を点検中", "stage: the listing audit")
+        expect(SimpleStatus.workingTitle(go + ["--to-store"], stage: stage("apple_draft", ios), release: ios) == "下書きを保存中",
+               "stage: saving the draft")
+        expect(SimpleStatus.workingTitle(go, stage: stage("something_new"), release: android) == "点検とビルド中",
+               "stage: an unknown part keeps the word of the whole run")
+        expect(SimpleStatus.workingTitle(go, stage: nil, release: android) == "点検とビルド中", "stage: no note keeps the word of the whole run")
+        // 同じアプリの別のバージョンの部分は出す（`go` はアプリ全体の操作）。別のアプリのものは出さない。
+        expect(SimpleStatus.workingTitle(go, stage: stage("build", ios), release: android) == "ビルド中", "stage: another version of the same app")
+        expect(SimpleStatus.workingTitle(go, stage: stage("build", "other/ios/1.0/1/production"), release: android) == "点検とビルド中",
+               "stage: another app's part is not shown as this app's")
+        expect(SimpleStatus.workingTitle(go, stage: stage("store", nil), release: android) == "ストアを確認中", "stage: a note that names no version")
+        // 審査へ送る呼び出しの前の知らせは、保存済みの承認の確認。送ったとは言わない。
+        let approval = SimpleStatus.workingTitle(["resume", ios, "--run", "--store", "--submit"], stage: stage("approval", ios), release: ios)
+        expect(approval == "承認を確認中" && !approval.contains("提出") && !approval.contains("送"), "stage: checking an approval is not a submission")
+        for name in ["store", "device", "build_wait", "build", "source", "build_preflight", "metadata", "qa", "registered_qa", "local_draft",
+                     "publication", "upload_build", "apple_draft", "review_draft", "play_edit", "approval"] {
+            let title = SimpleStatus.stageTitle(name) ?? ""
+            expect(!title.isEmpty && title.count <= 12 && !title.contains(name) && !title.contains("%"), "stage: \(name) has a short word")
+        }
+
+        let working = display(busy: true, running: go, stage: stage("build"))
+        expect(working == SimpleStatus.Display(kind: .working, title: "ビルド中", detail: nil, attention: nil, note: nil, locked: false),
+               "stage: the working screen shows the part and nothing else")
+        let other = display(busy: true, running: ["go", "other"], stage: stage("build", "other/ios/1.0/1/production"))
+        expect(other.kind == .turn && other.locked && other.title == "ビルドを作る", "stage: another app's part does not turn this app's ring")
+        let idle = display(busy: false, running: nil, stage: stage("build"))
+        expect(idle.kind == .turn && idle.title == "ビルドを作る", "stage: a late note changes nothing once the work has ended")
+
+        // 質問の答えの保存は、そのアプリだけの操作。
+        let save = ["start", "--app", "fixture", "--missing", "--answers-json", "{}"]
+        expect(SimpleStatus.workingTitle(save) == "保存中", "stage: saving an answer")
+        expect(SimpleStatus.concerns(save, release: android) && SimpleStatus.concerns(save, release: ios), "concerns: an answer is the app's")
+        expect(!SimpleStatus.concerns(["start", "--app", "other", "--missing"], release: android), "concerns: another app's answer")
+        expect(SimpleStatus.concerns(["start"], release: android) && SimpleStatus.concerns(["start", "--app"], release: android),
+               "concerns: a start that names no app concerns every app")
+    }
+
+    /// 選ぶだけで片づく工程は、その場で聞く。何を聞くか・選択肢・言葉は配信エンジンが決める。
+    static func checkQuestion() throws {
+        let decoder = JSONDecoder()
+        let asked = try decoder.decode(SimpleStatus.Question.self, from: Data(#"""
+            {"key":"pages_place","title":"ポリシーとサポートのページを、どこに置きますか？",
+             "options":[{"value":"existing","label":"すでにあるURL"},{"value":"github_pages","label":"GitHub Pages"},
+                        {"value":"own_site","label":"自分のサイト"}]}
+            """#.utf8))
+        expect(asked.asksHere && asked.options.map(\.value) == ["existing", "github_pages", "own_site"] && asked.detail == nil,
+               "question: decodes the key, the words and the choices in the engine's order")
+        let pages = step("ポリシーとサポートのページ", state: "blocked", category: "owner_action",
+                         reason: "置き場所が決まっていません。", resumeWhen: "置き場所を決める。", code: "public_pages", question: asked)
+        expect(display(step: pages) == SimpleStatus.Display(kind: .turn, title: "ポリシーとサポートのページを、どこに置きますか？",
+                                                            detail: nil, attention: nil, note: nil, locked: false),
+               "question: the question is the title, with no warning mark for a choice nobody made yet")
+
+        let contact = try decoder.decode(SimpleStatus.Question.self, from: Data(#"""
+            {"key":"contact_public","title":"ストアに載せる連絡先は、どれにしますか？","detail":"選んだ種類のアドレスが、ストアに表示されます。",
+             "options":[{"value":"app","label":"アプリ専用"},{"value":"shared","label":"共通の窓口"},{"value":"personal","label":"個人のアドレス"}]}
+            """#.utf8))
+        expect(display(step: step(code: "contacts", question: contact)).detail == "選んだ種類のアドレスが、ストアに表示されます。",
+               "question: what the choice makes public is said under it")
+
+        // 続きの質問や、選択肢のない質問は、この画面では聞かない。工程の題名のまま、質問のシートを開く。
+        let later = try decoder.decode(SimpleStatus.Question.self, from: Data(#"{"key":"pages_connect","options":[]}"#.utf8))
+        expect(!later.asksHere, "question: a follow-up is not asked here")
+        let sheet = display(step: step("ポリシーとサポートのページ", state: "blocked", category: "owner_action",
+                                       reason: "GitHubへのつなぎ方が決まっていません。", resumeWhen: "つなぎ方を決める。",
+                                       code: "public_pages", question: later))
+        expect(sheet.title == "ポリシーとサポートのページ" && sheet.attention == "GitHubへのつなぎ方が決まっていません。"
+               && sheet.detail == "つなぎ方を決める。", "question: a follow-up keeps the step's own words")
+
+        // 直前の失敗（答えを保存できなかった）、ほかのアプリの作業中、保存中。
+        let failed = display(step: pages, last: SimpleStatus.Last(message: "保存できませんでした。", failed: true))
+        expect(failed.attention == "保存できませんでした。" && failed.title == asked.title, "question: a failed save is the reason, and it asks again")
+        let locked = display(busy: true, running: ["go", "other"], step: pages)
+        expect(locked.locked && locked.note == SimpleStatus.lockedNote && locked.title == asked.title, "question: locked by another app's work")
+        let saving = display(busy: true, running: ["start", "--app", "fixture", "--missing", "--answers-json", "{}"], step: pages)
+        expect(saving.kind == .working && saving.title == "保存中", "question: saving shows only the working word")
+        // 頼める作業が付いていれば、そちらを先に出す（同じ工程に両方は付かない）。
+        let both = display(step: step(code: "metadata", ask: SimpleStatus.Ask(text: "頼む文面", folder: nil), question: asked))
+        expect(both.title == "紹介文を用意する", "question: a request comes first")
+    }
+
+    /// ストアの画面でする工程は、まずストアを開く。同じ段階に残っている分は、まとめて並べる。
+    static func checkStore() {
+        let account = step("アカウントと契約", state: "ready", category: "owner_action", reason: "契約の状態を確認していません。",
+                           resumeWhen: "管理画面で契約と権限を確認して記録する。", code: "account",
+                           atStore: ["アカウントと契約", "申告"])
+        let many = display(step: account, store: "App Store Connect")
+        expect(many == SimpleStatus.Display(kind: .turn, title: "App Store Connectでやること", detail: nil, attention: nil, note: nil,
+                                            locked: false, list: ["アカウントと契約", "申告"]),
+               "store: two or more are listed under the store's name")
+        let opened = display(step: account, store: "App Store Connect", storeOpened: true)
+        expect(opened.note == SimpleStatus.storeOpenedNote && opened.list == many.list && opened.title == many.title,
+               "store: opening is answered at once and the list stays")
+
+        // 1つだけなら、並べずに工程の言葉のまま出す。
+        let one = step("配信の設定", state: "ready", category: "operator_action", reason: "テスターに配っていません。",
+                       resumeWhen: "テスターに配信する。", code: "distribution", atStore: ["配信の設定"])
+        let single = display(step: one, store: "Play Console")
+        expect(single.title == "配信の設定" && single.detail == "テスターに配信する。" && single.list.isEmpty && single.attention == nil,
+               "store: a single step keeps its own words")
+        expect(display(step: one, store: "Play Console", storeOpened: true).note == SimpleStatus.storeOpenedNote, "store: a single step is answered too")
+
+        // 開く先がないとき、ストアの工程でないときは、今までと同じ。
+        expect(display(step: account, store: nil).title == "アカウントと契約" && display(step: account, store: nil).list.isEmpty,
+               "store: without a console to open, nothing changes")
+        expect(display(store: "App Store Connect", storeOpened: true).note == nil && display(store: "App Store Connect").title == "ビルドを作る",
+               "store: a step that is not the store's is not turned into one")
+
+        // 止まっている理由、直前の失敗、結果、ほかのアプリの作業中。
+        let blocked = step("アプリの登録", state: "blocked", category: "owner_action", reason: "ストアにアプリがありません。\n詳細",
+                           resumeWhen: "アプリを作成する。", code: "registration", atStore: ["アプリの登録", "アカウントと契約"])
+        expect(display(step: blocked, store: "App Store Connect").attention == "ストアにアプリがありません。", "store: the reason it stopped is kept")
+        let failed = display(step: blocked, last: SimpleStatus.Last(message: "ストアを読み取れませんでした。", failed: true), store: "App Store Connect")
+        expect(failed.attention == "ストアを読み取れませんでした。" && failed.note == nil, "store: a failed read is the reason")
+        let result = display(step: account, last: SimpleStatus.Last(message: "ストアを読み取りました。", failed: false), store: "App Store Connect")
+        expect(result.note == "ストアを読み取りました。", "store: the last result is a quiet note until the store is opened again")
+        let locked = display(busy: true, running: ["go", "other"], step: account, store: "App Store Connect", storeOpened: true)
+        expect(locked.locked && locked.note == SimpleStatus.lockedNote && !locked.list.isEmpty, "store: locked by another app's work")
+        let reading = display(busy: true, running: ["resume", android, "--phase", "test", "--store"], step: one, store: "Play Console")
+        expect(reading.kind == .working && reading.title == "ストアを確認中" && reading.list.isEmpty, "store: reading the store shows only the working word")
+
+        // 終わった工程、ストア待ちは、ストアを開く流れにしない。
+        let waiting = step("審査の結果を待つ", state: "waiting", category: "store_wait", reason: "審査中です。", resumeWhen: "結果を待つ。", code: "store_state")
+        expect(display(step: waiting, store: "App Store Connect").kind == .waiting, "store: waiting for the store stays a wait")
+
+        expect(SimpleStatus.storeName(platform: "android") == "Play Console" && SimpleStatus.storeName(platform: "ios") == "App Store Connect"
+               && SimpleStatus.storeName(platform: "macos") == "App Store Connect", "store: the console's name by platform")
+        // 「終わった」はストアの読み取りで確かめる工程だけ。見て記録する工程は、今までの記録のボタンのまま。
+        for code in ["account", "account_setup", "declarations", "storefront", "store_declarations", "child_law_attestation"] {
+            expect(!SimpleStatus.confirmedByStore.contains(code), "store: \(code) is recorded by the person, not by pressing done")
+        }
+        expect(SimpleStatus.confirmedByStore.contains("distribution") && SimpleStatus.confirmedByStore.contains("registration"),
+               "store: a step the store can show is confirmed by reading it")
+    }
+
     /// 画面のファイルが、決めた書き方から外れていないか。
     static func checkScreenSources() throws {
         let desktop = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -282,6 +430,48 @@ struct SimpleStatusChecks {
             expect(false, "screen: the request buttons have one place that runs them")
         }
 
+        // その場の質問・ストアの作業・途中の知らせも、配信エンジンが次の一手に付けたものだけで決める。
+        let rail = try read("Sources/JourneyRail.swift")
+        expect(rail.contains("let question: SimpleStatus.Question?") && rail.contains("let at_store: [Together]?"),
+               "journey: the next step carries the question and the store's work")
+        func body(of start: String) -> String? {
+            guard let from = screen.range(of: start), let to = screen.range(of: "\n    }\n", range: from.upperBound..<screen.endIndex) else { return nil }
+            return String(screen[from.lowerBound..<to.upperBound])
+        }
+        let sending = ["toStore: true", "\"submit\"", "\"publish\"", "--to-store", "--approve", "--use-approval", "--submit", "--run"]
+        if let answer = body(of: "private func answer(") {
+            expect(answer.contains("[\"start\", \"--app\", SimpleStatus.app(of: release.id), \"--missing\", \"--answers-json\","),
+                   "screen: an answer is saved the way the later questions are, and never changes a decided value")
+            for forbidden in sending { expect(!answer.contains(forbidden), "screen: an answer sends nothing to a store (\(forbidden))") }
+        } else {
+            expect(false, "screen: the answers have one place that saves them")
+        }
+        expect(screen.contains("ForEach(question.options)") && screen.contains("answer(question.key, with: option.value, release: release)"),
+               "screen: the choices are the engine's, each saved as its own value")
+        expect(screen.contains("missingApp = StoreIdsTarget(id: SimpleStatus.app(of: release.id))"),
+               "screen: a question that is not asked here opens the existing questions sheet")
+        if let open = body(of: "private func openStore(") {
+            expect(open.contains("NSWorkspace.shared.open(console)") && open.contains("storeOpened = key"), "screen: the store's console is opened in the browser")
+            expect(!open.contains("perform("), "screen: opening the store runs nothing")
+        } else {
+            expect(false, "screen: the store is opened from one place")
+        }
+        if let work = body(of: "private func storeWork(") {
+            expect(work.contains("if let phase, SimpleStatus.confirmedByStore.contains(step.code)")
+                   && work.contains("perform([\"resume\", release.id, \"--phase\", phase, \"--store\"])")
+                   && work.contains("primaryButton(release, phase: phase, step: step)"),
+                   "screen: done reads the store, and a step the person records keeps its record button")
+            expect(work.components(separatedBy: "perform(").count == 2, "screen: the store's work runs nothing but the store read")
+            for forbidden in sending + ["attest", "record-"] {
+                expect(!work.contains(forbidden), "screen: pressing done records and sends nothing by itself (\(forbidden))")
+            }
+        } else {
+            expect(false, "screen: the store's work has one place for its buttons")
+        }
+        expect(screen.contains("[\"go\", \"resume\"].contains(arguments[0])") && screen.contains("onProgress: onProgress")
+               && screen.contains("where runningControl === control"),
+               "screen: the parts of a long run are asked for, and a late note is not shown on the next run")
+
         // シンプル表示は見せ方だけ。操作の実行と、ストアへ送る引数は持たない。
         let view = try read("Sources/SimpleStatusView.swift")
         for forbidden in ["perform(", "LaunchTowerBridge", "\"--approve\"", "\"--use-approval\"", "\"--to-store\"", "\"submit\"", "\"publish\""] {
@@ -293,6 +483,9 @@ struct SimpleStatusChecks {
         expect(view.contains("if let quote = display.quote") && view.contains(".readingGlass("),
                "view: the first line of the request is shown on the app's own glass")
         expect(!view.contains("%") && !view.contains("残り"), "view: no percentage or remaining time")
+        expect(view.contains("if !display.list.isEmpty") && view.contains("\"circle.dotted\"")
+               && view.components(separatedBy: ".readingGlass(").count == 3,
+               "view: the store's work is one list on the app's own glass, marked like the steps that are still to come")
 
         let model = try read("Sources/SimpleStatus.swift")
         expect(!model.contains("import SwiftUI") && !model.contains("import AppKit"), "model: the decision does not depend on the screen")

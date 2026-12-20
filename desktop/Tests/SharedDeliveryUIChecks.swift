@@ -263,6 +263,60 @@ struct SharedDeliveryUIChecks {
         _ = try await anchor("simple-title")
         _ = try await anchor("release-\(ios)")
         try await checkSimpleAsk(window, workspace: workspace, board: board)
+        try await checkSimpleQuestion(window, workspace: workspace)
+        try await checkSimpleStore(window, workspace: workspace)
+    }
+
+    /// その場の質問。選択肢が同じ重さのボタンで並び、押すと、その答えだけを保存する。応答は合成で、設定は変えない。
+    private static func checkSimpleQuestion(_ window: NSWindow, workspace: URL) async throws {
+        let manager = FileManager.default
+        let live = workspace.appendingPathComponent("journey-fixture.json")
+        let answer = workspace.appendingPathComponent("start-fixture.json")
+        let log = workspace.appendingPathComponent("calls.jsonl")
+        func calls() -> [[String]] {
+            ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n")
+                .compactMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+        }
+        try? manager.removeItem(at: live)
+        try manager.copyItem(at: workspace.appendingPathComponent("journey-question.json"), to: live)
+        try Data("{}".utf8).write(to: answer)
+        defer {
+            try? manager.removeItem(at: live)
+            try? manager.removeItem(at: answer)
+        }
+        show(window, workspace: workspace)
+        for value in ["existing", "github_pages", "own_site"] { _ = try await anchor("simple-answer-\(value)") }
+        guard DeliveryCheckAnchor.views["simple-question-sheet"] == nil, DeliveryCheckAnchor.views["simple-ask-copy"] == nil else {
+            throw Failure(description: "質問の選択肢のほかに、別のボタンが出ています")
+        }
+        try await capture(window, workspace: workspace, name: "simple-question")
+
+        let before = calls().count
+        try await click("simple-answer-github_pages", in: window)
+        for _ in 0..<100 where calls().count == before { try await Task.sleep(for: .milliseconds(100)) }
+        guard calls().count == before + 1,
+              calls().last == ["start", "--app", "fixture", "--missing", "--answers-json", #"{"pages_place":"github_pages"}"#] else {
+            throw Failure(description: "質問の答えが、選んだ値だけの保存として呼ばれていません \(calls().last ?? [])")
+        }
+        // 応答は合成なので、質問は残る。保存の後も、同じ画面に戻る。
+        _ = try await anchor("simple-answer-existing")
+    }
+
+    /// ストアの画面でする作業。まとめて並び、最初はストアを開くボタンだけが出る。
+    /// 開くボタンは、あることだけを見る（押すとブラウザが開く）。
+    private static func checkSimpleStore(_ window: NSWindow, workspace: URL) async throws {
+        let manager = FileManager.default
+        let live = workspace.appendingPathComponent("journey-fixture.json")
+        try? manager.removeItem(at: live)
+        try manager.copyItem(at: workspace.appendingPathComponent("journey-store.json"), to: live)
+        defer { try? manager.removeItem(at: live) }
+        show(window, workspace: workspace)
+        _ = try await anchor("simple-store-list")
+        _ = try await anchor("simple-store-open")
+        guard DeliveryCheckAnchor.views["simple-store-done"] == nil, DeliveryCheckAnchor.views["simple-store-again"] == nil else {
+            throw Failure(description: "ストアを開く前から、終わったことを伝えるボタンが出ています")
+        }
+        try await capture(window, workspace: workspace, name: "simple-store")
     }
 
     /// AIアシスタントに頼める作業。文面をコピーすると「できた」に変わり、「できた」は点検をやり直すだけでストアに送らない。

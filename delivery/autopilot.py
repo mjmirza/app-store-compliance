@@ -467,3 +467,41 @@ def outcome(left):
     if needed["store"]:
         return "ストアの処理を待っています。状態が変わったら同じ go をやり直してください。"
     return "止まっている作業はありません。"
+
+
+# The decisions the Mac app's simple view asks on its own screen (journey.DECIDED): the `start` questions that settle the
+# step, the first of which is asked there, and the words for a screen that holds one question and two or three buttons.
+# The buttons are the question's own choices without "decide later". A choice added to the question that has no words
+# here sends the person to the sheet with every open question instead; a test keeps the two lists equal.
+QUESTIONS = {
+    "public_pages": (("pages_place", "pages_connect", "pages_status"), "ポリシーとサポートのページを、どこに置きますか？", None,
+                     {"existing": "すでにあるURL", "github_pages": "GitHub Pages", "own_site": "自分のサイト"}),
+    "listing_copy": (("listing_copy", "listing_languages", "listing_tone"), "ストアの紹介文は、誰が書きますか？", None,
+                     {"draft": "下書きを頼む", "self": "自分で書く"}),
+    "contacts": (("contact_public", "contact_private", "contact_ready"), "ストアに載せる連絡先は、どれにしますか？",
+                 "選んだ種類のアドレスが、ストアに表示されます。", {"app": "アプリ専用", "shared": "共通の窓口", "personal": "個人のアドレス"}),
+    "testers": (("tester_plan", "tester_count", "tester_emails"), "テストには、誰が参加しますか？", None,
+                {"self": "自分だけ", "others": "ほかの人も"}),
+}
+UNDECIDED = {PENDING, "later"}
+
+
+def question(step, profile, release):
+    """What the Mac app's simple view asks for a step an answer settles (journey.DECIDED), or None when nothing of the
+    step is open. With `options` the app shows the question and one button for each choice, and saves the one pressed
+    with `start --app <ID> --missing --answers-json`. Without them (a follow-up question, free text, more choices than
+    fit) the app opens the sheet that lists every open question. Nothing is read from the app folder and nothing is saved."""
+    entry = QUESTIONS.get(step["code"])
+    if not entry or step["state"] == "complete":
+        return None
+    keys, title, detail, words = entry
+    waiting = [key for key in guide.open_keys(profile, release) if key in keys]
+    if not waiting:
+        return None
+    if waiting[0] != keys[0]:
+        return {"key": waiting[0], "options": []}
+    choices = [item["value"] for item in guide.FIELDS[keys[0]]["options"] if item["value"] not in UNDECIDED]
+    if set(choices) != set(words):
+        return {"key": keys[0], "options": []}
+    return {"key": keys[0], "title": title, **({"detail": detail} if detail else {}),
+            "options": [{"value": value, "label": words[value]} for value in choices]}

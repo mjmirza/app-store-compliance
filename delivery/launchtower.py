@@ -34,7 +34,7 @@ import privacy_text
 import standing
 import storestate
 import workspace_location
-from journey import ASKED
+from journey import ASKED, DECIDED
 from readback import device_readback, store_readback
 from requirements import CONDITIONS as STORE_CONDITIONS, APP_CONDITIONS, console_source, production_access_blocked
 from requirements import validate as validate_requirements
@@ -169,6 +169,25 @@ def encoded(value):
 
 def fingerprint(value):
     return hashlib.sha256(encoded(value).encode()).hexdigest()
+
+
+# Who hears which part of a long command has started. Set only while the worker runs a request that asked for it
+# (serve_worker); a one-shot run has nobody listening.
+LISTENER = None
+# The parts `announce` names. The Mac app has a short working word for each (`SimpleStatus.stageTitle`); a name it does not
+# know keeps the word of the whole command, so a new one works before it has words.
+STAGES = ("store", "device", "build_wait", "build", "source", "build_preflight", "metadata", "qa", "registered_qa",
+          "local_draft", "publication", "upload_build", "apple_draft", "review_draft", "play_edit", "approval")
+
+
+def announce(stage, release=None):
+    """Say which part of a long command starts now (the check, task or step name). It is for the screen only: it changes
+    nothing the command does or returns, and a listener that is gone is not an error of the command."""
+    if LISTENER is not None:
+        try:
+            LISTENER(stage, release["id"] if release else None)
+        except (OSError, ValueError):
+            pass
 
 
 def workspace():
@@ -1406,7 +1425,8 @@ def go_run(folder, db, args, profile):
                          and not waiting.get(release["id"]))
             held |= not args.no_build and checks.get("artifact") in ("pending", "blocked") and not clear
             if build_now:
-                wait_for_host((10 if getattr(args, "wait", None) is None else args.wait) * 60)
+                wait_for_host((10 if getattr(args, "wait", None) is None else args.wait) * 60,
+                              waiting=lambda: announce("build_wait", release))
             if build_now or to_store:
                 result = run(build_missing=build_now, store=to_store, apply_drafts=to_store, upload_build=to_store,
                              submit=to_store)
@@ -1840,8 +1860,9 @@ def attach_workflow(db, target, release, state, keys=None):
 
 def attach_requests(db, target, release, state):
     """Adds `ask` to the next step of each phase when the Mac app hands that step over (journey.ASKED): the text to paste
-    into an AI assistant and the folder to open. It is part of the view and nothing is saved. autopilot is loaded only
-    for a release that stands on such a step."""
+    into an AI assistant and the folder to open. Adds `question` when an answer settles the step (journey.DECIDED): what
+    the app asks on its own screen. Both are part of the view and nothing is saved. autopilot is loaded only for a
+    release that stands on such a step."""
     for trip in state["workflow"]["journey"].values():
         step = trip["next"]
         if step and step["code"] in ASKED:
@@ -1850,6 +1871,10 @@ def attach_requests(db, target, release, state):
                                       Path(ledger).parent if ledger else None)
             if found:
                 step["ask"] = found
+        elif step and step["code"] in DECIDED:
+            found = autopilot.question(step, fetch(db, "profiles", release["app"]), release)
+            if found:
+                step["question"] = found
 
 
 def incomplete_snapshot(db, target, release, message):
@@ -3275,6 +3300,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
         environment.append(inventory)
     results = None
     if args.store:
+        announce("store", release)
         result = store_readback(target, release, phase)
         results = save_store_reading(db, target, release, phase, result)
         store_progress = {"check": "store", "outcome": result["outcome"]}
@@ -3297,12 +3323,14 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                              "message": results["summary"] if observed else results.get("message", "")})
     if args.device:
         alias = args.device.strip()
+        announce("device", release)
         result = device_readback(target, release, args.device_id)
         save_readback(db, target, release, "device", alias, result)
         progress.append({"check": "device", "outcome": result["outcome"], "device": alias})
     if (getattr(args, "build_missing", False) and local_issue is None and target["build_method"] != "ci"
             and not (release.get("artifact") and Path(release["artifact"]).exists())):
         try:
+            announce("build", release)
             build(db, profile, release, folder)
             state, keys = snapshot(db, profile, release)
             progress.append({"check": "build", "outcome": "verified"})
@@ -3317,6 +3345,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
     if (args.prepare or advance) and local_issue is None:
         selected = state["workflow"]["pending_audits" if args.prepare else "automatic_audits"]
         for name in selected:
+            announce(name, release)
             try:
                 if name == "source":
                     artifact = next(item for item in state["checks"] if item["name"] == "artifact")
@@ -3356,6 +3385,7 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                 break
             code = task["code"]
             attempted.add(code)
+            announce(code, release)
             issue = None
             try:
                 result = execute(folder, db, argparse.Namespace(command=task["command"][0], id=release["id"]),
@@ -3379,6 +3409,8 @@ def resume_release(db, profile, release, args, folder=None, *, inspect_devices=T
                 break
     if (advance and getattr(args, "submit", False) and phase == "production" and local_issue is None
             and (platform in ("ios", "macos") or play_production(target, release))):
+        # Nothing is sent here without an approval saved earlier, so the check is announced, not a submission.
+        announce("approval", release)
         progress.append(submit_with_saved_approval(folder, db, release))
         try:
             state, keys = snapshot(db, profile, release)
@@ -4679,6 +4711,9 @@ def response_line(payload):
 # 1. Right after it starts it writes WORKER_HELLO as one line, so the caller knows the requests are understood.
 # 2. Each request is one line {"args": [...], "workspace": "<optional folder>"}, and each answer is one line of JSON.
 # 3. The requests end when its input closes. A line cut off before its newline is never run.
+# 4. A request with "progress": true may get lines before its answer that say which part of the command has started:
+#    ["progress", {"stage": "<name>", "release": "<ID, when it is about one>"}]. Every answer is a JSON object, so a
+#    line that starts as that array is never one. Without the flag nothing but the answer is written.
 WORKER_HELLO = {"worker": "launchtower", "protocol": 1}
 WORKER_SIGNALS = tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGINT") if hasattr(signal, name))
 WORKER_STOPPED = ("処理が中断されました。保存やストアへの操作の途中だった場合は、再実行の前に状態を再照会してください。")
@@ -4731,8 +4766,10 @@ def restore_process_state(state):
 STDIN_COMMANDS = {"tester-check"}
 
 
-def worker_request(raw, default_workspace, parser=None):
-    """Run one request line. Returns the answer (None for an empty line) and whether the worker has to stop."""
+def worker_request(raw, default_workspace, parser=None, listener=None):
+    """Run one request line. Returns the answer (None for an empty line) and whether the worker has to stop. `listener`
+    hears what the command announces, and only for a request that asked for it (`"progress": true`)."""
+    global LISTENER
     import contextlib
     import io
     line = raw.strip()
@@ -4768,12 +4805,14 @@ def worker_request(raw, default_workspace, parser=None):
         if isinstance(value, list):
             setattr(parsed, name, list(value))
     state = process_state()
+    LISTENER = listener if request.get("progress") is True else None
     try:
         return run_parsed(parsed)[1], False
     except (SystemExit, KeyboardInterrupt):
         # A terminate or hang-up signal unwinds the command (android_capture). Answer, then stop as asked.
         return {"error": WORKER_STOPPED}, True
     finally:
+        LISTENER = None
         restore_process_state(state)
 
 
@@ -4783,13 +4822,17 @@ def serve_worker(default_workspace, requests, answers):
         answers.write(response_line(payload).encode("utf-8") + b"\n")
         answers.flush()
 
+    def progress(stage, release):
+        answers.write(encoded(["progress", {"stage": stage, **({"release": release} if release else {})}]).encode("utf-8") + b"\n")
+        answers.flush()
+
     parser = build_parser()
     try:
         answer(WORKER_HELLO)
         for raw in requests:
             if not raw.endswith(b"\n"):
                 break  # cut off: whoever sent it is gone, and part of a command is never run
-            payload, stop = worker_request(raw, default_workspace, parser)
+            payload, stop = worker_request(raw, default_workspace, parser, progress)
             if stop:
                 # Close the requests before answering: once the answer arrives, any later request fails to be written
                 # instead of being taken in and never answered, so the caller knows it was not run.

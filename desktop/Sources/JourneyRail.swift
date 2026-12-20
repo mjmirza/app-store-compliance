@@ -43,6 +43,15 @@ struct Journey: Decodable, Sendable {
         let command: [String]?
         /// AIアシスタントに頼める作業なら、貼る文面と開くフォルダ。古い出力にはない。
         let ask: SimpleStatus.Ask?
+        /// 選ぶだけで片づく工程なら、その質問と選択肢。古い出力にはない。
+        let question: SimpleStatus.Question?
+        /// ストアの画面でする工程なら、いまの段階でまとめてできる作業（この工程が先頭）。古い出力にはない。
+        let at_store: [Together]?
+
+        struct Together: Decodable, Sendable {
+            let code: String
+            let title: String
+        }
 
         /// 工程一覧にない一手（テストの前提確認など）も、同じ形で中央に出せるようにする。
         var step: HandoffStep {
@@ -105,7 +114,7 @@ struct JourneyActivity: Equatable {
         if command == "approval-packet", arguments.contains("--baseline") { return "確認票の保存" }
         return [
             "list": "一覧の読み込み", "prepare": "点検・準備", "resume": "自動でできる作業", "preflight": "始める前の確認",
-            "approval-packet": "確認票の作成", "intake": "回答の保存", "attest": "確認結果の記録",
+            "approval-packet": "確認票の作成", "intake": "回答の保存", "start": "回答の保存", "attest": "確認結果の記録",
             "review-finding": "指摘の確認の記録", "record-readback": "端末の表示の記録",
             "record-test": "テスト結果の保存", "test-link": "テスト参加リンクの保存",
             "register": "アプリ設定の読み込み", "release": "バージョン設定の読み込み", "qa": "登録したテスト",

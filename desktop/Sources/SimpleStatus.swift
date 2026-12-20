@@ -25,6 +25,37 @@ enum SimpleStatus {
         var code: String = ""
         /// AIアシスタントに頼める作業なら、その中身。
         var ask: Ask?
+        /// 選ぶだけで片づく工程なら、その質問。
+        var question: Question?
+        /// ストアの画面でする工程なら、いまの段階でまとめてできる作業の題名（この工程が先頭）。
+        var atStore: [String] = []
+    }
+
+    /// その場で聞く質問（配信エンジンの `journey.next.question`）。何を聞くか・選択肢・言葉は配信エンジンが決める。
+    struct Question: Decodable, Equatable, Sendable {
+        struct Option: Decodable, Equatable, Identifiable, Sendable {
+            let value: String
+            let label: String
+
+            var id: String { value }
+        }
+
+        /// 答えを保存する項目（`start --app <ID> --missing` の質問のキー）。
+        let key: String
+        let title: String?
+        let detail: String?
+        /// 空なら、この画面では聞かない（続きの質問、文字で答える質問）。質問のシートを開く。
+        let options: [Option]
+
+        /// この画面にボタンとして出せるか。
+        var asksHere: Bool { title != nil && !options.isEmpty }
+    }
+
+    /// 動いている操作の、いまの部分（配信エンジンの途中の知らせ）。
+    struct Stage: Equatable, Sendable {
+        let name: String
+        /// 対象のバージョン。全体に関わる知らせでは nil。
+        let release: String?
     }
 
     /// AIアシスタントに頼める作業（配信エンジンの `journey.next.ask`）。どの作業が頼めるかは配信エンジンが決める。
@@ -80,6 +111,8 @@ enum SimpleStatus {
         let locked: Bool
         /// AIアシスタントに頼む文面の1行目。コピーされるものを、枠に入れて見せる。
         var quote: String? = nil
+        /// ストアでまとめてする作業。2つ以上あるときだけ並べる。
+        var list: [String] = []
     }
 
     /// 直前の操作の結果。
@@ -94,6 +127,7 @@ enum SimpleStatus {
     static let askDetail = "AIアシスタントに頼めます。"
     static let copiedNote = "コピーしました。AIアシスタントに貼り付けてください。"
     static let openedNote = "フォルダを開きました。"
+    static let storeOpenedNote = "ブラウザで開きました。"
 
     /// - Parameters:
     ///   - release: 見ているバージョンのID（`アプリ/配信先/版/ビルド/トラック`）。
@@ -101,10 +135,15 @@ enum SimpleStatus {
     ///   - running: 動いている操作の引数。自動の読み取りや一覧の読み直しでは nil。
     ///   - launched: このバージョンの公開を確認済みか（発射台の `launched`）。
     ///   - handed: 頼める作業で、文面のコピーかフォルダを開くかを済ませたか。
+    ///   - stage: 動いている操作の、いまの部分。
+    ///   - store: ストアの画面でする工程で使う、管理画面の名前。開く先がないときは nil。
+    ///   - storeOpened: その管理画面を、この段階で開いたか。
     static func display(release: String, busy: Bool, running: [String]?, askIntake: Bool, step: Step?, fallback: String?,
-                        launched: Bool, phase: String?, last: Last, handed: Handed? = nil) -> Display {
+                        launched: Bool, phase: String?, last: Last, handed: Handed? = nil, stage: Stage? = nil,
+                        store: String? = nil, storeOpened: Bool = false) -> Display {
         if busy, concerns(running, release: release) {
-            return Display(kind: .working, title: workingTitle(running), detail: nil, attention: nil, note: nil, locked: false)
+            return Display(kind: .working, title: workingTitle(running, stage: stage, release: release), detail: nil,
+                           attention: nil, note: nil, locked: false)
         }
         // 作業中は、前の操作の結果を出さない。終わってから、失敗は理由として、それ以外は添え書きとして出す。
         let message = busy ? nil : last.message.flatMap(firstLine)
@@ -131,12 +170,48 @@ enum SimpleStatus {
                            detail: ask.text == nil ? nil : askDetail, attention: failure,
                            note: busy ? lockedNote : pressed ?? note, locked: busy, quote: ask.text.flatMap(firstLine))
         }
+        if let question = step.question, question.asksHere, let title = question.title {
+            // 止まっている理由は出さない。質問そのものが、いま要ることを伝える。
+            return Display(kind: .turn, title: title, detail: question.detail, attention: failure, note: note, locked: busy)
+        }
+        let blocked = step.state == "blocked" ? firstLine(step.reason) : nil
+        if let store, !step.atStore.isEmpty {
+            let opened = busy ? lockedNote : storeOpened ? storeOpenedNote : note
+            if step.atStore.count > 1 {
+                return Display(kind: .turn, title: "\(store)でやること", detail: nil, attention: failure ?? blocked,
+                               note: opened, locked: busy, list: step.atStore)
+            }
+            return Display(kind: .turn, title: step.title, detail: firstLine(step.resumeWhen), attention: failure ?? blocked,
+                           note: opened, locked: busy)
+        }
         let detail = firstLine(step.resumeWhen)
         if step.category == "store_wait" {
             return Display(kind: .waiting, title: step.title, detail: detail, attention: failure, note: note, locked: busy)
         }
-        let blocked = step.state == "blocked" ? firstLine(step.reason) : nil
         return Display(kind: .turn, title: step.title, detail: detail, attention: failure ?? blocked, note: note, locked: busy)
+    }
+
+    /// ストアの管理画面の名前。
+    static func storeName(platform: String) -> String {
+        platform == "android" ? "Play Console" : "App Store Connect"
+    }
+
+    /// ストアの画面でする工程のうち、済んだことをストアの読み取りで確かめるもの。開いた後のボタンは「終わった」にする。
+    /// それ以外（見て記録する工程）は、今までと同じ記録のボタンを出す。
+    static let confirmedByStore: Set<String> = [
+        "registration", "store_connection", "distribution", "test_approval", "production_access", "store_build", "store_state",
+        "play_review_save", "play_edit_reconcile",
+    ]
+
+    /// 配信エンジンの途中の知らせを、短い言葉にする。知らない名前は nil（操作の名前から決めた言葉のままにする）。
+    static func stageTitle(_ name: String) -> String? {
+        [
+            "source": "点検中", "build_preflight": "点検中", "metadata": "紹介文を点検中",
+            "build_wait": "ビルドの開始待ち", "build": "ビルド中", "qa": "テスト中", "registered_qa": "テスト中",
+            "store": "ストアを確認中", "device": "端末を確認中", "publication": "公開を確認中",
+            "upload_build": "ビルドをアップロード中", "local_draft": "下書きを準備中", "apple_draft": "下書きを保存中",
+            "play_edit": "下書きを確認中", "review_draft": "審査の下書きを準備中", "approval": "承認を確認中",
+        ][name]
     }
 
     /// 頼める作業の題名とボタンの言葉。知らない作業は、配信エンジンの題名のまま出す。
@@ -170,7 +245,11 @@ enum SimpleStatus {
     }
 
     /// 動いている操作を、短い言葉にする。配信エンジンのコマンド名は出さない。
-    static func workingTitle(_ arguments: [String]?) -> String {
+    /// 途中の知らせがあれば、その部分の言葉にする。別のアプリのバージョンの知らせは使わない。
+    static func workingTitle(_ arguments: [String]?, stage: Stage? = nil, release: String = "") -> String {
+        if let stage, stage.release.map({ app(of: $0) == app(of: release) }) ?? true, let title = stageTitle(stage.name) {
+            return title
+        }
         guard let arguments, let command = arguments.first else { return "確認中" }
         switch command {
         case "go":
@@ -193,7 +272,7 @@ enum SimpleStatus {
                 "store-status": "ストアを確認中", "verify-publication": "公開を確認中", "approval-packet": "内容を確認中",
                 "list": "読み込み中", "register": "読み込み中", "release": "読み込み中", "import-qa": "読み込み中",
                 "intake": "保存中", "attest": "保存中", "review-finding": "保存中", "record-readback": "保存中",
-                "record-test": "保存中", "test-link": "保存中",
+                "record-test": "保存中", "test-link": "保存中", "start": "保存中",
             ][command] ?? "作業中"
         }
     }
@@ -203,10 +282,19 @@ enum SimpleStatus {
     static func concerns(_ arguments: [String]?, release: String) -> Bool {
         guard let arguments, arguments.count > 1 else { return true }
         let target = arguments[1]
-        if arguments[0] == "go" { return target == release.split(separator: "/").first.map(String.init) }
+        if arguments[0] == "go" { return target == app(of: release) }
+        // その場の質問の答えの保存は、そのアプリだけの操作。
+        if arguments[0] == "start", let named = arguments.firstIndex(of: "--app"), named + 1 < arguments.count {
+            return arguments[named + 1] == app(of: release)
+        }
         // 「/」で始まるのはファイルの場所（設定ファイルの読み込み）で、バージョンの名指しではない。
         guard target.contains("/"), !target.hasPrefix("/") else { return true }
         return target == release
+    }
+
+    /// バージョンのID（`アプリ/配信先/版/ビルド/トラック`）の、アプリの部分。
+    static func app(of release: String) -> String {
+        release.split(separator: "/").first.map(String.init) ?? release
     }
 
     /// 空でない最初の行。長い結果や監査の出力から、1文だけを取り出す。

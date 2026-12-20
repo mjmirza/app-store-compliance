@@ -27,6 +27,7 @@ struct BridgeAndThumbnailChecks {
         try checkTimeLimitStopsTheWorker(fakes, root)
         try checkCancelReportsUnknown(fakes, root)
         try checkOneShotTimeLimitAndCancel(fakes, root)
+        try checkProgress(fakes, root)
         checkLimitsAndStoreWrites()
         checkLauncherAndEnvironment()
         try checkRealEngine(root)
@@ -88,7 +89,8 @@ struct BridgeAndThumbnailChecks {
     for raw in sys.stdin.buffer:
         if not raw.endswith(b"\n"):
             break
-        args = json.loads(raw)["args"]
+        request = json.loads(raw)
+        args = request["args"]
         record("worker", args)
         if args == ["crash"]:
             os._exit(1)
@@ -104,6 +106,13 @@ struct BridgeAndThumbnailChecks {
         payload = {"ok": True, "args": args, "pid": os.getpid()}
         if args[:1] == ["big"]:
             payload["data"] = "x" * int(args[1])
+        if args[:1] == ["steps"]:
+            payload["asked"] = request.get("progress") is True
+            if payload["asked"]:
+                for note in ('["progress",{"release":"app/ios/1.0/1/production","stage":"build"}]', '["progress",{"stage":""}]',
+                             '["progress","broken"]', '["progress",{"stage":"store"}]'):
+                    answers.write(note + "\n")
+                    answers.flush()
         answers.write(json.dumps(payload, ensure_ascii=False) + "\n")
         answers.flush()
     """#
@@ -348,6 +357,47 @@ struct BridgeAndThumbnailChecks {
     }
 
     /// コマンドごとの上限時間と、ストアに書くコマンドの区別。
+    /// 途中の知らせは、頼んだ呼び出しにだけ、応答の前に届く。読めない知らせは捨て、応答と取り違えない。
+    static func checkProgress(_ fakes: Fakes, _ root: URL) throws {
+        let workspace = try temporaryFolder("progress", in: root)
+        let bridge = LaunchTowerBridge()
+        defer { bridge.shutdownAll() }
+        var notes: [String] = []
+        let asked = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["steps"]) { stage, release in
+            notes.append("\(stage)@\(release ?? "-")")
+        })
+        expect(asked["ok"] as? Bool == true && asked["asked"] as? Bool == true, "progress: the answer is the object after the notes (\(asked))")
+        expect(notes == ["build@app/ios/1.0/1/production", "store@-"], "progress: notes arrive in order, unreadable ones are dropped (\(notes))")
+        let plain = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["steps"]))
+        expect(plain["ok"] as? Bool == true && plain["asked"] as? Bool == false, "progress: a call that does not listen does not ask (\(plain))")
+        // 同じワーカーの次の呼び出しに、前の知らせは残らない。
+        var later: [String] = []
+        let next = try object(bridge.call(script: fakes.good, workspace: workspace.path, arguments: ["ping"]) { stage, _ in later.append(stage) })
+        expect(next["ok"] as? Bool == true && later.isEmpty, "progress: nothing is left for the next call (\(later))")
+        expect(bridge.snapshot().spawned == 1 && runs(workspace).count == 3, "progress: one worker, each request ran once (\(bridge.snapshot()))")
+
+        // 単発の実行では知らせは来ない。応答は同じように返る。
+        let other = try temporaryFolder("progress-oneshot", in: root)
+        var settings = LaunchTowerBridge.Settings()
+        settings.handshakeTimeout = 1
+        let fallback = LaunchTowerBridge(settings: settings)
+        defer { fallback.shutdownAll() }
+        var none: [String] = []
+        let oneShot = try object(fallback.call(script: fakes.badhello, workspace: other.path, arguments: ["steps"]) { stage, _ in none.append(stage) })
+        expect(oneShot["mode"] as? String == "oneshot" && none.isEmpty, "progress: a one-shot run answers without notes (\(oneShot))")
+
+        let note = LaunchTowerBridge.progressNote(Data(#"["progress",{"release":"app/ios/1.0/1/production","stage":"build"}]"#.utf8))
+        expect(note?.stage == "build" && note?.release == "app/ios/1.0/1/production", "progress: a note names the part and the version")
+        expect(LaunchTowerBridge.progressNote(Data(#"["progress",{"stage":"store"}]"#.utf8))?.release == nil, "progress: a note may name no version")
+        for broken in [#"["progress","broken"]"#, #"["progress",{"stage":""}]"#, #"["progress",{"stage":3}]"#, #"["progress",{}]"#,
+                       #"["progress",{"stage":"build"},1]"#, #"["progress","#] {
+            expect(LaunchTowerBridge.progressNote(Data(broken.utf8)) == nil, "progress: \(broken) is not a note")
+        }
+        expect(!Data(#"{"progress":true}"#.utf8).starts(with: LaunchTowerBridge.progressPrefix)
+               && Data(#"["progress",{"stage":"build"}]"#.utf8).starts(with: LaunchTowerBridge.progressPrefix),
+               "progress: an answer is an object and never starts like a note")
+    }
+
     static func checkLimitsAndStoreWrites() {
         expect(LaunchTowerBridge.timeLimit(for: ["build", "x"]) > 7200, "limits: a build outlasts the engine's 7200 s")
         expect(LaunchTowerBridge.timeLimit(for: ["qa", "x"]) > 7200 && LaunchTowerBridge.timeLimit(for: ["capture", "x"]) > 7200,
@@ -439,6 +489,12 @@ struct BridgeAndThumbnailChecks {
                "real: tester-check is refused in the worker with the reason (\(checked))")
         let after = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["list"]))
         expect((after["releases"] as? [Any])?.isEmpty == true, "real: the next request is answered")
+        // 途中の知らせを頼んでも、知らせのない操作の応答は変わらない。
+        var notes: [String] = []
+        let listening = try object(bridge.call(script: script, workspace: workspace.path, arguments: ["list"]) { stage, _ in
+            notes.append(stage)
+        })
+        expect((listening["releases"] as? [Any])?.isEmpty == true && notes.isEmpty, "real: asking for progress changes no answer (\(notes))")
         expect(bridge.snapshot().spawned == 1, "real: one worker for every call (\(bridge.snapshot()))")
     }
 
