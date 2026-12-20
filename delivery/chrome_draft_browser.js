@@ -4,10 +4,10 @@ async function updateChromeDraft(cua, agent, plan, report) {
     const normalizePath = (url) => url.pathname.replace(/^\/u\/\d+(?=\/)/, "").replace(/\/$/, "");
     const browser = await cua.getBrowser({ id: "iab" });
     let stage = "account", previousRevision, uploadedRevision;
-    const saved = [], pages = [], issues = [], differences = [];
+    const imagesAdded = [], saved = [], pages = [], issues = [], differences = [];
     const finish = async (outcome) => {
         const data = { item: plan.item, state: outcome.state, stage, previousRevision, revision: uploadedRevision,
-            saved, pages, issues, differences: differences.length };
+            imagesAdded, saved, pages, issues, differences: differences.length };
         let audit;
         try {
             if (!/^http:\/\/127\.0\.0\.1:\d+\/$/.test(plan.comparisonUrl)) throw Error();
@@ -286,11 +286,39 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 saved.push(locale);
             }
         };
+        const addImage = async (label, target, file, key) => {
+            await checkDraft();
+            const drop = p.getByRole("button", { name: label });
+            need(await drop.count() === 1, "画像の追加先が特定できません。");
+            await agent.documentation.get("file-uploads");
+            const [chooser] = await Promise.all([p.waitForEvent("filechooser", timeout), drop.click(timeout)]);
+            await chooser.setFiles([file]);
+            await role("img", target).waitFor({ timeout: 30000 });
+            imagesAdded.push(key);
+        };
+        const syncImages = async (locale) => {
+            const images = plan.images;
+            if (!images) return;
+            for (const [key, name, label] of [
+                ["icon", "ショップ アイコン", /^ショップ アイコン\s*\*?\s*ここに画像をドロップ$/],
+                ["promo", "プロモーション タイル（小）", /^プロモーション タイル（小）\s*ここに画像をドロップ$/],
+            ]) {
+                if (images[key] && await role("img", name).count() === 0)
+                    await addImage(label, name, images[key], key);
+            }
+            const count = await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count();
+            for (let i = count; i < images[locale].length; i++) {
+                await addImage(/^ローカライズ版スクリーンショット\s*\*?\s*ここに画像をドロップ$/,
+                    "スクリーンショット " + (i + 1), images[locale][i], locale + (i + 1));
+            }
+        };
         await page("ストアの掲載情報", "ストアの掲載情報");
         for (const locale of ["ja", "en"]) {
             await selectLanguage(locale);
             const entry = plan.listing[locale];
             await p.getByText(entry.summary, { exact: true }).waitFor(timeout);
+            const priorImages = imagesAdded.length;
+            await syncImages(locale);
             need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === entry.screenshotCount,
                 locale + " の既存スクリーンショット枚数が入力案と異なります。");
             if (await value(description) !== entry.description) await description.fill(entry.description, timeout);
@@ -300,6 +328,7 @@ async function updateChromeDraft(cua, agent, plan, report) {
                 await role("option", "アート＆デザイン").click(timeout);
             }
             await save(locale);
+            need(imagesAdded.length === priorImages || saved.includes(locale), "画像の保存を確認できません。");
         }
 
         stage = "readback";
@@ -366,6 +395,8 @@ async function updateChromeDraft(cua, agent, plan, report) {
             need(await p.getByRole("img", { name: /^スクリーンショット \d+$/ }).count() === plan.listing[locale].screenshotCount,
                 locale + " の保存後の画像枚数が一致しません。");
             if (await role("img", "ショップ アイコン").count() !== 1) issues.push("listing_" + locale + ".icon");
+            if (plan.images?.promo) need(await role("img", "プロモーション タイル（小）").count() === 1,
+                "保存後のプロモーション画像がありません。");
             await inspect("listing_" + locale);
             need(await value(description) === plan.listing[locale].description, locale + " の保存後の説明が一致しません。");
         }

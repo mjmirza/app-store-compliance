@@ -12,13 +12,15 @@ const edit = root + "/" + item + "/edit";
 const instructions = root + "/" + item + "/testcredentials";
 const labels = ["日本語 – ja （デフォルト）", "英語 – en"];
 
-function fixture({ discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
+function fixture({ emptyImages = false, discovery, disabled = false, warning = false, failAudit = false, target = edit, wrongId = false, rejectUpload = false, sameRevision = false, mismatch = false } = {}) {
     let url = target;
     let revision = "3";
     let locale = "ja";
     let category = "ツール";
     let dirty = false;
     let saved = false;
+    const shots = { ja: 0, en: 0 };
+    const assets = new Set();
     const descriptions = { ja: "旧", en: "Old" };
     const events = [];
     const labelsChecked = new Set(["ウェブ履歴", "ウェブサイトのコンテンツ", "料金なし", "公開"]);
@@ -32,7 +34,10 @@ function fixture({ discovery, disabled = false, warning = false, failAudit = fal
         filter: () => locator(kind, name),
         and: (other) => other,
         first: () => locator(kind, name),
-        count: async () => ["alert", "invalid"].includes(kind) ? 0 : 1,
+        count: async () => {
+            if (emptyImages && kind === "img") return name instanceof RegExp ? shots[locale] : Number(assets.has(name));
+            return ["alert", "invalid"].includes(kind) ? 0 : 1;
+        },
         waitFor: async () => {
             if (discovery === "wrongSummary" && name === "Summary") throw Error();
             if (name === "ストアの掲載情報" && rejectUpload && url.endsWith("/package")) throw Error("upload rejected");
@@ -53,6 +58,10 @@ function fixture({ discovery, disabled = false, warning = false, failAudit = fal
             if (kind === "link" && name === "テスト手順") url = instructions;
             if (kind === "option" && labels.includes(name)) locale = name === labels[0] ? "ja" : "en";
             if (kind === "option" && name === "アート＆デザイン") { category = name; dirty = true; }
+            if (kind === "button" && name instanceof RegExp) {
+                assert.match(String(name), /ここに画像をドロップ/);
+                return;
+            }
             if (kind === "button") {
                 assert.ok(["新しいパッケージをアップロード", "ファイルを選択", "下書きとして保存する"].includes(name));
                 if (name === "下書きとして保存する") { events.push("save"); saved = true; dirty = false; }
@@ -75,6 +84,14 @@ function fixture({ discovery, disabled = false, warning = false, failAudit = fal
             waitForEvent: async (event) => event === "download"
                 ? { path: async () => { events.push("download"); return "/tmp/draft.crx"; } }
                 : ({ setFiles: async (files) => {
+                if (files[0].endsWith(".png")) {
+                    assert.ok(url.endsWith("/listing"));
+                    dirty = true;
+                    if (files[0] === locale + ".png") shots[locale]++;
+                    else assets.add(files[0] === "icon.png" ? "ショップ アイコン" : "プロモーション タイル（小）");
+                    events.push(files[0]);
+                    return;
+                }
                 assert.deepEqual(files, ["/tmp/app.zip"]);
                 events.push("upload");
                 if (!rejectUpload) { if (!sameRevision) revision = "4"; url = edit; }
@@ -252,3 +269,14 @@ for (const discovery of ["duplicate", "paging", "none", "wrongSummary"]) {
         assert.ok(!f.events.includes("upload"));
     });
 }
+
+test("adds missing assets in order and skips populated slots", async () => {
+    for (const emptyImages of [true, false]) {
+        const f = fixture({ emptyImages });
+        f.plan.images = { icon: "icon.png", promo: "promo.png", ja: ["ja.png"], en: ["en.png"] };
+        await f.execute();
+        assert.equal(f.reports.at(-1).preflight, "passed");
+        assert.deepEqual(f.records[0].imagesAdded, emptyImages ? ["icon", "promo", "ja1", "en1"] : []);
+        assert.deepEqual(f.events.filter(e => e.endsWith(".png")), emptyImages ? ["icon.png", "promo.png", "ja.png", "en.png"] : []);
+    }
+});

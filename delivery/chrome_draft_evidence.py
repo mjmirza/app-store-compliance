@@ -60,6 +60,11 @@ def finalize(record, data):
         if not isinstance(entries, list) or not set(entries) <= allowed:
             raise ValueError("invalid check")
         result[key] = sorted(set(entries))
+    images = data.get("imagesAdded", [])
+    if not isinstance(images, list) or len(images) > 14 or any(
+            not isinstance(key, str) or not re.fullmatch(r"icon|promo|(?:ja|en)[1-5]", key) for key in images):
+        raise ValueError("invalid image record")
+    result["images_added"] = images
     count = data["differences"]
     if type(count) is not int or not 0 <= count <= 100:
         raise ValueError("invalid difference count")
