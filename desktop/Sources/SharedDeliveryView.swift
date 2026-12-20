@@ -820,7 +820,7 @@ struct SharedDeliveryView: View {
         }
         .sheet(item: $pending) { item in
             VStack(alignment: .leading, spacing: 12) {
-                Text(item.arguments[0] == "submit" ? "審査送信の内容を確認" : "本番公開の内容を確認").font(.title2.bold())
+                Text(item.arguments[0] == "submit" ? "審査に提出する内容を確認" : "本番公開の内容を確認").font(.title2.bold())
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if let packet = item.packet {
@@ -841,7 +841,7 @@ struct SharedDeliveryView: View {
                         pending = nil
                         perform(item.arguments + ["--save-approval", item.digest])
                     }
-                    Button(item.arguments[0] == "submit" ? "承認して審査に送る" : "承認して公開する") {
+                    Button(item.arguments[0] == "submit" ? "承認して審査に提出" : "承認して公開する") {
                         pending = nil
                         perform(item.arguments + ["--approve", item.digest])
                     }.buttonStyle(.borderedProminent).tint(.launchTowerFill)
@@ -997,7 +997,7 @@ struct SharedDeliveryView: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("本番の確認票").font(.title2.bold())
                 Picker("確認する操作", selection: $packetAction) {
-                    Text("審査送信").tag("submit")
+                    Text("審査に提出").tag("submit")
                     Text("本番公開").tag("publish")
                 }
                 .pickerStyle(.segmented)
@@ -1022,7 +1022,7 @@ struct SharedDeliveryView: View {
                     Spacer()
                     Button("閉じる") { showPacket = false }.keyboardShortcut(.cancelAction).launchTowerCheckID("release-sheet-close")
                     // ストアの今の状態と照合してから、承認の画面を開く。ここではまだ何も送らない。
-                    Button(packetAction == "submit" ? "審査送信の承認へ…" : "公開の承認へ…") {
+                    Button(packetAction == "submit" ? "審査に提出する内容を確認…" : "公開の承認へ…") {
                         guard let packetID else { return }
                         showPacket = false
                         perform([packetAction, packetID])
@@ -1665,11 +1665,11 @@ struct SharedDeliveryView: View {
                 Button("審査の下書きを用意") { perform(["review-draft", release.id]) }
             }
             Section("審査と公開") {
-                Button("審査に送る内容を表示…") { perform(["submit", release.id]) }
+                Button("審査に提出する内容を表示…") { perform(["submit", release.id]) }
                 Button("公開する内容を表示…") { perform(["publish", release.id]) }
                 // ストアへすぐ送るので、メニュー1回では実行しない。アプリ名・版・送信先を示す確認を挟む。
                 if (release.operations ?? []).contains(where: { $0.action == "authorization-submit" && $0.state == "approved" }) {
-                    Button("保存した承認で審査に送る…") { storedApproval = confirmation(release, action: "submit") }
+                    Button("保存した承認で審査に提出…") { storedApproval = confirmation(release, action: "submit") }
                 }
                 if (release.operations ?? []).contains(where: { $0.action == "authorization-publish" && $0.state == "approved" }) {
                     Button("保存した承認で公開する…") { storedApproval = confirmation(release, action: "publish") }

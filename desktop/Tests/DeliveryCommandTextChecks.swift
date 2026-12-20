@@ -26,7 +26,8 @@ struct DeliveryCommandTextChecks {
 
     /// 履歴に内部の操作名を出さない。
     static func checkOperationNames() {
-        expect(DeliveryCommandText.operationTitle("authorization-submit") == "審査送信の承認", "names: authorization-submit")
+        expect(DeliveryCommandText.operationTitle("submit") == "審査に提出", "names: submit")
+        expect(DeliveryCommandText.operationTitle("authorization-submit") == "審査に提出するための承認", "names: authorization-submit")
         expect(DeliveryCommandText.operationTitle("authorization-publish") == "本番公開の承認", "names: authorization-publish")
         expect(DeliveryCommandText.operationTitle("resume-upload_build") == "自動でできる作業", "names: resume-*")
         for action in ["store-status", "submit", "publish", "upload-build", "play-edit", "build", "authorization-submit",
@@ -72,7 +73,7 @@ struct DeliveryCommandTextChecks {
         expect(submit.message.contains("デモ") && submit.message.contains("1.2.0") && submit.message.contains("ビルド 34"),
                "confirm: app, version and build are shown (\(submit.message))")
         expect(submit.message.contains("App Storeの審査"), "confirm: the destination is the review (\(submit.message))")
-        expect(submit.title.contains("審査") && submit.confirmLabel == "審査に送る", "confirm: submit wording")
+        expect(submit.title == "保存した承認で審査に提出しますか？" && submit.confirmLabel == "審査に提出", "confirm: submit wording")
         let publish = StoredApprovalConfirmation(releaseID: "demo/android/1.2.0/34/production", action: "publish", app: "デモ",
                                                  version: "1.2.0", build: "34", platform: "android",
                                                  platformTitle: "Google Play · 本番")
@@ -168,7 +169,7 @@ struct DeliveryCommandTextChecks {
         expect(HandsFreeRun.app(of: "myapp/ios/1.0/1/production") == "myapp", "go: the app comes from the release ID")
         expect(HandsFreeRun(app: "myapp", name: "App", toStore: false).arguments == ["go", "myapp"], "go: nothing goes to the store")
         expect(HandsFreeRun(app: "myapp", name: "App", toStore: true).arguments == ["go", "myapp", "--to-store"], "go: drafts on request")
-        expect(HandsFreeRun.message.contains("審査にも送ります"), "go: the confirmation says an approved version is submitted")
+        expect(HandsFreeRun.message.contains("審査にも提出します"), "go: the confirmation says an approved version is submitted")
 
         let report = try JSONDecoder().decode(GoReport.self, from: Data(#"""
         {"state":"in_progress","app":"a","releases":[{"id":"a/ios/1/1/production","progress":[

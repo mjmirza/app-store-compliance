@@ -130,7 +130,7 @@ struct SharedDeliveryUIChecks {
         }
         guard JourneyActivity.name(["prepare", "x"]) == "点検・準備",
               JourneyActivity.name(["resume", "x", "--phase", "test", "--store"]) == "ストアの読み取り照会",
-              JourneyActivity.name(["submit", "x"]) == "審査送信の内容確認" else {
+              JourneyActivity.name(["submit", "x"]) == "審査に提出する内容の確認" else {
             throw Failure(description: "操作名の対応が違います")
         }
 

@@ -318,7 +318,7 @@ PERSON_HOW = {
     "authentication": "ストアのAPIキーを、認証ランナー（例 op run）から環境変数で渡せるようにする。キーはチャットに貼らない",
     "device": "提出するビルドを実機で操作し、結果をエージェントに伝える",
     "contacts": "受信できる連絡先メールを用意する。アドレスは、ストア画面に入れる直前にだけ伝える",
-    "approval": "確認票を読み、この版を審査に送信してよいかを答える",
+    "approval": "確認票を読み、この版を審査に提出してよいかを答える",
 }
 # Decisions kept on the app; the step's work belongs to the agent once they are made.
 DECIDED = {"listing_copy": "listing_copy", "public_pages": "public_pages"}
