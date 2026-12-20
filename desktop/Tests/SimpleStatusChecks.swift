@@ -279,7 +279,7 @@ struct SimpleStatusChecks {
         expect(SimpleStatus.workingTitle(go, stage: stage("build", "other/ios/1.0/1/production"), release: android) == "点検とビルド中",
                "stage: another app's part is not shown as this app's")
         expect(SimpleStatus.workingTitle(go, stage: stage("store", nil), release: android) == "ストアを確認中", "stage: a note that names no version")
-        // 審査へ送る呼び出しの前の知らせは、保存済みの承認の確認。送ったとは言わない。
+        // 審査に提出する呼び出しの前の知らせは、保存済みの承認の確認。送ったとは言わない。
         let approval = SimpleStatus.workingTitle(["resume", ios, "--run", "--store", "--submit"], stage: stage("approval", ios), release: ios)
         expect(approval == "承認を確認中" && !approval.contains("提出") && !approval.contains("送"), "stage: checking an approval is not a submission")
         for name in ["store", "device", "build_wait", "build", "source", "build_preflight", "metadata", "qa", "registered_qa", "local_draft",

@@ -4,6 +4,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+- Macアプリの審査ボタンと確認画面の表現を「審査に提出」に統一しました。
+
 ### Upstream sync
 
 - Data, documents and audit scripts from upstream `mjmirza/app-store-compliance` up to `ad37ccf` (2.5.7): the merged regulatory deadlines, rejection patterns and detection recipes, the Korea Google Play outside payment date of 31 December 2026, and the listing audit, release audit and installer changes, including Kiro. The upstream plugin marketplace files (`directory/`, `skills/`, `.claude-plugin/`, `.codex-plugin/`, `.agents/`) are not taken, because they publish the plugin under the upstream name. The guard changes of the same releases follow in a separate change.

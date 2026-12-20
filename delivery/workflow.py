@@ -410,7 +410,7 @@ def production_steps(release, state, receipt):
 
 
 def publish_approval(identifier, action="publish"):
-    label = "本番公開" if action == "publish" else "審査送信"
+    label = "本番公開" if action == "publish" else "審査への提出"
     return step("approval", f"{label}の本人確認", "owner", "waiting",
                 "対象版と操作内容を本人が確認する段階です。",
                 f"{label}用の確認票を確認し、対象版と今回の操作を個別に承認する。",
@@ -428,7 +428,7 @@ IMPACTS = {
     "installation": "端末に対象ビルドを入れます。",
     "qa": "対象版の実機操作の根拠を記録します。",
     "device": "対象版の実機操作の根拠を記録します。",
-    "review_draft": "対象版をAppleの提出下書きに追加し、読み戻します。審査送信は個別承認で行います。",
+    "review_draft": "対象版をAppleの提出下書きに追加し、読み戻します。審査に提出するには個別の承認が必要です。",
     "play_edit": "対象トラックの編集でAAB・掲載内容を検証します。公式画面でのレビュー保存は別工程です。",
     "play_review_save": "レビュー画面で変更を下書き保存し、版・ビルドと審査未送信を読み戻します。",
     "local_draft": "掲載原稿と画像をローカルで表示します。",
@@ -449,7 +449,7 @@ def decorate_steps(release, state, phase, steps):
         code, owner = item["code"], item["owner"]
         if code == "approval":
             impact = ("対象版をストアで公開します。" if item["command"][-1] == "publish" else
-                      "対象版をストアの審査へ送信します。予定した公開方式が適用されます。")
+                      "対象版をストアの審査に提出します。予定した公開方式が適用されます。")
         else:
             impact = item.get("impact") or IMPACTS.get(code) or (
                 "対象版のローカル根拠を確認します。" if owner == "ai" and code in CHECK_LABELS else

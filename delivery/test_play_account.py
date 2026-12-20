@@ -19,6 +19,7 @@ class AssessTests(unittest.TestCase):
         for code in ("finance", "medical", "vpn", "government"):
             result = play_account.assess("personal", code)
             self.assertEqual("blocked", result["state"], code)
+            self.assertIn("審査に提出すると", result["message"])
             self.assertIn("否認", result["message"])
             self.assertTrue(result["source_url"].startswith("https://support.google.com/"))
 

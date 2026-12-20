@@ -104,9 +104,10 @@ struct JourneyActivity: Equatable {
     static func name(_ arguments: [String]) -> String {
         let command = arguments.first ?? ""
         if ["submit", "publish"].contains(command) {
-            let action = command == "submit" ? "審査送信" : "本番公開"
+            let action = command == "submit" ? "審査への提出" : "本番公開"
             if arguments.contains("--approve") || arguments.contains("--use-approval") { return action }
-            return arguments.contains("--save-approval") ? "承認の保存" : "\(action)の内容確認"
+            if arguments.contains("--save-approval") { return "承認の保存" }
+            return command == "submit" ? "審査に提出する内容の確認" : "本番公開の内容確認"
         }
         if ["resume", "preflight"].contains(command), arguments.contains("--store") { return "ストアの読み取り照会" }
         if command == "resume", arguments.contains(where: { $0.hasPrefix("--device") }) { return "端末の読み取り" }

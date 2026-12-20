@@ -51,7 +51,7 @@ def assess(account, regulated):
     if account == "personal" and needs:
         message = ("個人アカウントでは公開できない申告です（Googleは組織アカウントを必須としています）: "
                    + "、".join(row["title"] for row in needs)
-                   + "。このまま審査に送ると、Play Console 要件違反として否認されます。"
+                   + "。このまま審査に提出すると、Play Console 要件違反として否認されます。"
                    "送る前に、組織アカウントへ移す（公式の所有権移転、D-U-N-S番号が必要）か、申告が実態と合っているか見直してください。")
         return {"state": "blocked", "account": account, "restricted": rows, "message": message, "source_url": PAGE}
     if needs:

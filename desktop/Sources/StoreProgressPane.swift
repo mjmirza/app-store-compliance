@@ -51,7 +51,7 @@ struct StoreProgressPane: View {
         }
 
         if !publication && project.scopeConfirmed && project.phase.editable && DeliveryProject.validStoreID(project.storeAppID) {
-            DisclosureGroup("すでに審査へ送ったバージョンを再開") {
+            DisclosureGroup("すでに審査に提出したバージョンを再開") {
                 Text("現在App Store Connectで確認した状態から再開します。Launch Towerで未確認の項目は残ります。")
                     .foregroundStyle(Color.subtle)
                 Picker("現在のストア状態", selection: $existingState) {

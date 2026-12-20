@@ -36,7 +36,7 @@ enum ReleaseStep: String, CaseIterable, Codable, Identifiable {
         case .source: "修正が必要な箇所を確認する"
         case .listing: "ストアに載せる内容をそろえる"
         case .archive: "提出するアーカイブを選ぶ"
-        case .review: "審査に送ったことを確認する"
+        case .review: "審査に提出したことを確認する"
         case .publication: "ストアに公開されたことを確認する"
         }
     }

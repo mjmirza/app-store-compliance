@@ -134,7 +134,7 @@ def packet_sections(release, target, state, readbacks, action, metadata_digest, 
         remote_text = f"{store.get('state') or '未確認'} · ビルド {store.get('build', store.get('versionCode')) or '未確認'}"
     else:
         remote_text = "対象版を公式画面または読み取り照会で確認してください。"
-    effect = "対象版の公開可否を本人が確認します。" if action == "publish" else "対象版の審査送信内容を本人が確認します。"
+    effect = "対象版の公開可否を本人が確認します。" if action == "publish" else "対象版を審査に提出する前に、本人が内容を確認します。"
     if not production:
         effect = (f"テストトラック（{release['track']}）へ送る内容を本人が確認します。" if action == "submit" else
                   f"テストトラック（{release['track']}）の公開内容を本人が確認します。") + " 製品版の公開ではありません。"

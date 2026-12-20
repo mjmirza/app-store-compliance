@@ -6,16 +6,16 @@ enum DeliveryCommandText {
     static func operationTitle(_ action: String) -> String {
         if action.hasPrefix("resume-") { return "自動でできる作業" }
         return [
-            "store-status": "ストアの状況取得", "submit": "審査送信", "publish": "本番公開",
+            "store-status": "ストアの状況取得", "submit": "審査に提出", "publish": "本番公開",
             "upload-build": "ビルドのアップロード", "play-edit": "Google Playのテスト配信の編集", "build": "ビルド",
-            "authorization-submit": "審査送信の承認", "authorization-publish": "本番公開の承認",
+            "authorization-submit": "審査に提出するための承認", "authorization-publish": "本番公開の承認",
             "listing-draft": "紹介文と画像の下書き", "review-draft": "審査の下書き",
             "review-watch": "審査状況の読み取り", "rejection-note": "リジェクト理由の記録",
         ][action] ?? action
     }
 
     /// 一覧の作業を、その場で押して進めるボタンの言葉。画面から進められない作業では nil。
-    /// 審査への送信と公開はここに入れない。確認票と本人の承認を通す。
+    /// 審査への提出と公開はここに入れない。確認票と本人の承認を通す。
     static func runLabel(_ command: [String], category: String?) -> String? {
         if command.first == "resume", command.contains("--store") { return "ストアの状態を確認" }
         guard category == "runnable" else { return nil }
@@ -23,9 +23,9 @@ enum DeliveryCommandText {
                 "upload-build": "ビルドをアップロード"][command.first ?? ""]
     }
 
-    /// 審査送信と公開の結果の文。ほかの操作や知らない状態では nil。
+    /// 審査への提出と公開の結果の文。ほかの操作や知らない状態では nil。
     static func sendingResult(_ action: String, state: String?) -> String? {
-        let name = ["submit": "審査への送信", "publish": "公開の依頼"][action]
+        let name = ["submit": "審査への提出", "publish": "公開の依頼"][action]
         guard let name else { return nil }
         return ["received": "\(name)を、ストアが受け付けました。",
                 "requested": "\(name)を依頼しました。ストアの受け付けはまだ確認できていません。「ストアの状態を確認」で確かめてください。",
@@ -114,9 +114,9 @@ struct HandsFreeRun: Identifiable, Equatable, Sendable {
     var arguments: [String] { ["go", app] + (toStore ? ["--to-store"] : []) }
     var title: String { "\(name)を、ストアの下書きまで進めますか？" }
 
-    /// `go --to-store` がすること。事前承認か保存済みの承認があれば審査へ送るので、必ず書く。
+    /// `go --to-store` がすること。事前承認か保存済みの承認があれば審査に提出するので、必ず書く。
     static let message = "このアプリの進行中の全バージョンについて、点検、ビルド、ビルドのアップロード、紹介文と画像の下書き保存を続けて行います。\n"
-        + "保存した承認か事前承認があるバージョンは、審査にも送ります。公開はしません。"
+        + "保存した承認か事前承認があるバージョンは、審査にも提出します。公開はしません。"
 
     static func app(of release: String) -> String { String(release.split(separator: "/").first ?? "") }
 }
@@ -210,7 +210,7 @@ enum ScreenshotRoute {
     }
 }
 
-/// 保存した承認で審査に送る・公開する前に、1回だけ出す確認。アプリ名・版・送信先を示す。
+/// 保存した承認で審査に提出する・公開する前に、1回だけ出す確認。アプリ名・版・送信先を示す。
 struct StoredApprovalConfirmation: Identifiable, Equatable, Sendable {
     let releaseID: String
     /// `submit` か `publish`。
@@ -238,9 +238,9 @@ struct StoredApprovalConfirmation: Identifiable, Equatable, Sendable {
         return "\(store)での本番公開（ストアの利用者に公開されます）"
     }
 
-    var title: String { isSubmission ? "保存した承認で審査に送りますか？" : "保存した承認で公開しますか？" }
+    var title: String { isSubmission ? "保存した承認で審査に提出しますか？" : "保存した承認で公開しますか？" }
 
-    var confirmLabel: String { isSubmission ? "審査に送る" : "公開する" }
+    var confirmLabel: String { isSubmission ? "審査に提出" : "公開する" }
 
     var message: String {
         "\(app) \(version)（ビルド \(build)）· \(platformTitle)\n送信先: \(destination)\n押すと、保存した承認を使ってすぐにストアへ送ります。"
