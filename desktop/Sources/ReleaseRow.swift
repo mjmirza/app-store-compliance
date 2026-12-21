@@ -4,13 +4,13 @@ import SwiftUI
 extension ReleaseTone {
     var color: Color {
         switch self {
-        case .preparing: .gray
-        case .attention: .orange
-        case .hold: .red
+        case .preparing: .subtle
+        case .attention: .warning
+        case .hold: .danger
         case .approval: .purple
         case .waiting: .blue
         case .tested: .teal
-        case .published: .green
+        case .published: .launchTower
         }
     }
 }
@@ -33,32 +33,17 @@ struct ReleaseRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Group {
-                if let icon {
-                    Image(nsImage: icon).resizable().interpolation(.high)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                } else {
-                    // 仮アイコン。点線の枠と頭文字で、本物のアイコンではないと分かるようにする。
-                    let tint = Self.placeholderColor(seed.isEmpty ? name : seed)
-                    RoundedRectangle(cornerRadius: 8).fill(tint.opacity(0.28))
-                        .overlay(RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(tint.opacity(0.9), style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
-                        .overlay(Text(name.prefix(1).uppercased()).font(.headline).foregroundStyle(tint))
-                }
-            }
-            .frame(width: 36, height: 36)
-            .accessibilityHidden(true)
+            SimpleAppIcon(icon: icon, name: name, seed: seed, compact: true)
+                .frame(width: 36, height: 36)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name).font(.headline).lineLimit(2)
                 Text(detail).font(.caption).foregroundStyle(Color.subtle)
-                HStack(spacing: 4) {
-                    Image(systemName: status.symbol).foregroundStyle(status.tone.color)
+                Label {
                     Text(status.label)
+                } icon: {
+                    Image(systemName: status.symbol).foregroundStyle(status.tone.color)
                 }
-                .font(.caption.weight(.medium))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(status.tone.color.opacity(0.2), in: Capsule())
+                .font(.callout.weight(.medium))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -67,38 +52,17 @@ struct ReleaseRow: View {
     }
 }
 
-/// アプリを追加して打ち上げ準備へ進む入口。一覧で一番目立つ操作。
+/// 空の発射台だけで追加を主操作にする。
 struct LaunchStartButton: View {
+    var primary = false
     let action: () -> Void
-    @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: "paperplane.fill").font(.title).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("アプリを追加").font(.title3.bold())
-                    Text("新しいロケットを発射台へ").font(.caption)
-                }
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
-            .frame(maxWidth: .infinity)
-            // 白い文字が読めるよう、塗りは主ボタンの緑より暗い側へだけ変化させる。
-            .background(LinearGradient(colors: [.launchTowerFill, Color(red: 0.05, green: 0.24, blue: 0.38)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color(red: 0.45, green: 0.86, blue: 0.73), lineWidth: 1.5))
-            .shadow(color: .launchTowerFill.opacity(0.45), radius: 8, y: 3)
-            .contentShape(Rectangle())
+            Label("アプリを追加", systemImage: "plus")
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(.plain)
-        .opacity(enabled ? 1 : 0.5)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .modifier(NextButtonLook(quiet: !primary))
     }
 }
 
@@ -114,7 +78,7 @@ struct AliasSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("別名を付ける").font(.title2.bold())
             TextField(original, text: $alias).onSubmit(commit)
-            Text("このMacの一覧だけで使います。空にすると元の名前に戻ります。")
+            Text("このMacだけで使う名前です。空欄で元の名前に戻ります。")
                 .font(.callout).foregroundStyle(Color.subtle)
             if failed { Text("別名を保存できませんでした。保存先を確認してください。").foregroundStyle(Color.danger) }
             HStack {

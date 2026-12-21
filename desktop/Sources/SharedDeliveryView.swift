@@ -737,13 +737,13 @@ struct SharedDeliveryView: View {
                         case .unavailable(let reason):
                             listUnavailable(reason)
                         case .empty:
-                            Text("発射台は、まだ空いています").font(.title2.bold())
+                            Text("最初のアプリを発射台へ").font(.title2.bold())
                                 .launchTowerCheckID("list-empty")
-                            Text("アプリを追加すると、乗組員であるあなたのアプリを乗せたロケットが発射台に立ちます。いくつかの質問に答えると、次にすることが分かります。ストアには何も送りません。")
+                            Text("質問に答えると、配信に必要な作業が分かります。ストアには何も送りません。")
                                 .foregroundStyle(Color.subtle)
-                            LaunchStartButton { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
+                            LaunchStartButton(primary: true) { showStartGuide = true }.disabled(busy).frame(maxWidth: 340)
                         case .choose:
-                            Text("左の一覧から、様子を見るアプリを選んでください").foregroundStyle(Color.subtle)
+                            Text("一覧からアプリを選んでください").foregroundStyle(Color.subtle)
                         }
                     }
                 }
@@ -851,7 +851,7 @@ struct SharedDeliveryView: View {
                     VStack(alignment: .leading, spacing: 12) {
                         if let packet = item.packet {
                             ApprovalPacketBody(packet: packet, changesTitle: "前に承認した内容から変わったところ")
-                            DisclosureGroup("送信する操作の詳細（技術情報）") { Text(item.text).textSelection(.enabled) }
+                            DisclosureGroup("送信する操作の詳細") { Text(item.text).textSelection(.enabled) }
                         } else {
                             Text(item.text).textSelection(.enabled)
                         }
@@ -1112,7 +1112,7 @@ struct SharedDeliveryView: View {
                     .modifier(NextButtonLook(quiet: false))
                     .launchTowerCheckID("simple-intake")
             } else if let ask, !askButtons.isEmpty {
-                HStack(spacing: 12) {
+                FittingRow {
                     ForEach(askButtons) { button in
                         Button(button.label) { runAsk(button.action, ask: ask, key: askKey, release: release) }
                             .modifier(NextButtonLook(quiet: !button.main))
@@ -1166,7 +1166,7 @@ struct SharedDeliveryView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             ApprovalPacketBody(packet: confirmed?.packet ?? current.local, expanded: true)
                             if let confirmed {
-                                DisclosureGroup("送信する操作の詳細（技術情報）") {
+                                DisclosureGroup("送信する操作の詳細") {
                                     Text(confirmed.text).textSelection(.enabled)
                                 }
                             }
