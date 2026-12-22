@@ -727,7 +727,7 @@ got = ih.bash_executable(name="nt", which=lambda n: win("D:/Win/System32/bash.ex
 assert norm(got) == GIT, got
 
 # Any other bash first in PATH is used by its full path, also in a folder that only shares the name (#2502).
-for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe", "C:/repo/digital-tools/bash.exe", "C:/portable/System32/bash.exe", "C:/tools/WindowsApps/bash.exe"):
+for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe", "C:/repo/digital-tools/bash.exe", "C:/portable/System32/bash.exe", "C:/tools/WindowsApps/bash.exe", "C:/msys64/usr/bin/bash.EXE"):
     got = ih.bash_executable(name="nt", which=lambda n, f=first: win(f), isfile=git, environ=env)
     assert norm(got) == norm(first), (first, got)
 

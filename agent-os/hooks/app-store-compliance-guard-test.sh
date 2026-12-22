@@ -689,6 +689,21 @@ dw_case "dn-12 a deleteUser named only in a comment does not hide a mailto flow"
 dw_case "dn-13 a newer name only in a comment gets no finding" quiet \
   App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift '// AccountDeletion is planned\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-14 a delete_account app with a DeleteAccountView that links to support is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func delete_account() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-15 an account deletion text beside such a view is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'let title = "account deletion"\nfunc run() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-16 a comment that names the view does not make a support file the deletion" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/Support.swift '// see DeleteAccountView\nlet support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-17 a deactivate on the line after the name is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() {\n  api.post("/me/deactivate")\n}\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
@@ -5315,6 +5330,34 @@ for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
   agy_case "cx11d-7 the first real workspacePaths entry is scanned (tier=$tn)" deny "{$RUNC,\"workspacePaths\":[\"/no/such/folder\", \"$BRK\", \"$CLEAN\"]}" PATH="$tier"
   agy_case "cx11d-8 a real cwd wins over workspacePaths (tier=$tn)" allow "{$RUNC,\"workspacePaths\":[\"$D\"],\"cwd\":\"$EMPTY\"}" PATH="$tier"
 done
+NLF='\n\nls'; BADB="$(python3 -c 'import sys; sys.stdout.buffer.write(bytes([255, 254]))')"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-10 a folder name that holds a blank line is left out (tier=$tn)" deny "{$RUNC,\"cwd\":\"$EMPTY$NLF\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+done
+ACC="$(mktemp -d)/caf$(printf '\303\251')"; cp -R "$D" "$ACC"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-11 a submit with bytes that are not UTF-8 is denied, the accented folder is kept (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver $BADB\"}},\"cwd\":\"$ACC\"}" LC_ALL=en_US.UTF-8 PATH="$tier"
+  for ev in first last; do
+    CJB="\"command\":\"$FL deliver $BADB\",\"cwd\":\"$ACC\""; EVB='"hook_event_name":"beforeShellExecution"'
+    [ "$ev" = first ] && CJB="{$EVB,$CJB}" || CJB="{$CJB,$EVB}"
+    OUTJ="$( cd "$EMPTY" && printf '%s' "$CJB" | env CLAUDE_PROJECT_DIR="$ACC" LC_ALL=en_US.UTF-8 PATH="$tier" bash "$GUARD" 2>"$ERRF" )"
+    case "$OUTJ" in '{"permission":"deny"'*) ok "cx11d-14 the same for Cursor, event $ev (tier=$tn)" ;; *) bad "cx11d-14 the same for Cursor, event $ev (tier=$tn out=${OUTJ:0:60})" ;; esac
+  done
+  agy_case "cx11d-15 the same for Claude Code (tier=$tn)" exit2 "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$FL deliver $BADB\"}}" LC_ALL=en_US.UTF-8 PATH="$tier" CLAUDE_PROJECT_DIR="$ACC"
+done
+rm -rf "${ACC%/*}"
+# A second signal that lands after the guard decided to reply and before the reply is out.
+cat > "$SLOWB/env2" <<'ENVF'
+printf() { case "$1" in '{"decision"'*|'{"permission"'*) kill -HUP $$ ;; esac; builtin printf "$@"; }
+ENVF
+agy_case "cx11d-12 a signal just before the reply never loses it" deny "{$RUNC,\"cwd\":\"$D\"}" BASH_ENV="$SLOWB/env2"
+if command -v sandbox-exec >/dev/null 2>&1; then
+  SBT="(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$(cd "${TMPDIR:-/tmp}" && pwd -P)\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))"
+  OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$CX_NOTOOLS" /usr/bin/sandbox-exec -p "$SBT" /bin/bash "$GUARD" 2>"$ERRF" )"
+  case "$OUTJ" in '{"decision":"deny"'*) ok "cx11d-13 the no-tools tier keeps the folder when only TMPDIR can be written" ;; *) bad "cx11d-13 the no-tools tier keeps the folder when only TMPDIR can be written (out=${OUTJ:0:60})" ;; esac
+fi
 # With no report buffer the live report must stay off stdout. Only sandbox-exec can refuse the buffer, so this runs on macOS.
 if [ -n "${SB610:-}" ]; then
   OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR sandbox-exec -p "$P610" bash "$GUARD" 2>"$ERRF" )"; RC=$?
