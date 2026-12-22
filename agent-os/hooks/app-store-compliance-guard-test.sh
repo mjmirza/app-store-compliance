@@ -689,6 +689,21 @@ dw_case "dn-12 a deleteUser named only in a comment does not hide a mailto flow"
 dw_case "dn-13 a newer name only in a comment gets no finding" quiet \
   App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift '// AccountDeletion is planned\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-14 a delete_account app with a DeleteAccountView that links to support is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func delete_account() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-15 an account deletion text beside such a view is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'let title = "account deletion"\nfunc run() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-16 a comment that names the view does not make a support file the deletion" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/Support.swift '// see DeleteAccountView\nlet support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-17 a deactivate on the line after the name is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() {\n  api.post("/me/deactivate")\n}\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
