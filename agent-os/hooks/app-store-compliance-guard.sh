@@ -31,6 +31,11 @@ elif [ "$#" -ge 1 ] && [ ! -d "$1" ]; then
   echo "app-store-compliance-guard: $1 is not a directory. Nothing was scanned." >&2; exit 1
 elif [ ! -t 0 ]; then
   STDIN_JSON="$(cat 2>/dev/null || true)"    # hook mode, payload on stdin
+  # A JSON parser refuses a payload with one byte that is not UTF-8, so only those bytes are dropped. Real characters stay.
+  case "$(printf '%s' "$STDIN_JSON" | LC_ALL=C tr -d '\000-\177' | head -c 1 | wc -c | tr -d ' ')" in
+    0) ;;
+    *) STDIN_JSON="$(printf '%s' "$STDIN_JSON" | LC_ALL=C sed -E $'s/([\302-\337][\200-\277]|\340[\240-\277][\200-\277]|[\341-\354\356\357][\200-\277][\200-\277]|\355[\200-\237][\200-\277]|\360[\220-\277][\200-\277][\200-\277]|[\361-\363][\200-\277][\200-\277][\200-\277]|\364[\200-\217][\200-\277][\200-\277])|[\200-\377]/\\1/g')" ;;
+  esac
   # An empty hook payload has no command to judge; falling back to scanning the working directory can take minutes.
   [ -z "$STDIN_JSON" ] && exit 0
 fi

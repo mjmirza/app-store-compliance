@@ -5335,7 +5335,19 @@ for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
   case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
   agy_case "cx11d-10 a folder name that holds a blank line is left out (tier=$tn)" deny "{$RUNC,\"cwd\":\"$EMPTY$NLF\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
 done
-agy_case "cx11d-11 a submit with bytes that are not UTF-8 is denied" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver $BADB\"}},\"cwd\":\"$D\"}" LC_ALL=en_US.UTF-8
+ACC="$(mktemp -d)/caf$(printf '\303\251')"; cp -R "$D" "$ACC"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-11 a submit with bytes that are not UTF-8 is denied, the accented folder is kept (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver $BADB\"}},\"cwd\":\"$ACC\"}" LC_ALL=en_US.UTF-8 PATH="$tier"
+  for ev in first last; do
+    CJB="\"command\":\"$FL deliver $BADB\",\"cwd\":\"$ACC\""; EVB='"hook_event_name":"beforeShellExecution"'
+    [ "$ev" = first ] && CJB="{$EVB,$CJB}" || CJB="{$CJB,$EVB}"
+    OUTJ="$( cd "$EMPTY" && printf '%s' "$CJB" | env CLAUDE_PROJECT_DIR="$ACC" LC_ALL=en_US.UTF-8 PATH="$tier" bash "$GUARD" 2>"$ERRF" )"
+    case "$OUTJ" in '{"permission":"deny"'*) ok "cx11d-14 the same for Cursor, event $ev (tier=$tn)" ;; *) bad "cx11d-14 the same for Cursor, event $ev (tier=$tn out=${OUTJ:0:60})" ;; esac
+  done
+  agy_case "cx11d-15 the same for Claude Code (tier=$tn)" exit2 "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$FL deliver $BADB\"}}" LC_ALL=en_US.UTF-8 PATH="$tier" CLAUDE_PROJECT_DIR="$ACC"
+done
+rm -rf "${ACC%/*}"
 # A second signal that lands after the guard decided to reply and before the reply is out.
 cat > "$SLOWB/env2" <<'ENVF'
 printf() { case "$1" in '{"decision"'*|'{"permission"'*) kill -HUP $$ ;; esac; builtin printf "$@"; }
