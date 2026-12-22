@@ -241,7 +241,9 @@ def hook_cmd(tool, guard):
         # Git Bash cannot open a backslashed C:\ path; cygpath -m gives C:/...
         r = subprocess.run(["cygpath", "-m", guard], capture_output=True, text=True)
         guard = r.stdout.strip() or guard
-        return 'bash "' + guard.replace('"', '\\"') + '"'
+        if not re.search(r'["$`\\]', guard):
+            return 'bash "' + guard + '"'
+        # Double quotes would expand a $ or a backtick in the path, so such a path keeps single quotes.
     return "bash '" + guard.replace("'", "'\\''") + "'"
 
 
@@ -1344,7 +1346,7 @@ def _process_cwd():
 
 def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None, hook_cwd=None):
     """On Windows, another bash in place of the WSL launcher or a non Git Bash current-folder
-    bash.exe when one is available, else plain "bash" as before (#2445, #2457)."""
+    bash.exe when one is available, the full path of the PATH bash when that one is fine, else plain "bash" (#2445, #2457, #2502)."""
     if (name if name is not None else os.name) != "nt":
         return "bash"
     which = shutil.which if which is None else which
