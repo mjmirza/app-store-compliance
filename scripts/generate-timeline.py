@@ -79,6 +79,7 @@ def main():
             "enforcement_date": d.get("enforcement_date", ""),
             "affected_repository_sections": format_sections(d.get("affected_repository_sections", "")),
             "priority": d.get("priority", "medium"),
+            "absorbed_into": str(d.get("absorbed_into") or "").strip(),
             "remaining_days": remaining_days,
             "mandatory_datetime": mand_dt
         })
@@ -92,7 +93,8 @@ def main():
 
     for item in parsed_items:
         if item["remaining_days"] < 0:
-            overdue_warnings.append(item)
+            if not item["absorbed_into"]:
+                overdue_warnings.append(item)
         elif item["remaining_days"] <= 90:
             approaching_warnings.append(item)
 
@@ -120,6 +122,12 @@ def main():
     md_lines.append("## Active and Approaching Compliance Warnings")
     md_lines.append("")
 
+    if not overdue_warnings and any(i["remaining_days"] < 0 for i in parsed_items):
+        # Every past date is covered, so the heading stays and says so.
+        md_lines.append("### Active / Overdue Deadlines (Action Required)")
+        md_lines.append("")
+        md_lines.append("None. Every past date is covered in the playbook. Its record under Detailed Compliance Records names the section.")
+        md_lines.append("")
     if not overdue_warnings and not approaching_warnings:
         md_lines.append("No active or approaching deadlines within a rolling 90-day window.")
         md_lines.append("")
@@ -173,6 +181,8 @@ def main():
         md_lines.append(f"- **Enforcement Date:** {item['enforcement_date']}")
         md_lines.append(f"- **Priority:** {item['priority'].upper()}")
         md_lines.append(f"- **Affected Repository Sections:** {item['affected_repository_sections']}")
+        if item["absorbed_into"] and item["remaining_days"] < 0:
+            md_lines.append(f"- **Covered in:** {item['absorbed_into']}")
         md_lines.append("")
 
     os.makedirs(os.path.dirname(OUTPUT_FILE), exist_ok=True)

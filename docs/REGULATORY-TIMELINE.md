@@ -1,78 +1,13 @@
 # Global Regulatory Compliance Timeline
 
 This document compiles every registered global regulatory deadline tracking regional, national, and platform requirements.
-Last compiled: 2026-12-22 15:37:19 UTC
+Last compiled: 2026-12-22 11:34:43 UTC
 
 ## Active and Approaching Compliance Warnings
 
 ### Active / Overdue Deadlines (Action Required)
 
-| Priority | Jurisdiction | Law | Requirement | Effective Date | Grace Period | Mandatory Date | Enforcement Date | Overdue Days | Affected Sections |
-|---|---|---|---|---|---|---|---|---|---|
-| CRITICAL | Illinois (USA State) | Biometric Information Privacy Act (BIPA), 740 ILCS 14 | Written notice and release before collecting biometric identifiers, public retention schedule, destruction within 3 years, and no sale. | 2008-06-01 | none | 2008-06-01 | 2008-06-01 | 6778 days | docs/GLOBAL-REGULATORY-2026.md section 2.6, references/rules/privacy.md |
-| HIGH | United Kingdom (UK) | ICO Age Appropriate Design Code (Children's Code) | High privacy by default, data minimisation, geolocation off, profiling off by default, and a mandatory DPIA. | 2020-09-02 | 12 months | 2021-09-02 | 2021-09-02 | 1937 days | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md |
-| HIGH | South Korea | Telecommunications Business Act | Approved billing providers, 26% commission, com.apple.developer.storekit.external-purchase entitlement, South Korea-only binary, modal sheet, reporting. | 2022-03-15 | none | 2022-03-15 | 2022-03-15 | 1743 days | docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/payments.md |
-| HIGH | European Union (EU) | EU Digital Markets Act (DMA) | Alternative payments and out-of-app offers (StoreKit External Purchases or Offers Entitlement, ExternalPurchaseCustomLink disclosure sheet, In-App Purchase at equal prominence when offered, parental gates for minors, options kept 12 months, monthly transaction reporting). | 2024-03-07 | none | 2024-03-07 | 2024-03-07 | 1020 days | docs/EU-REGULATORY-2026.md section 2 |
-| CRITICAL | China | Mobile App Filing with the MIIT (ICP Extension) | Mandatory Chinese MIIT app filing, local partner/entity, real-name, PIPL privacy, data localization, Banhao license for games. | 2023-09-01 | 7 months | 2024-03-31 | 2024-03-31 | 996 days | docs/GLOBAL-REGULATORY-2026.md section 3.9, references/rules/metadata.md |
-| HIGH | United States (Federal) | FTC Health Breach Notification Rule, 16 CFR Part 318 | 2024 Final Rule compliance (unauthorized sharing of health/sensitive data with advertisers treated as breach, mandatory 60-day notice). | 2024-06-25 | none | 2024-06-25 | 2024-06-25 | 910 days | docs/GLOBAL-REGULATORY-2026.md section 2.6, references/guidelines/by-app-type/health-fitness-and-medical.md |
-| HIGH | European Union (EU) | General Product Safety Regulation (GPSR), Regulation (EU) 2023/988 | Display manufacturer identity, electronic and postal contact details, and product safety warnings on the online interface for consumer products. | 2023-06-12 | 18 months | 2024-12-13 | 2024-12-13 | 739 days | docs/REGULATORY-GAP-REPORT-2026.md section 1, references/rules/safety.md |
-| HIGH | European Union (EU) | EU AI Act, Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744, Article 4 | Article 4 AI literacy, as replaced on 27 July 2026. Providers and deployers take measures to support the development of AI literacy of their staff and other persons dealing with the operation and use of AI systems on their behalf, taking into account their technical knowledge, experience, education and training, the context the systems are used in, and the persons or groups on whom the systems are used. The obligation does not require guaranteeing any specific level of AI literacy of any individual. A written policy, induction, and log are pragmatic evidence, not a stated legal mandate. | 2024-08-01 | 6 months | 2025-02-02 | 2025-02-02 | 688 days | docs/EU-REGULATORY-2026.md section 1.3, references/guidelines/by-app-type/ai-and-generative-apps.md |
-| CRITICAL | European Union (EU) | EU AI Act, Regulation (EU) 2024/1689 | Article 5 Prohibited Practices (ban on subliminal manipulation, child exploitation, social scoring, biometric trait categorization, etc.). | 2024-08-01 | 6 months | 2025-02-02 | 2025-02-02 | 688 days | docs/EU-REGULATORY-2026.md section 1.4, references/guidelines/by-app-type/ai-and-generative-apps.md |
-| CRITICAL | European Union (EU) | EU Digital Services Act (DSA) | Trader status declaration and verification (D-U-N-S, phone, email publish, 2FA verified) or app removal from EU storefront. | 2024-02-17 | 12 months | 2025-02-17 | 2025-02-17 | 673 days | docs/EU-REGULATORY-2026.md section 3, references/rules/metadata.md |
-| CRITICAL | Google Play (Global) | Google Play Child Safety Standards Policy | Publish CSAE standards on globally reachable web page, in-app feedback, CSAM response protocol, named child-safety contact. | 2025-03-19 | none | 2025-03-19 | 2025-03-19 | 643 days | docs/PLATFORM-MECHANICS-2026.md section 3.2, references/rules/android.md |
-| CRITICAL | Google Play (Global) | Google Play Photo and Video Permissions Policy | Broad-access READ_MEDIA_IMAGES/READ_MEDIA_VIDEO restricted to broad-access apps; others must use Android Photo Picker. | 2025-05-28 | none | 2025-05-28 | 2025-05-28 | 573 days | docs/PLATFORM-MECHANICS-2026.md section 2.9, references/rules/android.md |
-| HIGH | European Union (EU) | European Accessibility Act (EAA), Directive (EU) 2019/882 | Harmonised standard EN 301 549 Chapter 11 / WCAG 2.1 AA mobile accessibility compliance and Annex V accessibility information published in the terms and conditions or an equivalent document (Article 13(2)). | 2022-06-28 | 36 months | 2025-06-28 | 2025-06-28 | 542 days | docs/EU-REGULATORY-2026.md section 4, references/rules/design.md |
-| CRITICAL | United Kingdom (UK) | UK Online Safety Act 2023 | Highly Effective Age Assurance methods (facial age estimation, open banking, credit-card checks) to protect children from harmful content. | 2025-07-25 | none | 2025-07-25 | 2025-07-25 | 515 days | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/safety.md |
-| HIGH | European Union (EU) | EU AI Act, Regulation (EU) 2024/1689 | GPAI-model obligations, governance, and penalties (Articles 99 and 100). | 2024-08-01 | 12 months | 2025-08-02 | 2025-08-02 | 507 days | docs/EU-REGULATORY-2026.md section 1.1, section 1.6 |
-| CRITICAL | Google Play (Global) | Google Play Target API Requirement | New apps and updates must target API level 35 (Android 15) or higher, and existing target API 34+. | 2025-08-31 | none | 2025-08-31 | 2025-08-31 | 478 days | docs/PLATFORM-MECHANICS-2026.md section 2.5, references/rules/android.md |
-| MEDIUM | European Union (EU) | EU Data Act, Regulation (EU) 2023/2854 | Core data access-by-design obligations when apps interact with connected products and wearables. | 2024-01-11 | 20 months | 2025-09-12 | 2025-09-12 | 466 days | docs/EU-REGULATORY-2026.md section 5 |
-| CRITICAL | Australia | Online Safety Amendment (Social Media Minimum Age) Act 2024 | Stop under-16s holding accounts on social media via robust age assurance; ringfence and destroy age data. | 2024-12-10 | 12 months | 2025-12-10 | 2025-12-10 | 377 days | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md |
-| CRITICAL | Texas (USA State) | Texas SB 2420 (App Store Accountability Act) | Age assurance and verifiable parental consent for minors on downloads, purchases, and major updates, delete age data, request age category. Statutory effective date 1 January 2026. Preliminary injunctions of 23 December 2025 were stayed by the Fifth Circuit on 4 June 2026 and the Supreme Court declined to vacate the stay on 6 July 2026, so the law is in force while the merits appeal is pending. | 2026-01-01 | none | 2026-01-01 | 2026-06-04 | 355 days | docs/GLOBAL-REGULATORY-2026.md section 1, section 2.2, references/rules/privacy.md |
-| HIGH | California (USA State) | California CPRA (CPPA 2026 Regulations) | Honoring Global Privacy Control (GPC), privacy policy/notice at collection, opt-out of sale/sharing/profiling, and sensitive personal info limits. | 2026-01-01 | automated decision-making from 2027-04-01; cybersecurity audits from 2028-04-01 | 2026-01-01 | 2026-01-01 | 355 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
-| CRITICAL | Apple App Store (Global) | Apple App Store Review Guidelines (Guideline 2.3.6) | Every app must answer the updated age-rating questionnaire (13+, 16+, 18+ tiers, UGC/ Livestream indicators) or be blocked from updates. | 2025-07-24 | 6 months | 2026-01-31 | 2026-01-31 | 325 days | docs/EU-REGULATORY-2026.md section 6, references/rules/metadata.md |
-| CRITICAL | Apple App Store (Brazil, Australia, Singapore) | Apple App Store Region Age Requirements | Blocks users in Brazil, Australia, and Singapore from downloading apps rated 18-plus unless age confirmed through reasonable methods. | 2026-02-24 | none | 2026-02-24 | 2026-02-24 | 301 days | docs/GLOBAL-REGULATORY-2026.md section 1, references/rules/privacy.md |
-| HIGH | United States (Federal) | FTC Enforcement Policy Statement Promoting the Adoption of Age-Verification Technology under the COPPA Rule (25 February 2026) | A general-audience or mixed-audience app may collect age data for age verification without COPPA enforcement risk only if it uses the data solely for age determination, minimises retention, vets third parties, notices parents and children, and secures the data. In force until final COPPA rule amendments are published or the statement is withdrawn. | 2026-02-25 | none | 2026-02-25 | 2026-02-25 | 300 days | docs/GLOBAL-REGULATORY-2026.md section 2.1, references/guidelines/by-app-type/kids-category-and-families.md |
-| CRITICAL | Brazil | Digital ECA (Law 15,211/2025) | Accepted age verification (document check, facial estimation, CPF check); self-declaration check-box is prohibited. | 2025-09-17 | 6 months | 2026-03-17 | 2026-03-17 | 280 days | docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md |
-| CRITICAL | Brazil | Decreto n. 12.880 of 18 March 2026, Articles 21 and 25, regulating the Digital ECA | App stores and operating systems supply a free age signal, request age at account creation, verify it by an ANPD-approved method, allow contestation, seek guardian authorisation, and show the age rating before download. Stores must block gambling and lottery apps and any app lacking an age-verification solution. | 2026-03-18 | none | 2026-03-18 | 2026-03-18 | 279 days | docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md |
-| CRITICAL | Singapore | IMDA Code of Practice for Online Safety for App Distribution Services | App-store age assurance (screen and stop users under 18 from downloading age-inappropriate apps), age-assurance data destroyed. This is the age-assurance bite date. The Code of Practice for Online Safety for App Distribution Services itself commenced 31 March 2025. | 2026-04-01 | none | 2026-04-01 | 2026-04-01 | 265 days | docs/GLOBAL-REGULATORY-2026.md section 3.7, references/rules/privacy.md |
-| CRITICAL | United States (Federal) | Children's Online Privacy Protection Act (COPPA), 16 CFR Part 312 | Amended COPPA Rule compliance (biometric identifiers added to PII, separate opt-in consent for third-party disclosure/targeted-ads, written retention policy, written info-security program). The section 312.11 carve-outs are earlier dates (90 days and six months after the 22 April 2025 publication) and bind FTC-approved COPPA Safe Harbor programs only, not app developers. | 2025-06-23 | 10 months | 2026-04-22 | 2026-04-22 | 244 days | docs/GLOBAL-REGULATORY-2026.md section 2.1, references/guidelines/by-app-type/kids-category-and-families.md |
-| CRITICAL | Apple App Store (Global) | Apple App Store Submission Requirements | From 28 April 2026 apps uploaded to App Store Connect must be built with the iOS 26 and iPadOS 26 SDK or later (and the matching watchOS 26, tvOS 26, visionOS 26 SDKs). Apple states the requirement in SDK terms, not Xcode terms, and macOS is not in Apple's list. Age assurance features additionally require the iOS 26.2 SDK with Xcode 26.2 (17C52) or later. | 2026-02-03 | 2 months | 2026-04-28 | 2026-04-28 | 238 days | docs/EU-REGULATORY-2026.md section 6, docs/PLATFORM-MECHANICS-2026.md section 1.6 |
-| HIGH | United Kingdom (UK) | ICO final Guidance on Storage and Access Technologies (29 April 2026), PECR regulation 6 with the DUAA Schedule A1 exemptions and the uplifted PECR penalty (17.5 million pounds or 4 percent of turnover) | Re-audit every SDK, tracking pixel, and device-fingerprinting call against the guidance, not only cookies. A consent breach now carries the UK GDPR scale fine. | 2026-04-29 | none | 2026-04-29 | 2026-04-29 | 237 days | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md |
-| CRITICAL | United States (Federal) | TAKE IT DOWN Act, Pub. L. 119-12 | Covered platforms run a clear and conspicuous non-consensual intimate imagery notice-and-removal process and remove reported content, with known identical copies, within 48 hours. FTC enforcement began 19 May 2026. | 2026-05-19 | none | 2026-05-19 | 2026-05-19 | 217 days | docs/GLOBAL-REGULATORY-2026.md section 2.6, references/rules/safety.md |
-| HIGH | Apple App Store (Australia, Vietnam) | App Store regional age rating changes. Australia 15+ removed, Vietnam Decree 147 Article 38 region-specific rating (Apple Developer news yrrb45pw) | From 18 June 2026 the 15+ rating is no longer available in Australia (affected apps move to 16+), and apps available in Vietnam require a region-specific age rating aligned with Decree 147 Article 38. Review your App Store Connect age rating per storefront. | 2026-05-21 | until 18 June 2026 | 2026-06-18 | 2026-06-18 | 187 days | docs/GLOBAL-REGULATORY-2026.md sections 3.2 and 3.10 |
-| HIGH | European Union (EU) | Distance Marketing of Financial Services, Directive (EU) 2023/2673 | Prominent, easily accessible 'withdrawal button' or 'withdrawal function' on the online interface (including apps) to withdraw from contracts. | 2023-11-28 | 30 months | 2026-06-19 | 2026-06-19 | 186 days | docs/EU-REGULATORY-2026.md section 5, references/rules/payments.md |
-| MEDIUM | United Kingdom (UK) | Data (Use and Access) Act 2025 section 103 and Schedule 10, commenced by SI 2026/82 regulation 3 | Operate a data-protection complaints process. Acknowledge a data subject complaint within 30 days and respond without undue delay. | 2026-06-19 | none | 2026-06-19 | 2026-06-19 | 186 days | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md |
-| HIGH | Singapore | Online Safety (Relief and Accountability) Act 2025, partial commencement | Act on notice from the Online Safety Commission as a platform to address the five priority harms. Further harm categories follow progressively with no published date. | 2026-06-29 | none | 2026-06-29 | 2026-06-29 | 176 days | docs/GLOBAL-REGULATORY-2026.md section 3.7 |
-| CRITICAL | Apple App Store (Brazil) | Apple Developer Program License Agreement Attachment 12, Brazil alternative distribution under the CADE decision (Apple Developer news dhwadr2x and umq9wxmm) | By 6 July 2026 all Apple Developer Program members had to accept the updated ADPLA. From iOS 26.5 developers may distribute on alternative marketplaces, operate marketplaces, and process payments for digital goods outside Apple In-App Purchase in Brazil. Unaccepted agreements block new submissions. | 2026-06-18 | until 6 July 2026 | 2026-07-06 | 2026-07-06 | 169 days | docs/GLOBAL-REGULATORY-2026.md section 3.3 |
-| CRITICAL | China | Interim Measures for AI Anthropomorphic Interactive Services, CAC Order No. 21 | Identify minor users, switch them into minors mode automatically, obtain guardian consent under 14, and never offer virtual companion or virtual kin services to a minor. Any chat, companion, or roleplay app shipping in China is in scope. | 2026-07-15 | none | 2026-07-15 | 2026-07-15 | 160 days | docs/GLOBAL-REGULATORY-2026.md section 3.9, references/guidelines/by-app-type/ai-and-generative-apps.md |
-| HIGH | Google Play (United States) | Play Catalog Access Program (Play Console Help answers 17117200 and 15582165) | From 22 July 2026 registered third-party US Android app stores can access the Play catalog and list your app by default. Opt out in Play Console under Settings, Catalog Settings, if you do not want distribution through third-party stores. | 2026-07-22 | none | 2026-07-22 | 2026-07-22 | 153 days | docs/GOOGLE-PLAY.md 2026 policy rounds |
-| CRITICAL | European Union (EU) | EU AI Act, Regulation (EU) 2024/1689 | Article 50 Transparency Obligations (AI-interaction disclosure, synthetic content marking, and deepfake disclosure). | 2024-08-01 | 24 months | 2026-08-02 | 2026-08-02 | 142 days | docs/EU-REGULATORY-2026.md section 1.2, references/guidelines/by-app-type/ai-and-generative-apps.md |
-| HIGH | Google Play (Global) | Google Play chargeback cost responsibility update (Play Console Help answer 17068375) | For orders placed after 3 August 2026 the developer bears the purchase price less the service fee plus the financial institution's chargeback fee. Google Play covers only its service fee. Handle PendingRefundReviewNotification and call the Review Refund API within 24 hours to contest illegitimate disputes. | 2026-08-03 | none | 2026-08-03 | 2026-08-03 | 141 days | docs/GOOGLE-PLAY.md Payments rows, references/rules/payments.md |
-| HIGH | European Union (EU) | e-Evidence Package, Regulation (EU) 2023/1543 | Cross-border law enforcement direct electronic evidence access (10 days response timeline, and a critical 8-hour emergency timeline). | 2023-08-18 | 36 months | 2026-08-18 | 2026-08-18 | 126 days | docs/EU-REGULATORY-2026.md section 5, references/rules/privacy.md |
-| CRITICAL | Google Play (Global) | Age-Restricted Content, Families, and Child Safety Standards policy expansion to anonymous and random chat apps (Play Console Help answers 17036597, 17122218, 14747720) | Apps whose core function is random or anonymous chat with strangers must use Play Console tools to block minors, may not target children under Families, and are in scope of the Child Safety Standards policy (published CSAE standards, in-app reporting, CSAM removal, child-safety contact). | 2026-08-26 | none | 2026-08-26 | 2026-08-26 | 118 days | docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/safety.md |
-| CRITICAL | Google Play (Global) | Google Play Billing Policy | All new apps and updates must use Play Billing Library version 8 or later from 31 August 2026, with an extension available to 1 November 2026. This is a publishing gate, already-published v7 binaries keep transacting until the 2027 all-apps deadline. | 2026-05-01 | 3 months | 2026-08-31 | 2026-08-31 | 113 days | docs/PLATFORM-MECHANICS-2026.md section 2.4, references/rules/payments.md |
-| HIGH | Google Play (Global) | Google Play Target API Requirement | New apps and updates must target API level 36 (Android 16) or higher from 31 August 2026, with a Play Console extension request available to 1 November 2026. Wear OS and Android Automotive OS apps must target API 35 or higher, Android TV and Android XR apps API 34 or higher. Existing apps must target API 35 or higher to stay available to new users on newer devices. | 2026-08-31 | none | 2026-08-31 | 2026-08-31 | 113 days | docs/PLATFORM-MECHANICS-2026.md section 2.5, references/rules/android.md |
-| CRITICAL | Apple App Store (Global) | App Store Connect social media capability declaration (Apple Developer news 0d2gpmml and tlur8uvi) | Apple states Starting September 2026 (no exact day published) you must indicate whether your app or game includes social media capabilities to submit a new version or update, or to notarize for alternative marketplaces. Declaring social media places the app in the Time Allowance category for Social Media with a minimum 13+ rating, and the Declared Age Range API is required to serve under-13 users. | 2026-09-01 | none | 2026-09-01 | 2026-09-01 | 112 days | docs/APPLE.md Section 2 and the 2026 changes list, references/rules/metadata.md |
-| CRITICAL | Australia | App Distribution Services Online Safety Code (Class 1C and Class 2 Material), Schedule 7 of the Consolidated Industry Codes, registered 9 September 2025 | App stores apply age assurance and access controls before permitting the download or purchase of adult apps, six months after the Code commenced. The Head Terms working-towards grace period ends and the initial risk assessment is due the same day. Read from a Wayback capture of eSafety pages last updated 19 May 2026 because esafety.gov.au was unreachable, re-confirm on the live register. | 2026-03-09 | none | 2026-09-09 | 2026-09-09 | 104 days | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md |
-| CRITICAL | Apple App Store (Global) | Apple Upcoming Requirements page | iOS and iPadOS apps uploaded to App Store Connect must target iOS 13 or later. Already in force. The pre-submission guard flags a lower IPHONEOS_DEPLOYMENT_TARGET or Podfile platform. | 2026-09-09 | none | 2026-09-09 | 2026-09-09 | 104 days | docs/APPLE.md, data/rejection-patterns.json APPLE-MIN-DEPLOYMENT-TARGET-IOS13 |
-| MEDIUM | European Union (EU) | Cyber Resilience Act, Regulation (EU) 2024/2847 | Active vulnerability reporting and security incident notification obligations. | 2024-12-11 | 21 months | 2026-09-11 | 2026-09-11 | 102 days | docs/EU-REGULATORY-2026.md section 5 |
-| HIGH | South Korea | Personal Information Protection Act amendment, Act No. 21445 | Name the CEO and representative as the final accountable parties, seat a board-approved chief privacy officer at qualifying scale, and absorb punitive surcharges plus widened breach notification. | 2026-09-11 | none | 2026-09-11 | 2026-09-11 | 102 days | docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md |
-| MEDIUM | European Union (EU) | EU Data Act, Regulation (EU) 2023/2854 | Access-by-design technical implementation for connected wearables and devices. This is the Article 3(1) access-by-design duty for connected products, not cloud switching. Switching charges fall to zero on 12 January 2027 under Article 29(1). | 2024-01-11 | 32 months | 2026-09-12 | 2026-09-12 | 101 days | docs/EU-REGULATORY-2026.md section 5 |
-| CRITICAL | Android (Brazil, Indonesia, Singapore, Thailand) | Android Developer Verification Policy | Sideloading leg. from 30 September 2026 apps installed on certified devices in Brazil, Indonesia, Singapore, and Thailand must be registered to a verified developer identity (Android Developer Console, USD 25 for full distribution, free limited-distribution accounts for students and hobbyists sharing to 50 authorized devices, D-U-N-S for organizations). The 19 November 2026 Android Developers Blog states that sharing limit was expanded from 20 to 50. The global rollout begins in January 2027 and is tracked as ANDROID-DEVELOPER-VERIFICATION-GLOBAL-2027. The separate Play leg (register every Play package name in Play Console by 30 September 2026, global) is GOOGLE-PLAY-APP-PACKAGE-REGISTRATION. | 2026-03-15 | 6 months | 2026-09-30 | 2026-09-30 | 83 days | docs/PLATFORM-MECHANICS-2026.md section 2.1, references/rules/android.md |
-| CRITICAL | Google Play (Global) | Play Console requirements. organization registration for financial, health, VPN, and government apps (Play Console Help answers 10788890 and 17125096) | Apps offering financial products (banking, loans, stock trading, investment funds, crypto wallets and exchanges), health apps (medical, human subjects research), apps approved to use the VpnService class, and government apps must be published from an organization account with a D-U-N-S number consistent with the Dun and Bradstreet profile. Non-compliant apps are removed. | 2026-07-15 | until 30 September 2026 | 2026-09-30 | 2026-09-30 | 83 days | docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md |
-| CRITICAL | Google Play (Global) | Android developer verification, Play leg. register every Play app package name in Play Console (Play Console Help answers 17125096 and 17134731) | Register your app package names via Play Console to comply with Android developer verification. This leg is global and separate from the Brazil, Indonesia, Singapore, and Thailand sideloading leg. The same 15 July 2026 announcement says Play Console can also register apps distributed outside Google Play so they can be installed on certified Android devices. Non-registration of a Play app risks global removal from Google Play. The January 2027 start of user protections on certified devices is ANDROID-DEVELOPER-VERIFICATION-GLOBAL-2027. | 2026-07-15 | until 30 September 2026 | 2026-09-30 | 2026-09-30 | 83 days | docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PLATFORM-MECHANICS-2026.md section 2 |
-| CRITICAL | Google Play (United States) | US alternative billing and external links program. transaction reporting and service fees (Play Console Help answer 16497028) | Developers enrolled in the US alternative billing or external links program must report transactions and successful downloads and pay the relevant Play service fee starting 1 October 2026. | 2026-10-01 | none | 2026-10-01 | 2026-10-01 | 82 days | docs/GLOBAL-REGULATORY-2026.md section 2.3, docs/GOOGLE-PLAY.md |
-| CRITICAL | European Union (EU) | Apple EU business terms update. Core Technology Commission replaces the Core Technology Fee, ADPLA Attachment 14 (Apple Developer news gmws0jgp and 0cgo95n6) | From 1 October 2026 the per-install Core Technology Fee is replaced by a 5 percent Core Technology Commission on digital transactions in apps distributed outside the App Store, the Initial Acquisition Fee and Store Services Fee are eliminated, apps may offer alternative payment options alongside Apple In-App Purchase, and marketplace and web distribution eligibility widens to seven alternative criteria. Attachment 14 of the ADPLA must be accepted. | 2026-08-18 | until 1 October 2026 | 2026-10-01 | 2026-10-01 | 82 days | docs/EU-REGULATORY-2026.md section 2.3 |
-| MEDIUM | Apple App Store (Global) | Apple multiseat subscription purchases (Apple Developer news likeohx4) | Since 16 September 2026 multiseat purchases are enabled by default for subscriptions in App Store Connect. Volume Purchasing through Apple Business and Apple School Manager launches on 22 October 2026, and Group Purchases launch this winter. Before 22 October decide for each auto-renewable subscription whether organizations and groups may buy seats, and disable multiseat purchases, or limit them across the App Store, Apple Business, and Apple School Manager, where they do not fit your pricing or entitlement logic. Source https://developer.apple.com/news/?id=likeohx4 | 2026-09-16 | about 5 weeks | 2026-10-22 | 2026-10-22 | 61 days | docs/APPLE.md 2026 changes you must act on |
-| HIGH | Apple App Store (Global) | Apple iPhone Duo platform readiness | iPhone Duo, Apple's first foldable iPhone, opens for pre-order on 16 October 2026 and ships 23 October 2026, launching on iOS 27.1. Apps built with Xcode 26 or earlier still run but do not extend under the status bar and camera. Build with Xcode 27.1 (beta from 18 September 2026) and the iOS 27.1 SDK, test every pose in the Duo simulator, resize from size classes and scene bounds, handle reserved regions (outer camera, inner camera when active, the folding region), and let navigation bars, toolbars, and tab bars present vertically. Since 5 October 2026 App Store Connect accepts iPhone Duo optimized apps and Duo screenshots, which earn a product page badge, and from April 2027 Duo screenshots are required for apps using the iOS 27.1 SDK or later (APPLE-IPHONE-DUO-SCREENSHOTS-REQ). Tracked in issue #724. Sources https://developer.apple.com/news/?id=kkphp5qo https://www.apple.com/newsroom/2026/09/apple-unveils-iphone-duo/ https://developer.apple.com/documentation/technologyoverviews/preparing-your-app-for-iphone-duo | 2026-09-09 | about 6 weeks | 2026-10-23 | 2026-10-23 | 60 days | docs/PLATFORM-MECHANICS-2026.md section 1.8, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific, docs/GAP-ANALYSIS-2026-09.md open items |
-| MEDIUM | India | Digital Personal Data Protection Rules 2025, G.S.R. 846(E), rule 4 | Registered Consent Managers commence one year after Gazette publication (13 November 2025). Be ready to interoperate with a registered Consent Manager ahead of the 18-month tranche on 13 May 2027. | 2026-11-13 | none | 2026-11-13 | 2026-11-13 | 39 days | docs/GLOBAL-REGULATORY-2026.md section 3.6, references/rules/privacy.md |
-| LOW | China | CAC notice of 19 October 2026 on designating network platforms with a very large number of minor users or a significant impact on minors | A platform with 10 million or more registered minor users, or 1 million or more monthly active minor users (or 10 million registered and 1 million monthly active users for a service aimed at minors), or with a significant impact on minors, files its designation materials and a self-assessment report with the provincial cyberspace office within 20 working days of the notice. That window closes around 16 November 2026 (derived). A platform that qualifies and did not file will be told to file by the designation committee. | 2026-10-19 | 20 working days | 2026-11-16 | 2026-11-16 | 36 days | docs/GLOBAL-REGULATORY-2026.md section 3.9 |
-| HIGH | Google Play (Japan) | Play Console payments authorization for developers selling into or out of Japan (policy announcement 29 October 2026) | A developer that sells into or out of Japan must complete the payments authorization form in Play Console by 1 December 2026, or Google holds its payments globally. | 2026-10-29 | none | 2026-12-01 | 2026-12-01 | 21 days | docs/GOOGLE-PLAY.md 2026 policy rounds |
-| HIGH | European Union (EU) | EU AI Act, Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744, Article 111(4) and Article 5(1)(ba), (bb), (1a) and (1b) | Article 111(4). Providers of AI systems, including general-purpose AI systems, that generate synthetic audio, image, video or text and were placed on the market before 2 August 2026 take the necessary steps to comply with Article 50(2) by 2 December 2026. From the same date, Article 5(1a) prohibits placing on the market or putting into service an AI system that generates or manipulates non-consensual intimate material (Article 5(1)(ba)) or child sexual abuse material or performance (Article 5(1)(bb), Directive 2011/93/EU Article 2(c) and (e)) only where that generation or manipulation is the intended purpose, or where the system's design, training, architecture, capabilities or user-facing functionalities make it a reasonably foreseeable and reproducible outcome without significant technical modification and the system lacks reasonable and adequate technical safety measures and other safeguards to reliably prevent it, taking into account reasonably foreseeable misuse, and to correct observed or reported misuse. Use is prohibited only where the deployer uses the system for that purpose. Article 5(1b): a manipulation that does not increase the exposure of any depicted intimate parts or alter the nature of any depicted sexually explicit activities is not manipulation under point (ba). | 2026-12-02 | none | 2026-12-02 | 2026-12-02 | 20 days | docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md |
-| LOW | Apple App Store (Botswana, Colombia, Egypt, Rwanda, Türkiye) | Apple tax and price update, 17 November 2026 (Apple Developer news 4o5ie73a) | On 3 December 2026 Apple updates app and In-App Purchase prices in Botswana, Colombia, Egypt, Rwanda, and Türkiye, after introducing 14 percent VAT in Botswana and 18 percent VAT in Rwanda (Exhibit B of the Paid Applications Agreement now lists Apple as collecting tax there). If one of these five is your base storefront, its price stays as you set it, and Apple adjusts your prices on the other automatically equalized storefronts to keep them in line with that base price. Auto-renewable subscriptions and storefronts where you manage prices manually do not change. Check any price hard-coded in screenshots, promotional text, or in-app copy for affected storefronts. | 2026-11-17 | none | 2026-12-03 | 2026-12-03 | 19 days | docs/APPLE.md 2026 changes you must act on |
-| MEDIUM | European Union (EU) | Product Liability Directive (EU) 2024/2853, Article 2(1), Article 21 and Article 22 | National strict-liability law treats software, including standalone software and app updates, as a product (Article 4(1)). The Directive applies to products placed on the market or put into service after 8 December 2026, that is from 9 December 2026 (Article 2(1) as corrected by the corrigendum of 7 May 2026, OJ L 2026/90364). Directive 85/374/EEC is repealed with effect from 9 December 2026 but keeps applying to products placed on the market or put into service before that date (Article 21). Member States transpose by 9 December 2026 (Article 22). | 2026-12-09 | none | 2026-12-09 | 2026-12-09 | 13 days | docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md |
-| HIGH | Australia | Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024 | The Information Commissioner must develop and register the Code within the period of 24 months beginning on 10 December 2024 (Privacy Act section 26GC(10)), whose last day is 9 December 2026. Once registered it brings binding children's-privacy obligations to social media, relevant electronic services, and designated internet services. Registration and commencement are separate, and the Code's own start date is not yet known. | 2026-12-09 | none | 2026-12-09 | 2026-12-09 | 13 days | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md |
-| HIGH | Australia | Privacy Act 1988 APP 1.7 to 1.9, inserted by the Privacy and Other Legislation Amendment Act 2024 | From 10 December 2026 the privacy policy must state the kinds of personal information used by, and the decisions made by, automated decision-making that significantly affects rights or interests. | 2026-12-10 | none | 2026-12-10 | 2026-12-10 | 12 days | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/privacy.md |
+None. Every past date is covered in the playbook. Its record under Detailed Compliance Records names the section.
 
 ### Approaching Deadlines (Within 90 Days)
 
@@ -83,7 +18,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 | CRITICAL | Alabama (USA State) | Alabama HB 161 (Ala. Acts No. 2026-59, App Store Accountability Act) | App stores request and verify age category for an Alabama account, link a minor account to a parent account, and obtain verifiable parental consent before a download, a purchase, or an in-app purchase (Sections 2 and 3). Effective 1 January 2027 under Section 15 of enrolled HB 161 (Ala. Acts No. 2026-59). Section 14 does not set that date. It states that nothing in the act relieves any person from compliance with any other law of this state that requires age verification. Section 2(a): accounts in existence on 2 October 2026 must have age category requested and verified before 1 October 2027. Section 9: a developer verifies, through the store's data sharing methods, the age category of users located in Alabama and, for a minor account, whether verifiable parental consent has been obtained. It notifies the store of a significant change. It limits use of age category data to age-related restrictions, legal compliance, or safety features. It requests age category data or verifiable parental consent when an account holder downloads an app, purchases an app, or launches a pre-installed app for the first time, when implementing a significant change, and to comply with law. When applying age-related restrictions, safety-related features, or defaults, it uses the lowest age category from the store signal or the developer's own age data. Section 11: a knowing or reckless violation is a deceptive trade practice in the Attorney General's exclusive jurisdiction, with a civil penalty of up to 7,500 dollars per violation, plus reasonable attorney fees and court costs. Section 12(a): a developer safe harbor where the developer relied in good faith on the store's age category data and consent notification and complied with the act. Section 13(5): no requirement to block an app downloaded or installed before 1 October 2026 unless a parent revokes verifiable consent or there is a significant change. The Attorney General's Section 10 rules, establishing how a store may verify whether an account holder is a minor, are not yet adopted. The request for information says responses are due by 8 January 2027, and the Office expects that most app store providers will use the commercially available option. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.2, references/rules/privacy.md |
 | HIGH | United Kingdom (UK) | Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime | Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft regulations for the regime, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, say they come into force on 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/payments.md |
 | HIGH | Brazil | ANPD Digital ECA roadmap, Etapa II and III | ANPD publishes guidance and normative parameters on age-assurance mechanisms from August 2026 with adaptation through November 2026, and starts active enforcement of the Digital ECA age-assurance obligations from January 2027. | 2026-08-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md |
-| CRITICAL | California (USA State) | AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9, as amended by AB 1856 (Ch. 184, Stats. 2026) | As amended by AB 1856 (Ch. 184, Stats. 2026), approved and chaptered 10 September 2026. Operative 1 January 2027. Section 1798.505 is not amended. If an operating system operates on a device and has an account setup feature, the operating system provider requires the account holder to indicate the birth date, age, or both of the primary user for the purpose of providing an age-bracket signal to a covered application store and to a developer, and it provides that signal by a real-time API to a developer or covered application store that has requested it for a particular user (Civil Code section 1798.501(a)). The signal identifies at least which of four brackets the user is in, under 13, 13 to under 16, 16 to under 18, or 18 and over (section 1798.501(a)(2)). A signal is age bracket data about the primary user of a device, sent by a real-time secure API or the operating system to an application (section 1798.500(h)). The definition of user as a child that is the primary user of the device is deleted. A covered application store requests the signal from the operating system provider and provides the signal it receives to a developer on request (section 1798.501(c)). A developer requests a signal for a particular user from the operating system provider or the store when the application is downloaded onto and launched from a device, and an entity subject to the title must not prompt the user to change age information (section 1798.501(d)(1)). A developer that receives a signal is deemed to have actual knowledge of the user's age range across any platform of the application, including a website the developer owns, maintains, or controls where the user may create an account for that platform, and any point of access, including a website the developer owns, maintains, or controls that the user uses to create an account or log in from that device, even if the developer willfully disregards the signal. The developer must not willfully disregard internal clear and convincing information that the age is different. The signal is the primary indicator of age unless that information exists, in which case the developer uses it and is deemed to know that age range. That information includes, but is not limited to, age information shared about the user of a subaccount or a user associated with the account or its settings (section 1798.501(d)(2) and (d)(3)). The developer uses the signal to comply with applicable law, requests no more information than this title requires, and does not share the signal with a third party for a purpose this title does not require (section 1798.501(d)(4)). A person must not request a signal about a particular user from an operating system provider or a covered application store unless this title or another applicable law requires the request (section 1798.501(e)). Operating system provider does not include a person that distributes an operating system or application under a license that permits the recipient to copy, redistribute, and modify the software. Application does not include a component that is not offered to consumers as a stand-alone executable application through a covered application store. Developer means a person that owns an application, or maintains or controls its hosting, in a covered application store. A covered application store does not include a platform that distributes extensions, plug-ins, add-ons, or other software that runs only inside a separate host application (section 1798.500). For a device whose account setup was completed before 1 January 2027, the operating system provider provides an age interface for the primary user before 1 July 2027. A developer of an application last updated on or after 1 January 2026 and downloaded before 1 January 2027, who has not yet requested a signal, requests one from the store or the operating system provider before 1 July 2027 (section 1798.502). A violation is subject to an injunction and a civil penalty of not more than 2,500 dollars per affected child for each negligent violation, or 7,500 dollars per affected child for each intentional violation, recovered only in a civil action by the Attorney General (section 1798.503(a)). A good-faith operating system or covered application store is not liable for an erroneous signal or for a developer's conduct. A good-faith developer is not liable for an erroneous signal or for conduct by an operating system that sent the signal (section 1798.503(b) and (c)). The title does not impose liability from use of a shared device or application by a person who is not the user the signal pertains to (section 1798.504(g)). It does not require a complying developer to request a signal at every log in after the account is created, and it does not prohibit a periodic request after download and launch in order to stay in compliance (section 1798.504(h) and (i)). | 2027-01-01 | until 30 June 2027 for devices set up, and apps downloaded, before 1 January 2027 (section 1798.502) | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
+| CRITICAL | California (USA State) | AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9 | Operating systems and app stores collect age at setup and expose an age-bracket signal by API. Developers request and use the signal. Operative 1 January 2027. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
 | HIGH | California (USA State) | SB 976, Protecting Our Kids from Social Media Addiction Act, Health and Safety Code sections 27001 to 27006 | From 1 January 2027 treat every user as a minor unless age assurance reasonably determines otherwise before serving an addictive feed or sending notifications between midnight and 6am or during school hours. AG age-assurance regulations due the same day. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md |
 | HIGH | California (USA State) | AB 56, Health and Safety Code Chapter 25 from section 28000 | Covered social media platforms display the Surgeon General black-box warning daily on first use, again after three cumulative hours, then hourly. Operative 1 January 2027. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md |
 | HIGH | California (USA State) | CPPA regulations, 11 CCR section 7200(b), 7155(b), 7157(a)(1), 7121(a) | Give notice, allow opt-out, and answer access requests for automated decision-making technology used in significant decisions by 1 January 2027. Complete risk assessments for pre-2026 processing by 31 December 2027 and submit by 1 April 2028. Cybersecurity audit certifications start 1 April 2028 for revenue above 100 million dollars. | 2027-01-01 | none | 2027-01-01 | 2027-01-01 | 10 days | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
@@ -175,14 +110,14 @@ Last compiled: 2026-12-22 15:37:19 UTC
 | 2026-12-02 | EU AI Act, Regulation (EU) 2024/1689 as amended by Regulation (EU) 2026/1744, Article 111(4) and Article 5(1)(ba), (bb), (1a) and (1b) | Article 111(4). Providers of AI systems, including general-purpose AI systems, that generate synthetic audio, image, video or text and were placed on the market before 2 August 2026 take the necessary steps to comply with Article 50(2) by 2 December 2026. From the same date, Article 5(1a) prohibits placing on the market or putting into service an AI system that generates or manipulates non-consensual intimate material (Article 5(1)(ba)) or child sexual abuse material or performance (Article 5(1)(bb), Directive 2011/93/EU Article 2(c) and (e)) only where that generation or manipulation is the intended purpose, or where the system's design, training, architecture, capabilities or user-facing functionalities make it a reasonably foreseeable and reproducible outcome without significant technical modification and the system lacks reasonable and adequate technical safety measures and other safeguards to reliably prevent it, taking into account reasonably foreseeable misuse, and to correct observed or reported misuse. Use is prohibited only where the deployer uses the system for that purpose. Article 5(1b): a manipulation that does not increase the exposure of any depicted intimate parts or alter the nature of any depicted sexually explicit activities is not manipulation under point (ba). | European Union (EU) | 2026-12-02 | none | 2026-12-02 | HIGH | docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md |
 | 2026-12-03 | Apple tax and price update, 17 November 2026 (Apple Developer news 4o5ie73a) | On 3 December 2026 Apple updates app and In-App Purchase prices in Botswana, Colombia, Egypt, Rwanda, and Türkiye, after introducing 14 percent VAT in Botswana and 18 percent VAT in Rwanda (Exhibit B of the Paid Applications Agreement now lists Apple as collecting tax there). If one of these five is your base storefront, its price stays as you set it, and Apple adjusts your prices on the other automatically equalized storefronts to keep them in line with that base price. Auto-renewable subscriptions and storefronts where you manage prices manually do not change. Check any price hard-coded in screenshots, promotional text, or in-app copy for affected storefronts. | Apple App Store (Botswana, Colombia, Egypt, Rwanda, Türkiye) | 2026-11-17 | none | 2026-12-03 | LOW | docs/APPLE.md 2026 changes you must act on |
 | 2026-12-09 | Product Liability Directive (EU) 2024/2853, Article 2(1), Article 21 and Article 22 | National strict-liability law treats software, including standalone software and app updates, as a product (Article 4(1)). The Directive applies to products placed on the market or put into service after 8 December 2026, that is from 9 December 2026 (Article 2(1) as corrected by the corrigendum of 7 May 2026, OJ L 2026/90364). Directive 85/374/EEC is repealed with effect from 9 December 2026 but keeps applying to products placed on the market or put into service before that date (Article 21). Member States transpose by 9 December 2026 (Article 22). | European Union (EU) | 2026-12-09 | none | 2026-12-09 | MEDIUM | docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md |
-| 2026-12-09 | Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024 | The Information Commissioner must develop and register the Code within the period of 24 months beginning on 10 December 2024 (Privacy Act section 26GC(10)), whose last day is 9 December 2026. Once registered it brings binding children's-privacy obligations to social media, relevant electronic services, and designated internet services. Registration and commencement are separate, and the Code's own start date is not yet known. | Australia | 2026-12-09 | none | 2026-12-09 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md |
+| 2026-12-09 | Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024 | This entry retains 9 December 2026 as the previously calculated end of the Commissioner's registration window under section 26GC(10). The OAIC records registration on 10 December 2026. Obligations for covered services start on 10 December 2027. See AU-CHILDRENS-ONLINE-PRIVACY-CODE-2027. | Australia | 2026-12-09 | none | 2026-12-09 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md |
 | 2026-12-10 | Privacy Act 1988 APP 1.7 to 1.9, inserted by the Privacy and Other Legislation Amendment Act 2024 | From 10 December 2026 the privacy policy must state the kinds of personal information used by, and the decisions made by, automated decision-making that significantly affects rights or interests. | Australia | 2026-12-10 | none | 2026-12-10 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/privacy.md |
 | 2026-12-31 | Government Regulation No. 17 of 2025 (PP TUNAS) and Minister of Communication and Digital Regulation No. 9 of 2026 | Every electronic system operator must complete the child-protection self-assessment for each product, service, and feature by 31 December 2026. Kemkomdigi says it can designate a product that misses the deadline as high-risk directly, which brings the stricter high-risk obligations. | Indonesia | 2026-12-31 | none | 2026-12-31 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.11, references/rules/safety.md |
 | 2026-12-31 | Google Play service fees and expanded billing choice, South Korea rollout (Play Console Help answer 16954621), following the Korea Media and Communications Commission corrective order of 28 October 2026 under the Telecommunications Business Act | From 31 December 2026 Google Play applies its revised service fees and expanded billing choice in South Korea. A developer can offer Google Play Billing, the developer's own in-app billing, or an external web link, and a service fee applies to each. A new install is a user whose first install or first update of the app from Google Play falls on or after that date. The standard service fee on a new install is 20 percent for a non-recurring in-app or external-web-link purchase and for the first purchase of a paid app, and 10 percent for a recurring transaction. On an existing install it is 25 percent for a non-recurring in-app purchase, 20 percent for a non-recurring external web link, 10 percent for a recurring transaction, and 25 percent for the first purchase of a paid app. The first 1 million US dollars of annual earnings is 10 percent. The new Apps and Games programs, whose details the page said on 4 December 2026 were still to come, list 15 percent on a new-install non-recurring purchase and, on an existing install, 20 percent in-app or 15 percent on an external web link, before any billing fee. Play Billing adds a billing fee, set at 5 percent in markets already launched. The page says billing-fee details for other regions are forthcoming. The same page lists Turkey and South Africa on 31 December 2026. Before shipping an external link, confirm in Play Console which program applies. The Korea alternative-billing page (answer 11222040), still published on 4 December 2026, requires enrollment, PCI DSS certification, the alternative billing APIs, a report of authorized South Korea transactions within 24 hours, and an embedded webview for an outlink, at a 4 percent reduction off the then-current service fee. It does not say those steps end on 31 December. This rollout is the change Google told the Korea Media and Communications Commission on 3 December 2026 it would make, allowing developers in Korea to direct users to external websites and introducing the revised fees, to comply with the commission's 28 October 2026 corrective order. That order fines Google 42.9 billion won and Apple 20.81 billion won, the first sanctions under the 2021 ban on forcing a payment method, and orders both companies to stop restricting payment choice, including external payment, and to stop unfairly delaying app review. The commission's release records that both had charged 26 percent on third-party payment. Apple received its written decision on 23 November 2026 and has one month to submit a compliance plan and three months to implement the changes. No calendar day for Apple was stated, so Apple stays out of this date. | South Korea | 2026-12-31 | none | 2026-12-31 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.5, docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PRE-SUBMISSION-CHECKLIST.md, references/rules/payments.md |
 | 2027-01-01 | Alabama HB 161 (Ala. Acts No. 2026-59, App Store Accountability Act) | App stores request and verify age category for an Alabama account, link a minor account to a parent account, and obtain verifiable parental consent before a download, a purchase, or an in-app purchase (Sections 2 and 3). Effective 1 January 2027 under Section 15 of enrolled HB 161 (Ala. Acts No. 2026-59). Section 14 does not set that date. It states that nothing in the act relieves any person from compliance with any other law of this state that requires age verification. Section 2(a): accounts in existence on 2 October 2026 must have age category requested and verified before 1 October 2027. Section 9: a developer verifies, through the store's data sharing methods, the age category of users located in Alabama and, for a minor account, whether verifiable parental consent has been obtained. It notifies the store of a significant change. It limits use of age category data to age-related restrictions, legal compliance, or safety features. It requests age category data or verifiable parental consent when an account holder downloads an app, purchases an app, or launches a pre-installed app for the first time, when implementing a significant change, and to comply with law. When applying age-related restrictions, safety-related features, or defaults, it uses the lowest age category from the store signal or the developer's own age data. Section 11: a knowing or reckless violation is a deceptive trade practice in the Attorney General's exclusive jurisdiction, with a civil penalty of up to 7,500 dollars per violation, plus reasonable attorney fees and court costs. Section 12(a): a developer safe harbor where the developer relied in good faith on the store's age category data and consent notification and complied with the act. Section 13(5): no requirement to block an app downloaded or installed before 1 October 2026 unless a parent revokes verifiable consent or there is a significant change. The Attorney General's Section 10 rules, establishing how a store may verify whether an account holder is a minor, are not yet adopted. The request for information says responses are due by 8 January 2027, and the Office expects that most app store providers will use the commercially available option. | Alabama (USA State) | 2027-01-01 | none | 2027-01-01 | CRITICAL | docs/GLOBAL-REGULATORY-2026.md section 2.2, references/rules/privacy.md |
 | 2027-01-01 | Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime | Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft regulations for the regime, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, say they come into force on 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is. | United Kingdom (UK) | 2027-01-01 | none | 2027-01-01 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/payments.md |
 | 2027-01-01 | ANPD Digital ECA roadmap, Etapa II and III | ANPD publishes guidance and normative parameters on age-assurance mechanisms from August 2026 with adaptation through November 2026, and starts active enforcement of the Digital ECA age-assurance obligations from January 2027. | Brazil | 2026-08-01 | none | 2027-01-01 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md |
-| 2027-01-01 | AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9, as amended by AB 1856 (Ch. 184, Stats. 2026) | As amended by AB 1856 (Ch. 184, Stats. 2026), approved and chaptered 10 September 2026. Operative 1 January 2027. Section 1798.505 is not amended. If an operating system operates on a device and has an account setup feature, the operating system provider requires the account holder to indicate the birth date, age, or both of the primary user for the purpose of providing an age-bracket signal to a covered application store and to a developer, and it provides that signal by a real-time API to a developer or covered application store that has requested it for a particular user (Civil Code section 1798.501(a)). The signal identifies at least which of four brackets the user is in, under 13, 13 to under 16, 16 to under 18, or 18 and over (section 1798.501(a)(2)). A signal is age bracket data about the primary user of a device, sent by a real-time secure API or the operating system to an application (section 1798.500(h)). The definition of user as a child that is the primary user of the device is deleted. A covered application store requests the signal from the operating system provider and provides the signal it receives to a developer on request (section 1798.501(c)). A developer requests a signal for a particular user from the operating system provider or the store when the application is downloaded onto and launched from a device, and an entity subject to the title must not prompt the user to change age information (section 1798.501(d)(1)). A developer that receives a signal is deemed to have actual knowledge of the user's age range across any platform of the application, including a website the developer owns, maintains, or controls where the user may create an account for that platform, and any point of access, including a website the developer owns, maintains, or controls that the user uses to create an account or log in from that device, even if the developer willfully disregards the signal. The developer must not willfully disregard internal clear and convincing information that the age is different. The signal is the primary indicator of age unless that information exists, in which case the developer uses it and is deemed to know that age range. That information includes, but is not limited to, age information shared about the user of a subaccount or a user associated with the account or its settings (section 1798.501(d)(2) and (d)(3)). The developer uses the signal to comply with applicable law, requests no more information than this title requires, and does not share the signal with a third party for a purpose this title does not require (section 1798.501(d)(4)). A person must not request a signal about a particular user from an operating system provider or a covered application store unless this title or another applicable law requires the request (section 1798.501(e)). Operating system provider does not include a person that distributes an operating system or application under a license that permits the recipient to copy, redistribute, and modify the software. Application does not include a component that is not offered to consumers as a stand-alone executable application through a covered application store. Developer means a person that owns an application, or maintains or controls its hosting, in a covered application store. A covered application store does not include a platform that distributes extensions, plug-ins, add-ons, or other software that runs only inside a separate host application (section 1798.500). For a device whose account setup was completed before 1 January 2027, the operating system provider provides an age interface for the primary user before 1 July 2027. A developer of an application last updated on or after 1 January 2026 and downloaded before 1 January 2027, who has not yet requested a signal, requests one from the store or the operating system provider before 1 July 2027 (section 1798.502). A violation is subject to an injunction and a civil penalty of not more than 2,500 dollars per affected child for each negligent violation, or 7,500 dollars per affected child for each intentional violation, recovered only in a civil action by the Attorney General (section 1798.503(a)). A good-faith operating system or covered application store is not liable for an erroneous signal or for a developer's conduct. A good-faith developer is not liable for an erroneous signal or for conduct by an operating system that sent the signal (section 1798.503(b) and (c)). The title does not impose liability from use of a shared device or application by a person who is not the user the signal pertains to (section 1798.504(g)). It does not require a complying developer to request a signal at every log in after the account is created, and it does not prohibit a periodic request after download and launch in order to stay in compliance (section 1798.504(h) and (i)). | California (USA State) | 2027-01-01 | until 30 June 2027 for devices set up, and apps downloaded, before 1 January 2027 (section 1798.502) | 2027-01-01 | CRITICAL | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
+| 2027-01-01 | AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9 | Operating systems and app stores collect age at setup and expose an age-bracket signal by API. Developers request and use the signal. Operative 1 January 2027. | California (USA State) | 2027-01-01 | none | 2027-01-01 | CRITICAL | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
 | 2027-01-01 | SB 976, Protecting Our Kids from Social Media Addiction Act, Health and Safety Code sections 27001 to 27006 | From 1 January 2027 treat every user as a minor unless age assurance reasonably determines otherwise before serving an addictive feed or sending notifications between midnight and 6am or during school hours. AG age-assurance regulations due the same day. | California (USA State) | 2027-01-01 | none | 2027-01-01 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md |
 | 2027-01-01 | AB 56, Health and Safety Code Chapter 25 from section 28000 | Covered social media platforms display the Surgeon General black-box warning daily on first use, again after three cumulative hours, then hourly. Operative 1 January 2027. | California (USA State) | 2027-01-01 | none | 2027-01-01 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md |
 | 2027-01-01 | CPPA regulations, 11 CCR section 7200(b), 7155(b), 7157(a)(1), 7121(a) | Give notice, allow opt-out, and answer access requests for automated decision-making technology used in significant decisions by 1 January 2027. Complete risk assessments for pre-2026 processing by 31 December 2027 and submit by 1 April 2028. Cybersecurity audit certifications start 1 April 2028 for revenue above 100 million dollars. | California (USA State) | 2027-01-01 | none | 2027-01-01 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md |
@@ -223,6 +158,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 | 2027-08-25 | Local Network Permission and Manage Contacts Permission declarations (announced 29 October 2026) | The Local Network permission is restricted to core functionality where device pickers are insufficient, and apps targeting Android 17 (API 37) or higher must file a Play Console declaration to use it. The Manage Contacts permission is restricted to core functionality where system pickers fall short and also needs a declaration. Every other app moves to narrowly scoped platform intents. | Google Play (Global) | 2026-10-29 | none | 2027-08-25 | MEDIUM | docs/GOOGLE-PLAY.md 2026 policy rounds |
 | 2027-08-31 | Google Play Billing Library deprecation ladder (developer.android.com billing deprecation FAQ) | Play Billing Library 8 becomes the minimum for all published apps by 31 August 2027 (extension to 1 November 2027), and version 9 by 31 August 2028 (extension to 1 November 2028). The 31 August 2026 v8 gate for new submissions carried an extension to 1 November 2026. Already-published lower-version binaries keep transacting until their deadline. | Google Play (Global) | 2026-08-31 | until 1 November 2027 | 2027-11-01 | HIGH | docs/PLATFORM-MECHANICS-2026.md section 2.4, references/rules/payments.md |
 | 2027-12-02 | EU AI Act, Regulation (EU) 2024/1689 (as amended by AI Omnibus, in force 27 July 2026) | High-risk AI systems (Annex III) obligations, compliance checks, and governance requirements deferred by the AI Omnibus (in force 27 July 2026). Date set by Regulation (EU) 2026/1744 of 8 July 2026, in force, not a proposal. | European Union (EU) | 2024-08-01 | 40 months | 2027-12-02 | HIGH | docs/EU-REGULATORY-2026.md section 1.5, references/guidelines/by-app-type/ai-and-generative-apps.md |
+| 2027-12-10 | Privacy (Children's Online Privacy) Code 2026 (F2026L01709), sections 2, 7 to 9 and 25 | The Code commences on 10 December 2027. Check coverage under Privacy Act section 26GC and Code sections 7 to 9. For covered services likely to be accessed by children, section 25 requires a prominent, age-appropriate version of the privacy policy for children that distinguishes strictly necessary data handling from other uses. | Australia | 2027-12-10 | none | 2027-12-10 | HIGH | docs/GLOBAL-REGULATORY-2026.md section 3.2 |
 | 2027-12-11 | Cyber Resilience Act, Regulation (EU) 2024/2847 | Main security-by-design and vulnerability handling obligations. | European Union (EU) | 2024-12-11 | 36 months | 2027-12-11 | MEDIUM | docs/EU-REGULATORY-2026.md section 5 |
 | 2027-12-24 | eIDAS 2, Regulation (EU) 910/2014 as amended by Regulation (EU) 2024/1183, Article 5f(2) | A private relying party above micro or small size that uses strong user authentication in banking, finance, health, telecom, transport, energy, education, or digital infrastructure must accept the EU Digital Identity Wallet on user request, 36 months after the implementing acts (derived date 24 December 2027). | European Union (EU) | 2027-12-24 | none | 2027-12-24 | MEDIUM | docs/EU-REGULATORY-2026.md section 5, references/rules/privacy.md |
 | 2028-04-03 | Regulation (EU) 2026/1881 of 24 July 2026, temporary ePrivacy derogation for voluntary CSAM detection | Voluntary CSAM scanning in number-independent interpersonal communications services is lawful only until 3 April 2028. A messaging app relying on it needs the permanent CSA Regulation basis or must stop. | European Union (EU) | 2026-08-01 | none | 2028-04-03 | MEDIUM | docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md |
@@ -245,6 +181,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2008-06-01
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.6, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.6, references/rules/privacy.md
 
 ### ID: UK-ICO-CHILDREN-CODE
 
@@ -257,6 +194,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2021-09-02
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md
 
 ### ID: KR-TELECOM-BUSINESS-ACT
 
@@ -269,6 +207,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2022-03-15
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/payments.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/payments.md
 
 ### ID: EU-DMA-EXTERNAL-PURCHASE
 
@@ -281,6 +220,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2024-03-07
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 2
+- **Covered in:** docs/EU-REGULATORY-2026.md section 2
 
 ### ID: CN-MOBILE-APP-FILING
 
@@ -293,6 +233,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2024-03-31
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.9, references/rules/metadata.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.9, references/rules/metadata.md
 
 ### ID: US-FTC-HEALTH-BREACH
 
@@ -305,6 +246,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2024-06-25
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.6, references/guidelines/by-app-type/health-fitness-and-medical.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.6, references/guidelines/by-app-type/health-fitness-and-medical.md
 
 ### ID: EU-GPSR-SAFETY
 
@@ -317,6 +259,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2024-12-13
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/REGULATORY-GAP-REPORT-2026.md section 1, references/rules/safety.md
+- **Covered in:** docs/REGULATORY-GAP-REPORT-2026.md section 1, references/rules/safety.md
 
 ### ID: EU-AI-ACT-ART-4
 
@@ -329,6 +272,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-02-02
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.3, references/guidelines/by-app-type/ai-and-generative-apps.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 1.3, references/guidelines/by-app-type/ai-and-generative-apps.md
 
 ### ID: EU-AI-ACT-ART-5
 
@@ -341,6 +285,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-02-02
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.4, references/guidelines/by-app-type/ai-and-generative-apps.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 1.4, references/guidelines/by-app-type/ai-and-generative-apps.md
 
 ### ID: EU-DSA-TRADER-STATUS
 
@@ -353,6 +298,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-02-17
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 3, references/rules/metadata.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 3, references/rules/metadata.md
 
 ### ID: GOOGLE-PLAY-CHILD-SAFETY
 
@@ -365,6 +311,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-03-19
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 3.2, references/rules/android.md
+- **Covered in:** docs/PLATFORM-MECHANICS-2026.md section 3.2, references/rules/android.md
 
 ### ID: GOOGLE-PLAY-PHOTO-VIDEO-PERM
 
@@ -377,6 +324,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-05-28
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 2.9, references/rules/android.md
+- **Covered in:** docs/PLATFORM-MECHANICS-2026.md section 2.9, references/rules/android.md
 
 ### ID: EU-EAA-ACCESSIBILITY
 
@@ -389,6 +337,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-06-28
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 4, references/rules/design.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 4, references/rules/design.md
 
 ### ID: UK-OSA-CHILD-SAFETY
 
@@ -401,6 +350,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-07-25
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/safety.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/safety.md
 
 ### ID: EU-AI-ACT-GPAI
 
@@ -413,6 +363,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-08-02
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.1, section 1.6
+- **Covered in:** docs/EU-REGULATORY-2026.md section 1.1, section 1.6
 
 ### ID: GOOGLE-PLAY-TARGET-API-35
 
@@ -425,6 +376,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-08-31
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 2.5, references/rules/android.md
+- **Covered in:** docs/PLATFORM-MECHANICS-2026.md section 2.5, references/rules/android.md
 
 ### ID: EU-DATA-ACT-CORE
 
@@ -437,6 +389,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-09-12
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5
 
 ### ID: AU-SOCIAL-MEDIA-MIN-AGE
 
@@ -449,6 +402,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2025-12-10
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md
 
 ### ID: US-TX-ASAA
 
@@ -461,6 +415,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-06-04
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 1, section 2.2, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 1, section 2.2, references/rules/privacy.md
 
 ### ID: US-CA-CPRA
 
@@ -473,6 +428,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-01-01
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md
 
 ### ID: APPLE-AGE-RATING-QUESTIONNAIRE
 
@@ -485,6 +441,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-01-31
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 6, references/rules/metadata.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 6, references/rules/metadata.md
 
 ### ID: APPLE-18-PLUS-BLOCK
 
@@ -497,6 +454,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-02-24
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 1, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 1, references/rules/privacy.md
 
 ### ID: US-FTC-COPPA-AGE-VERIFICATION-POLICY
 
@@ -509,6 +467,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-02-25
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.1, references/guidelines/by-app-type/kids-category-and-families.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.1
 
 ### ID: BR-DIGITAL-ECA
 
@@ -521,6 +480,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-03-17
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md
 
 ### ID: BR-DECRETO-12880-AGE-SIGNALS-2026
 
@@ -533,6 +493,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-03-18
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.3
 
 ### ID: SG-IMDA-ONLINE-SAFETY
 
@@ -545,6 +506,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-04-01
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.7, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.7, references/rules/privacy.md
 
 ### ID: US-COPPA-AMENDED
 
@@ -557,6 +519,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-04-22
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.1, references/guidelines/by-app-type/kids-category-and-families.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.1, references/guidelines/by-app-type/kids-category-and-families.md
 
 ### ID: APPLE-XCODE-26-SDK-REQ
 
@@ -569,6 +532,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-04-28
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 6, docs/PLATFORM-MECHANICS-2026.md section 1.6
+- **Covered in:** docs/EU-REGULATORY-2026.md section 6, docs/PLATFORM-MECHANICS-2026.md section 1.6
 
 ### ID: UK-ICO-STORAGE-ACCESS-GUIDANCE-2026
 
@@ -581,6 +545,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-04-29
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.1
 
 ### ID: US-TAKE-IT-DOWN-ACT-2026
 
@@ -593,6 +558,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-05-19
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.6, references/rules/safety.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.6
 
 ### ID: APPLE-REGION-AGE-RATINGS-AU-VN-2026
 
@@ -605,6 +571,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-06-18
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md sections 3.2 and 3.10
+- **Covered in:** APPLE-2.3-AGE-RATING-2026, docs/GLOBAL-REGULATORY-2026.md section 3.2 and 3.10
 
 ### ID: EU-WITHDRAWAL-BUTTON-DIRECTIVE
 
@@ -617,6 +584,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-06-19
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5, references/rules/payments.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5, references/rules/payments.md
 
 ### ID: UK-DUAA-COMPLAINTS-PROCESS-2026
 
@@ -629,6 +597,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-06-19
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.1
 
 ### ID: SG-OSRAA-COMMENCEMENT-2026
 
@@ -641,6 +610,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-06-29
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.7
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.7
 
 ### ID: APPLE-ADPLA-ATTACHMENT-12-BRAZIL
 
@@ -653,6 +623,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-07-06
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.3
+- **Covered in:** APPLE-ENROLLMENT-VERIFICATION-PENDING, docs/GLOBAL-REGULATORY-2026.md section 3.3
 
 ### ID: CN-AI-COMPANION-MINORS-2026
 
@@ -665,6 +636,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-07-15
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.9, references/guidelines/by-app-type/ai-and-generative-apps.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.9
 
 ### ID: GOOGLE-PLAY-CATALOG-ACCESS-DEFAULT
 
@@ -677,6 +649,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-07-22
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md 2026 policy rounds
+- **Covered in:** GOOGLE-PLAY-APP-REGISTRATION-MISSING
 
 ### ID: EU-AI-ACT-ART-50
 
@@ -689,6 +662,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-02
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.2, references/guidelines/by-app-type/ai-and-generative-apps.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 1.2, references/guidelines/by-app-type/ai-and-generative-apps.md
 
 ### ID: GOOGLE-PLAY-CHARGEBACK-COST-SHIFT
 
@@ -701,6 +675,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-03
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md Payments rows, references/rules/payments.md
+- **Covered in:** GOOGLE-PLAY-CHARGEBACK-LIABILITY
 
 ### ID: EU-E-EVIDENCE-REGULATION
 
@@ -713,6 +688,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-18
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5, references/rules/privacy.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5, references/rules/privacy.md
 
 ### ID: GOOGLE-ANON-CHAT-CHILD-SAFETY-2026
 
@@ -725,6 +701,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-26
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/safety.md
+- **Covered in:** GOOGLE-ANON-CHAT-MINOR-BLOCK
 
 ### ID: GOOGLE-PLAY-BILLING-V8
 
@@ -737,6 +714,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-31
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 2.4, references/rules/payments.md
+- **Covered in:** GOOGLE-PLAY-BILLING-V8-REQUIRED
 
 ### ID: GOOGLE-PLAY-TARGET-API-36
 
@@ -749,6 +727,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-08-31
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 2.5, references/rules/android.md
+- **Covered in:** GOOGLE-TARGET-API
 
 ### ID: APPLE-SOCIAL-MEDIA-DECLARATION-GATE
 
@@ -761,6 +740,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-01
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/APPLE.md Section 2 and the 2026 changes list, references/rules/metadata.md
+- **Covered in:** APPLE-2.3.6-SOCIAL-MEDIA-DECLARATION
 
 ### ID: AU-ADS-CODE-AGE-ASSURANCE-2026
 
@@ -773,6 +753,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-09
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/safety.md
 
 ### ID: APPLE-MIN-DEPLOYMENT-TARGET-IOS13
 
@@ -785,6 +766,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-09
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/APPLE.md, data/rejection-patterns.json APPLE-MIN-DEPLOYMENT-TARGET-IOS13
+- **Covered in:** APPLE-MIN-DEPLOYMENT-TARGET-IOS13
 
 ### ID: EU-CRA-REPORTING
 
@@ -797,6 +779,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-11
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5
 
 ### ID: KR-PIPA-AMENDMENT-2026
 
@@ -809,6 +792,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-11
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.5, references/rules/privacy.md
 
 ### ID: EU-DATA-ACT-DESIGN
 
@@ -821,6 +805,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-12
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5
 
 ### ID: ANDROID-DEVELOPER-VERIFICATION
 
@@ -833,6 +818,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-30
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 2.1, references/rules/android.md
+- **Covered in:** docs/PLATFORM-MECHANICS-2026.md section 2.1, references/rules/android.md
 
 ### ID: GOOGLE-ORG-REGISTRATION-REGULATED-CATEGORIES
 
@@ -845,6 +831,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-30
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md
+- **Covered in:** docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md
 
 ### ID: GOOGLE-PLAY-APP-PACKAGE-REGISTRATION
 
@@ -857,6 +844,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-09-30
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PLATFORM-MECHANICS-2026.md section 2
+- **Covered in:** docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PLATFORM-MECHANICS-2026.md section 2
 
 ### ID: GOOGLE-US-ALT-BILLING-FEE-REPORTING
 
@@ -869,6 +857,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-10-01
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 2.3, docs/GOOGLE-PLAY.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 2.3, docs/GOOGLE-PLAY.md
 
 ### ID: EU-DMA-UNIFIED-TERMS-2026
 
@@ -881,6 +870,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-10-01
 - **Priority:** CRITICAL
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 2.3
+- **Covered in:** docs/EU-REGULATORY-2026.md section 2.3, docs/APPLE.md 2026 changes you must act on
 
 ### ID: APPLE-MULTISEAT-VOLUME-PURCHASING
 
@@ -893,6 +883,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-10-22
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/APPLE.md 2026 changes you must act on
+- **Covered in:** docs/APPLE.md 2026 changes you must act on
 
 ### ID: APPLE-IPHONE-DUO-LAUNCH
 
@@ -905,6 +896,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-10-23
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/PLATFORM-MECHANICS-2026.md section 1.8, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific, docs/GAP-ANALYSIS-2026-09.md open items
+- **Covered in:** docs/PLATFORM-MECHANICS-2026.md section 1.8, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific
 
 ### ID: IN-DPDPA-CONSENT-MANAGERS-2026
 
@@ -917,6 +909,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-11-13
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.6, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.6, references/rules/privacy.md
 
 ### ID: CN-CAC-MINOR-PLATFORM-FILING-2026
 
@@ -929,6 +922,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-11-16
 - **Priority:** LOW
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.9
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.9
 
 ### ID: GOOGLE-JAPAN-PAYMENTS-AUTHORIZATION-2026
 
@@ -941,6 +935,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-12-01
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GOOGLE-PLAY.md 2026 policy rounds
+- **Covered in:** docs/GOOGLE-PLAY.md 2026 policy rounds
 
 ### ID: EU-AI-ACT-MARKING-RETROFIT-2026
 
@@ -953,6 +948,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-12-02
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 1.1, references/guidelines/by-app-type/ai-and-generative-apps.md
 
 ### ID: APPLE-PRICE-EQUALIZATION-2026-12-03
 
@@ -965,6 +961,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-12-03
 - **Priority:** LOW
 - **Affected Repository Sections:** docs/APPLE.md 2026 changes you must act on
+- **Covered in:** docs/APPLE.md 2026 changes you must act on
 
 ### ID: EU-PRODUCT-LIABILITY-SOFTWARE-2026
 
@@ -977,18 +974,20 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-12-09
 - **Priority:** MEDIUM
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 5, references/rules/safety.md
+- **Covered in:** docs/EU-REGULATORY-2026.md section 5
 
 ### ID: AU-CHILDRENS-ONLINE-PRIVACY-CODE-2026
 
 - **Jurisdiction:** Australia
 - **Law:** Children's Online Privacy Code under the Privacy Act 1988 section 26GC, inserted by the Privacy and Other Legislation Amendment Act 2024
-- **Requirement:** The Information Commissioner must develop and register the Code within the period of 24 months beginning on 10 December 2024 (Privacy Act section 26GC(10)), whose last day is 9 December 2026. Once registered it brings binding children's-privacy obligations to social media, relevant electronic services, and designated internet services. Registration and commencement are separate, and the Code's own start date is not yet known.
+- **Requirement:** This entry retains 9 December 2026 as the previously calculated end of the Commissioner's registration window under section 26GC(10). The OAIC records registration on 10 December 2026. Obligations for covered services start on 10 December 2027. See AU-CHILDRENS-ONLINE-PRIVACY-CODE-2027.
 - **Effective Date:** 2026-12-09
 - **Grace Period:** none
 - **Mandatory Date:** 2026-12-09
 - **Enforcement Date:** 2026-12-09
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/guidelines/by-app-type/kids-category-and-families.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.2
 
 ### ID: AU-PRIVACY-ADM-DISCLOSURE-2026
 
@@ -1001,6 +1000,7 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2026-12-10
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.2, references/rules/privacy.md
+- **Covered in:** docs/GLOBAL-REGULATORY-2026.md section 3.2
 
 ### ID: ID-PP-TUNAS-SELF-ASSESSMENT-2026
 
@@ -1065,10 +1065,10 @@ Last compiled: 2026-12-22 15:37:19 UTC
 ### ID: US-CA-AB1043-AGE-SIGNAL-2027
 
 - **Jurisdiction:** California (USA State)
-- **Law:** AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9, as amended by AB 1856 (Ch. 184, Stats. 2026)
-- **Requirement:** As amended by AB 1856 (Ch. 184, Stats. 2026), approved and chaptered 10 September 2026. Operative 1 January 2027. Section 1798.505 is not amended. If an operating system operates on a device and has an account setup feature, the operating system provider requires the account holder to indicate the birth date, age, or both of the primary user for the purpose of providing an age-bracket signal to a covered application store and to a developer, and it provides that signal by a real-time API to a developer or covered application store that has requested it for a particular user (Civil Code section 1798.501(a)). The signal identifies at least which of four brackets the user is in, under 13, 13 to under 16, 16 to under 18, or 18 and over (section 1798.501(a)(2)). A signal is age bracket data about the primary user of a device, sent by a real-time secure API or the operating system to an application (section 1798.500(h)). The definition of user as a child that is the primary user of the device is deleted. A covered application store requests the signal from the operating system provider and provides the signal it receives to a developer on request (section 1798.501(c)). A developer requests a signal for a particular user from the operating system provider or the store when the application is downloaded onto and launched from a device, and an entity subject to the title must not prompt the user to change age information (section 1798.501(d)(1)). A developer that receives a signal is deemed to have actual knowledge of the user's age range across any platform of the application, including a website the developer owns, maintains, or controls where the user may create an account for that platform, and any point of access, including a website the developer owns, maintains, or controls that the user uses to create an account or log in from that device, even if the developer willfully disregards the signal. The developer must not willfully disregard internal clear and convincing information that the age is different. The signal is the primary indicator of age unless that information exists, in which case the developer uses it and is deemed to know that age range. That information includes, but is not limited to, age information shared about the user of a subaccount or a user associated with the account or its settings (section 1798.501(d)(2) and (d)(3)). The developer uses the signal to comply with applicable law, requests no more information than this title requires, and does not share the signal with a third party for a purpose this title does not require (section 1798.501(d)(4)). A person must not request a signal about a particular user from an operating system provider or a covered application store unless this title or another applicable law requires the request (section 1798.501(e)). Operating system provider does not include a person that distributes an operating system or application under a license that permits the recipient to copy, redistribute, and modify the software. Application does not include a component that is not offered to consumers as a stand-alone executable application through a covered application store. Developer means a person that owns an application, or maintains or controls its hosting, in a covered application store. A covered application store does not include a platform that distributes extensions, plug-ins, add-ons, or other software that runs only inside a separate host application (section 1798.500). For a device whose account setup was completed before 1 January 2027, the operating system provider provides an age interface for the primary user before 1 July 2027. A developer of an application last updated on or after 1 January 2026 and downloaded before 1 January 2027, who has not yet requested a signal, requests one from the store or the operating system provider before 1 July 2027 (section 1798.502). A violation is subject to an injunction and a civil penalty of not more than 2,500 dollars per affected child for each negligent violation, or 7,500 dollars per affected child for each intentional violation, recovered only in a civil action by the Attorney General (section 1798.503(a)). A good-faith operating system or covered application store is not liable for an erroneous signal or for a developer's conduct. A good-faith developer is not liable for an erroneous signal or for conduct by an operating system that sent the signal (section 1798.503(b) and (c)). The title does not impose liability from use of a shared device or application by a person who is not the user the signal pertains to (section 1798.504(g)). It does not require a complying developer to request a signal at every log in after the account is created, and it does not prohibit a periodic request after download and launch in order to stay in compliance (section 1798.504(h) and (i)).
+- **Law:** AB 1043, Digital Age Assurance Act, Civil Code Title 1.81.9
+- **Requirement:** Operating systems and app stores collect age at setup and expose an age-bracket signal by API. Developers request and use the signal. Operative 1 January 2027.
 - **Effective Date:** 2027-01-01
-- **Grace Period:** until 30 June 2027 for devices set up, and apps downloaded, before 1 January 2027 (section 1798.502)
+- **Grace Period:** none
 - **Mandatory Date:** 2027-01-01
 - **Enforcement Date:** 2027-01-01
 - **Priority:** CRITICAL
@@ -1553,6 +1553,18 @@ Last compiled: 2026-12-22 15:37:19 UTC
 - **Enforcement Date:** 2027-12-02
 - **Priority:** HIGH
 - **Affected Repository Sections:** docs/EU-REGULATORY-2026.md section 1.5, references/guidelines/by-app-type/ai-and-generative-apps.md
+
+### ID: AU-CHILDRENS-ONLINE-PRIVACY-CODE-2027
+
+- **Jurisdiction:** Australia
+- **Law:** Privacy (Children's Online Privacy) Code 2026 (F2026L01709), sections 2, 7 to 9 and 25
+- **Requirement:** The Code commences on 10 December 2027. Check coverage under Privacy Act section 26GC and Code sections 7 to 9. For covered services likely to be accessed by children, section 25 requires a prominent, age-appropriate version of the privacy policy for children that distinguishes strictly necessary data handling from other uses.
+- **Effective Date:** 2027-12-10
+- **Grace Period:** none
+- **Mandatory Date:** 2027-12-10
+- **Enforcement Date:** 2027-12-10
+- **Priority:** HIGH
+- **Affected Repository Sections:** docs/GLOBAL-REGULATORY-2026.md section 3.2
 
 ### ID: EU-CRA-MAIN
 
