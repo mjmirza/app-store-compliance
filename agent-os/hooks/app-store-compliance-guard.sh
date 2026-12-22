@@ -494,6 +494,8 @@ permission_at() {
 
 # braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
 BRAINTREE_SDK='(^|[^@])braintree'
+# Stripe, StripeSDK or Stripe.apiKey, not a UI word such as Stripes or StripedRow.
+STRIPE_SDK='Stripe([^a-z]|$)'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
@@ -5124,8 +5126,8 @@ I13PY
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
-  if grep_has "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
-    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"
+  if grep_has "$STRIPE_SDK|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
+    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "$STRIPE_SDK|PayPalCheckout|$BRAINTREE_SDK|razorpay"
   fi
   # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
   # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
@@ -7457,8 +7459,8 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
   fi
-  if grep_has "Stripe|PayPal|$BRAINTREE_SDK|razorpay"; then
-    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "Stripe|PayPal|$BRAINTREE_SDK|razorpay"
+  if grep_has "$STRIPE_SDK|PayPal|$BRAINTREE_SDK|razorpay"; then
+    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "$STRIPE_SDK|PayPal|$BRAINTREE_SDK|razorpay"
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.
@@ -8485,6 +8487,16 @@ has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.confi
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
   return 1
 }
+cap_synced_dir() {  # $1 dir. True for the native folder where cap sync writes a copy of the config of the app above it (#2505)
+  local o f
+  case "$1" in
+    */ios/App/App) o="${1%/ios/App/App}" ;;
+    */android/app/src/main/assets) o="${1%/android/app/src/main/assets}" ;;
+    *) return 1 ;;
+  esac
+  for f in "$o"/capacitor.config.*; do [ -e "$f" ] && return 0; done
+  return 1
+}
 rn_dependency() {  # $1 package.json. react-native or expo under "dependencies", never a dev or peer dependency (issue #655)
   tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | grep -E '"(react-native|expo)"[[:space:]]*:' >/dev/null
 }
@@ -8566,6 +8578,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
+          */capacitor.config.json) cap_synced_dir "$d" && continue ;;
           */package.json) { [ -d "$d/ios" ] || [ -d "$d/android" ]; } && rn_dependency "$m" && ! is_library "$d" || continue ;;  # issue #655
         esac
         printf '%s\n' "$d"

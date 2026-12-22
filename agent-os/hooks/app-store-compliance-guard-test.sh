@@ -1654,6 +1654,16 @@ rm -rf "$D"
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
+# A striped background or table row is not the Stripe SDK.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/android/app/src/main/java/t"; printf 'package t;\nimport t.background.StripesBackground;\n' > "$D/android/app/src/main/java/t/Queue.java"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "A StripesBackground class is not the Stripe SDK" || ok "A StripesBackground class is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios List.swift 'import SwiftUI' 'struct StripedRow: View { var body: some View { Text("row") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A StripedRow view is not the Stripe SDK" || ok "A StripedRow view is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios Pay.swift 'import StripePaymentSheet' 'let s = StripeAPI.defaultPublishableKey')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "StripePaymentSheet still fires external payment" || bad "StripePaymentSheet still fires external payment"
+rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
 D="$(mktemp -d)"
@@ -11163,6 +11173,39 @@ ad_case fire a.js 'await supabase.auth.signInWithPassword({ email, password })'
 ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
 ad_case fire a.js 'await signUp(email, password)'
 ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
+
+# ===== #2505 cap sync copies capacitor.config.json into the native projects. The copy is no second app =====
+mk_cap_synced() {  # a Capacitor app after cap sync, with the privacy manifest in its iOS app target
+  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App.xcodeproj" "$d/ios/App/App/public" "$d/ios/App/Shared" "$d/android/app/src/main/assets/public"
+  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
+  printf 'export default { appId: "a.b", webDir: "dist" };\n' > "$d/capacitor.config.ts"
+  printf '// project\n' > "$d/ios/App/App.xcodeproj/project.pbxproj"
+  printf '%s' "$PLIST_EMPTY" > "$d/ios/App/App/Info.plist"; printf '%s' "$PLIST_EMPTY" > "$d/ios/App/App/PrivacyInfo.xcprivacy"
+  printf 'let launched = UserDefaults.standard.bool(forKey: "launched")\n' > "$d/ios/App/Shared/Store.swift"
+  printf 'android { namespace "a.b" }\n' > "$d/android/app/build.gradle"
+  printf '<manifest></manifest>' > "$d/android/app/src/main/AndroidManifest.xml"
+  echo "$d"
+}
+CAP_COPY='{"appId":"a.b","webDir":"dist"}'
+D="$(mk_cap_synced)"; printf '%s' "$CAP_COPY" > "$D/ios/App/App/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '^Platforms\. iOS=1 Android=1' <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ! grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' <<<"$OUT" && ok "2505-1 the synced iOS config is no second app and the manifest beside it counts" || bad "2505-1 the synced iOS config is no second app and the manifest beside it counts (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+rm -f "$D/ios/App/App/PrivacyInfo.xcprivacy"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2505-2 a synced app with no privacy manifest still fires" || bad "2505-2 a synced app with no privacy manifest still fires (rc=$RC)"
+rm -rf "$D"
+D="$(mk_cap_synced)"; printf '%s' "$CAP_COPY" > "$D/android/app/src/main/assets/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '^Platforms\. iOS=1 Android=1' <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ok "2505-3 the synced Android config is no second app" || bad "2505-3 the synced Android config is no second app (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+# A second Capacitor app below the root is still its own app, and its synced copy adds no third one.
+mkdir -p "$D/apps/two/ios/App/App"; printf '%s' "$CAP_COPY" | tee "$D/apps/two/capacitor.config.json" > "$D/apps/two/ios/App/App/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q "^App\. $D/apps/two$" <<<"$OUT" && ok "2505-4 a nested Capacitor app is still scanned on its own" || bad "2505-4 a nested Capacitor app is still scanned on its own (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+# With no config in the folder above, the config in the native folder is the only one, so it still marks an app.
+rm -f "$D/apps/two/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "^App\. $D/apps/two/ios/App/App$" <<<"$OUT" && ok "2505-5 a config with no Capacitor app above it still marks an app" || bad "2505-5 a config with no Capacitor app above it still marks an app (rc=$RC)"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
