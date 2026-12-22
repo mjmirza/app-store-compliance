@@ -1654,6 +1654,16 @@ rm -rf "$D"
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
+# A striped background or table row is not the Stripe SDK.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/android/app/src/main/java/t"; printf 'package t;\nimport t.background.StripesBackground;\n' > "$D/android/app/src/main/java/t/Queue.java"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "A StripesBackground class is not the Stripe SDK" || ok "A StripesBackground class is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios List.swift 'import SwiftUI' 'struct StripedRow: View { var body: some View { Text("row") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A StripedRow view is not the Stripe SDK" || ok "A StripedRow view is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios Pay.swift 'import StripePaymentSheet' 'let s = StripeAPI.defaultPublishableKey')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "StripePaymentSheet still fires external payment" || bad "StripePaymentSheet still fires external payment"
+rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
 D="$(mktemp -d)"
