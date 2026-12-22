@@ -7794,7 +7794,7 @@ export default { define: { __BACKEND__: JSON.stringify(backend) } };"
   js_at "js-265 a double-quoted Vite server and preview host stays silent" 0 vite.config.js 'export default { server: { host: "127.0.0.1", cors: { origin: ["http://localhost:5173"] } }, preview: { host: "localhost" } };'
   js_at "js-266 a double-quoted proxy target under a defineConfig server stays silent" 0 vite.config.ts 'export default defineConfig({ server: { proxy: { "/api": "http://localhost:3000" } } });'
   js_at "js-267 a double-quoted server block in a config function body stays silent" 0 vite.config.ts 'export default defineConfig(({ mode }) => { return { server: { host: "localhost" } }; });'
-  js_at "js-268 a double-quoted webpack devServer host stays silent" 0 webpack.config.js 'module.exports = { devServer: { host: "localhost", port: 8080 } };'
+  js_at "js-268 a double-quoted webpack devServer host still fires, as on main" webpack.config.js:1 webpack.config.js 'module.exports = { devServer: { host: "localhost", port: 8080 } };'
   js_at "js-269 a double-quoted localhost beside the server block still fires" vite.config.ts:1 vite.config.ts 'export default defineConfig({ server: { host: "localhost" }, base: "http://localhost:8080/" });'
   js_at "js-270 a server key inside define still fires" vite.config.ts:1 vite.config.ts 'export default { define: { server: JSON.stringify("http://localhost:8080") } };'
   js_at "js-271 a server key in an object that is not the config still fires" vite.config.ts:1 vite.config.ts 'const hosts = { server: "http://localhost:8080" }; export default { define: { H: JSON.stringify(hosts) } };'

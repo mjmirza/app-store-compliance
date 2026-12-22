@@ -1831,9 +1831,9 @@ function devAliases(ast) {
   REQUIRE_BOUND = (count.get("require") || 0) > 0; DEFINE_BOUND = (count.get("define") || 0) > 0; INCLUDES_DEFINED = incl; REGEXP_BOUND = (count.get("RegExp") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
-// Dev server options in a build config (Vite server and preview, webpack devServer) never reach the release build (#2505).
+// The server and preview options of a Vite config configure the dev server and never reach the release build (#2505).
 // Only a key written directly on the config object counts. A define value or a helper object keeps the grep.
-const DEV_SERVER_KEYS = new Set(["server", "preview", "devServer"]);
+const DEV_SERVER_KEYS = new Set(["server", "preview"]);
 const keyName = (p) => !p.computed && p.key && (p.key.type === "Identifier" ? p.key.name : p.key.type === "StringLiteral" ? p.key.value : null);
 const kids = (node) => {
   const out = [];
@@ -1888,7 +1888,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (CFG.has(f)) {
     let cfg = null;
     try { cfg = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, plugins: plugins }); } catch (e) { cfg = null; }
-    out.push(f + (cfg && devServerOnly(cfg.program, false, configRoots(cfg.program)) ? "\t-\t-" : "\t?"));
+    out.push(f + (cfg && /(^|[/])vite[.]config[.][^/]*$/.test(f) && devServerOnly(cfg.program, false, configRoots(cfg.program)) ? "\t-\t-" : "\t?"));
     continue;
   }
   let ast;
