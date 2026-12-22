@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `APPLE-2.1-STAGING-BACKEND` no longer fires on a Swift `"localhost"` that is only compared with `==` or `!=`, or that is the `??` fallback of the `domainName:` greeting in a Swift-SMTP initializer with its own `hostname:` (#2498). An assigned host, a URL, the SMTP `hostname:`, a fallback in any other call, and a second host on the same line still fire. A comparison with `127.0.0.1` still fires too. A Swift file is now read as it is when the pass that blanks debug blocks fails, so a failure can no longer hide a host.
+- `APPLE-2.1-STAGING-BACKEND` no longer fires on a Swift `"localhost"` that is only compared with `==` or `!=`, or that is the `??` fallback of the `domainName:` greeting in a Swift-SMTP initializer with its own `hostname:`, written on one line with the label (#2498). An assigned host, also through a custom operator such as `<==`, a URL, the SMTP `hostname:`, a fallback in any other call, and a second host on the same line still fire. A comparison with `127.0.0.1` still fires too. When the pass that blanks `#if DEBUG` blocks fails, the file is read with those blocks in place, so a failure can report a debug host but can no longer hide a real one.
 
 ## 2.5.7 (2026-12-03)
 

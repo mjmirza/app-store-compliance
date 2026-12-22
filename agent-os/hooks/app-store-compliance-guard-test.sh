@@ -7619,6 +7619,18 @@ SMTP(hostname: configuration.host,
 */
 let domainName: String = overrideHost ?? "localhost"'
 cmt_case "2498-14 a host after an inline example still fires" 1 '/* SMTP(hostname: host, domainName: name */ let endpoint = overrideHost ?? "localhost"'
+# A longer operator can assign, so only == and != count as a comparison.
+cmt_case "2498-22 a custom operator that ends in == still fires" 1 'config.host <== "localhost"'
+cmt_case "2498-23 a custom operator that starts with == still fires" 1 'let r = "localhost" ==> config.host'
+cmt_case "2498-24 an unspaced comparison stays silent" 0 'let local = host=="localhost" || "localhost"!=other'
+cmt_case "2498-25 a host in another type named like SMTP still fires" 1 'let smtp = MySMTP(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-26 the hostname of one SMTP does not excuse the next one" 1 'let a = SMTP(hostname: configuration.host); let b = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-27 a fallback of a whole nested argument still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name) ?? "localhost")'
+cmt_case "2498-28 a host at the end of a line inside a closure still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: { let endpoint = override ?? "localhost"
+ return greeting(endpoint) }())'
+cmt_case "2498-29 SMTP.init is the same initializer" 0 'let smtp = SMTP.init(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-30 a greeting in a file with CRLF line ends stays silent" 0 "$(printf 'let smtp = SMTP(\r\n    hostname: configuration.host,\r\n    domainName: name ?? "localhost"\r\n)\r')"
+cmt_case "2498-31 a generated line over 16384 characters keeps the plain scan" 1 "let pad = \"$(printf '%016400d' 0)\"; let local = host == \"localhost\""
 # Every condition on the SMTP greeting has a case that fires without it.
 cmt_case "2498-15 a domainName fallback with no hostname still fires" 1 'let smtp = SMTP(domainName: name ?? "localhost")'
 cmt_case "2498-16 a plain localhost domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: "localhost")'

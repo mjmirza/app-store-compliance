@@ -2250,7 +2250,7 @@ release_string_has() {
     case "$f" in
       *.swift)
         devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
-          # Only the bare operand is a comparison. Keep other strings on the same line.
+          # Only the bare operand of == or != is a comparison, never of a longer operator such as <==.
           # Swift-SMTP connects to hostname. Its domainName fallback identifies the client.
           # Keep greeting local to the argument line. An unfinished example in a comment
           # must never suppress an unrelated host fallback on a later line.
@@ -2268,8 +2268,8 @@ release_string_has() {
               else if (smtp == 1 && t == ",") greeting=0
               else if (smtp == 1 && t ~ /^hostname[ \t]*:$/) host=1
               else if (smtp == 1 && host && pre ~ /^[ \t]*$/ && t ~ /^domainName[ \t]*:$/) greeting=1
-              if (t == "\"localhost\"" && (pre ~ /[!=]=[ \t]*$/ || s ~ /^[ \t]*[!=]=/ ||
-                  (smtp == 1 && greeting && pre ~ /[?][?][ \t]*$/ && s ~ /^[ \t]*([,)]|$)/))) t="\"\""
+              if (t == "\"localhost\"" && (pre ~ /(^|[^-+*\/%<>=!&|^~?.])[!=]=[ \t]*$/ || s ~ /^[ \t]*[!=]=([^-+*\/%<>=!&|^~?.]|$)/ ||
+                  (smtp == 1 && greeting && pre ~ /[?][?][ \t]*$/ && s ~ /^[ \t\r]*([,)]|$)/))) t="\"\""
               out=out pre t
             }
             return out s
