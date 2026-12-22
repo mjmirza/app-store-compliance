@@ -210,6 +210,22 @@ class TestDeadlineDayBoundary(unittest.TestCase):
         self.assertIn("### ID: DUE-YESTERDAY-ACT", history)
         self.assertEqual(history.count("**Covered in:** docs/APPLE.md"), 1)
 
+    def test_no_overdue_heading_without_a_past_date(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._db(tmp)
+            with open(path) as f:
+                db = json.load(f)
+            for keep in ("Due Today Act", "Due Tomorrow Act"):
+                rows = [r for r in db["deadlines"] if r["law"] == keep]
+                with open(path, "w") as f:
+                    json.dump({"deadlines": rows}, f)
+                out_md = os.path.join(tmp, "timeline.md")
+                result = self._run("generate-timeline.py", {"DEADLINES_FILE": path, "TIMELINE_OUTPUT_FILE": out_md})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with open(out_md) as f:
+                    self.assertNotIn("### Active / Overdue Deadlines", f.read(), keep)
+
     def test_covered_heading_without_approaching_and_blank_absorbed_into(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
