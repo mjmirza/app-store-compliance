@@ -667,10 +667,14 @@ for first in ("C:/Windows/System32/bash.exe", "C:/Users/a/AppData/Local/Microsof
 got = ih.bash_executable(name="nt", which=lambda n: win("D:/Win/System32/bash.exe"), isfile=git, environ=dict(env, SystemRoot=win("D:/Win")))
 assert norm(got) == GIT, got
 
-# Any other bash first in PATH is left alone, as on main, also in a folder that only shares the name.
+# Any other bash first in PATH is used by its full path, also in a folder that only shares the name (#2502).
 for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe", "C:/repo/digital-tools/bash.exe", "C:/portable/System32/bash.exe", "C:/tools/WindowsApps/bash.exe"):
     got = ih.bash_executable(name="nt", which=lambda n, f=first: win(f), isfile=git, environ=env)
-    assert got == "bash", (first, got)
+    assert norm(got) == norm(first), (first, got)
+
+# A bash.cmd that a lookup finds is no bash.exe, so it is never named.
+got = ih.bash_executable(name="nt", which=lambda n: win("C:/repo/bash.CMD"), isfile=git, environ=env)
+assert got == "bash", got
 
 # The WSL launcher and no Git Bash installed: unchanged.
 got = ih.bash_executable(name="nt", which=lambda n: win("C:/Windows/System32/bash.exe"), isfile=lambda p: False, environ=env)
@@ -821,14 +825,14 @@ assert norm(got) == norm(GIT), got
 GITUSR = "C:/Program Files/Git/usr/bin/bash.exe"
 GITCMD = "C:/Program Files/Git/cmd/git.exe"
 got = pick(GIT, [GIT, GITUSR, GITCMD, MSYS], ["C:/Program Files/Git/bin"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/msys64/usr/bin")))
-assert got == "bash", got
+assert norm(got) == norm(GIT), got
 # Portable or custom Git Bash is known by its install shape, not its folder name.
 OTHER = "C:/other/bin/bash.exe"
 penv = dict(env, PATH=win("C:/PortableGit/bin;C:/other/bin"))
 got = pick("C:/PortableGit/bin/bash.exe", ["C:/PortableGit/bin/bash.exe", "C:/PortableGit/usr/bin/bash.exe", "C:/PortableGit/mingw64/bin/git.exe", OTHER], ["C:/PortableGit/bin"], penv)
-assert got == "bash", got
+assert norm(got) == norm("C:/PortableGit/bin/bash.exe"), got
 got = pick("C:/tools/MyGit/usr/bin/bash.exe", ["C:/tools/MyGit/usr/bin/bash.exe", "C:/tools/MyGit/mingw64/bin/git.exe", "C:/tools/MyGit/cmd/git.exe", OTHER], ["C:/tools/MyGit/usr/bin"], penv)
-assert got == "bash", got
+assert norm(got) == norm("C:/tools/MyGit/usr/bin/bash.exe"), got
 # A bin folder without that shape is still a project copy.
 got = pick("C:/repo/bin/bash.exe", ["C:/repo/bin/bash.exe", OTHER], ["C:/repo/bin"], dict(env, PATH=win("C:/repo/bin;C:/other/bin")))
 assert norm(got) == norm(OTHER), got
@@ -844,13 +848,13 @@ assert norm(got) == norm(TRUSTED), got
 # A Git Bash on a UNC share keeps its two leading slashes, so its markers are found.
 UNC = "/" + "/server/share/PortableGit"
 got = pick(UNC + "/bin/bash.exe", [UNC + "/bin/bash.exe", UNC + "/usr/bin/bash.exe", UNC + "/mingw64/bin/git.exe", OTHER], [UNC + "/bin"], dict(env, PATH=win(UNC + "/bin;C:/other/bin")))
-assert got == "bash", got
+assert norm(got) == norm(UNC + "/bin/bash.exe"), got
 # Only the PATH entry that holds the project copy is skipped, never the Git Bash one.
 got = pick(GIT, [GIT, GITUSR, GITCMD, REPO, OTHER], ["C:/Program Files/Git/bin", "C:/repo"], dict(env, PATH=win("C:/Program Files/Git/bin;C:/other/bin")))
 assert norm(got) == norm(GIT), got
-# Controls. No bash in the current folder keeps plain bash, as before.
-assert pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"]) == "bash"
-assert pick(GIT, [GIT], ["C:/repo"]) == "bash"
+# Controls. No bash in the current folder uses the PATH bash by its full path.
+assert norm(pick(MSYS, [MSYS, LAUNCHER], ["C:/repo"])) == norm(MSYS)
+assert norm(pick(GIT, [GIT], ["C:/repo"])) == norm(GIT)
 # The launcher first and no project bash still means Git Bash, as in #2445.
 got = pick(LAUNCHER, [LAUNCHER, GIT], ["C:/repo"], dict(env, PATH=win("C:/Windows/System32")))
 assert norm(got) == norm(GIT), got
