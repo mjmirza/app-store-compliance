@@ -510,8 +510,8 @@ CAP_COOKIE_PY='import re, sys
 with open(sys.argv[1], encoding="utf-8", errors="surrogateescape", newline="") as fh:
     s = fh.read()
 pat = re.compile(sys.argv[2])
-# Each method with a text it always holds and the number of matches in it.
-METHODS = (("getCookies", "CAP_COOKIE", 1), ("setCookie", "path=", 2), ("deleteCookie", "=; Max-Age=0", 1), ("clearCookies", "=;expires=", 2), ("clearAllCookies", ".clearCookies()", 0))
+# Each method with a pattern it always holds and the number of matches in it.
+METHODS = (("getCookies", "CAP_COOKIE", 1), ("setCookie", r"document\.cookie\s*=\s*`\$\{[\w$]+\}=\$\{", 2), ("deleteCookie", r"document\.cookie\s*=\s*`\$\{[\w$]+\.key\}=; Max-Age=0`", 1), ("clearCookies", r"document\.cookie\s*=\s*[\w$]+\.replace\(/\^ \+/,\s*[^)]*\)\.replace\(/=\.\*/,\s*`=;expires=", 2), ("clearAllCookies", r"\.clearCookies\(\)", 0))
 SKIP = re.compile(r"\x22(?:\\.|[^\x22\\\n])*\x22|\x27(?:\\.|[^\x27\\\n])*\x27|//[^\n]*|/\*.*?\*/|(?<=\()/(?:\\.|[^/\\\n])+/", re.S)
 
 def close(i):  # the index after the brace that closes the one before i. An open quote or a slash that is no comment or (/regex/ gives up
@@ -546,7 +546,7 @@ def plugin_end(i):  # the end of the five methods that start at i, or None
         if not m:
             return None
         start, i = i, close(m.end())
-        if mark not in s[start:i] or len(pat.findall(s, start, i)) != hits:
+        if not re.search(mark, s[start:i]) or len(pat.findall(s, start, i)) != hits:
             return None
     return i if re.compile(r"\s*\}").match(s, i) else None
 
@@ -559,10 +559,12 @@ for m in re.finditer(r"(?:async\s+)?getCookies\s*\(", s):
             end = None
         if end:
             cuts.append((m.start(), end))
+        else:
+            break
 for a, b in cuts:
     s = s[:a] + re.sub(r"[^\n]", " ", s[a:b]) + s[b:]
 m = pat.search(s)
-print(s.count("\n", 0, m.start()) + 1 if m else "")'
+print(s.count("\n", 0, m.start()) + 1 if m else "-")'
 web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and the framework code of a synced web build aside
   local f n root
   grep_has "$1" || return 0
@@ -571,8 +573,10 @@ web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and t
     n=""
     case "$root/${f#"${DIR%/}"/}" in
       */ios/App/App/public/*|*/android/app/src/main/assets/public/*)
-        # No python3 or an unreadable file gives the plain result below.
-        if n="$(python3 -I -c "$CAP_COOKIE_PY" "$f" "$1" </dev/null 2>/dev/null)"; then [ -n "$n" ] || continue; else n=""; fi ;;
+        # "-" says nothing is left. No python3, an unreadable file or any other answer gives the plain result below.
+        if n="$(python3 -I -c "$CAP_COOKIE_PY" "$f" "$1" </dev/null 2>/dev/null)"; then :; else n=""; fi
+        [ "$n" = - ] && continue
+        case "$n" in *[!0-9]*) n="" ;; esac ;;
     esac
     [ -n "$n" ] || n="$(grep -En -m1 -e "$1" "$f" 2>/dev/null | cut -d: -f1)"
     printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
@@ -1923,8 +1927,8 @@ const devServerOnly = (code, plugins) => {
     const left = code.split("");
     for (const p of cut.concat(ast.comments)) for (let i = p.start; i < p.end; i++) if (left[i] !== "\n") left[i] = " ";
     const rest = left.join("");
-    // Any other mention keeps the grep, whatever its quotes. So does a .server or ["server"] read, which can carry the value into the build.
-    return !re.test(rest) && !/[.]\s*(server|preview)\b|\[\s*[\x22\x27`](server|preview)[\x22\x27`]/.test(rest);
+    // Any other mention keeps the grep, whatever its quotes. So does a second server, preview or module.exports, which can carry the value into the build.
+    return !re.test(rest) && !/\b(server|preview)\b/.test(rest) && rest.split("module.exports").length < 3;
   } catch (e) { return false; }
 };
 const out = [];

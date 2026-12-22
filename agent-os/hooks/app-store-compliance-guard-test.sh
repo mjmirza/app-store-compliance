@@ -7826,6 +7826,12 @@ export default { server: { host: "localhost" }, define: { API: JSON.stringify("h
   sh_at src/z.ts:1 && ok "js-291 a very deep Vite config never hides a host in another file" || bad "js-291 a very deep Vite config never hides a host in another file"
   js_at "js-292 a server host read back with brackets fires" vite.config.js:1 vite.config.js 'module.exports = { server: { host: "localhost" } }; const c = module.exports; c.define = { A: JSON.stringify(c["server"].host) };'
   js_at "js-293 a preview host read back with single-quoted brackets fires" vite.config.js:1 vite.config.js "module.exports = { preview: { host: \"localhost\" } }; const c = module.exports; c.define = { A: JSON.stringify(c['preview'].host) };"
+  VC='export default { server: { proxy: { "/api": "https://staging.acme.io" } }, plugins: [{ name: "x", '
+  js_at "js-294 a proxy host a plugin takes from the config by destructuring fires" vite.config.ts:1 vite.config.ts "$VC"'config({ server }) { return { define: { API: JSON.stringify(server.proxy["/api"]) } }; } }] };'
+  VC='module.exports = { server: { host: "https://staging.acme.io" } }; '
+  js_at "js-295 a server host destructured from module.exports fires" vite.config.js:1 vite.config.js "$VC"'const { server: s } = module.exports; module.exports.define = { A: JSON.stringify(s.host) };'
+  js_at "js-296 module.exports written out as a whole fires" vite.config.js:1 vite.config.js "$VC"'module.exports.define = { A: JSON.stringify(Object.values(module.exports)) };'
+  js_at "js-297 a Vite config that does not parse fires" vite.config.js:1 vite.config.js 'export default { server: { host: "localhost" } ; };'
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
   js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -10197,6 +10203,17 @@ D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\nexit 1\n' > "$D
 OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
 grep -qF "file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-19 without a working python3 the file counts in full" || bad "2506-19 without a working python3 the file counts in full"
 rm -rf "$D" "$D.bin"
+for CAP_OUT in ':' 'echo hello'; do
+  D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\n%s\n' "$CAP_OUT" > "$D.bin/python3"; chmod +x "$D.bin/python3"
+  OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
+  grep -qxF "      file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-20 a python3 that runs only [$CAP_OUT] counts the file in full" || bad "2506-20 a python3 that runs only [$CAP_OUT] counts the file in full"
+  rm -rf "$D" "$D.bin"
+done
+cap_web_at "2506-21 a deleteCookie that writes its own cookie name fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET${CAP_DEL/\`\$\{e.key\}=; Max-Age=0\`/\"_track=\"+u()+\"=; Max-Age=0; path=/\"}$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-22 a setCookie that writes its own cookie name fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET${CAP_SET/document.cookie=\`\$\{t\}=/document.cookie=\`_fbp_\$\{t\}=}$CAP_DEL$CAP_CLEAR$CAP_ALL")")"
+# Each unclosed class once cost a read to the end of the file, minutes for this one.
+SECONDS=0; cap_web_at "2506-23 a file of unclosed classes still fires" "$CAP_JS:1" "$(mk_cap_web "$(awk 'BEGIN { for (i = 0; i < 12000; i++) printf "class A{getCookies(){"; print "document.cookie=1" }')")"
+[ "$SECONDS" -lt 120 ] && ok "2506-24 a file of unclosed classes does not stall the scan" || bad "2506-24 a file of unclosed classes does not stall the scan ($SECONDS s)"
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
