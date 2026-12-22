@@ -1824,13 +1824,36 @@ function devAliases(ast) {
   REQUIRE_BOUND = (count.get("require") || 0) > 0; DEFINE_BOUND = (count.get("define") || 0) > 0; INCLUDES_DEFINED = incl; REGEXP_BOUND = (count.get("RegExp") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
+// Dev server options in a build config (Vite server and preview, webpack devServer) never reach the release build (#2505).
+const DEV_SERVER_KEYS = new Set(["server", "preview", "devServer"]);
+const keyName = (p) => !p.computed && p.key && (p.key.type === "Identifier" ? p.key.name : p.key.type === "StringLiteral" ? p.key.value : null);
+// True when every matching string in the config sits under a dev server key. Anything else keeps the grep.
+const devServerOnly = (node, inDev) => {
+  if (!node || typeof node.type !== "string") return true;
+  if (node.type === "StringLiteral" && re.test(node.value)) return inDev;
+  if (node.type === "TemplateLiteral" && re.test(node.quasis.map((q) => q.value.raw).join(""))) return inDev;
+  const dev = inDev || ((node.type === "ObjectProperty" || node.type === "ObjectMethod") && DEV_SERVER_KEYS.has(keyName(node)));
+  for (const k of Object.keys(node)) {
+    if (k === "loc" || k === "leadingComments" || k === "trailingComments" || k === "innerComments") continue;
+    const v = node[k];
+    if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === "string" && !devServerOnly(c, dev)) return false; }
+    else if (v && typeof v.type === "string" && !devServerOnly(v, dev)) return false;
+  }
+  return true;
+};
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
   let code;
-  try { if (CFG.has(f) || fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
   const ts = /\.(ts|tsx|mts|cts)$/.test(f);
   const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+  if (CFG.has(f)) {
+    let cfg = null;
+    try { cfg = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, plugins: plugins }); } catch (e) { cfg = null; }
+    out.push(f + (cfg && devServerOnly(cfg.program, false) ? "\t-\t-" : "\t?"));
+    continue;
+  }
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
@@ -8485,6 +8508,16 @@ has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.confi
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
   return 1
 }
+cap_sync_copy() {  # $1 a capacitor.config.* path. 0 when it is the copy cap sync writes under a Capacitor root's native folder (#2505)
+  local r f
+  case "$1" in
+    */ios/App/App/capacitor.config.json) r="${1%/ios/App/App/capacitor.config.json}" ;;
+    */android/app/src/main/assets/capacitor.config.json) r="${1%/android/app/src/main/assets/capacitor.config.json}" ;;
+    *) return 1 ;;
+  esac
+  for f in "$r"/capacitor.config.*; do [ -e "$f" ] && return 0; done
+  return 1
+}
 rn_dependency() {  # $1 package.json. react-native or expo under "dependencies", never a dev or peer dependency (issue #655)
   tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | grep -E '"(react-native|expo)"[[:space:]]*:' >/dev/null
 }
@@ -8564,6 +8597,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
+          */capacitor.config.*) cap_sync_copy "$m" && continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
           */package.json) { [ -d "$d/ios" ] || [ -d "$d/android" ]; } && rn_dependency "$m" && ! is_library "$d" || continue ;;  # issue #655
