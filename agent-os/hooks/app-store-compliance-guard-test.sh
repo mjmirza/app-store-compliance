@@ -4211,7 +4211,7 @@ D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"; printf 'let api = "
 # Either file can be listed first, so each one is waived in turn and the other must fire.
 for WV_F in Net:Zed Zed:Net; do
   printf '%s\n' "$WV_ID | App/${WV_F%:*}.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  grep -A1 "\[CRITICAL\] $WV_ID " <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && [ "$RC" -eq 2 ] && ok "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift" || bad "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift (rc=$RC)"
+  grep -q "file\. App/${WV_F#*:}.swift:1" <<<"$(grep -A1 "\[CRITICAL\] $WV_ID " <<<"$OUT")" && [ "$RC" -eq 2 ] && ok "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift" || bad "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift (rc=$RC)"
 done
 printf '%s\n' "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"
 printf '%s\n' "$WV_ID | App/Zed.swift | $WV_SOON | $WV_WHY" >> "$D/compliance-waivers.txt"
@@ -4224,7 +4224,7 @@ grep -q '\[WAIVED\]   APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && grep -q "\[CRI
 printf 'import Stripe\n' > "$D/App/Tip.swift"
 for WV_F in Pay:Tip Tip:Pay; do
   printf '%s\n' "APPLE-3.1.1-EXTERNAL-PAYMENT | App/${WV_F%:*}.swift | $WV_SOON | sells physical goods only" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 '\[CRITICAL\] APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && ok "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift" || bad "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift"
+  grep -q "file\. App/${WV_F#*:}.swift:1" <<<"$(grep -A1 '\[CRITICAL\] APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT")" && ok "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift" || bad "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift"
 done
 rm -rf "$D"
 D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"
@@ -4236,7 +4236,7 @@ rm -rf "$D"
 # A waiver never hides the same rule in another file. wv_line writes one waiver, wv_scan runs the guard on $D.
 wv_line() { printf '%s | %s | %s | %s\n' "$1" "$2" "${3:-$WV_SOON}" "${4:-$WV_WHY}"; }
 wv_scan() { OUT="$("$@" bash "$GUARD" "$D" 2>&1)"; RC=$?; }
-wv_block() { grep -A1 "\[CRITICAL\] $1 " <<<"$OUT" | grep -qF "file. $2" && [ "$RC" -eq 2 ]; }  # the critical $1 names file $2
+wv_block() { grep -qF "file. $2" <<<"$(grep -A1 "\[CRITICAL\] $1 " <<<"$OUT")" && [ "$RC" -eq 2 ]; }  # the critical $1 names file $2
 wv_host() { mkdir -p "$D/$(dirname "$1")"; printf 'let api = "https://staging.acme.io"\n' > "$D/$1"; }
 D="$(wv_app '')"; wv_host App/Zed.swift
 for WV_F in Net:Zed Zed:Net; do
@@ -4281,7 +4281,7 @@ for WV_F in app:lib lib:app app:app; do
   for WV_G in $WV_PERMS; do wv_line "$WV_G" "${WV_F%:*}/src/main/AndroidManifest.xml"; [ "$WV_F" != app:app ] || wv_line "$WV_G" lib/src/main/AndroidManifest.xml; done > "$D/compliance-waivers.txt"; wv_scan env
   for WV_G in $WV_PERMS; do
     if [ "$WV_F" = app:app ]; then grep -q "\[WAIVED\]   $WV_G " <<<"$OUT" && ! grep -qE "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT"
-    else grep -A1 -E "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT" | grep -q "file\. ${WV_F#*:}/src/main/AndroidManifest.xml:"; fi \
+    else grep -q "file\. ${WV_F#*:}/src/main/AndroidManifest.xml:" <<<"$(grep -A1 -E "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT")"; fi \
       && ok "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}" || bad "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}"
   done
 done
@@ -4311,7 +4311,7 @@ printf "include ':app'\n" > "$D/android/settings.gradle"
 for WV_F in android/app androidRelease; do printf "plugins { id 'com.android.application' }\n" > "$D/$WV_F/build.gradle"; printf '<manifest package="a.b"/>' > "$D/$WV_F/src/main/AndroidManifest.xml"; done
 printf 'val api = "https://staging.acme.io"\n' > "$D/androidRelease/Api.kt"
 wv_line "$WV_ID" androidRelease/Api.kt > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && grep -A1 "\[WAIVED\]   $WV_ID " <<<"$OUT" | grep -q 'file. androidRelease/Api.kt:1' && ok "2503-34 a waived finding of the pooled pass is listed" || bad "2503-34 a waived finding of the pooled pass is listed (rc=$RC)"
+[ "$RC" -eq 0 ] && grep -q 'file. androidRelease/Api.kt:1' <<<"$(grep -A1 "\[WAIVED\]   $WV_ID " <<<"$OUT")" && ok "2503-34 a waived finding of the pooled pass is listed" || bad "2503-34 a waived finding of the pooled pass is listed (rc=$RC)"
 wv_host ios/Net.swift; wv_line "$WV_ID" ios/Net.swift > "$D/compliance-waivers.txt"; wv_scan env
 wv_block "$WV_ID" androidRelease/Api.kt:1 && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 1 ] && ok "2503-35 a waiver in the root never hides a hit only the pooled pass finds" || bad "2503-35 a waiver in the root never hides a hit only the pooled pass finds (rc=$RC)"
 wv_line "$WV_ID" androidRelease/Api.kt >> "$D/compliance-waivers.txt"; wv_scan env
