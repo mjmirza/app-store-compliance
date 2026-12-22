@@ -70,6 +70,7 @@ Run the guard against the project root. Use the copy the install put in your too
 | Claude Code | `~/.claude/hooks/app-store-compliance-guard.sh` |
 | Codex CLI | `~/.codex/hooks/app-store-compliance-guard.sh` |
 | Gemini CLI | `~/.gemini/hooks/app-store-compliance-guard.sh` |
+| Google Antigravity | `~/.gemini/config/hooks/app-store-compliance-guard.sh` |
 | OpenCode | `~/.config/opencode/hooks/app-store-compliance-guard.sh` |
 | Cursor | `~/.cursor/hooks/app-store-compliance-guard.sh` |
 | Copilot CLI | `~/.copilot/hooks/app-store-compliance-guard.sh`, or under `$COPILOT_HOME` when set |
