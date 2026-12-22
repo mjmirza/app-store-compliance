@@ -7619,6 +7619,18 @@ SMTP(hostname: configuration.host,
 */
 let domainName: String = overrideHost ?? "localhost"'
 cmt_case "2498-14 a host after an inline example still fires" 1 '/* SMTP(hostname: host, domainName: name */ let endpoint = overrideHost ?? "localhost"'
+# Every condition on the SMTP greeting has a case that fires without it.
+cmt_case "2498-15 a domainName fallback with no hostname still fires" 1 'let smtp = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-16 a plain localhost domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: "localhost")'
+cmt_case "2498-17 a fallback in the argument after domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name, relay ?? "localhost")'
+cmt_case "2498-18 a fallback that goes on past localhost still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name ?? "localhost" + suffix)'
+cmt_case "2498-19 a fallback inside a nested call still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: pick(first: name ?? "localhost"))'
+cmt_case "2498-20 a domainName of a nested initializer still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name ?? "localhost"))'
+D="$(mk_ship 'let endpoint = "localhost"')"; BINAWK="$(mktemp -d)"
+printf '#!/bin/bash\ncase "$*" in *destinations*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v awk)" > "$BINAWK/awk"; chmod +x "$BINAWK/awk"
+OUT="$(PATH="$BINAWK:$PATH" bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:1' && ok "2498-21 a Swift file still fires when the awk pass fails" || bad "2498-21 a Swift file still fires when the awk pass fails"
+rm -rf "$D" "$BINAWK"
 D="$(mk_rn_ship api.ts '// Point at "http://localhost:3000" when debugging
 export const api = "https://api.acme.io";')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"

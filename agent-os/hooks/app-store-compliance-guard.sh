@@ -2249,7 +2249,7 @@ release_string_has() {
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
-        m="$(printf '%s\n' "$src" | LC_ALL=C awk '
+        devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
           # Only the bare operand is a comparison. Keep other strings on the same line.
           # Swift-SMTP connects to hostname. Its domainName fallback identifies the client.
           # Keep greeting local to the argument line. An unfinished example in a comment
@@ -2280,7 +2280,8 @@ release_string_has() {
           /^[ \t]*#endif/ { if (skip && d==dbg) { skip=0; dbg=0 } d--; print ""; next }
           skip { print ""; next }
           { print destinations($0) }
-        ' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
+        ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
+        m="$(LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" <<< "$devsrc" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.
