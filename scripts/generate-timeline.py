@@ -137,6 +137,12 @@ def main():
                     f"| {item['priority'].upper()} | {item['jurisdiction']} | {item['law']} | {item['requirement']} | {item['effective_date']} | {item['grace_period']} | {item['mandatory_date']} | {item['enforcement_date']} | {overdue_days} days | {item['affected_repository_sections']} |"
                 )
             md_lines.append("")
+        elif any(i["remaining_days"] < 0 for i in parsed_items):
+            # Every past date is covered, so the heading stays and says so.
+            md_lines.append("### Active / Overdue Deadlines (Action Required)")
+            md_lines.append("")
+            md_lines.append("None. Every past date is covered in the playbook, and the full timeline below names the section for each.")
+            md_lines.append("")
 
         if approaching_warnings:
             md_lines.append("### Approaching Deadlines (Within 90 Days)")

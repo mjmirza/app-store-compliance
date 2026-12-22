@@ -205,6 +205,7 @@ class TestDeadlineDayBoundary(unittest.TestCase):
             self.assertNotIn("Due Yesterday Act", text)
             self.assertIn("Due Today Act", text)
             self.assertIn("Due Tomorrow Act", text)
+        self.assertIn("None. Every past date is covered in the playbook", warnings)
         self.assertIn("Due Yesterday Act", history)
         self.assertIn("### ID: DUE-YESTERDAY-ACT", history)
         self.assertEqual(history.count("**Covered in:** docs/APPLE.md"), 1)
