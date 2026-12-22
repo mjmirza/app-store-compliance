@@ -2310,21 +2310,78 @@ hit_file() {
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
 F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; WAIVED=0
-# Repo waivers: $DIR/compliance-waivers.txt carries one finding id per line; a "#" starts a
-# comment, so the reason rides the same line. A waived finding still prints, tagged [WAIVED],
-# and is counted in the summary — it just never raises the severity counts or blocks the run.
-WAIVE_LIST="|"
-if [ -f "$DIR/compliance-waivers.txt" ]; then
-  WAIVE_LIST="|$(LC_ALL=C sed 's/[[:space:]]*#.*$//' "$DIR/compliance-waivers.txt" | tr -d ' \t\r' | grep . | sort -u | tr '\n' '|')"
+# compliance-waivers.txt in the scanned folder lets one reviewed false positive, in one file, step aside until a date (#2503).
+# A line is ID | file | YYYY-MM-DD | reason. An incomplete, expired or too distant line is named and waives nothing.
+WAIVE_ROOT="${DIR%/}"; WAIVERS=""; WAIVE_NOTES=""; WAIVE_USED=$'\n'
+if [ "${APP_STORE_GUARD_NO_WAIVERS:-0}" != "1" ] && [ -f "$WAIVE_ROOT/compliance-waivers.txt" ]; then
+  WAIVE_READ="$(head -c 65536 "$WAIVE_ROOT/compliance-waivers.txt" | LC_ALL=C awk -F'|' -v today="$(date -u +%Y-%m-%d)" '
+    function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+    function day(x,  p, y, m) { split(x, p, "-"); y = p[1] + 0; m = p[2] + 0; if (m < 3) { y--; m += 12 }
+      return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + p[3] }
+    function dated(x,  p, n) { if (x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0; split(x, p, "-")
+      n = (p[2] == "02") ? ((p[1] % 4 == 0 && (p[1] % 100 != 0 || p[1] % 400 == 0)) ? 29 : 28) : (p[2] ~ /^(04|06|09|11)$/ ? 30 : 31)
+      return p[2] + 0 >= 1 && p[2] + 0 <= 12 && p[3] + 0 >= 1 && p[3] + 0 <= n }
+    function bad(why) { print "BAD|line " NR " was ignored, " why }
+    { gsub(/[[:cntrl:]]/, " ") }
+    /^[ \t]*(#|$)/ { next }
+    NF < 4 { bad("it needs ID | file | YYYY-MM-DD | reason"); next }
+    { id = trim($1); file = trim($2); till = trim($3); why = $4; for (k = 5; k <= NF; k++) why = why "|" $k; why = trim(why) }
+    id !~ /^[A-Z0-9][A-Za-z0-9._-]+$/ { bad("the finding ID is not one the guard prints"); next }
+    file == "" { bad("it names no file, write - for a finding printed without one"); next }
+    !dated(till) { bad("the expiry is not a YYYY-MM-DD date"); next }
+    day(till) < day(today) { bad("it expired on " till); next }
+    day(till) - day(today) > 180 { bad("the expiry is more than 180 days out"); next }
+    length(why) < 10 { bad("the reason is missing or too short to review"); next }
+    { print "OK|" id "|" file "|" till "|" why }')"
+  WAIVERS="$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^OK|//p')"
+  WAIVE_NOTES="$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^BAD|//p')"
 fi
-finding() {  # severity id title fix [src|manifest regex | at file:line]. The optional pair names the file that triggered it.
+waiver_for() {  # $1 id, $2 location. Sets WAIVE_HIT to the waiver line that covers the id in that file, path from the scanned folder
+  local w p="$2" d="${DIR%/}"; WAIVE_HIT=""
+  [ -n "$WAIVERS" ] || return 1
+  [[ "$p" =~ ^(.*):[0-9]+$ ]] && p="${BASH_REMATCH[1]}"
+  p="${p#/}"; [ -n "$p" ] || p="-"
+  [ "$d" = "$WAIVE_ROOT" ] || p="${d#"$WAIVE_ROOT"/}/$p"
+  while IFS= read -r w; do
+    case "$w" in "$1|$p|"*) WAIVE_HIT="$w"; return 0 ;; esac
+  done <<< "$WAIVERS"
+  return 1
+}
+unwaived_hit() {  # $1 id, $2 kind, $3 regex. The first match of the rule in a file no waiver covers, or nothing
+  local base w
+  base="$(mktemp "${ASCG_DIR:-${TMPDIR:-/tmp}}/ascg-waive.XXXXXX")" || return 0
+  while IFS= read -r w; do
+    case "$w" in "$1|"*) w="${w#*|}"; printf '%s\n' "$WAIVE_ROOT/${w%%|*}" "$WAIVE_ROOT//${w%%|*}" ;; esac
+  done <<< "$WAIVERS" > "$base.skip"
+  grep -Fxv -f "$base.skip" "$FILELIST" > "$base"
+  grep -Fxv -f "$base.skip" "${SHIPLIST:-$FILELIST}" > "$base.ship"
+  if [ "$2" = "release" ]; then
+    (SHIPLIST="$base.ship"; release_string_has "$3" && printf '%s' "$RELEASE_HIT")
+  else
+    (SHIPLIST="$base.ship"; FILELIST="$base"; hit_file "$2" "$3")
+  fi
+  rm -f "$base" "$base.skip" "$base.ship"
+}
+finding() {  # severity id title fix [src|manifest regex | at file:line [release regex]]. The optional pair names the file that triggered it.
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
   FOUND_IDS="$FOUND_IDS|$1:$2|"
-  case "$WAIVE_LIST" in
-    *"|$2|"*) WAIVED=$((WAIVED+1)); F_WAIVED+=("  [WAIVED]   $2  $3"$'\n'"      waived in compliance-waivers.txt"); return 0 ;;
-  esac
   case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
+  if waiver_for "$2" "$w"; then
+    local hit="$WAIVE_HIT" next="" scope=""
+    WAIVE_USED="$WAIVE_USED$hit"$'\n'
+    case "${5:-}" in
+      at) if [ -n "${7:-}" ]; then next="$(unwaived_hit "$2" release "$7")"; else scope=" This rule names one place, so check the other files by hand."; fi ;;
+      ?*) next="$(unwaived_hit "$2" "$5" "${6:-}")" ;;
+    esac
+    if [ -z "$next" ]; then
+      WAIVED=$((WAIVED+1)); WAIVE_USED="$WAIVE_USED$2"$'\n'; hit="${hit#*|}"; hit="${hit#*|}"
+      t="  [WAIVED]   $2  $3"; [ -n "$w" ] && t="$t"$'\n'"      file. $w"
+      F_WAIVED+=("$t"$'\n'"      waived until ${hit%%|*}. ${hit#*|}$scope")
+      return 0
+    fi
+    w="$next"
+  fi
   case "$1" in
     critical) CRIT=$((CRIT+1)); t="  [CRITICAL] $2  $3" ;;
     high)     HIGH=$((HIGH+1)); t="  [HIGH]     $2  $3" ;;
@@ -4318,8 +4375,9 @@ fi
 # ===== iOS checks =====
 # Gated like the framework checks, so an Android-only command never meets an Apple finding.
 if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
-  if release_string_has 'localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'; then
-    finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG, an if (__DEV__) block, or a comment is fine. this only flags strings the release build actually compiles." at "$RELEASE_HIT"
+  RELEASE_RX='localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'
+  if release_string_has "$RELEASE_RX"; then
+    finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG, an if (__DEV__) block, or a comment is fine. this only flags strings the release build actually compiles." at "$RELEASE_HIT" "$RELEASE_RX"
   fi
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
@@ -9047,7 +9105,18 @@ fi
 if [ -n "${TIER3_NOTE:-}" ]; then
   echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
-echo "Summary. critical=$CRIT high=$HIGH medium=$MED waived=$WAIVED"
+while IFS= read -r w; do [ -z "$w" ] || echo "Note. compliance-waivers.txt $w."; done <<< "$WAIVE_NOTES"
+while IFS= read -r w; do
+  [ -n "$w" ] || continue
+  case "$WAIVE_USED" in *$'\n'"$w"$'\n'*|*$'\n'"${w%%|*}"$'\n'*) continue ;; esac
+  t="${w#*|}"
+  case "$FOUND_IDS" in
+    *":${w%%|*}|"*) echo "Note. compliance-waivers.txt covers ${w%%|*} in ${t%%|*} only, and it fires in another file." ;;
+    *) echo "Note. compliance-waivers.txt waives ${w%%|*} but this scan did not find it. Remove that line." ;;
+  esac
+done <<< "$WAIVERS"
+[ "$WAIVED" -eq 0 ] || echo "Waived. $WAIVED finding(s) stepped aside through compliance-waivers.txt. Each is listed above with its reason and expiry."
+echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
 COV_WHY=""
 [ -n "$SCAN_ERROR" ] && COV_WHY="scan error"

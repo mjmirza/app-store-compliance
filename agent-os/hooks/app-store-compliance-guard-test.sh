@@ -11163,6 +11163,60 @@ ad_case fire a.js 'await supabase.auth.signInWithPassword({ email, password })'
 ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
 ad_case fire a.js 'await signUp(email, password)'
 ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
+
+# ===== #2503 compliance-waivers.txt. One reviewed false positive, in one file, until a date =====
+wv_day() { python3 -c 'import datetime as d,sys; print(d.datetime.now(d.timezone.utc).date()+d.timedelta(int(sys.argv[1])))' "$1"; }
+WV_ID='APPLE-2.1-STAGING-BACKEND'; WV_WHY='loopback allow list, no backend call'; WV_SOON="$(wv_day 30)"
+wv_app() {  # $1 waiver line. An iOS app whose only host string is a loopback allow list
+  local d; d="$(mktemp -d)"; mkdir -p "$d/App"
+  printf '%s' "$PLIST_EMPTY" > "$d/App/Info.plist"; printf 'let allow = "localhost"\n' > "$d/App/Net.swift"
+  printf '%s\n' "$1" > "$d/compliance-waivers.txt"; echo "$d"
+}
+wv_case() {  # name, waived or fires, waiver line, text the report must hold
+  D="$(wv_app "$3")"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+  if [ "$2" = waived ]; then
+    grep -q "^  \[WAIVED\]   $WV_ID " <<<"$OUT" && ! grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 0 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
+  else
+    grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && ! grep -q '\[WAIVED\]' <<<"$OUT" && [ "$RC" -eq 2 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
+  fi
+  rm -rf "$D"
+}
+wv_case "2503-1 a complete waiver steps the finding aside and prints its reason and expiry" waived "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" "waived until $WV_SOON. $WV_WHY"
+wv_case "2503-2 a waiver holds on its last day" waived "$WV_ID | App/Net.swift | $(wv_day 0) | $WV_WHY" 'Waived. 1 finding(s)'
+wv_case "2503-3 a waiver that expired yesterday blocks again" fires "$WV_ID | App/Net.swift | $(wv_day -1) | $WV_WHY" 'line 1 was ignored, it expired on'
+wv_case "2503-4 an expiry 180 days out is the limit" waived "$WV_ID | App/Net.swift | $(wv_day 180) | $WV_WHY" 'Waived. 1 finding(s)'
+wv_case "2503-5 an expiry 181 days out waives nothing" fires "$WV_ID | App/Net.swift | $(wv_day 181) | $WV_WHY" 'more than 180 days out'
+wv_case "2503-6 a waiver with no reason waives nothing" fires "$WV_ID | App/Net.swift | $WV_SOON | " 'the reason is missing'
+wv_case "2503-7 a bare finding ID waives nothing" fires "$WV_ID # $WV_WHY" 'it needs ID | file | YYYY-MM-DD | reason'
+wv_case "2503-8 a date that does not exist waives nothing" fires "$WV_ID | App/Net.swift | 2027-02-30 | $WV_WHY" 'not a YYYY-MM-DD date'
+wv_case "2503-9 a waiver for another file waives nothing" fires "$WV_ID | App/Other.swift | $WV_SOON | $WV_WHY" 'in App/Other.swift only, and it fires in another file'
+wv_case "2503-10 the start of a finding ID waives nothing" fires "APPLE-2.1-STAGING | App/Net.swift | $WV_SOON | $WV_WHY" 'this scan did not find it'
+D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"; printf 'let api = "https://staging.acme.io"\n' > "$D/App/Zed.swift"
+# Either file can be listed first, so each one is waived in turn and the other must fire.
+for WV_F in Net:Zed Zed:Net; do
+  printf '%s\n' "$WV_ID | App/${WV_F%:*}.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+  grep -A1 "\[CRITICAL\] $WV_ID " <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && [ "$RC" -eq 2 ] && ok "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift" || bad "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift (rc=$RC)"
+done
+printf '%s\n' "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"
+printf '%s\n' "$WV_ID | App/Zed.swift | $WV_SOON | $WV_WHY" >> "$D/compliance-waivers.txt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '\[WAIVED\]' <<<"$OUT" && ! grep -q '^Note\. compliance-waivers' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "2503-12 a waiver for each file covers both" || bad "2503-12 a waiver for each file covers both (rc=$RC)"
+rm -rf "$D"
+D="$(wv_app "APPLE-3.1.1-EXTERNAL-PAYMENT | App/Pay.swift | $WV_SOON | sells physical goods only")"; printf 'import Stripe\n' > "$D/App/Pay.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '\[WAIVED\]   APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-13 a waiver covers its own rule, every other critical still blocks" || bad "2503-13 a waiver covers its own rule, every other critical still blocks (rc=$RC)"
+printf 'import Stripe\n' > "$D/App/Tip.swift"
+for WV_F in Pay:Tip Tip:Pay; do
+  printf '%s\n' "APPLE-3.1.1-EXTERNAL-PAYMENT | App/${WV_F%:*}.swift | $WV_SOON | sells physical goods only" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 '\[CRITICAL\] APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && ok "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift" || bad "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift"
+done
+rm -rf "$D"
+D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"
+OUT="$(APP_STORE_GUARD_NO_WAIVERS=1 bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file" || bad "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file (rc=$RC)"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE '^Summary\. critical=0 high=[0-9]+ medium=[0-9]+$' <<<"$OUT" && ok "2503-16 the Summary line keeps the shape Fleet Sweep reads" || bad "2503-16 the Summary line keeps the shape Fleet Sweep reads"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

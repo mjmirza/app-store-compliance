@@ -1,0 +1,3 @@
+# Copy to compliance-waivers.txt in the folder you scan. See docs/WHAT-THE-SCAN-PROVES.md.
+# FINDING-ID | file as the guard prints it, without the line number | last day, at most 180 days out | reason
+# APPLE-2.1-STAGING-BACKEND | App/HostCheck.swift | 2027-03-01 | allow list for user-owned devices, no backend call

@@ -161,6 +161,13 @@ mkdir -p "$T/empty"; python3 -c "import json;print(json.dumps({'apps':[{'name':'
 FLEET_SWEEP_GUARD="$HERE/../agent-os/hooks/app-store-compliance-guard.sh" python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
 [ "$rc" = 1 ] && has "NOT_CHECKED" && ok || bad "real guard on an empty folder is NOT_CHECKED (rc=$rc)"
 
+# A waiver file inside the app is not the signed ledger, so the real guard still blocks here (#2503).
+mkdir -p "$T/selfwaived/App"; printf '<plist version="1.0"><dict/></plist>' > "$T/selfwaived/App/Info.plist"; printf 'let api = "http://localhost:8080"\n' > "$T/selfwaived/App/Net.swift"
+python3 -c 'import datetime as d; print("APPLE-2.1-STAGING-BACKEND | App/Net.swift | %s | waived by the app itself" % (d.datetime.now(d.timezone.utc).date() + d.timedelta(30)))' > "$T/selfwaived/compliance-waivers.txt"
+python3 -c "import json;print(json.dumps({'apps':[{'name':'selfwaived','path':'$T/selfwaived','readiness':{'a':True}}]}))" > "$T/fleet.json"
+FLEET_SWEEP_GUARD="$HERE/../agent-os/hooks/app-store-compliance-guard.sh" python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
+[ "$rc" = 2 ] && has "BLOCKED" && has "APPLE-2.1-STAGING-BACKEND" && ok || bad "a waiver file inside the app never clears the fleet verdict (rc=$rc)"
+
 python3 "$HERE/test-fleet-attestations.py" && ok || bad "attestation evidence uses typed fields"
 
 echo "fleet-sweep-test. $pass passed, $fail failed"
