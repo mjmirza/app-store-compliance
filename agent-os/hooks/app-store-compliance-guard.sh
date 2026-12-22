@@ -504,30 +504,80 @@ nolock_has() {  # grep_has over the source list without lockfiles. Tests the out
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
 
-# The web build cap sync copies into the native project. Every Capacitor app carries the CapacitorCookies plugin there.
-CAP_COPY_RE='/(ios/App/App/public|android/app/src/main/assets/public)/'
-# npm analytics SDKs that set their own cookies, as a package.json key. firebase is left out, since it is mostly auth or data.
-WEB_TRACKER_RE='"(posthog-js|react-ga4?|react-gtm-module|vue-gtag|mixpanel-browser|amplitude-js|@amplitude/analytics-browser|@segment/analytics-next|@hotjar/browser|react-facebook-pixel|@fullstory/browser|@microsoft/clarity|logrocket|@rudderstack/analytics-js|@snowplow/browser-tracker|@datadog/browser-rum)"[[:space:]]*:'
-# The source list without lockfiles, and without the synced copy of a Capacitor app whose own web source is in the scan.
-# With no such source, or with a tracker in package.json, the copy is the only proof of a cookie, so it stays (#2506).
-# Once a copy is left out, the .vue, .svelte, .astro, .mjs and .cjs files the source list lacks are read instead.
-app_web_list() {
-  local r f cap all more skip=""
-  all="$(grep -Ev "$LOCK_RE" "$FILELIST")"
-  more="$(find_app 12 -name '*.vue' -o -name '*.svelte' -o -name '*.astro' -o -name '*.mjs' -o -name '*.cjs')"
-  while IFS= read -r r; do
-    cap=0; for f in "$r"/capacitor.config.*; do [ -f "$f" ] && cap=1; done
-    [ "$cap" -eq 1 ] || continue
-    grep -Eqs -e "$WEB_TRACKER_RE" "$r/package.json" && continue
-    [ -n "$(printf '%s\n' "$all" "$more" | R="$r/" LC_ALL=C awk 'index($0, ENVIRON["R"]) == 1 { print substr($0, length(ENVIRON["R"]) + 1) }' \
-      | grep -E '[.](html|[cm]?js|[jt]sx?|vue|svelte|astro)$' | grep -Ev "^(ios|android)/|(^|/)[.]|[.]config[.][^/]*$|[.]d[.]ts$|$JS_NOSHIP_RE")" ] || continue
-    skip="${skip:+$skip$'\n'}$r/ios/App/App/public/"$'\n'"$r/android/app/src/main/assets/public/"
-  done < <(sed -nE "s#$CAP_COPY_RE.*##p" "$FILELIST" | sort -u)
-  if [ -n "$skip" ]; then printf '%s\n' "$all" ${more:+"$more"} | grep -Fv -e "$skip"; else printf '%s\n' "$all"; fi
-}
-app_web_has() {  # nolock_has over app_web_list
-  nolock_has "$1" || return 1
-  [ -n "$(app_web_list | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
+# cap sync copies the web build into the native project. This prints the first line of such a file that matches once the
+# CapacitorCookies web plugin and Firebase's read of its own cookie are cut out. Any other shape stays in (#2506).
+CAP_COOKIE_PY='import re, sys
+with open(sys.argv[1], encoding="utf-8", errors="surrogateescape", newline="") as fh:
+    s = fh.read()
+pat = re.compile(sys.argv[2])
+# Each method with a text it always holds and the number of matches in it.
+METHODS = (("getCookies", "CAP_COOKIE", 1), ("setCookie", "path=", 2), ("deleteCookie", "=; Max-Age=0", 1), ("clearCookies", "=;expires=", 2), ("clearAllCookies", ".clearCookies()", 0))
+SKIP = re.compile(r"\x22(?:\\.|[^\x22\\\n])*\x22|\x27(?:\\.|[^\x27\\\n])*\x27|//[^\n]*|/\*.*?\*/|(?<=\()/(?:\\.|[^/\\\n])+/", re.S)
+
+def close(i):  # the index after the brace that closes the one before i. An open quote or a slash that is no comment or (/regex/ gives up
+    stack = ["{"]
+    while stack:
+        c = s[i]
+        if stack[-1] == "`":
+            if c == "\\":
+                i += 1
+            elif c == "`":
+                stack.pop()
+            elif s.startswith("${", i):
+                stack.append("{")
+                i += 1
+        else:
+            m = SKIP.match(s, i)
+            if m:
+                i = m.end()
+                continue
+            if c in "/\x22\x27":
+                raise ValueError
+            if c in "{`":
+                stack.append(c)
+            elif c == "}":
+                stack.pop()
+        i += 1
+    return i
+
+def plugin_end(i):  # the end of the five methods that start at i, or None
+    for name, mark, hits in METHODS:
+        m = re.compile(r"\s*(?:async\s+)?" + name + r"\s*\(\s*[\w$]*\s*\)\s*\{").match(s, i)
+        if not m:
+            return None
+        start, i = i, close(m.end())
+        if mark not in s[start:i] or len(pat.findall(s, start, i)) != hits:
+            return None
+    return i if re.compile(r"\s*\}").match(s, i) else None
+
+cuts = [m.span() for m in re.finditer(r"document\.cookie\.match\(/__FIREBASE_DEFAULTS__=\(\[\^;\]\+\)/\)", s)]
+for m in re.finditer(r"(?:async\s+)?getCookies\s*\(", s):
+    if re.search(r"\bclass\b[^{}]*\{\s*$", s[max(0, m.start() - 300):m.start()]):
+        try:
+            end = plugin_end(m.start())
+        except (IndexError, ValueError):
+            end = None
+        if end:
+            cuts.append((m.start(), end))
+for a, b in cuts:
+    s = s[:a] + re.sub(r"[^\n]", " ", s[a:b]) + s[b:]
+m = pat.search(s)
+print(s.count("\n", 0, m.start()) + 1 if m else "")'
+web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and the framework code of a synced web build aside
+  local f n root
+  grep_has "$1" || return 0
+  root="$(cd "$DIR" 2>/dev/null && pwd -P)"
+  grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | while IFS= read -r f; do
+    n=""
+    case "$root/${f#"${DIR%/}"/}" in
+      */ios/App/App/public/*|*/android/app/src/main/assets/public/*)
+        # No python3 or an unreadable file gives the plain result below.
+        if n="$(python3 -I -c "$CAP_COOKIE_PY" "$f" "$1" </dev/null 2>/dev/null)"; then [ -n "$n" ] || continue; else n=""; fi ;;
+    esac
+    [ -n "$n" ] || n="$(grep -En -m1 -e "$1" "$f" 2>/dev/null | cut -d: -f1)"
+    printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+    break
+  done
 }
 
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
@@ -1873,8 +1923,8 @@ const devServerOnly = (code, plugins) => {
     const left = code.split("");
     for (const p of cut.concat(ast.comments)) for (let i = p.start; i < p.end; i++) if (left[i] !== "\n") left[i] = " ";
     const rest = left.join("");
-    // Any other mention keeps the grep, whatever its quotes. So does a .server read, which can carry the value into the build.
-    return !re.test(rest) && !/[.]\s*(server|preview)\b/.test(rest);
+    // Any other mention keeps the grep, whatever its quotes. So does a .server or ["server"] read, which can carry the value into the build.
+    return !re.test(rest) && !/[.]\s*(server|preview)\b|\[\s*[\x22\x27`](server|preview)[\x22\x27`]/.test(rest);
   } catch (e) { return false; }
 };
 const out = [];
@@ -2342,7 +2392,7 @@ release_string_has() {
   return 1
 }
 
-# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, nolock, appweb, manifest or apple.
+# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, nolock, manifest or apple.
 # ship reads SHIPLIST, so a check that leaves test files out never names one (issue #2397).
 hit_file() {
   [ -s "$FILELIST" ] || return 0
@@ -2353,8 +2403,6 @@ hit_file() {
     f="$(tr '\n' '\0' < "${SHIPLIST:-$FILELIST}" | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "nolock" ]; then
     f="$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
-  elif [ "$1" = "appweb" ]; then
-    f="$(app_web_list | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "apple" ]; then
     f="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   else
@@ -8490,9 +8538,10 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  if app_web_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
+  COOKIE_AT="$(web_cookie_at 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent')"
+  if [ -n "$COOKIE_AT" ]; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." appweb 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT"
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then

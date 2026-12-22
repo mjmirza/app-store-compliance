@@ -7824,6 +7824,8 @@ export default { server: { host: "localhost" }, define: { API: JSON.stringify("h
   awk 'BEGIN { printf "export default { server: { x: \"a\""; for (i = 0; i < 5000; i++) printf "+\"a\""; print " } };" }' > "$D/vite.config.js"
   OUT="$(bash "$GUARD" "$D" 2>&1)"; rm -rf "$D"
   sh_at src/z.ts:1 && ok "js-291 a very deep Vite config never hides a host in another file" || bad "js-291 a very deep Vite config never hides a host in another file"
+  js_at "js-292 a server host read back with brackets fires" vite.config.js:1 vite.config.js 'module.exports = { server: { host: "localhost" } }; const c = module.exports; c.define = { A: JSON.stringify(c["server"].host) };'
+  js_at "js-293 a preview host read back with single-quoted brackets fires" vite.config.js:1 vite.config.js "module.exports = { preview: { host: \"localhost\" } }; const c = module.exports; c.define = { A: JSON.stringify(c['preview'].host) };"
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
   js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -10136,53 +10138,65 @@ D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\
 i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
 gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
-# ===== #2506 the web build cap sync copies into the native project is no app cookie code =====
-mk_cap_web() {  # a Capacitor app whose synced web build holds the CapacitorCookies web plugin
-  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App/public/assets"
+# ===== #2506 the cookie code of Capacitor and Firebase in a synced web build is no app cookie =====
+# The yardstick. The report equals the one main gives for the same web app without Capacitor and Firebase in it.
+CAP_GET='async getCookies(){let e=document.cookie,t={};return e.split(";").forEach(i=>{if(i.length<=0)return;let[s,n]=i.replace(/=/,"CAP_COOKIE").split("CAP_COOKIE");s=F(s).trim(),n=F(n).trim(),t[s]=n}),t}'
+CAP_SET='async setCookie(e){try{let t=H(e.key),i=H(e.value),s=e.expires?`; expires=${e.expires.replace("expires=","")}`:"",n=(e.path||"/").replace("path=",""),o=e.url!=null&&e.url.length>0?`domain=${e.url}`:"";document.cookie=`${t}=${i||""}${s}; path=${n}; ${o};`}catch(t){return Promise.reject(t)}}'
+CAP_DEL='async deleteCookie(e){try{document.cookie=`${e.key}=; Max-Age=0`}catch(t){return Promise.reject(t)}}'
+CAP_CLEAR='async clearCookies(){try{let e=document.cookie.split(";")||[];for(let t of e)document.cookie=t.replace(/^ +/,"").replace(/=.*/,`=;expires=${new Date().toUTCString()};path=/`)}catch(e){return Promise.reject(e)}}'
+CAP_ALL='async clearAllCookies(){try{await this.clearCookies()}catch(e){return Promise.reject(e)}}'
+cap_class() { printf 'S=class extends C{%s},I=k("CapacitorCookies",{web:()=>new S});' "$1"; }
+CAP_WEB="$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR$CAP_ALL")"  # esbuild output of @capacitor/core 8
+FB_WEB='ee=()=>{if(typeof document>"u")return;let t;try{t=document.cookie.match(/__FIREBASE_DEFAULTS__=([^;]+)/)}catch{return}let e=t&&g(t[1]);return e?JSON.parse(e):void 0};'
+CAP_JS=ios/App/App/public/assets/app-abc.js
+mk_cap_web() {  # a Capacitor app whose synced web build holds $1, at $2 when given
+  local d f; d="$(mktemp -d)"; f="$d/${2:-$CAP_JS}"; mkdir -p "$d/src" "$d/ios/App/App" "${f%/*}"
   printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
   printf '{"appId":"a.b","webDir":"dist"}' > "$d/capacitor.config.json"
   printf 'console.log("ready");\n' > "$d/src/main.js"
-  printf 'class CapacitorCookiesPluginWeb{async getCookies(){return document.cookie}async setCookie(t){document.cookie=t.key+"="+t.value}}\n' > "$d/ios/App/App/public/assets/app-abc.js"
+  printf '%s\n' "$1" > "$f"
   echo "$d"
 }
-D="$(mk_cap_web)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" || ok "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie"
-mkdir -p "$D/android/app/src/main/assets/public"; mv "$D/ios/App/App/public/assets/app-abc.js" "$D/android/app/src/main/assets/public/"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-2 the same plugin in the synced Android build is no app cookie" || ok "2506-2 the same plugin in the synced Android build is no app cookie"
-printf 'document.cookie = "ref=" + id;\n' > "$D/src/track.js"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-3 a cookie the app source sets still fires" || bad "2506-3 a cookie the app source sets still fires"
-rm -rf "$D"
-cap_web_at() {  # name, expect (file:line the finding names, or 0 for silent), app, scanned folder when not the app
-  OUT="$(bash "$GUARD" "${4:-$3}" 2>&1)"
+cap_web_at() {  # name, expect (file:line the finding names, or 0 for silent), app
+  OUT="$(bash "$GUARD" "$3" 2>&1)"
   if [ "$2" = 0 ]; then ! grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "$1" || bad "$1"
   else grep -qxF "      file. $2" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "$1" || bad "$1"; fi
   rm -rf "$3"
 }
-CAP_JS=ios/App/App/public/assets/app-abc.js
-D="$(mk_cap_web)"; printf 'let a = 1;\ndocument.cookie = "ref=" + a;\n' > "$D/src/track.js"
-cap_web_at "2506-4 the finding names the app file, not the synced copy" src/track.js:2 "$D"
-D="$(mk_cap_web)"; rm -rf "$D/src"; mkdir "$D/dist"; cp "$D/$CAP_JS" "$D/dist/"
-cap_web_at "2506-5 with no web source in the scan the synced copy counts" "$CAP_JS:1" "$D"
-D="$(mk_cap_web)"; rm -rf "$D/src"; mkdir "$D/scripts"; echo 'let a = 1;' | tee "$D/scripts/build.js" "$D/vite.config.js" "$D/.eslintrc.js" > "$D/ios/App/hook.js"
-cap_web_at "2506-6 build scripts and configs are no web source" "$CAP_JS:1" "$D"
-D="$(mk_cap_web)"; echo '<html></html>' > "$D/ios/App/App/public/index.html"
-cap_web_at "2506-7 a scan of the native folder alone counts the copy" public/assets/app-abc.js:1 "$D" "$D/ios/App/App"
-D="$(mk_cap_web)"; rm "$D/capacitor.config.json"
-cap_web_at "2506-8 the same folder without a Capacitor config is app code" "$CAP_JS:1" "$D"
-D="$(mk_cap_web)"; printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0","posthog-js":"^1.0.0"}}' > "$D/package.json"
-cap_web_at "2506-9 an analytics SDK in package.json keeps the finding" "$CAP_JS:1" "$D"
-D="$(mk_cap_web)"; printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0","firebase":"^12.0.0"}}' > "$D/package.json"
-cap_web_at "2506-10 firebase in package.json is no analytics SDK" 0 "$D"
-D="$(mk_cap_web)"; echo 'document.cookie = "a=b";' > "$D/ios/App/App/own.js"
-cap_web_at "2506-11 a cookie elsewhere in the native project fires" ios/App/App/own.js:1 "$D"
-D="$(mk_cap_web)"; printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
-cap_web_at "2506-12 a cookie name only in the lockfile stays silent" 0 "$D"
-D="$(mk_cap_web)"; printf '<script>\ndocument.cookie = "a=b";\n</script>\n' > "$D/src/App.vue"
-cap_web_at "2506-13 a cookie in a Vue file the source list lacks fires" src/App.vue:2 "$D"
-D="$(mk_cap_web)"; rm "$D/src/main.js"; echo '<template></template>' > "$D/src/App.svelte"
-cap_web_at "2506-14 a Svelte file alone is web source" 0 "$D"
+cap_web_at "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" 0 "$(mk_cap_web "$CAP_WEB")"
+cap_web_at "2506-2 the same plugin in the synced Android build is no app cookie" 0 "$(mk_cap_web "$CAP_WEB" android/app/src/main/assets/public/app.js)"
+cap_web_at "2506-3 the Firebase defaults reader is no app cookie" 0 "$(mk_cap_web "$FB_WEB$CAP_WEB")"
+low() { printf '%s' "$1" | sed -e 's/^async //' -e 's/{/{return a(this,null,function*(){/' -e 's/await/yield/' -e 's/$/)}/'; }  # esbuild for an older target
+cap_web_at "2506-4 the plugin with async lowered to generators is no app cookie" 0 "$(mk_cap_web "$(cap_class "$(low "$CAP_GET")$(low "$CAP_SET")$(low "$CAP_DEL")$(low "$CAP_CLEAR")$(low "$CAP_ALL")")")"
+D="$(mk_cap_web "$CAP_WEB")"; printf 'let a = 1;\ndocument.cookie = "ref=" + a;\n' > "$D/src/track.js"
+cap_web_at "2506-5 a cookie the app source sets fires and is the one named" src/track.js:2 "$D"
+# A cookie library, a tracker or a stale build has its cookie code in the synced build only.
+cap_web_at "2506-6 a cookie beside the plugin in the same chunk fires at its own line" "$CAP_JS:3" "$(mk_cap_web "$FB_WEB
+$CAP_WEB
+set(e,t){document.cookie=e+\"=\"+t}")"
+D="$(mk_cap_web "$CAP_WEB")"; echo 'document.cookie="ph_"+k+"="+v' > "$D/ios/App/App/public/assets/vendor.js"
+cap_web_at "2506-7 a cookie in another chunk fires there, not at the plugin" ios/App/App/public/assets/vendor.js:1 "$D"
+cap_web_at "2506-8 app code that calls the plugin fires" "$CAP_JS:2" "$(mk_cap_web "$CAP_WEB
+I.setCookie({key:\"ref\",value:r});")"
+# A shape that is not exactly the framework's is not cut, so the file counts in full.
+cap_web_at "2506-9 an extra cookie write in a plugin method fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR${CAP_ALL/try/document.cookie=\"_id=1\";try}")")"
+cap_web_at "2506-10 a class without the last method fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR")")"
+cap_web_at "2506-11 a sixth method in the class fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR${CAP_ALL}track(){}")")"
+cap_web_at "2506-12 a method that sets another cookie fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET${CAP_DEL/=; Max-Age=0/=1; Max-Age=9}$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-13 the same methods outside a class fire" "$CAP_JS:1" "$(mk_cap_web "${CAP_WEB/class extends C/}")"
+cap_web_at "2506-14 a slash the reader cannot place fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$(printf '%s' "$CAP_GET" | sed 's#length<=0#length/2<=0#')$CAP_SET$CAP_DEL$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-15 a read of another cookie fires" "$CAP_JS:1" "$(mk_cap_web "${FB_WEB/__FIREBASE_DEFAULTS__/__session}")"
+cap_web_at "2506-16 the plugin outside a synced build fires, as on main" www/app.js:1 "$(mk_cap_web "$CAP_WEB" www/app.js)"
+D="$(mk_cap_web "$CAP_WEB")"; echo '<html></html>' > "$D/ios/App/App/public/index.html"
+OUT="$(cd "$D/ios/App/App" && bash "$GUARD" . 2>&1)"
+! grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-17 a scan from inside the native folder cuts the plugin" || bad "2506-17 a scan from inside the native folder cuts the plugin"
+rm -rf "$D"
+D="$(mk_cap_web "$CAP_WEB")"; printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
+cap_web_at "2506-18 a cookie name only in the lockfile stays silent" 0 "$D"
+D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\nexit 1\n' > "$D.bin/python3"; chmod +x "$D.bin/python3"
+OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
+grep -qF "file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-19 without a working python3 the file counts in full" || bad "2506-19 without a working python3 the file counts in full"
+rm -rf "$D" "$D.bin"
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
