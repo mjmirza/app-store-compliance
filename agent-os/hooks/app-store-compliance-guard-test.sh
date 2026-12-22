@@ -4124,6 +4124,185 @@ r3_hook 'fastlane deliver' "$D" "$D/err.txt"; RC=$?
 [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$D/err.txt" && ok "r3-6 as a hook the unscanned sibling is reported and never blocks" || bad "r3-6 as a hook the unscanned sibling is reported and never blocks (rc=$RC)"
 rm -rf "$D"
 
+# ===== #2503 compliance-waivers.txt. One reviewed false positive, in one file, until a date =====
+wv_day() { python3 -c 'import datetime as d,sys; print(d.datetime.now(d.timezone.utc).date()+d.timedelta(int(sys.argv[1])))' "$1"; }
+WV_ID='APPLE-2.1-STAGING-BACKEND'; WV_WHY='loopback allow list, no backend call'; WV_SOON="$(wv_day 30)"
+wv_app() {  # $1 waiver line. An iOS app whose only host string is a loopback allow list
+  local d; d="$(mktemp -d)"; mkdir -p "$d/App"
+  printf '%s' "$PLIST_EMPTY" > "$d/App/Info.plist"; printf 'let allow = "localhost"\n' > "$d/App/Net.swift"
+  printf '%s\n' "$1" > "$d/compliance-waivers.txt"; echo "$d"
+}
+wv_case() {  # name, waived or fires, waiver line, text the report must hold
+  D="$(wv_app "$3")"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+  if [ "$2" = waived ]; then
+    grep -q "^  \[WAIVED\]   $WV_ID " <<<"$OUT" && ! grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 0 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
+  else
+    grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && ! grep -q '\[WAIVED\]' <<<"$OUT" && [ "$RC" -eq 2 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
+  fi
+  rm -rf "$D"
+}
+wv_case "2503-1 a complete waiver steps the finding aside and prints its reason and expiry" waived "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" "waived until $WV_SOON. $WV_WHY"
+wv_case "2503-2 a waiver holds on its last day" waived "$WV_ID | App/Net.swift | $(wv_day 0) | $WV_WHY" 'Waived. 1 finding(s)'
+wv_case "2503-3 a waiver that expired yesterday blocks again" fires "$WV_ID | App/Net.swift | $(wv_day -1) | $WV_WHY" 'line 1 was ignored, it expired on'
+wv_case "2503-4 an expiry 180 days out is the limit" waived "$WV_ID | App/Net.swift | $(wv_day 180) | $WV_WHY" 'Waived. 1 finding(s)'
+wv_case "2503-5 an expiry 181 days out waives nothing" fires "$WV_ID | App/Net.swift | $(wv_day 181) | $WV_WHY" 'more than 180 days out'
+wv_case "2503-6 a waiver with no reason waives nothing" fires "$WV_ID | App/Net.swift | $WV_SOON | " 'the reason is missing'
+wv_case "2503-7 a bare finding ID waives nothing" fires "$WV_ID # $WV_WHY" 'it needs ID | file | YYYY-MM-DD | reason'
+wv_case "2503-8 a date that does not exist waives nothing" fires "$WV_ID | App/Net.swift | 2027-02-30 | $WV_WHY" 'not a YYYY-MM-DD date'
+wv_case "2503-9 a waiver for another file waives nothing" fires "$WV_ID | App/Other.swift | $WV_SOON | $WV_WHY" 'in App/Other.swift only, and it fires in another file'
+wv_case "2503-10 the start of a finding ID waives nothing" fires "APPLE-2.1-STAGING | App/Net.swift | $WV_SOON | $WV_WHY" 'this scan did not find it'
+D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"; printf 'let api = "https://staging.acme.io"\n' > "$D/App/Zed.swift"
+# Either file can be listed first, so each one is waived in turn and the other must fire.
+for WV_F in Net:Zed Zed:Net; do
+  printf '%s\n' "$WV_ID | App/${WV_F%:*}.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+  grep -A1 "\[CRITICAL\] $WV_ID " <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && [ "$RC" -eq 2 ] && ok "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift" || bad "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift (rc=$RC)"
+done
+printf '%s\n' "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"
+printf '%s\n' "$WV_ID | App/Zed.swift | $WV_SOON | $WV_WHY" >> "$D/compliance-waivers.txt"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '\[WAIVED\]' <<<"$OUT" && ! grep -q '^Note\. compliance-waivers' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "2503-12 a waiver for each file covers both" || bad "2503-12 a waiver for each file covers both (rc=$RC)"
+rm -rf "$D"
+D="$(wv_app "APPLE-3.1.1-EXTERNAL-PAYMENT | App/Pay.swift | $WV_SOON | sells physical goods only")"; printf 'import Stripe\n' > "$D/App/Pay.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '\[WAIVED\]   APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-13 a waiver covers its own rule, every other critical still blocks" || bad "2503-13 a waiver covers its own rule, every other critical still blocks (rc=$RC)"
+printf 'import Stripe\n' > "$D/App/Tip.swift"
+for WV_F in Pay:Tip Tip:Pay; do
+  printf '%s\n' "APPLE-3.1.1-EXTERNAL-PAYMENT | App/${WV_F%:*}.swift | $WV_SOON | sells physical goods only" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+  grep -A1 '\[CRITICAL\] APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && ok "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift" || bad "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift"
+done
+rm -rf "$D"
+D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"
+OUT="$(APP_STORE_GUARD_NO_WAIVERS=1 bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file" || bad "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file (rc=$RC)"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -qE '^Summary\. critical=0 high=[0-9]+ medium=[0-9]+$' <<<"$OUT" && ok "2503-16 the Summary line keeps the shape Fleet Sweep reads" || bad "2503-16 the Summary line keeps the shape Fleet Sweep reads"
+rm -rf "$D"
+# A waiver never hides the same rule in another file. wv_line writes one waiver, wv_scan runs the guard on $D.
+wv_line() { printf '%s | %s | %s | %s\n' "$1" "$2" "${3:-$WV_SOON}" "${4:-$WV_WHY}"; }
+wv_scan() { OUT="$("$@" bash "$GUARD" "$D" 2>&1)"; RC=$?; }
+wv_block() { grep -A1 "\[CRITICAL\] $1 " <<<"$OUT" | grep -qF "file. $2" && [ "$RC" -eq 2 ]; }  # the critical $1 names file $2
+wv_host() { mkdir -p "$D/$(dirname "$1")"; printf 'let api = "https://staging.acme.io"\n' > "$D/$1"; }
+D="$(wv_app '')"; wv_host App/Zed.swift
+for WV_F in Net:Zed Zed:Net; do
+  { wv_line "$WV_ID" "App/${WV_F%:*}.swift"; wv_line "$WV_ID" "$(printf 'App/Caf\351.swift')"; } > "$D/compliance-waivers.txt"
+  wv_scan env LC_ALL=en_US.UTF-8; wv_block "$WV_ID" "App/${WV_F#*:}.swift:1" && ok "2503-17 a byte that is not UTF-8 in the waiver file never hides ${WV_F#*:}.swift" || bad "2503-17 a byte that is not UTF-8 in the waiver file never hides ${WV_F#*:}.swift (rc=$RC)"
+done
+SHIM="$(mktemp -d)"; REAL_MKTEMP="$(command -v mktemp)"; REAL_AWK="$(command -v awk)"
+printf '#!/bin/sh\ncase "$*" in *ascg-waive*) exit 1 ;; esac\nexec "%s" "$@"\n' "$REAL_MKTEMP" > "$SHIM/mktemp"; chmod +x "$SHIM/mktemp"
+wv_line "$WV_ID" App/Zed.swift > "$D/compliance-waivers.txt"; wv_line "$WV_ID" App/Net.swift >> "$D/compliance-waivers.txt"
+wv_scan env PATH="$SHIM:$PATH"
+[ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && grep -q 'could not be rechecked' <<<"$OUT" && ok "2503-18 no temp file for the recheck means the finding fires" || bad "2503-18 no temp file for the recheck means the finding fires (rc=$RC)"
+# An awk that fails for one of the two recheck lists only.
+rm -f "$SHIM/mktemp"; printf '#!/bin/sh\ncase "$*" in *"$WV_FAIL"*ascg-waive*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_AWK" > "$SHIM/awk"; chmod +x "$SHIM/awk"
+for WV_F in 'next } !(' 'next } on'; do
+  wv_scan env PATH="$SHIM:$PATH" WV_FAIL="$WV_F"
+  [ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-19 a failed recheck list ($WV_F) means the finding fires" || bad "2503-19 a failed recheck list ($WV_F) means the finding fires (rc=$RC)"
+done
+wv_scan env; [ "$RC" -eq 0 ] && grep -q 'Waived. 1 finding' <<<"$OUT" && ok "2503-20 control, the same waivers hold when the recheck runs" || bad "2503-20 control, the same waivers hold when the recheck runs (rc=$RC)"
+rm -rf "$SHIM"
+wv_host App/Mid.swift; wv_scan env; wv_block "$WV_ID" App/Mid.swift:1 && ok "2503-21 two waived files never hide a third" || bad "2503-21 two waived files never hide a third (rc=$RC)"
+rm -rf "$D"
+# Paths and rules are compared whole.
+D="$(wv_app '')"; rm -f "$D/App/Net.swift"; wv_host App/Net.swift; wv_host App/App/Net.swift; wv_host App/Net.swift.swift
+for WV_F in App/Net.swift App/App/Net.swift App/Net.swift.swift; do
+  for WV_G in App/Net.swift App/App/Net.swift App/Net.swift.swift; do [ "$WV_F" = "$WV_G" ] || wv_line "$WV_ID" "$WV_G"; done > "$D/compliance-waivers.txt"
+  wv_scan env; wv_block "$WV_ID" "$WV_F:1" && ok "2503-22 $WV_F is not covered by a path that contains it" || bad "2503-22 $WV_F is not covered by a path that contains it (rc=$RC)"
+done
+rm -rf "$D"
+D="$(wv_app '')"; wv_host App/Zed.swift
+for WV_F in Net:Zed Zed:Net; do
+  { wv_line "$WV_ID" "App/${WV_F%:*}.swift"; wv_line APPLE-3.1.1-EXTERNAL-PAYMENT "App/${WV_F#*:}.swift"; } > "$D/compliance-waivers.txt"
+  wv_scan env; wv_block "$WV_ID" "App/${WV_F#*:}.swift:1" && ok "2503-23 a waiver of another rule in ${WV_F#*:}.swift never hides this one" || bad "2503-23 a waiver of another rule in ${WV_F#*:}.swift never hides this one (rc=$RC)"
+done
+rm -rf "$D"
+D="$(wv_app '')"; rm -f "$D/App/Net.swift"; wv_host 'App/My A:12.swift'
+wv_line "$WV_ID" 'App/My A:12.swift' > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 0 ] && grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-24 a colon and a space in a file name still match" || bad "2503-24 a colon and a space in a file name still match (rc=$RC)"
+rm -rf "$D"
+# A ship rule leaves test files out, so the recheck does too.
+D="$(wv_app '')"; rm -f "$D/App/Net.swift"; printf 'const a = "lorem ipsum"\n' | tee "$D/App/a.js" > "$D/App/z.test.js"
+wv_line BOTH-PLACEHOLDER App/a.js > "$D/compliance-waivers.txt"; wv_scan env
+grep -q '\[WAIVED\]   BOTH-PLACEHOLDER ' <<<"$OUT" && ! grep -q '\[HIGH\] *BOTH-PLACEHOLDER ' <<<"$OUT" && ok "2503-25 the recheck of a ship rule skips the test files the rule skips" || bad "2503-25 the recheck of a ship rule skips the test files the rule skips"
+rm -rf "$D"
+# Declared permissions, in two manifests.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/lib/src/main"; printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk = 36 } }\n' > "$D/app/build.gradle.kts"
+printf '<manifest>\n<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.READ_SMS"/>\n<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>\n<uses-permission android:name="com.google.android.gms.permission.AD_ID"/>\n</manifest>\n' | tee "$D/app/src/main/AndroidManifest.xml" > "$D/lib/src/main/AndroidManifest.xml"
+WV_PERMS='GOOGLE-PERM-BACKGROUND-LOCATION GOOGLE-PERM-ALL-FILES GOOGLE-PERM-SMS-CALLLOG ANDROID-USER-DATA-DISCLOSURE ANDROID-ADVERTISING-ID'
+for WV_F in app:lib lib:app app:app; do
+  for WV_G in $WV_PERMS; do wv_line "$WV_G" "${WV_F%:*}/src/main/AndroidManifest.xml"; [ "$WV_F" != app:app ] || wv_line "$WV_G" lib/src/main/AndroidManifest.xml; done > "$D/compliance-waivers.txt"; wv_scan env
+  for WV_G in $WV_PERMS; do
+    if [ "$WV_F" = app:app ]; then grep -q "\[WAIVED\]   $WV_G " <<<"$OUT" && ! grep -qE "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT"
+    else grep -A1 -E "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT" | grep -q "file\. ${WV_F#*:}/src/main/AndroidManifest.xml:"; fi \
+      && ok "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}" || bad "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}"
+  done
+done
+rm -rf "$D"
+grep -E 'finding critical .* at "\$[A-Z_]+"$' "$GUARD" >/dev/null && bad "2503-27 every critical that names one place can be rechecked" || ok "2503-27 every critical that names one place can be rechecked"
+D="$(wv_app '')"; printf 'import ImagePlayground\nlet c = try await ImageCreator()\n' > "$D/App/Net.swift"
+wv_line APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED App/Net.swift > "$D/compliance-waivers.txt"; wv_scan env
+grep -A3 '\[WAIVED\]   APPLE-IMAGEPLAYGROUND' <<<"$OUT" | grep -q 'note. This rule names one place' && ok "2503-28 a high rule that cannot be rechecked says so" || bad "2503-28 a high rule that cannot be rechecked says so"
+rm -rf "$D"
+# Each privacy manifest is a finding of its own, with its own path.
+D="$(wv_app '')"; rm -f "$D/App/Net.swift"; mkdir -p "$D/Widget"; WV_PM=APPLE-ITMS-91064-TRACKING-NO-DOMAINS
+printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><true/></dict></plist>' | tee "$D/App/PrivacyInfo.xcprivacy" > "$D/Widget/PrivacyInfo.xcprivacy"
+for WV_F in App:Widget Widget:App; do
+  wv_line "$WV_PM" "${WV_F%:*}/PrivacyInfo.xcprivacy" > "$D/compliance-waivers.txt"; wv_scan env
+  wv_block "$WV_PM" "${WV_F#*:}/PrivacyInfo.xcprivacy" && grep -A1 "\[WAIVED\]   $WV_PM " <<<"$OUT" | grep -q "file\. ${WV_F%:*}/PrivacyInfo.xcprivacy" && ok "2503-29 a waiver for the ${WV_F%:*} manifest leaves ${WV_F#*:} blocking" || bad "2503-29 a waiver for the ${WV_F%:*} manifest leaves ${WV_F#*:} blocking (rc=$RC)"
+done
+wv_line "$WV_PM" - > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-30 a dash waives no manifest finding" || bad "2503-30 a dash waives no manifest finding (rc=$RC)"
+rm -f "$D"/*/PrivacyInfo.xcprivacy; wv_line MANUAL-READINESS-MISSING - > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
+[ "$RC" -eq 0 ] && grep -A2 '\[WAIVED\]   MANUAL-READINESS-MISSING ' <<<"$OUT" | grep -q 'note. This finding names no file' && ok "2503-31 a finding without a file is waived by a dash, with a note" || bad "2503-31 a finding without a file is waived by a dash, with a note (rc=$RC)"
+rm -rf "$D"
+# Several apps. A waiver path starts at the scanned folder.
+D="$(mktemp -d)"; for WV_F in a b; do mkdir -p "$D/apps/$WV_F/ios/App"; printf '{"expo":{"name":"x"}}' > "$D/apps/$WV_F/app.json"; printf '%s' "$PLIST_EMPTY" > "$D/apps/$WV_F/ios/App/Info.plist"; printf 'let a = "localhost"\n' > "$D/apps/$WV_F/ios/App/N.swift"; done
+{ wv_line "$WV_ID" apps/a/ios/App/N.swift; wv_line MANUAL-READINESS-MISSING apps/a/-; } > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
+WV_A="$(awk '/^App\. /{a = /\/apps\/a$/} a' <<<"$OUT")"; WV_B="$(awk '/^App\. /{b = /\/apps\/b$/} b' <<<"$OUT")"
+[ "$(grep -c '^  \[WAIVED\]' <<<"$WV_A")" -eq 2 ] && ! grep -q '^  \[CRITICAL\]' <<<"$WV_A" && ! grep -q '\[WAIVED\]' <<<"$WV_B" && [ "$(grep -cE '^  \[CRITICAL\] (MANUAL-READINESS-MISSING|APPLE-2.1-STAGING-BACKEND) ' <<<"$WV_B")" -eq 2 ] \
+  && ok "2503-32 a waiver for apps/a covers apps/a only" || bad "2503-32 a waiver for apps/a covers apps/a only"
+{ wv_line "$WV_ID" ios/App/N.swift; wv_line MANUAL-READINESS-MISSING -; } > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
+! grep -q '\[WAIVED\]' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-33 a path without its app folder waives nothing in a scan of several apps" || bad "2503-33 a path without its app folder waives nothing in a scan of several apps (rc=$RC)"
+rm -rf "$D"
+# A linked app is waived by its path in the scanned folder, and its other files still block.
+D="$(mktemp -d)"; WV_EXT="$(mktemp -d)"; mkdir -p "$D/apps/a/ios/App" "$WV_EXT/ios/App"; ln -s "$WV_EXT" "$D/apps/b"
+for WV_F in a b; do printf '{"expo":{"name":"x"}}' > "$D/apps/$WV_F/app.json"; printf '%s' "$PLIST_EMPTY" > "$D/apps/$WV_F/ios/App/Info.plist"; done
+printf 'import Stripe\nlet a = "localhost"\n' > "$WV_EXT/ios/App/N.swift"
+{ wv_line "$WV_ID" apps/b/ios/App/N.swift; wv_line APPLE-3.1.1-EXTERNAL-PAYMENT apps/b/ios/App/N.swift; } > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 0 ] && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 2 ] && ok "2503-49 a linked app is waived by its path in the scanned folder" || bad "2503-49 a linked app is waived by its path in the scanned folder (rc=$RC)"
+cp "$WV_EXT/ios/App/N.swift" "$WV_EXT/ios/App/Z.swift"; wv_scan env
+[ "$RC" -eq 2 ] && [ "$(grep -c '^  \[CRITICAL\]' <<<"$OUT")" -eq 2 ] && ok "2503-50 another file of the linked app still blocks" || bad "2503-50 another file of the linked app still blocks (rc=$RC)"
+rm -rf "$D" "$WV_EXT"
+# A split native app is also scanned pooled with the root it left.
+D="$(mktemp -d)"; mkdir -p "$D/ios/Main.xcodeproj" "$D/android/app/src/main" "$D/androidRelease/src/main"
+printf '{"name":"r","dependencies":{"react-native":"0.74.0"}}' > "$D/package.json"; printf 'productType = "com.apple.product-type.application";\n' > "$D/ios/Main.xcodeproj/project.pbxproj"; printf '%s' "$PLIST_EMPTY" > "$D/ios/Info.plist"
+printf "include ':app'\n" > "$D/android/settings.gradle"
+for WV_F in android/app androidRelease; do printf "plugins { id 'com.android.application' }\n" > "$D/$WV_F/build.gradle"; printf '<manifest package="a.b"/>' > "$D/$WV_F/src/main/AndroidManifest.xml"; done
+printf 'val api = "https://staging.acme.io"\n' > "$D/androidRelease/Api.kt"
+wv_line "$WV_ID" androidRelease/Api.kt > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 0 ] && grep -A1 "\[WAIVED\]   $WV_ID " <<<"$OUT" | grep -q 'file. androidRelease/Api.kt:1' && ok "2503-34 a waived finding of the pooled pass is listed" || bad "2503-34 a waived finding of the pooled pass is listed (rc=$RC)"
+wv_host ios/Net.swift; wv_line "$WV_ID" ios/Net.swift > "$D/compliance-waivers.txt"; wv_scan env
+wv_block "$WV_ID" androidRelease/Api.kt:1 && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 1 ] && ok "2503-35 a waiver in the root never hides a hit only the pooled pass finds" || bad "2503-35 a waiver in the root never hides a hit only the pooled pass finds (rc=$RC)"
+wv_line "$WV_ID" androidRelease/Api.kt >> "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 0 ] && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 1 ] && grep -q '^Waived. 1 finding' <<<"$OUT" && ok "2503-36 the pooled pass lists no waived finding twice" || bad "2503-36 the pooled pass lists no waived finding twice (rc=$RC)"
+rm -rf "$D"
+# What a line must hold.
+wv_case "2503-37 29 February in a year without one is no date" fires "$WV_ID | App/Net.swift | 2027-02-29 | $WV_WHY" 'not a YYYY-MM-DD date'
+wv_case "2503-38 31 April is no date" fires "$WV_ID | App/Net.swift | 2027-04-31 | $WV_WHY" 'not a YYYY-MM-DD date'
+wv_case "2503-39 a reason of nine characters is too short" fires "$WV_ID | App/Net.swift | $WV_SOON | 123456789" 'too short to review'
+wv_case "2503-40 a reason of ten characters is enough" waived "$WV_ID | App/Net.swift | $WV_SOON | 1234567890" 'Waived. 1 finding(s)'
+wv_case "2503-41 an empty file part waives nothing" fires "$WV_ID | | $WV_SOON | $WV_WHY" 'it names no file'
+wv_case "2503-42 a wildcard ID waives nothing" fires "APPLE-* | App/Net.swift | $WV_SOON | $WV_WHY" 'not one the guard prints'
+wv_case "2503-43 a wildcard file waives nothing" fires "$WV_ID | * | $WV_SOON | $WV_WHY" 'in * only, and it fires in another file'
+wv_case "2503-44 a CR line end is read" waived "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY$(printf '\r')" 'Waived. 1 finding(s)'
+wv_case "2503-45 a reason that holds a bar is kept whole" waived "$WV_ID | App/Net.swift | $WV_SOON | loopback | allow list" 'loopback | allow list'
+D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $(printf '\033[2K\rSummary. critical=9 high=9 medium=9')")"; wv_scan env
+[ "$RC" -eq 0 ] && ! grep -q "$(printf '\033')" <<<"$OUT" && [ "$(tr '\r' '\n' <<<"$OUT" | grep -c '^Summary\. ')" -eq 1 ] && ok "2503-46 a reason cannot send a control code or a second Summary line" || bad "2503-46 a reason cannot send a control code or a second Summary line (rc=$RC)"
+{ awk 'BEGIN { for (i = 0; i < 1400; i++) print "# a comment line that is about fifty characters long" }'; wv_line "$WV_ID" App/Net.swift; } > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 2 ] && grep -q 'compliance-waivers.txt is over 64 KB' <<<"$OUT" && ok "2503-47 a waiver past 64 KB is not read, and the report says so" || bad "2503-47 a waiver past 64 KB is not read, and the report says so (rc=$RC)"
+{ awk 'BEGIN { for (i = 0; i < 900; i++) print "# a comment line that is about fifty characters long" }'; printf '%s' "$(wv_line "$WV_ID" App/Net.swift)"; } > "$D/compliance-waivers.txt"; wv_scan env
+[ "$RC" -eq 0 ] && ! grep -q '64 KB' <<<"$OUT" && ok "2503-48 a waiver on a last line without a newline, below 64 KB, is read" || bad "2503-48 a waiver on a last line without a newline, below 64 KB, is read (rc=$RC)"
+rm -rf "$D"
+
 # ===== Issue 842. Findings lead the report, critical first, each with the file that triggered it. =====
 D="$(mk_ios_bad)"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
@@ -10102,185 +10281,6 @@ D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\
 i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
 gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
-# ===== #2503 compliance-waivers.txt. One reviewed false positive, in one file, until a date =====
-wv_day() { python3 -c 'import datetime as d,sys; print(d.datetime.now(d.timezone.utc).date()+d.timedelta(int(sys.argv[1])))' "$1"; }
-WV_ID='APPLE-2.1-STAGING-BACKEND'; WV_WHY='loopback allow list, no backend call'; WV_SOON="$(wv_day 30)"
-wv_app() {  # $1 waiver line. An iOS app whose only host string is a loopback allow list
-  local d; d="$(mktemp -d)"; mkdir -p "$d/App"
-  printf '%s' "$PLIST_EMPTY" > "$d/App/Info.plist"; printf 'let allow = "localhost"\n' > "$d/App/Net.swift"
-  printf '%s\n' "$1" > "$d/compliance-waivers.txt"; echo "$d"
-}
-wv_case() {  # name, waived or fires, waiver line, text the report must hold
-  D="$(wv_app "$3")"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  if [ "$2" = waived ]; then
-    grep -q "^  \[WAIVED\]   $WV_ID " <<<"$OUT" && ! grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 0 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
-  else
-    grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && ! grep -q '\[WAIVED\]' <<<"$OUT" && [ "$RC" -eq 2 ] && grep -qF -e "$4" <<<"$OUT" && ok "$1" || bad "$1 (rc=$RC)"
-  fi
-  rm -rf "$D"
-}
-wv_case "2503-1 a complete waiver steps the finding aside and prints its reason and expiry" waived "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" "waived until $WV_SOON. $WV_WHY"
-wv_case "2503-2 a waiver holds on its last day" waived "$WV_ID | App/Net.swift | $(wv_day 0) | $WV_WHY" 'Waived. 1 finding(s)'
-wv_case "2503-3 a waiver that expired yesterday blocks again" fires "$WV_ID | App/Net.swift | $(wv_day -1) | $WV_WHY" 'line 1 was ignored, it expired on'
-wv_case "2503-4 an expiry 180 days out is the limit" waived "$WV_ID | App/Net.swift | $(wv_day 180) | $WV_WHY" 'Waived. 1 finding(s)'
-wv_case "2503-5 an expiry 181 days out waives nothing" fires "$WV_ID | App/Net.swift | $(wv_day 181) | $WV_WHY" 'more than 180 days out'
-wv_case "2503-6 a waiver with no reason waives nothing" fires "$WV_ID | App/Net.swift | $WV_SOON | " 'the reason is missing'
-wv_case "2503-7 a bare finding ID waives nothing" fires "$WV_ID # $WV_WHY" 'it needs ID | file | YYYY-MM-DD | reason'
-wv_case "2503-8 a date that does not exist waives nothing" fires "$WV_ID | App/Net.swift | 2027-02-30 | $WV_WHY" 'not a YYYY-MM-DD date'
-wv_case "2503-9 a waiver for another file waives nothing" fires "$WV_ID | App/Other.swift | $WV_SOON | $WV_WHY" 'in App/Other.swift only, and it fires in another file'
-wv_case "2503-10 the start of a finding ID waives nothing" fires "APPLE-2.1-STAGING | App/Net.swift | $WV_SOON | $WV_WHY" 'this scan did not find it'
-D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"; printf 'let api = "https://staging.acme.io"\n' > "$D/App/Zed.swift"
-# Either file can be listed first, so each one is waived in turn and the other must fire.
-for WV_F in Net:Zed Zed:Net; do
-  printf '%s\n' "$WV_ID | App/${WV_F%:*}.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  grep -A1 "\[CRITICAL\] $WV_ID " <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && [ "$RC" -eq 2 ] && ok "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift" || bad "2503-11 a waiver for ${WV_F%:*}.swift never hides the host in ${WV_F#*:}.swift (rc=$RC)"
-done
-printf '%s\n' "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY" > "$D/compliance-waivers.txt"
-printf '%s\n' "$WV_ID | App/Zed.swift | $WV_SOON | $WV_WHY" >> "$D/compliance-waivers.txt"
-OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-grep -q '\[WAIVED\]' <<<"$OUT" && ! grep -q '^Note\. compliance-waivers' <<<"$OUT" && [ "$RC" -eq 0 ] && ok "2503-12 a waiver for each file covers both" || bad "2503-12 a waiver for each file covers both (rc=$RC)"
-rm -rf "$D"
-D="$(wv_app "APPLE-3.1.1-EXTERNAL-PAYMENT | App/Pay.swift | $WV_SOON | sells physical goods only")"; printf 'import Stripe\n' > "$D/App/Pay.swift"
-OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-grep -q '\[WAIVED\]   APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-13 a waiver covers its own rule, every other critical still blocks" || bad "2503-13 a waiver covers its own rule, every other critical still blocks (rc=$RC)"
-printf 'import Stripe\n' > "$D/App/Tip.swift"
-for WV_F in Pay:Tip Tip:Pay; do
-  printf '%s\n' "APPLE-3.1.1-EXTERNAL-PAYMENT | App/${WV_F%:*}.swift | $WV_SOON | sells physical goods only" > "$D/compliance-waivers.txt"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-  grep -A1 '\[CRITICAL\] APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" | grep -q "file\. App/${WV_F#*:}.swift:1" && ok "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift" || bad "2503-14 a payment waiver for ${WV_F%:*}.swift still fires on ${WV_F#*:}.swift"
-done
-rm -rf "$D"
-D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY")"
-OUT="$(APP_STORE_GUARD_NO_WAIVERS=1 bash "$GUARD" "$D" 2>&1)"; RC=$?
-grep -q "\[CRITICAL\] $WV_ID " <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file" || bad "2503-15 APP_STORE_GUARD_NO_WAIVERS=1 reads no waiver file (rc=$RC)"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -qE '^Summary\. critical=0 high=[0-9]+ medium=[0-9]+$' <<<"$OUT" && ok "2503-16 the Summary line keeps the shape Fleet Sweep reads" || bad "2503-16 the Summary line keeps the shape Fleet Sweep reads"
-rm -rf "$D"
-# A waiver never hides the same rule in another file. wv_line writes one waiver, wv_scan runs the guard on $D.
-wv_line() { printf '%s | %s | %s | %s\n' "$1" "$2" "${3:-$WV_SOON}" "${4:-$WV_WHY}"; }
-wv_scan() { OUT="$("$@" bash "$GUARD" "$D" 2>&1)"; RC=$?; }
-wv_block() { grep -A1 "\[CRITICAL\] $1 " <<<"$OUT" | grep -qF "file. $2" && [ "$RC" -eq 2 ]; }  # the critical $1 names file $2
-wv_host() { mkdir -p "$D/$(dirname "$1")"; printf 'let api = "https://staging.acme.io"\n' > "$D/$1"; }
-D="$(wv_app '')"; wv_host App/Zed.swift
-for WV_F in Net:Zed Zed:Net; do
-  { wv_line "$WV_ID" "App/${WV_F%:*}.swift"; wv_line "$WV_ID" "$(printf 'App/Caf\351.swift')"; } > "$D/compliance-waivers.txt"
-  wv_scan env LC_ALL=en_US.UTF-8; wv_block "$WV_ID" "App/${WV_F#*:}.swift:1" && ok "2503-17 a byte that is not UTF-8 in the waiver file never hides ${WV_F#*:}.swift" || bad "2503-17 a byte that is not UTF-8 in the waiver file never hides ${WV_F#*:}.swift (rc=$RC)"
-done
-SHIM="$(mktemp -d)"; REAL_MKTEMP="$(command -v mktemp)"; REAL_AWK="$(command -v awk)"
-printf '#!/bin/sh\ncase "$*" in *ascg-waive*) exit 1 ;; esac\nexec "%s" "$@"\n' "$REAL_MKTEMP" > "$SHIM/mktemp"; chmod +x "$SHIM/mktemp"
-wv_line "$WV_ID" App/Zed.swift > "$D/compliance-waivers.txt"; wv_line "$WV_ID" App/Net.swift >> "$D/compliance-waivers.txt"
-wv_scan env PATH="$SHIM:$PATH"
-[ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && grep -q 'could not be rechecked' <<<"$OUT" && ok "2503-18 no temp file for the recheck means the finding fires" || bad "2503-18 no temp file for the recheck means the finding fires (rc=$RC)"
-# An awk that fails for one of the two recheck lists only.
-rm -f "$SHIM/mktemp"; printf '#!/bin/sh\ncase "$*" in *"$WV_FAIL"*ascg-waive*) exit 2 ;; esac\nexec "%s" "$@"\n' "$REAL_AWK" > "$SHIM/awk"; chmod +x "$SHIM/awk"
-for WV_F in 'next } !(' 'next } on'; do
-  wv_scan env PATH="$SHIM:$PATH" WV_FAIL="$WV_F"
-  [ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-19 a failed recheck list ($WV_F) means the finding fires" || bad "2503-19 a failed recheck list ($WV_F) means the finding fires (rc=$RC)"
-done
-wv_scan env; [ "$RC" -eq 0 ] && grep -q 'Waived. 1 finding' <<<"$OUT" && ok "2503-20 control, the same waivers hold when the recheck runs" || bad "2503-20 control, the same waivers hold when the recheck runs (rc=$RC)"
-rm -rf "$SHIM"
-wv_host App/Mid.swift; wv_scan env; wv_block "$WV_ID" App/Mid.swift:1 && ok "2503-21 two waived files never hide a third" || bad "2503-21 two waived files never hide a third (rc=$RC)"
-rm -rf "$D"
-# Paths and rules are compared whole.
-D="$(wv_app '')"; rm -f "$D/App/Net.swift"; wv_host App/Net.swift; wv_host App/App/Net.swift; wv_host App/Net.swift.swift
-for WV_F in App/Net.swift App/App/Net.swift App/Net.swift.swift; do
-  for WV_G in App/Net.swift App/App/Net.swift App/Net.swift.swift; do [ "$WV_F" = "$WV_G" ] || wv_line "$WV_ID" "$WV_G"; done > "$D/compliance-waivers.txt"
-  wv_scan env; wv_block "$WV_ID" "$WV_F:1" && ok "2503-22 $WV_F is not covered by a path that contains it" || bad "2503-22 $WV_F is not covered by a path that contains it (rc=$RC)"
-done
-rm -rf "$D"
-D="$(wv_app '')"; wv_host App/Zed.swift
-for WV_F in Net:Zed Zed:Net; do
-  { wv_line "$WV_ID" "App/${WV_F%:*}.swift"; wv_line APPLE-3.1.1-EXTERNAL-PAYMENT "App/${WV_F#*:}.swift"; } > "$D/compliance-waivers.txt"
-  wv_scan env; wv_block "$WV_ID" "App/${WV_F#*:}.swift:1" && ok "2503-23 a waiver of another rule in ${WV_F#*:}.swift never hides this one" || bad "2503-23 a waiver of another rule in ${WV_F#*:}.swift never hides this one (rc=$RC)"
-done
-rm -rf "$D"
-D="$(wv_app '')"; rm -f "$D/App/Net.swift"; wv_host 'App/My A:12.swift'
-wv_line "$WV_ID" 'App/My A:12.swift' > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-24 a colon and a space in a file name still match" || bad "2503-24 a colon and a space in a file name still match (rc=$RC)"
-rm -rf "$D"
-# A ship rule leaves test files out, so the recheck does too.
-D="$(wv_app '')"; rm -f "$D/App/Net.swift"; printf 'const a = "lorem ipsum"\n' | tee "$D/App/a.js" > "$D/App/z.test.js"
-wv_line BOTH-PLACEHOLDER App/a.js > "$D/compliance-waivers.txt"; wv_scan env
-grep -q '\[WAIVED\]   BOTH-PLACEHOLDER ' <<<"$OUT" && ! grep -q '\[HIGH\] *BOTH-PLACEHOLDER ' <<<"$OUT" && ok "2503-25 the recheck of a ship rule skips the test files the rule skips" || bad "2503-25 the recheck of a ship rule skips the test files the rule skips"
-rm -rf "$D"
-# Declared permissions, in two manifests.
-D="$(mktemp -d)"; mkdir -p "$D/app/src/main" "$D/lib/src/main"; printf 'plugins { id("com.android.application") }\nandroid { defaultConfig { targetSdk = 36 } }\n' > "$D/app/build.gradle.kts"
-printf '<manifest>\n<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>\n<uses-permission android:name="android.permission.READ_SMS"/>\n<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>\n<uses-permission android:name="com.google.android.gms.permission.AD_ID"/>\n</manifest>\n' | tee "$D/app/src/main/AndroidManifest.xml" > "$D/lib/src/main/AndroidManifest.xml"
-WV_PERMS='GOOGLE-PERM-BACKGROUND-LOCATION GOOGLE-PERM-ALL-FILES GOOGLE-PERM-SMS-CALLLOG ANDROID-USER-DATA-DISCLOSURE ANDROID-ADVERTISING-ID'
-for WV_F in app:lib lib:app app:app; do
-  for WV_G in $WV_PERMS; do wv_line "$WV_G" "${WV_F%:*}/src/main/AndroidManifest.xml"; [ "$WV_F" != app:app ] || wv_line "$WV_G" lib/src/main/AndroidManifest.xml; done > "$D/compliance-waivers.txt"; wv_scan env
-  for WV_G in $WV_PERMS; do
-    if [ "$WV_F" = app:app ]; then grep -q "\[WAIVED\]   $WV_G " <<<"$OUT" && ! grep -qE "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT"
-    else grep -A1 -E "\[(CRITICAL|HIGH)\] *$WV_G " <<<"$OUT" | grep -q "file\. ${WV_F#*:}/src/main/AndroidManifest.xml:"; fi \
-      && ok "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}" || bad "2503-26 $WV_G waived in ${WV_F%:*}, seen from ${WV_F#*:}"
-  done
-done
-rm -rf "$D"
-grep -E 'finding critical .* at "\$[A-Z_]+"$' "$GUARD" >/dev/null && bad "2503-27 every critical that names one place can be rechecked" || ok "2503-27 every critical that names one place can be rechecked"
-D="$(wv_app '')"; printf 'import ImagePlayground\nlet c = try await ImageCreator()\n' > "$D/App/Net.swift"
-wv_line APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED App/Net.swift > "$D/compliance-waivers.txt"; wv_scan env
-grep -A3 '\[WAIVED\]   APPLE-IMAGEPLAYGROUND' <<<"$OUT" | grep -q 'note. This rule names one place' && ok "2503-28 a high rule that cannot be rechecked says so" || bad "2503-28 a high rule that cannot be rechecked says so"
-rm -rf "$D"
-# Each privacy manifest is a finding of its own, with its own path.
-D="$(wv_app '')"; rm -f "$D/App/Net.swift"; mkdir -p "$D/Widget"; WV_PM=APPLE-ITMS-91064-TRACKING-NO-DOMAINS
-printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><true/></dict></plist>' | tee "$D/App/PrivacyInfo.xcprivacy" > "$D/Widget/PrivacyInfo.xcprivacy"
-for WV_F in App:Widget Widget:App; do
-  wv_line "$WV_PM" "${WV_F%:*}/PrivacyInfo.xcprivacy" > "$D/compliance-waivers.txt"; wv_scan env
-  wv_block "$WV_PM" "${WV_F#*:}/PrivacyInfo.xcprivacy" && grep -A1 "\[WAIVED\]   $WV_PM " <<<"$OUT" | grep -q "file\. ${WV_F%:*}/PrivacyInfo.xcprivacy" && ok "2503-29 a waiver for the ${WV_F%:*} manifest leaves ${WV_F#*:} blocking" || bad "2503-29 a waiver for the ${WV_F%:*} manifest leaves ${WV_F#*:} blocking (rc=$RC)"
-done
-wv_line "$WV_PM" - > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 2 ] && ! grep -q '\[WAIVED\]' <<<"$OUT" && ok "2503-30 a dash waives no manifest finding" || bad "2503-30 a dash waives no manifest finding (rc=$RC)"
-rm -f "$D"/*/PrivacyInfo.xcprivacy; wv_line MANUAL-READINESS-MISSING - > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
-[ "$RC" -eq 0 ] && grep -A2 '\[WAIVED\]   MANUAL-READINESS-MISSING ' <<<"$OUT" | grep -q 'note. This finding names no file' && ok "2503-31 a finding without a file is waived by a dash, with a note" || bad "2503-31 a finding without a file is waived by a dash, with a note (rc=$RC)"
-rm -rf "$D"
-# Several apps. A waiver path starts at the scanned folder.
-D="$(mktemp -d)"; for WV_F in a b; do mkdir -p "$D/apps/$WV_F/ios/App"; printf '{"expo":{"name":"x"}}' > "$D/apps/$WV_F/app.json"; printf '%s' "$PLIST_EMPTY" > "$D/apps/$WV_F/ios/App/Info.plist"; printf 'let a = "localhost"\n' > "$D/apps/$WV_F/ios/App/N.swift"; done
-{ wv_line "$WV_ID" apps/a/ios/App/N.swift; wv_line MANUAL-READINESS-MISSING apps/a/-; } > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
-WV_A="$(awk '/^App\. /{a = /\/apps\/a$/} a' <<<"$OUT")"; WV_B="$(awk '/^App\. /{b = /\/apps\/b$/} b' <<<"$OUT")"
-[ "$(grep -c '^  \[WAIVED\]' <<<"$WV_A")" -eq 2 ] && ! grep -q '^  \[CRITICAL\]' <<<"$WV_A" && ! grep -q '\[WAIVED\]' <<<"$WV_B" && [ "$(grep -cE '^  \[CRITICAL\] (MANUAL-READINESS-MISSING|APPLE-2.1-STAGING-BACKEND) ' <<<"$WV_B")" -eq 2 ] \
-  && ok "2503-32 a waiver for apps/a covers apps/a only" || bad "2503-32 a waiver for apps/a covers apps/a only"
-{ wv_line "$WV_ID" ios/App/N.swift; wv_line MANUAL-READINESS-MISSING -; } > "$D/compliance-waivers.txt"; wv_scan env APP_STORE_GUARD_REQUIRE_READINESS=1
-! grep -q '\[WAIVED\]' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2503-33 a path without its app folder waives nothing in a scan of several apps" || bad "2503-33 a path without its app folder waives nothing in a scan of several apps (rc=$RC)"
-rm -rf "$D"
-# A linked app is waived by its path in the scanned folder, and its other files still block.
-D="$(mktemp -d)"; WV_EXT="$(mktemp -d)"; mkdir -p "$D/apps/a/ios/App" "$WV_EXT/ios/App"; ln -s "$WV_EXT" "$D/apps/b"
-for WV_F in a b; do printf '{"expo":{"name":"x"}}' > "$D/apps/$WV_F/app.json"; printf '%s' "$PLIST_EMPTY" > "$D/apps/$WV_F/ios/App/Info.plist"; done
-printf 'import Stripe\nlet a = "localhost"\n' > "$WV_EXT/ios/App/N.swift"
-{ wv_line "$WV_ID" apps/b/ios/App/N.swift; wv_line APPLE-3.1.1-EXTERNAL-PAYMENT apps/b/ios/App/N.swift; } > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 2 ] && ok "2503-49 a linked app is waived by its path in the scanned folder" || bad "2503-49 a linked app is waived by its path in the scanned folder (rc=$RC)"
-cp "$WV_EXT/ios/App/N.swift" "$WV_EXT/ios/App/Z.swift"; wv_scan env
-[ "$RC" -eq 2 ] && [ "$(grep -c '^  \[CRITICAL\]' <<<"$OUT")" -eq 2 ] && ok "2503-50 another file of the linked app still blocks" || bad "2503-50 another file of the linked app still blocks (rc=$RC)"
-rm -rf "$D" "$WV_EXT"
-# A split native app is also scanned pooled with the root it left.
-D="$(mktemp -d)"; mkdir -p "$D/ios/Main.xcodeproj" "$D/android/app/src/main" "$D/androidRelease/src/main"
-printf '{"name":"r","dependencies":{"react-native":"0.74.0"}}' > "$D/package.json"; printf 'productType = "com.apple.product-type.application";\n' > "$D/ios/Main.xcodeproj/project.pbxproj"; printf '%s' "$PLIST_EMPTY" > "$D/ios/Info.plist"
-printf "include ':app'\n" > "$D/android/settings.gradle"
-for WV_F in android/app androidRelease; do printf "plugins { id 'com.android.application' }\n" > "$D/$WV_F/build.gradle"; printf '<manifest package="a.b"/>' > "$D/$WV_F/src/main/AndroidManifest.xml"; done
-printf 'val api = "https://staging.acme.io"\n' > "$D/androidRelease/Api.kt"
-wv_line "$WV_ID" androidRelease/Api.kt > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && grep -A1 "\[WAIVED\]   $WV_ID " <<<"$OUT" | grep -q 'file. androidRelease/Api.kt:1' && ok "2503-34 a waived finding of the pooled pass is listed" || bad "2503-34 a waived finding of the pooled pass is listed (rc=$RC)"
-wv_host ios/Net.swift; wv_line "$WV_ID" ios/Net.swift > "$D/compliance-waivers.txt"; wv_scan env
-wv_block "$WV_ID" androidRelease/Api.kt:1 && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 1 ] && ok "2503-35 a waiver in the root never hides a hit only the pooled pass finds" || bad "2503-35 a waiver in the root never hides a hit only the pooled pass finds (rc=$RC)"
-wv_line "$WV_ID" androidRelease/Api.kt >> "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && [ "$(grep -c '\[WAIVED\]' <<<"$OUT")" -eq 1 ] && grep -q '^Waived. 1 finding' <<<"$OUT" && ok "2503-36 the pooled pass lists no waived finding twice" || bad "2503-36 the pooled pass lists no waived finding twice (rc=$RC)"
-rm -rf "$D"
-# What a line must hold.
-wv_case "2503-37 29 February in a year without one is no date" fires "$WV_ID | App/Net.swift | 2027-02-29 | $WV_WHY" 'not a YYYY-MM-DD date'
-wv_case "2503-38 31 April is no date" fires "$WV_ID | App/Net.swift | 2027-04-31 | $WV_WHY" 'not a YYYY-MM-DD date'
-wv_case "2503-39 a reason of nine characters is too short" fires "$WV_ID | App/Net.swift | $WV_SOON | 123456789" 'too short to review'
-wv_case "2503-40 a reason of ten characters is enough" waived "$WV_ID | App/Net.swift | $WV_SOON | 1234567890" 'Waived. 1 finding(s)'
-wv_case "2503-41 an empty file part waives nothing" fires "$WV_ID | | $WV_SOON | $WV_WHY" 'it names no file'
-wv_case "2503-42 a wildcard ID waives nothing" fires "APPLE-* | App/Net.swift | $WV_SOON | $WV_WHY" 'not one the guard prints'
-wv_case "2503-43 a wildcard file waives nothing" fires "$WV_ID | * | $WV_SOON | $WV_WHY" 'in * only, and it fires in another file'
-wv_case "2503-44 a CR line end is read" waived "$WV_ID | App/Net.swift | $WV_SOON | $WV_WHY$(printf '\r')" 'Waived. 1 finding(s)'
-wv_case "2503-45 a reason that holds a bar is kept whole" waived "$WV_ID | App/Net.swift | $WV_SOON | loopback | allow list" 'loopback | allow list'
-D="$(wv_app "$WV_ID | App/Net.swift | $WV_SOON | $(printf '\033[2K\rSummary. critical=9 high=9 medium=9')")"; wv_scan env
-[ "$RC" -eq 0 ] && ! grep -q "$(printf '\033')" <<<"$OUT" && [ "$(tr '\r' '\n' <<<"$OUT" | grep -c '^Summary\. ')" -eq 1 ] && ok "2503-46 a reason cannot send a control code or a second Summary line" || bad "2503-46 a reason cannot send a control code or a second Summary line (rc=$RC)"
-{ awk 'BEGIN { for (i = 0; i < 1400; i++) print "# a comment line that is about fifty characters long" }'; wv_line "$WV_ID" App/Net.swift; } > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 2 ] && grep -q 'compliance-waivers.txt is over 64 KB' <<<"$OUT" && ok "2503-47 a waiver past 64 KB is not read, and the report says so" || bad "2503-47 a waiver past 64 KB is not read, and the report says so (rc=$RC)"
-{ awk 'BEGIN { for (i = 0; i < 900; i++) print "# a comment line that is about fifty characters long" }'; printf '%s' "$(wv_line "$WV_ID" App/Net.swift)"; } > "$D/compliance-waivers.txt"; wv_scan env
-[ "$RC" -eq 0 ] && ! grep -q '64 KB' <<<"$OUT" && ok "2503-48 a waiver on a last line without a newline, below 64 KB, is read" || bad "2503-48 a waiver on a last line without a newline, below 64 KB, is read (rc=$RC)"
-rm -rf "$D"
-
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
 for VD in grafana-data graphify-out .superpowers .next dist-dev; do
@@ -11343,6 +11343,38 @@ ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
 ad_case fire a.js 'await signUp(email, password)'
 ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
 
+# ===== #2505 cap sync copies capacitor.config.json into the native projects. The copy is no second app =====
+mk_cap_synced() {  # a Capacitor app after cap sync, with the privacy manifest in its iOS app target
+  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App.xcodeproj" "$d/ios/App/App/public" "$d/ios/App/Shared" "$d/android/app/src/main/assets/public"
+  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
+  printf 'export default { appId: "a.b", webDir: "dist" };\n' > "$d/capacitor.config.ts"
+  printf '// project\n' > "$d/ios/App/App.xcodeproj/project.pbxproj"
+  printf '%s' "$PLIST_EMPTY" > "$d/ios/App/App/Info.plist"; printf '%s' "$PLIST_EMPTY" > "$d/ios/App/App/PrivacyInfo.xcprivacy"
+  printf 'let launched = UserDefaults.standard.bool(forKey: "launched")\n' > "$d/ios/App/Shared/Store.swift"
+  printf 'android { namespace "a.b" }\n' > "$d/android/app/build.gradle"
+  printf '<manifest></manifest>' > "$d/android/app/src/main/AndroidManifest.xml"
+  echo "$d"
+}
+CAP_COPY='{"appId":"a.b","webDir":"dist"}'
+D="$(mk_cap_synced)"; printf '%s' "$CAP_COPY" > "$D/ios/App/App/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '^Platforms\. iOS=1 Android=1' <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ! grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' <<<"$OUT" && ok "2505-1 the synced iOS config is no second app and the manifest beside it counts" || bad "2505-1 the synced iOS config is no second app and the manifest beside it counts (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+rm -f "$D/ios/App/App/PrivacyInfo.xcprivacy"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q 'APPLE-PRIVACY-MANIFEST-MISSING' <<<"$OUT" && [ "$RC" -eq 2 ] && ok "2505-2 a synced app with no privacy manifest still fires" || bad "2505-2 a synced app with no privacy manifest still fires (rc=$RC)"
+rm -rf "$D"
+D="$(mk_cap_synced)"; printf '%s' "$CAP_COPY" > "$D/android/app/src/main/assets/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q '^Platforms\. iOS=1 Android=1' <<<"$OUT" && ! grep -q '^App\. ' <<<"$OUT" && ok "2505-3 the synced Android config is no second app" || bad "2505-3 the synced Android config is no second app (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+# A second Capacitor app below the root is still its own app, and its synced copy adds no third one.
+mkdir -p "$D/apps/two/ios/App/App"; printf '%s' "$CAP_COPY" | tee "$D/apps/two/capacitor.config.json" > "$D/apps/two/ios/App/App/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$(grep -c '^App\. ' <<<"$OUT")" -eq 2 ] && grep -q "^App\. $D/apps/two$" <<<"$OUT" && ok "2505-4 a nested Capacitor app is still scanned on its own" || bad "2505-4 a nested Capacitor app is still scanned on its own (rc=$RC sections=$(grep -c '^App\. ' <<<"$OUT"))"
+# With no config in the folder above, the config in the native folder is the only one, so it still marks an app.
+rm -f "$D/apps/two/capacitor.config.json"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q "^App\. $D/apps/two/ios/App/App$" <<<"$OUT" && ok "2505-5 a config with no Capacitor app above it still marks an app" || bad "2505-5 a config with no Capacitor app above it still marks an app (rc=$RC)"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
