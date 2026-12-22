@@ -8017,6 +8017,11 @@ printf -- 'PK\000\000 iap.mjs \000data' > "$D/src/blob.bin"
 gs_check "subt-396 a binary file naming a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
+printf 'export * from "@revenuecat/purchases-capacitor-ui";\nexport { RevenueCatUI as "RevenueCat\\u0055I" } from "./fake";\n' > "$D/src/iap.ts"
+printf 'export const RevenueCatUI = { presentPaywall() {} };\n' > "$D/src/fake.ts"
+gs_check "subt-397 an escaped re-export of RevenueCatUI from a local file is flagged in a .ts barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
 mkdir -p "$D/src"; printf -- 'import U from \047./iap\047;\012const k = \047present\047 + \047Paywall\047;\012U[k] = f;\012// \377\012' > "$D/src/patch.js"
 gs_check "subt-383 a non-UTF-8 file that imports the barrel and writes a computed key is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
