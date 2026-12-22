@@ -1,3 +1,4 @@
-# Copy to compliance-waivers.txt in the folder you scan. See docs/WHAT-THE-SCAN-PROVES.md.
+# Copy to compliance-waivers.txt in the folder you scan. docs/WHAT-THE-SCAN-PROVES.md lists the rules that can be waived.
+# A run by hand reads this file. A submit hook ignores it unless APP_STORE_GUARD_WAIVERS=1 is set in the hook's own environment.
 # FINDING-ID | file as the guard prints it, without the line number (in a scan of several apps, the path from the scanned folder) | last day, at most 180 days out | reason
 # APPLE-2.1-STAGING-BACKEND | App/HostCheck.swift | 2027-03-01 | allow list for user-owned devices, no backend call

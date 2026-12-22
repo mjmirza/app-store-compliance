@@ -2311,91 +2311,92 @@ hit_file() {
 # Findings are held and printed by flush_findings, critical first (issue #842).
 F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; WAIVED=0
 # compliance-waivers.txt in the scanned folder lets one reviewed false positive, in one file, step aside until a date (#2503).
-# A line is ID | file | YYYY-MM-DD | reason. An incomplete, expired or too distant line is named and waives nothing.
-WAIVE_ROOT="${DIR%/}"; WAIVE_APP=""; WAIVERS=""; WAIVE_NOTES=""; WAIVE_USED=$'\n'
-if [ "${APP_STORE_GUARD_NO_WAIVERS:-0}" != "1" ] && [ -f "$WAIVE_ROOT/compliance-waivers.txt" ]; then
-  WAIVE_READ="$(head -c 65536 "$WAIVE_ROOT/compliance-waivers.txt" | LC_ALL=C awk -F'|' -v today="$(date -u +%Y-%m-%d)" '
-    function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
+# Only the critical rules listed here can be waived. Each one is rechecked in the other files with what its trigger reads.
+WAIVABLE=' APPLE-2.1-STAGING-BACKEND APPLE-3.1.1-EXTERNAL-PAYMENT APPLE-4.0-SIWA-RELAY-DOMAIN APPLE-5.1.1-MISSING-USAGE-DESCRIPTION APPLE-5.1.1-NO-ACCOUNT-DELETION APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED APPLE-GAMBLING-BRAZIL-LICENSE APPLE-PRIVACY-MANIFEST-MISSING RN-PRIVACY-MANIFEST-MISSING IONIC-UIWEBVIEW-DEPRECATED ANDROID-HEALTH-PERMISSIONS ANDROID-USER-DATA-DISCLOSURE GOOGLE-ANON-CHAT-MINOR-BLOCK GOOGLE-PERM-ACCESSIBILITY-MISUSE GOOGLE-PERM-ALL-FILES GOOGLE-PERM-BACKGROUND-LOCATION GOOGLE-PERM-SMS-CALLLOG GOOGLE-PLAY-AGE-SIGNALS-MISUSE GOOGLE-PLAY-BILLING WEB-COOKIE-CONSENT WEB-GDPR-COMPLIANCE '
+WAIVE_FILE="${DIR%/}/compliance-waivers.txt"; WAIVE_APP=""; WAIVERS=""; WAIVE_NOTES=""; WAIVE_USED=" "; WAIVE_HOOK=0; WAIVED_TEXT=""
+case "${APP_STORE_GUARD_NO_WAIVERS:-0}" in 0) ;; *) WAIVE_FILE="" ;; esac
+if [ -z "$WAIVE_FILE" ] || { [ ! -e "$WAIVE_FILE" ] && [ ! -L "$WAIVE_FILE" ]; }; then :
+elif [ -n "$STDIN_JSON" ] && [ "${APP_STORE_GUARD_WAIVERS:-0}" != "1" ]; then WAIVE_HOOK=1   # an agent can write the file, not the hook's environment
+elif [ -L "$WAIVE_FILE" ]; then WAIVE_NOTES="is a symbolic link, so it was not read. Use a regular file"
+elif [ ! -f "$WAIVE_FILE" ]; then WAIVE_NOTES="is not a regular file, so it was not read"
+elif [ ! -r "$WAIVE_FILE" ]; then WAIVE_NOTES="cannot be read, so it waives nothing. Check its permissions"
+else
+  # Control, C1, zero width, bidi and line separator characters become spaces, so a reason prints as the plain text it is.
+  WAIVE_READ="$(head -c 65536 "$WAIVE_FILE" | LC_ALL=C tr '\000-\011\013-\037\177' ' ' \
+    | LC_ALL=C sed -E $'s/\302[\200-\237]|\342\200[\213-\217\250-\256]|\342\201[\240-\257]|\330\234|\357\273\277/ /g; s/(^|[ -~])[\200-\277]+/\\1 /g' \
+    | LC_ALL=C awk -F'|' -v today="$(date -u +%Y-%m-%d)" -v ok="$WAIVABLE" '
+    function trim(x) { sub(/^ +/, "", x); sub(/ +$/, "", x); return x }
     function day(x,  p, y, m) { split(x, p, "-"); y = p[1] + 0; m = p[2] + 0; if (m < 3) { y--; m += 12 }
       return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + p[3] }
     function dated(x,  p, n) { if (x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0; split(x, p, "-")
       n = (p[2] == "02") ? ((p[1] % 4 == 0 && (p[1] % 100 != 0 || p[1] % 400 == 0)) ? 29 : 28) : (p[2] ~ /^(04|06|09|11)$/ ? 30 : 31)
       return p[2] + 0 >= 1 && p[2] + 0 <= 12 && p[3] + 0 >= 1 && p[3] + 0 <= n }
     function bad(why) { print "BAD|line " NR " was ignored, " why }
-    { gsub(/[[:cntrl:]]/, " ") }
-    /^[ \t]*(#|$)/ { next }
+    /^ *(#|$)/ { next }
     NF < 4 { bad("it needs ID | file | YYYY-MM-DD | reason"); next }
     { id = trim($1); file = trim($2); till = trim($3); why = $4; for (k = 5; k <= NF; k++) why = why "|" $k; why = trim(why) }
     id !~ /^[A-Z0-9][A-Za-z0-9._-]+$/ { bad("the finding ID is not one the guard prints"); next }
-    file == "" { bad("it names no file, write - for a finding printed without one"); next }
+    !index(ok, " " id " ") { bad(id " cannot be waived"); next }
+    file == "" || file == "-" { bad("it names no file, and a finding without a file cannot be waived"); next }
     !dated(till) { bad("the expiry is not a YYYY-MM-DD date"); next }
     day(till) < day(today) { bad("it expired on " till); next }
     day(till) - day(today) > 180 { bad("the expiry is more than 180 days out"); next }
     length(why) < 10 { bad("the reason is missing or too short to review"); next }
-    { print "OK|" id "|" file "|" till "|" why }')"
-  WAIVERS="$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^OK|//p')"
+    (id "|" file) in had { bad("it repeats line " had[id "|" file]); next }
+    { had[id "|" file] = NR; print "OK|" id "|" file "|" till "|" NR "|" why }')"
+  WAIVERS=$'\n'"$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^OK|//p')"$'\n'
   WAIVE_NOTES="$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^BAD|//p')"
-  [ "$(head -c 65537 "$WAIVE_ROOT/compliance-waivers.txt" 2>/dev/null | wc -c)" -le 65536 ] || WAIVE_NOTES="$WAIVE_NOTES"$'\n'"is over 64 KB, so nothing past that point was read"
+  [ "$(head -c 65537 "$WAIVE_FILE" | wc -c)" -le 65536 ] || WAIVE_NOTES="$WAIVE_NOTES"$'\n'"is over 64 KB, so nothing past that point was read"
 fi
-waiver_for() {  # $1 id, $2 location. Sets WAIVE_HIT to the waiver line that covers the id in that file, path from the scanned folder
-  local w p="$2"; WAIVE_HIT=""
-  [ -n "$WAIVERS" ] || return 1
+waiver_for() {  # $1 id, $2 location. Sets WAIVE_HIT to the date, line number and reason of the waiver for that id in that file
+  local p="$2" nl=$'\n'
   [[ "$p" =~ ^(.*):[0-9]+$ ]] && p="${BASH_REMATCH[1]}"
-  p="${p#/}"; [ -n "$p" ] || p="-"; p="$WAIVE_APP$p"
-  while IFS= read -r w; do
-    case "$w" in "$1|$p|"*) WAIVE_HIT="$w"; return 0 ;; esac
-  done <<< "$WAIVERS"
-  return 1
+  p="${p#/}"
+  case "$p" in ''|*'|'*) return 1 ;; esac
+  case "$WAIVERS" in *"$nl$1|$WAIVE_APP$p|"*) ;; *) return 1 ;; esac
+  WAIVE_HIT="${WAIVERS#*"$nl$1|$WAIVE_APP$p|"}"; WAIVE_HIT="${WAIVE_HIT%%"$nl"*}"
 }
-unwaived_hit() {  # $1 id, $2 kind, $3 regex, $4 location just waived. Prints the first match in a file no waiver covers
-  # Status 1 means the recheck could not run, so the finding fires. awk compares bytes and exits 0 on an empty result, grep does not.
-  local base w ok=0
-  base="$(mktemp "${ASCG_DIR:-${TMPDIR:-/tmp}}/ascg-waive.XXXXXX")" || return 1
-  while IFS= read -r w; do
-    case "$w" in "$1|$WAIVE_APP"*) w="${w#"$1|$WAIVE_APP"}"; printf '%s\n' "${DIR%/}/${w%%|*}" "${DIR%/}//${w%%|*}" ;; esac
-  done <<< "$WAIVERS" > "$base.skip" && [ -s "$base.skip" ] || ok=1
-  LC_ALL=C awk 'NR == FNR { s[$0]; next } !($0 in s)' "$base.skip" "$FILELIST" > "$base" || ok=1
-  if [ "$2" = "release" ]; then  # this check reads one file at a time and stops at a match, so only later files are new
-    ASCG_F="${DIR%/}/${4%:*}" LC_ALL=C awk 'NR == FNR { s[$0]; next } on && !($0 in s) { print } $0 == ENVIRON["ASCG_F"] { on = 1 } END { exit !on }' \
-      "$base.skip" "${SHIPLIST:-$FILELIST}" > "$base.ship" || ok=1
-  else
-    LC_ALL=C awk 'NR == FNR { s[$0]; next } !($0 in s)' "$base.skip" "${SHIPLIST:-$FILELIST}" > "$base.ship" || ok=1
-  fi
-  [ "$ok" -ne 0 ] || case "$2" in
-    release) (SHIPLIST="$base.ship"; release_string_has "$3" && printf '%s' "$RELEASE_HIT") ;;
-    perm) (FILELIST="$base"; BLOB_OK=0; permission_at "$3") ;;
-    perm-manifest) (FILELIST="$base"; BLOB_OK=0; permission_at "$3" manifest) ;;
-    *) (SHIPLIST="$base.ship"; FILELIST="$base"; hit_file "$2" "$3") ;;
+waive_recheck() {  # $1 kind, $2 regex, $3 list of the files left. Prints the next location, or ? when it cannot tell
+  local h
+  case "$1" in
+    release) (SHIPLIST="$3"; release_string_has "$2" && printf '%s' "$RELEASE_HIT") ;;
+    perm) (FILELIST="$3"; BLOB_OK=0; permission_at "$2") ;;
+    perm-manifest) (FILELIST="$3"; BLOB_OK=0; permission_at "$2" manifest) ;;
+    src|nolock) (FILELIST="$3"; h="$(hit_file "$1" "$2")"   # the trigger itself has the last word, on a fresh buffer
+      if [ -z "$h" ] && build_blob && case "$1" in src) grep_has "$2" ;; *) nolock_has "$2" ;; esac; then h='?'; fi; printf '%s' "$h") ;;
+    *) printf '?' ;;
   esac
-  rm -f "$base" "$base.skip" "$base.ship"
-  return "$ok"
 }
-# The optional pair names the file that triggered it. at also takes a regex and kind (release|perm|perm-manifest) to recheck
-# the other files with. each is at for a rule that reports every file by itself.
-finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at file:line [regex kind] | each file]
+waive_walk() {  # $1 id, $2 title, $3 location, $4 kind, $5 regex. 0 when a waiver covers every place, else WAIVE_LEFT still fires
+  local w="$3" f n t nr base list="$FILELIST" new=() used="$WAIVE_USED"
+  WAIVE_LEFT="$3"; waiver_for "$1" "$w" || return 1
+  [ "$4" != release ] || list="${SHIPLIST:-$FILELIST}"
+  base="$(mktemp "${ASCG_DIR:-${TMPDIR:-/tmp}}/ascg-waive.XXXXXX")" || w='?'
+  while waiver_for "$1" "$w"; do
+    f="$w"; n=""; [[ "$w" =~ ^(.*):([0-9]+)$ ]] && { f="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; }
+    f="${DIR%/}/$f"; t="${WAIVE_HIT#*|}"; nr="${t%%|*}"
+    n="$({ printf '%s\n' "$n"; LC_ALL=C grep -anE -e "$5" "$f" | cut -d: -f1; } | sort -nu | awk 'NF { if (++n <= 20) printf "%s%s", (n > 1 ? ", " : ""), $0 } END { if (n > 20) printf " and %d more", n - 20 }')"
+    t="  [WAIVED]   $1  $2"$'\n'"      file. $w"$'\n'"      lines. $n"$'\n'"      waived until ${WAIVE_HIT%%|*}. ${t#*|}"
+    case "$POOL_PASS$WAIVED_TEXT" in 1*"$t"*) ;; *) new+=("$t") ;; esac   # the pooled pass lists nothing twice
+    used="$used$nr "
+    # The release check stops at the first match, so only files after this one are new. Any failure lets the finding fire.
+    ASCG_F="$f" LC_ALL=C awk -v rel="$4" '$0 == ENVIRON["ASCG_F"] { on = 1; next } rel != "release" || on { print } END { exit !on }' "$list" > "$base.new" \
+      && mv -f "$base.new" "$base" && list="$base" && w="$(waive_recheck "$4" "$5" "$base"; :)" || w='?'
+  done
+  [ -z "$base" ] || rm -f "$base" "$base.new" "$base.blob"
+  WAIVE_USED="$used"
+  if [ "$w" = '?' ]; then WAIVE_NOTES="$WAIVE_NOTES"$'\n'"was not applied to $1, because the other files could not be rechecked"; return 1; fi
+  for t in ${new[@]+"${new[@]}"}; do F_WAIVED+=("$t"); WAIVED=$((WAIVED+1)); WAIVED_TEXT="$WAIVED_TEXT$t"$'\n'; done
+  WAIVE_LEFT="$w"; [ -z "$w" ]
+}
+# The optional pair names the file that triggered it. A waivable rule that uses at adds its regex and kind (release|perm|perm-manifest).
+finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at file:line [regex kind]]
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
-  case "${5:-}" in at|each) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
-  if waiver_for "$2" "$w"; then
-    local hit="$WAIVE_HIT" next="" note="" again=0 fire=0 kind="${5:-}" rx="${6:-}"
-    [ "$POOL_PASS" -eq 1 ] && case "$WAIVE_USED" in *$'\n'"$hit"$'\n'*) again=1 ;; esac
-    WAIVE_USED="$WAIVE_USED$hit"$'\n'
-    [ "$kind" = at ] && { kind="${8:-}"; rx="${7:-}"; }
-    if [ "$kind" = each ]; then :
-    elif [ -n "$rx" ]; then
-      next="$(unwaived_hit "$2" "$kind" "$rx" "$w")" || { fire=1; WAIVE_NOTES="$WAIVE_NOTES"$'\n'"was not applied to $2, because the other files could not be rechecked"; }
-    elif [ -n "$w" ]; then  # one place named and no way to recheck. a critical never steps aside on a note alone
-      note="This rule names one place, so check the other files by hand."; [ "$1" != critical ] || fire=1
-    fi
-    [ -n "$w" ] || note="This finding names no file, so the waiver covers every place in this app it can come from."
-    if [ -z "$next" ] && [ "$fire" -eq 0 ]; then
-      [ "$again" -eq 1 ] && return 0   # the pooled pass met a waived finding that is already listed
-      WAIVED=$((WAIVED+1)); WAIVE_USED="$WAIVE_USED$2"$'\n'; hit="${hit#*|}"; hit="${hit#*|}"
-      t="  [WAIVED]   $2  $3"; [ -n "$w" ] && t="$t"$'\n'"      file. $w"
-      t="$t"$'\n'"      waived until ${hit%%|*}. ${hit#*|}"; [ -n "$note" ] && t="$t"$'\n'"      note. $note"
-      F_WAIVED+=("$t"); return 0
-    fi
-    w="${next:-$w}"
+  case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
+  if [ "$1" = critical ] && [ -n "$WAIVERS" ]; then
+    if [ "${5:-}" = at ]; then waive_walk "$2" "$3" "$w" "${8:-}" "${7:-}"; else waive_walk "$2" "$3" "$w" "${5:-}" "${6:-}"; fi && return 0
+    w="$WAIVE_LEFT"
   fi
   FOUND_IDS="$FOUND_IDS|$1:$2|"
   case "$1" in
@@ -5680,7 +5681,7 @@ ENTPY
     if [ -s "$FILELIST.manifest" ]; then
       while IFS="$(printf '\t')" read -r sev id msg manifest; do
         [ -n "$id" ] || continue
-        finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files" each "$manifest"
+        finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files" at "$manifest"
       done < "$FILELIST.manifest"
     fi
     rm -f "$FILELIST.manifest" 2>/dev/null || true
@@ -8173,12 +8174,12 @@ ABIPY
   # Prints the first file:line that uses the advertising ID, or nothing. A removed AD_ID permission (firebase-analytics
   # merges one in) does not count. AD_ID after a letter or digit is the end of a longer word (THREAD_ID, UPLOAD_ID).
   advertising_id_at() {
-    permission_at "$ADID_RX"
+    permission_at 'com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9])AD_ID|getAdvertisingIdInfo'
   }
-  ADID_RX='com\.google\.android\.gms\.permission\.AD_ID|(^|[^A-Za-z0-9])AD_ID|getAdvertisingIdInfo'; ADID_AT="$(advertising_id_at)"
+  ADID_AT="$(advertising_id_at)"
   if [ -n "$ADID_AT" ]; then
     if ! grep_has 'opt-out|reset AD_ID|advertisingIdConsent|delete AD_ID'; then
-      finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." at "$ADID_AT" "$ADID_RX" perm
+      finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." at "$ADID_AT"
     fi
   fi
   if grep_has 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'; then
@@ -8705,12 +8706,14 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
 emit_report() {  # $1 is the exit code about to be returned
   if [ -n "$REPORT" ]; then
     exec 1>&3 3>&-
-    CURSOR_IDS="$(grep -oE '\[CRITICAL\] [A-Za-z0-9._-]+' "$REPORT" 2>/dev/null | sed 's/^\[CRITICAL\] //' | sort -u | tr '\n' ' ')"
+    CURSOR_IDS="$(grep -oE '^ *\[CRITICAL\] [A-Za-z0-9._-]+' "$REPORT" 2>/dev/null | sed 's/^ *\[CRITICAL\] //' | sort -u | tr '\n' ' ')"
     if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
     rm -f "$REPORT" 2>/dev/null; REPORT=""
   elif [ "$CURSOR_FD" -eq 1 ]; then
     exec 1>&3 3>&-; CURSOR_FD=0
   fi
+  # A hook that lets a waived critical through says so on stderr too. The report went there already for exit 2 and Cursor.
+  [ -z "$STDIN_JSON" ] || [ -z "${WAIVED_TEXT:-}" ] || [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || printf '%s' "$WAIVED_TEXT" >&2
   cursor_reply "$1"
 }
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
@@ -9133,17 +9136,19 @@ fi
 if [ -n "${TIER3_NOTE:-}" ]; then
   echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
-while IFS= read -r w; do [ -z "$w" ] || echo "Note. compliance-waivers.txt $w."; done <<< "$WAIVE_NOTES"
-while IFS= read -r w; do
-  [ -n "$w" ] || continue
-  case "$WAIVE_USED" in *$'\n'"$w"$'\n'*|*$'\n'"${w%%|*}"$'\n'*) continue ;; esac
-  t="${w#*|}"
+printf '%s\n' "$WAIVE_NOTES" | while IFS= read -r w; do [ -z "$w" ] || echo "Note. compliance-waivers.txt $w."; done
+printf '%s\n' "$WAIVERS" | while IFS='|' read -r id w _ n _; do
+  [ -n "$id" ] || continue
+  case "$WAIVE_USED" in *" $n "*) continue ;; esac
   case "$FOUND_IDS" in
-    *":${w%%|*}|"*) echo "Note. compliance-waivers.txt covers ${w%%|*} in ${t%%|*} only, and it fires in another file." ;;
-    *) echo "Note. compliance-waivers.txt waives ${w%%|*} but this scan did not find it. Remove that line." ;;
+    *"|critical:$id|"*) echo "Note. compliance-waivers.txt line $n was not used. $id fires in a file that no line covers." ;;
+    *) echo "Note. compliance-waivers.txt line $n was not used. This scan found no critical $id in $w. Remove that line." ;;
   esac
-done <<< "$WAIVERS"
-[ "$WAIVED" -eq 0 ] || echo "Waived. $WAIVED finding(s) stepped aside through compliance-waivers.txt. Each is listed above with its reason and expiry."
+done
+if [ "$WAIVED" -gt 0 ]; then
+  echo "Waived. $WAIVED finding(s) stepped aside through compliance-waivers.txt. Each is listed above with its lines, reason and expiry."
+  log_err "compliance-waivers.txt waived $WAIVED critical finding(s)"
+fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
 COV_WHY=""
@@ -9167,6 +9172,7 @@ if [ "$CRIT" -gt 0 ]; then
   echo ""
   echo "BLOCKED. $CRIT critical rejection risk(s) above. Fix them, or set APP_STORE_GUARD_OK=1 to override."
   echo "Next. Fix each [CRITICAL] line using its fix. line, then run the same command again."
+  [ "$WAIVE_HOOK" -eq 0 ] || echo "Note. compliance-waivers.txt was not read. A hook reads it only when its owner allows it, see docs/WHAT-THE-SCAN-PROVES.md."
   [ "${REPORT_DEGRADED:-0}" = "1" ] && echo "BLOCKED. $CRIT critical rejection risk(s). Full report on stdout (no temp file available for buffering)." >&2
   emit_report 2; exit 2
 fi

@@ -105,19 +105,43 @@ Run by hand, the report ends with a verdict, and the exit code matches it. A `Ne
 
 `APP_STORE_GUARD_OK=1` turns a block into exit 0 with the line `APP_STORE_GUARD_OK set.`, and the run is logged. Use it only for a finding you have checked by hand.
 
-That override lets every finding through at once. When one finding is a false positive you have reviewed, record it in `compliance-waivers.txt` at the root of the folder you scan, one line each. Copy `templates/compliance-waivers.example.txt` to start.
+That override lets every finding through at once. When one critical finding is a false positive you have reviewed, record it in `compliance-waivers.txt` at the root of the folder you scan, one line each. Copy `templates/compliance-waivers.example.txt` to start.
 
 ```
 APPLE-2.1-STAGING-BACKEND | App/HostCheck.swift | 2027-03-01 | allow list for user-owned devices, no backend call
 ```
 
-- The four parts are the finding ID, the file as the guard prints it without the line number, the last day the waiver holds, and the reason. When the scan covers several apps, write the path from the folder you scan, such as `apps/shop/App/HostCheck.swift`. Write `-` for a finding printed without a file, and `apps/shop/-` for one in a scan of several apps.
-- A waiver covers one rule in one file. The guard checks the other files again, so the same rule in another file still blocks, and so does every other rule. If that second check cannot run, the finding fires and the report says so. Within the waived file the waiver covers every match of the rule, so check the whole file before you write one.
-- Three high rules cannot be checked again, `APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED`, `APPLE-ACCOUNT-DELETION-WEAK`, and the Android side of `BOTH-UNSAFE-DEEPLINK`. A waiver for one of them prints a note to check the other files by hand. A waiver written with `-` covers every place in that app the finding can come from, and prints a note that says so.
-- The expiry is at most 180 days out. An expired, incomplete or misspelled line waives nothing, and the report names it. Only the first 64 KB of the file are read, and the report says when there is more.
-- A waived finding still prints as `[WAIVED]` with its reason and expiry. It leaves the critical, high and medium counts, so the exit code can become 0.
-- Review the file like code. Anyone who can edit the project can add a line to it. Set `APP_STORE_GUARD_NO_WAIVERS=1` to ignore it, for example in a CI gate. Fleet Sweep always ignores it and reads only its own signed ledger, see [Fleet Sweep](FLEET-SWEEP.md). `scripts/release-audit.py` ignores it too, so its report lists every finding.
-- A waiver can add time to a scan, because the other files are read again.
+- The four parts are the finding ID, the file as the guard prints it without the line number, the last day the waiver holds, and the reason. When the scan covers several apps, write the path from the folder you scan, such as `apps/shop/App/HostCheck.swift`.
+- A waiver covers one rule in one file. The guard checks the other files again, so the same rule in another file still blocks, and so does every other rule. If that second check cannot run, the finding fires and the report says so. A waiver can add time to a scan, because the other files are read again.
+- Within the waived file the waiver covers every match, also one added later. The report lists the matching line numbers, the first 20 and a count of the rest, so read them at each review.
+- Only the critical rules in this list can be waived, because only their other files can be checked again in full. A line for any other rule waives nothing and the report says so. A finding printed without a file, and a failed manual readiness check, can never be waived.
+  - `APPLE-2.1-STAGING-BACKEND`
+  - `APPLE-3.1.1-EXTERNAL-PAYMENT`
+  - `APPLE-4.0-SIWA-RELAY-DOMAIN`
+  - `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`
+  - `APPLE-5.1.1-NO-ACCOUNT-DELETION`
+  - `APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED`
+  - `APPLE-GAMBLING-BRAZIL-LICENSE`
+  - `APPLE-PRIVACY-MANIFEST-MISSING`
+  - `RN-PRIVACY-MANIFEST-MISSING`
+  - `IONIC-UIWEBVIEW-DEPRECATED`
+  - `ANDROID-HEALTH-PERMISSIONS`
+  - `ANDROID-USER-DATA-DISCLOSURE`
+  - `GOOGLE-ANON-CHAT-MINOR-BLOCK`
+  - `GOOGLE-PERM-ACCESSIBILITY-MISUSE`
+  - `GOOGLE-PERM-ALL-FILES`
+  - `GOOGLE-PERM-BACKGROUND-LOCATION`
+  - `GOOGLE-PERM-SMS-CALLLOG`
+  - `GOOGLE-PLAY-AGE-SIGNALS-MISUSE`
+  - `GOOGLE-PLAY-BILLING`
+  - `WEB-COOKIE-CONSENT`
+  - `WEB-GDPR-COMPLIANCE`
+- The expiry is at most 180 days out. An expired, incomplete, repeated or misspelled line waives nothing, and the report names it. It also names a line that no finding used. Only the first 64 KB of the file are read, and the report says when there is more.
+- The file must be a regular file that the guard can read. A symbolic link waives nothing, and the report says why.
+- A waived finding still prints as `[WAIVED]` with its reason and expiry. It leaves the critical count, so the exit code can become 0.
+- Anyone who can edit the project can add a line, so review the file like code. Set `APP_STORE_GUARD_NO_WAIVERS=1` to ignore it, for example in a CI gate. Any value except empty or `0` does the same. Fleet Sweep always ignores it and reads only its own signed ledger, see [Fleet Sweep](FLEET-SWEEP.md). `scripts/release-audit.py` ignores it too, so its report lists every finding.
+
+A run by hand reads the file. A hook does not, because the AI tool it guards can write that file just before it submits. The block message then says the file was not read. To let a hook use it, set `APP_STORE_GUARD_WAIVERS=1` in the environment the hook starts with, for example by starting the AI tool from a shell where you exported it. Writing it into the submit command does nothing, the same as for `APP_STORE_GUARD_OK`. Keep it out of settings files that the AI tool may edit. The hook then prints every waived critical on stderr and logs the run.
 
 As a hook inside an AI coding tool, the guard runs only when that tool is about to run a submit command (fastlane, eas submit, xcrun altool, a Gradle release bundle, and the others in the README). Two things follow.
 
