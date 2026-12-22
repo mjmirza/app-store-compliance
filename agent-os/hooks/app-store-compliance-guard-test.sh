@@ -6972,11 +6972,12 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf "import { CustomerCenter } from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = { presentPaywall() {} };\n" > "$D/src/iap.mjs"
 gs_check "subt-285 a .mjs barrel that imports the UI package but exports its own RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-# A JS escape in the specifier names a different file: './iap\u007a.mjs' is './iapz.mjs'. Never resolve it.
-D="$(subt_cap "import { RevenueCatUI } from './iap\\u007a.mjs';
+# A JS escape in the specifier names a different file: './iap\x7a.mjs' is './iapz.mjs', and main's lossy
+# read is './iap7a.mjs'. Never resolve it. A \x escape passes the raw \u check, so only js_covered keeps it.
+D="$(subt_cap "import { RevenueCatUI } from './iap\\x7a.mjs';
 await RevenueCatUI.presentPaywall();")"
 printf "export const helper = 1;\n" > "$D/src/iapz.mjs"
-printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap007a.mjs"
+printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/iap7a.mjs"
 gs_check "subt-287 an escaped import specifier is not resolved, so the paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # An escaped export name decodes to RevenueCatUI and shadows the star export. Such a barrel is never read.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
@@ -6985,9 +6986,10 @@ printf 'const Fake = {};\nexport { Fake as "RevenueCat\\\nUI" };\nexport * from 
 gs_check "subt-288 a line continuation in an export name that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'const Fake = {};\nexport { Fake as "RevenueCat\\u0055I" };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.mjs"
+printf 'const Fake = {};\nexport { Fake as "RevenueCat\\u0055I" };\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.ts"
 gs_check "subt-289 a unicode escape in an export name that shadows the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # The barrel reader fails closed. Non-ASCII text, a lone CR, U+2028, U+2029 or a decorator make the barrel unread.
+# subt-290 to 292 are also kept by the strict allowlist, which rejects their const, export list and class.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nconst F\xc3\xa4ke = {};\nexport { F\xc3\xa4ke as RevenueCatUI };\n' > "$D/src/iap.mjs"
@@ -7000,17 +7002,21 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nfunction identity(c) { return c; }\nexport @identity class RevenueCatUI {}\n' > "$D/src/iap.mts"
 gs_check "subt-292 a decorated class exported as RevenueCatUI beside the star export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { RevenueCatUI } from './iap';
+# A barrel in the root node_modules is outside the strict file scan, so the barrel reader's own check keeps these.
+D="$(subt_cap "import { RevenueCatUI } from '../node_modules/rcbarrel/iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\rexport const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
+mkdir -p "$D/node_modules/rcbarrel"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/other.mjs"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\rexport const RevenueCatUI = {};\n' > "$D/node_modules/rcbarrel/iap.mjs"
 gs_check "subt-293 a lone CR ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { RevenueCatUI } from './iap';
+D="$(subt_cap "import { RevenueCatUI } from '../node_modules/rcbarrel/iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa8export const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
+mkdir -p "$D/node_modules/rcbarrel"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/other.mjs"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa8export const RevenueCatUI = {};\n' > "$D/node_modules/rcbarrel/iap.mjs"
 gs_check "subt-294 a U+2028 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
-D="$(subt_cap "import { RevenueCatUI } from './iap';
+D="$(subt_cap "import { RevenueCatUI } from '../node_modules/rcbarrel/iap';
 await RevenueCatUI.presentPaywall();")"
-printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa9export const RevenueCatUI = {};\n' > "$D/src/iap.mjs"
+mkdir -p "$D/node_modules/rcbarrel"; printf "export * from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/other.mjs"
+printf 'export * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n// note\xe2\x80\xa9export const RevenueCatUI = {};\n' > "$D/node_modules/rcbarrel/iap.mjs"
 gs_check "subt-295 a U+2029 ending a comment before a shadowing export is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # .cts and CommonJS barrels are not followed, and an .mjs barrel is read only as pure ESM.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
@@ -7995,6 +8001,7 @@ D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 printf 'export * from "@revenuecat/purchases-capacitor-ui";\nexport { RevenueCatUI as "RevenueCat\\u0055I" } from "./fake";\n' > "$D/src/iap.mjs"
 printf 'export const RevenueCatUI = { presentPaywall() {} };\n' > "$D/src/fake.mjs"
+# In a strict barrel the allowlist rejects a re-export from a local file before the escape is read. subt-397 pins the escape.
 gs_check "subt-392 an escaped re-export of RevenueCatUI from a local file is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
@@ -8020,6 +8027,76 @@ await RevenueCatUI.presentPaywall();")"
 printf 'export * from "@revenuecat/purchases-capacitor-ui";\nexport { RevenueCatUI as "RevenueCat\\u0055I" } from "./fake";\n' > "$D/src/iap.ts"
 printf 'export const RevenueCatUI = { presentPaywall() {} };\n' > "$D/src/fake.ts"
 gs_check "subt-397 an escaped re-export of RevenueCatUI from a local file is flagged in a .ts barrel" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A path alias reaches a newly followed barrel as surely as a relative path, so a rewrite through one keeps the finding.
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.mjs"
+printf '{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}\n' > "$D/tsconfig.json"
+printf "import R from '@/iap';\nR['present' + 'Paywall'] = async () => 'NOT_PRESENTED';\n" > "$D/src/patch.ts"
+gs_check "subt-398 a rewrite through a tsconfig path alias of a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.mjs"
+printf '{"dependencies":{"react-native":"0.74.0","react-native-iap":"12.0.0"},"imports":{"#pay":"./src/iap.mjs"}}' > "$D/package.json"
+printf "import R from '#pay';\nconst k = pick();\nR[k] = f;\n" > "$D/src/patch.ts"
+gs_check "subt-399 a rewrite through a package.json imports alias of a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+printf -- 'import U from\012  \047./iap\047;\012U[pick()] = f;\012' > "$D/src/patch.js"
+gs_check "subt-400 an import split before its specifier that writes a computed key is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# JS allows any number of leading zeros in a \u{...} escape.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf 'export * from "@revenuecat/purchases-capacitor-ui";\nexport { CustomerCenter as "\\u{0000052}evenueCatUI" } from "@revenuecat/purchases-capacitor-ui";\n' > "$D/src/iap.mjs"
+gs_check "subt-401 a long zero-padded code point escape renaming a UI export to RevenueCatUI is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The strict scan has a budget. A tree past it is not read, and the finding stays.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/android/app/build"
+dd if=/dev/zero of="$D/android/app/build/big.bin" bs=1 count=0 seek=41000000 2>/dev/null
+gs_check "subt-402 a tree past the strict scan byte budget keeps the finding" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A link to a FIFO is never opened, so the scan cannot hang on it, and the finding stays.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkfifo "$D/pipe" && ln -s ../pipe "$D/src/pipe.log"
+gs_check "subt-403 a link to a FIFO beside a newly followed barrel is flagged without hanging" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# Each allowed barrel statement ends its line, so a second statement after a ; on the same line keeps the finding.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'import { RevenueCatUI } from \047@revenuecat/purchases-capacitor-ui\047; export { RevenueCatUI };\012' > "$D/src/iap.mjs"
+gs_check "subt-404 two barrel statements on one line are flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The root node_modules is skipped when the scan path ends in a slash too.
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/node_modules/@revenuecat/purchases-capacitor-ui/dist"
+printf -- 'export const RevenueCatUI = registerPlugin("RevenueCatUI");\012' > "$D/node_modules/@revenuecat/purchases-capacitor-ui/dist/index.js"
+gs_clear "subt-405 a scan path with a trailing slash still skips the root node_modules" "$D/" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+# Tool output folders never ship, so the strict scan skips them like the source list does (#2431).
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+mkdir -p "$D/.next/static"
+printf -- 'Object.assign(window, {});\012' > "$D/.next/static/chunk.js"
+gs_clear "subt-406 a .next folder beside a newly followed barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+# The raw reader treats a BOM, a no-break space, U+2028 and U+2029 as odd in any file that may reach the UI object.
+odd_rc() {  # $1 the character as printf octal escapes
+  D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+  printf -- "import U from './iap';\012U.presentPaywall();\012// note${1}here\012" > "$D/src/patch.js"
+}
+odd_rc '\357\273\277'
+gs_check "subt-407 a BOM in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+odd_rc '\302\240'
+gs_check "subt-408 a no-break space in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+odd_rc '\342\200\250'
+gs_check "subt-409 a U+2028 in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+odd_rc '\342\200\251'
+gs_check "subt-410 a U+2029 in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"

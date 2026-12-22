@@ -2838,8 +2838,10 @@ RC_PAYWALL_RE='(^|[^A-Za-z0-9_])(PaywallView|PaywallViewController|PaywallFooter
 # A RevenueCatUI paywall shows the dashboard terms links if its file, an @_exported module, a JS barrel one level away
 # (.js .jsx .ts .tsx, or a strictly read .mjs .mts, issue #2434) or a Dart part's library imports RevenueCatUI.
 IFS= read -r -d '' RC_INDIRECT_PY <<'RCPY' || :
+import json
 import os
 import re
+import stat
 import sys
 
 # argv[1] the scan's file list. stdin the paywall files with no RevenueCat UI import of their own.
@@ -2904,7 +2906,8 @@ def read(p):
 
 JS_ESC = {"n": "\n", "t": "\t", "r": "\r", "b": "\b", "f": "\f", "v": "\v"}
 LINE_END = ("\r\n", "\n", "\r", "\u2028", "\u2029")
-HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{([0-9A-Fa-f]{1,6})\}")
+# JS allows any number of leading zeros in \u{...}, so \u{0000052} is R.
+HEX_ESC = re.compile(r"x([0-9A-Fa-f]{2})|u([0-9A-Fa-f]{4})|u\{0*([0-9A-Fa-f]{1,6})\}")
 
 
 def js_unescape(raw):
@@ -3320,12 +3323,13 @@ def is_ui(t):
 
 
 def stmt_end(toks, k):
-    # Index after a statement ending at k, or None when another token runs on.
+    # Index after a statement ending at k, or None when another token runs on, the same line after a ; included.
     t = at(toks, k)
     if t is None:
         return k
     if is_(t, "p", ";"):
-        return k + 1
+        t = at(toks, k + 1)
+        return k + 1 if t is None or t[2] else None
     return k if t[2] else None
 
 
@@ -4082,7 +4086,7 @@ RAW_TRIGGER = re.compile(
     r"|['\"`]\.{1,2}/|\b(?:import|require)\s*\("
 )
 # Characters that end a comment or join words differently for JS than for a plain text reader.
-RAW_ODD = re.compile("[﻿   ]|\r(?!\n)|" + chr(92) + chr(92) + "u")
+RAW_ODD = re.compile("[" + chr(0xFEFF) + chr(0xA0) + chr(0x2028) + chr(0x2029) + "]|\r(?!\n)|" + chr(92) + chr(92) + "u")
 ID_CH = "A-Za-z0-9_$"
 RAW_IMPORT = re.compile(
     r"^[ \t]*import[ \t]+((?:type[ \t]+)?["
@@ -4100,13 +4104,44 @@ RAW_EXPORT_FROM = re.compile(
     re.M,
 )
 RAW_DYNAMIC = re.compile(r"\b(?:import|require)\s*\(\s*(?:(['\"])([^'\"\n]*)\1)?")
+# Any static specifier, however the statement is laid out. One outside a statement read above keeps the finding.
+RAW_FROM = re.compile(r"\b(?:from|import)\s*(['\"])([^'\"\n]*)\1")
 MEMBER_CALL = re.compile(
     r"\.(" + "|".join(sorted(JS_MEMBERS, key=len, reverse=True)) + r")[ \t]*\("
 )
 
 
+# Set by main in strict mode. Declared packages, and the names a specifier may use to reach a barrel.
+RAW_DEPS, RAW_BARRELS = set(), set()
+
+
 def raw_local_spec(spec):
-    return spec is None or spec.startswith((".", "/")) or spec in JS_UI
+    # A path alias (tsconfig paths or baseUrl, package.json imports, a bundler alias) may reach a barrel,
+    # so only a declared package that does not name a barrel is read as a package.
+    if spec is None or spec.startswith((".", "/")) or spec in JS_UI:
+        return True
+    if spec.startswith("node:"):
+        return False
+    parts = spec.split("/")
+    pkg = "/".join(parts[:2]) if spec.startswith("@") else parts[0]
+    last = re.sub(r"\.(?:mjs|mts|js|jsx|ts|tsx)$", "", parts[-1])
+    return pkg not in RAW_DEPS or last in RAW_BARRELS or parts[-1] in RAW_BARRELS
+
+
+def raw_deps(paths):
+    # Packages declared by any package.json outside a node_modules folder. One that cannot be read adds none.
+    out = set()
+    for x in paths:
+        if os.path.basename(x) != "package.json" or "node_modules" in x.split(os.sep):
+            continue
+        try:
+            data = json.loads(read_reg(x) or b"")
+        except (OSError, ValueError, RecursionError):
+            continue
+        for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+            if isinstance(data, dict) and isinstance(data.get(key), dict):
+                out |= set(data[key])
+    return out
 
 
 def raw_word(s, i, j):
@@ -4153,7 +4188,8 @@ def raw_text_bad(s):
     # Raw text, no lexing, so a gap in reading JS syntax can only keep the finding.
     if OCC_RISKY.search(s):
         return True
-    if not RAW_TRIGGER.search(s):
+    local_from = [m for m in RAW_FROM.finditer(s) if raw_local_spec(m.group(2))]
+    if not RAW_TRIGGER.search(s) and not local_from:
         return False
     if RAW_ODD.search(s):
         return True
@@ -4178,6 +4214,8 @@ def raw_text_bad(s):
     for m in RAW_DYNAMIC.finditer(s):
         if not inside(m.start()) and raw_local_spec(m.group(2)):
             return True
+    if any(not inside(m.start()) for m in local_from):
+        return True
     for name in OCC_NAMES:
         for m in re.finditer(re.escape(name), s):
             i, j = raw_word(s, m.start(), m.end())
@@ -4193,6 +4231,44 @@ def raw_text_bad(s):
 
 
 BIN_TRIGGERS = [b"RevenueCatUI", b"presentPaywall", b"./", b"import(", b"require(", b"\\u"] + [x.encode() for x in JS_UI]
+# Every literal that OCC_RISKY, RAW_TRIGGER or BIN_TRIGGERS needs. A file holding none of them is never bad.
+OCC_QUICK = BIN_TRIGGERS + [
+    b"eval", b"Function", b"Plugins", b"Reflect", b"Object", b"defineProperty", b"setPrototypeOf", b"__proto__", b"Proxy",
+    b"import", b"require",
+]
+# The strict scan reads every file, so a tree past this budget keeps the finding instead of being read.
+STRICT_MAX_FILES, STRICT_MAX_BYTES = 20000, 40_000_000
+
+
+def read_reg(path, cap=STRICT_MAX_BYTES):
+    # A regular file's bytes up to cap, else None. O_NONBLOCK so a FIFO never blocks the open.
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        fh, fd = os.fdopen(fd, "rb"), None
+        with fh:
+            data = fh.read(cap + 1)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    return None if len(data) > cap else data
+
+
+def strict_budget_ok(paths):
+    # Every path is a regular file, or a link to one, and the tree fits the budget.
+    if len(paths) > STRICT_MAX_FILES:
+        return False
+    total = 0
+    for x in paths:
+        try:
+            st = os.stat(x)
+        except OSError:
+            return False
+        total += st.st_size
+        if not stat.S_ISREG(st.st_mode) or total > STRICT_MAX_BYTES:
+            return False
+    return True
 
 
 def barrel_names(paths):
@@ -4202,11 +4278,10 @@ def barrel_names(paths):
         if not x.endswith((".mjs", ".mts")):
             continue
         try:
-            with open(x, "rb") as fh:
-                data = fh.read()
+            data = read_reg(x)
         except OSError:
             continue
-        if any(u.encode() in data for u in JS_UI):
+        if data is not None and any(u.encode() in data for u in JS_UI):
             base = os.path.basename(x)
             out |= {base.encode(), base.rsplit(".", 1)[0].encode()}
             if base.startswith("index."):
@@ -4217,8 +4292,11 @@ def barrel_names(paths):
 def occ_file_bad(path, names=frozenset()):
     # A file that may rewrite the UI object. An unreadable file counts, and so does a binary one naming a trigger.
     try:
-        with open(path, "rb") as fh:
-            data = fh.read()
+        data = read_reg(path)
+        if data is None:
+            return True
+        if not any(t in data for t in OCC_QUICK) and not any(n and n in data for n in names):
+            return False
         try:
             s = None if b"\0" in data else data.decode("utf-8")
         except UnicodeDecodeError:
@@ -4266,8 +4344,12 @@ def main():
     # A newly followed barrel clears only when no scanned file names the UI object outside an import or a direct call.
     if strict:
         paths = all_js()
-        names = barrel_names(paths or [])
-        if paths is None or any(occ_file_bad(x, names) for x in paths):
+        if paths is None or not strict_budget_ok(paths):
+            return 0
+        names = barrel_names(paths)
+        RAW_DEPS.update(raw_deps(paths))
+        RAW_BARRELS.update(n.decode("utf-8", "replace") for n in names)
+        if any(occ_file_bad(x, names) for x in paths):
             return 0
     for f in (x.rstrip("\n") for x in sys.stdin):
         if not f:
@@ -4328,9 +4410,13 @@ revenuecat_paywall_present() {
   if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
   local strict=0
   impl_has "$RC_UI_IMPORT_RE" || strict=1
-  # A newly followed barrel is checked against every file and link outside the root node_modules, Pods and .git, on fd 3.
+  # A newly followed barrel is checked against every file and link outside the root node_modules, Pods, .git and
+  # the tool output folders, on fd 3. Trailing slashes come off the root first, or $DIR/ would miss node_modules.
+  local root="$DIR" e
+  while [ "${root%/}" != "$root" ] && [ -n "${root%/}" ]; do root="${root%/}"; done
+  e="$(printf '%s' "$root" | sed 's/[][*?\\]/\\&/g')"; [ "$root" = / ] && e=""
   [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
-    3< <(find "$DIR" -mindepth 1 \( -type d \( -path "$DIR/node_modules" -o -name Pods -o -name .git \) -prune \) \
+    3< <(find "$root" -mindepth 1 \( -type d \( -path "$e/node_modules" -o -name Pods -o -name .git "${OUTPUT_PRUNE[@]}" \) -prune \) \
       -o \( -type f -o -type l \) -print0 2>/dev/null))" = 1 ]
 }
 terms_link_present() {
