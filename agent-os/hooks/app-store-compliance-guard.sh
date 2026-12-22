@@ -37,13 +37,23 @@ fi
 # Cursor beforeShellExecution reads a permission object on stdout, prose there is a schema error (cursor.com/docs/hooks).
 IS_CURSOR=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
 printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"hook_event_name"[[:space:]]*:[[:space:]]*"beforeShellExecution"' >/dev/null && IS_CURSOR=1
-cursor_reply() {  # $1 exit code about to be returned. Prints the permission JSON once, on the real stdout
-  [ "$IS_CURSOR" -eq 1 ] && [ "$CURSOR_SENT" -eq 0 ] || return 0
+# Google Antigravity PreToolUse reads a decision object on stdout. antigravity_read sets this once it knows the payload.
+IS_ANTIGRAVITY=0; AGY_CWD=""
+# Antigravity ignores a hook that exits non-zero, so its deny only counts on exit 0 (antigravity.google/docs/hooks).
+deny_exit() { [ "$IS_ANTIGRAVITY" -eq 1 ] && exit 0; exit "$1"; }  # $1 the exit code every other tool gets
+cursor_reply() {  # $1 exit code about to be returned. Prints the permission or decision JSON once, on the real stdout
+  { [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; } && [ "$CURSOR_SENT" -eq 0 ] || return 0
   CURSOR_SENT=1
   if [ "$1" -eq 2 ]; then
     local why="with ${CRIT:-0} critical rejection risk(s)"
     [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
+    if [ "$IS_ANTIGRAVITY" -eq 1 ]; then
+      printf '{"decision":"deny","reason":"App Store Compliance Guard blocked this submit %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "${CURSOR_IDS:-none listed.}"
+      return 0
+    fi
     printf '{"permission":"deny","user_message":"App Store Compliance Guard blocked this submit %s.","agent_message":"Blocked by app-store-compliance-guard %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "$why" "${CURSOR_IDS:-none listed.}"
+  elif [ "$IS_ANTIGRAVITY" -eq 1 ]; then
+    printf '{"decision":"allow"}\n'
   else
     printf '{"permission":"allow"}\n'
   fi
@@ -151,10 +161,80 @@ sys.stdout.write(c or "")' 2>/dev/null
   fi
 }
 
+# Google Antigravity's toolCall payload. Sets IS_ANTIGRAVITY, CMD and AGY_CWD, or returns 1 when any other tool's key is
+# present, so a stray toolCall never turns another tool's exit 2 into 0. A missing hookEventName or tool name still scans.
+antigravity_read() {
+  local out="" flat tc rest str obj name dir v nl='
+'
+  printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null || return 1
+  # Both parsers print + then cwd and each workspacePaths entry on its own line, an empty line, the command and a closing dot,
+  # or - for any other shape. A folder name that holds a newline is left out.
+  if tool_ok jq -n true; then
+    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | . as $d
+      | if (try .toolCall.args.CommandLine catch null | type) == "string"
+          and (["tool_name","toolName","tool_info","hook_event_name","tool_input","toolInput","toolArgs","agent_action_name","command"] | map(select(. as $k | $d | has($k))) | length) == 0
+        then "+" + ([.cwd, (.workspacePaths | if type == "array" then .[] else empty end)] | map(select(type == "string" and . != "" and (contains("\n") | not)) + "\n") | add // "") + "\n"
+          + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
+        else "-" end else "-" end' 2>/dev/null)" || out=""
+  fi
+  if [ -z "$out" ] && tool_ok python3 -c pass; then
+    out="$(printf '%s' "$STDIN_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+except Exception:
+    d = None
+OTHER = ("tool_name", "toolName", "tool_info", "hook_event_name", "tool_input", "toolInput", "toolArgs", "agent_action_name", "command")
+tc = d.get("toolCall") if isinstance(d, dict) else None
+args = tc.get("args") if isinstance(tc, dict) else None
+line = args.get("CommandLine") if isinstance(args, dict) else None
+res = "-"
+if isinstance(line, str) and not any(k in d for k in OTHER):
+    paths, name = d.get("workspacePaths"), tc.get("name")
+    dirs = [d.get("cwd")] + (paths if isinstance(paths, list) else [])
+    folders = "".join(v + "\n" for v in dirs if isinstance(v, str) and v and "\n" not in v)
+    shell = name is None or name is False or name == "run_command"
+    res = "+" + folders + "\n" + (line if shell else "") + "."
+sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
+  fi
+  if [ -z "$out" ]; then
+    # No working tool. Cut the toolCall object out, so its keys and the top-level keys are told apart.
+    flat="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r')"
+    str='"([^"\\]|\\.)*"'; obj='\{([^{}"]|'"$str"'|\{([^{}"]|'"$str"')*\})*\}'
+    # A nested object inside args needs one more level than obj holds.
+    obj='\{([^{}"]|'"$str"'|'"$obj"')*\}'
+    tc="$(printf '%s' "$flat" | grep -oE '"toolCall"[[:space:]]*:[[:space:]]*'"$obj" | head -1)"
+    rest="$(printf '%s' "$flat" | sed -E 's/"toolCall"[[:space:]]*:[[:space:]]*'"$obj"'//')"
+    [ -n "$tc" ] || tc="$flat"
+    printf '%s' "$rest" | grep -E '"(tool_name|toolName|tool_info|hook_event_name|tool_input|toolInput|toolArgs|agent_action_name|command)"[[:space:]]*:' >/dev/null && return 1
+    out="$(printf '%s' "$tc" | grep -oE '"CommandLine"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"CommandLine"[[:space:]]*:[[:space:]]*"//; s/"$//' | json_unescape)"
+    [ -n "$out" ] || return 1
+    name="$(printf '%s' "$tc" | sed -E 's/"args"[[:space:]]*:[[:space:]]*'"$obj"'//' | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
+    [ -z "$name" ] || [ "$name" = "run_command" ] || out=""
+    dir=""
+    while IFS= read -r v; do
+      v="${v#\"}"; v="$(printf '%s' "${v%\"}" | json_unescape)"
+      case "$v" in ''|*"$nl"*) ;; *) dir="$dir$v$nl" ;; esac
+    done <<AGY_DIRS
+$(printf '%s' "$rest" | grep -oE '"cwd"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"cwd"[[:space:]]*:[[:space:]]*//')
+$(printf '%s' "$rest" | grep -oE '"workspacePaths"[[:space:]]*:[[:space:]]*\[([^]"]|'"$str"')*\]' | head -1 | sed -E 's/^"workspacePaths"[[:space:]]*:[[:space:]]*//' | grep -oE "$str")
+AGY_DIRS
+    out="+$dir$nl$out."
+  fi
+  [ "${out#+}" != "$out" ] || return 1
+  out="${out#+}"; out="${out%.}"
+  IS_ANTIGRAVITY=1; AGY_CWD=""
+  # The first real folder wins, so a real cwd always does and a cwd that is not a folder falls back to the workspace.
+  while v="${out%%"$nl"*}"; out="${out#*"$nl"}"; [ -n "$v" ]; do
+    [ -z "$AGY_CWD" ] && [ -d "$v" ] && AGY_CWD="$v"
+  done
+  CMD="$out"
+}
+
 if [ -n "$STDIN_JSON" ]; then
   # Only a shell tool call (Bash, run_shell_command, Grok run_terminal_command, and kin) carries a shell command. The jq and python3 tiers check the top-level tool_name.
   # The no-tools tier cannot tell a top-level key from a nested one, so it scans rather than skips.
-  CMD="$(payload_command 2>/dev/null | tr -d '\000')"
+  antigravity_read || CMD="$(payload_command 2>/dev/null | tr -d '\000')"
   # Fold a backslash-newline continuation (odd trailing backslashes) into one space. Bare newlines stay,
   # and grep matches per line, so a trigger split across two commands is never invented.
   CMD="$(printf '%s' "$CMD" | tr -d '\r' | awk '
@@ -334,7 +414,7 @@ SELS
   fi
   DIR="${CLAUDE_PROJECT_DIR:-}"
   if [ -z "$DIR" ]; then
-    PCWD="$(payload_cwd 2>/dev/null)"
+    if [ "$IS_ANTIGRAVITY" -eq 1 ]; then PCWD="$AGY_CWD"; else PCWD="$(payload_cwd 2>/dev/null)"; fi
     if [ -n "$PCWD" ] && [ -d "$PCWD" ]; then DIR="$PCWD"
     elif [ -n "${GEMINI_PROJECT_DIR:-}" ] && [ -d "${GEMINI_PROJECT_DIR}" ]; then DIR="$GEMINI_PROJECT_DIR"
     elif [ -n "${AUGMENT_PROJECT_DIR:-}" ] && [ -d "${AUGMENT_PROJECT_DIR}" ]; then DIR="$AUGMENT_PROJECT_DIR"
@@ -494,6 +574,8 @@ permission_at() {
 
 # braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
 BRAINTREE_SDK='(^|[^@])braintree'
+# Stripe, StripeSDK or Stripe.apiKey, not a UI word such as Stripes or StripedRow.
+STRIPE_SDK='Stripe([^a-z]|$)'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
@@ -2249,14 +2331,40 @@ release_string_has() {
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
-        m="$(printf '%s\n' "$src" | LC_ALL=C awk '
+        devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
+          # Only the bare operand of == or != is a comparison, never of a longer operator such as <==.
+          # Swift-SMTP connects to hostname. Its domainName fallback identifies the client.
+          # Keep greeting local to the argument line. An unfinished example in a comment
+          # must never suppress an unrelated host fallback on a later line.
+          function destinations(s,    out, pre, t, greeting) {
+            if (!smtp && !index(s, "SMTP") && !index(s, "\"localhost\"")) return s
+            # Avoid repeated copies of a generated line. Keep the original scan if uncertain.
+            if (length(s) > 16384) { smtp=0; return s }
+            while (match(s, /"([^"\\]|\\.)*"|[][(){},]|[[:alpha:]_][[:alnum:]_]*[ \t]*:/)) {
+              pre=substr(s,1,RSTART-1); t=substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH)
+              if (index(pre, "*/")) smtp=0
+              if (!smtp && t == "(" && pre ~ /(^|[^[:alnum:]_])SMTP([.]init)?[ \t]*$/) {
+                smtp=1; host=greeting=0
+              } else if (smtp && (t == "(" || t == "{" || t == "[")) smtp++
+              else if (smtp && (t == ")" || t == "}" || t == "]")) smtp--
+              else if (smtp == 1 && t == ",") greeting=0
+              else if (smtp == 1 && t ~ /^hostname[ \t]*:$/) host=1
+              else if (smtp == 1 && host && pre ~ /^[ \t]*$/ && t ~ /^domainName[ \t]*:$/) greeting=1
+              if (t == "\"localhost\"" && (pre ~ /(^|[^-+*\/%<>=!&|^~?.])[!=]=[ \t]*$/ || s ~ /^[ \t]*[!=]=([^-+*\/%<>=!&|^~?.]|$)/ ||
+                  (smtp == 1 && greeting && pre ~ /[?][?][ \t]*$/ && s ~ /^[ \t\r]*([,)]|$)/))) t="\"\""
+              out=out pre t
+            }
+            return out s
+          }
           /^[ \t]*#if/    { d++; if ($0 ~ /#if[ \t]+DEBUG/ || $0 ~ /#if[ \t]+!RELEASE/) { dbg=d; skip=1 } print ""; next }
           /^[ \t]*#else/  { if (skip && d==dbg) skip=0; print ""; next }
           /^[ \t]*#elseif/ { print ""; next }
           /^[ \t]*#endif/ { if (skip && d==dbg) { skip=0; dbg=0 } d--; print ""; next }
           skip { print ""; next }
-          { print }
-        ' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
+          { print destinations($0) }
+        ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
+        # A pipe, since bash 3.2 needs a temp file outside TMPDIR for a here-string and would read nothing in a sandbox.
+        m="$(printf '%s\n' "$devsrc" | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.
@@ -2462,7 +2570,7 @@ block_unchecked() {
   if declare -F emit_report >/dev/null; then
     echo "BLOCKED. Nothing was checked, and APP_STORE_GUARD_BLOCK_UNCHECKED=1 is set."; emit_report 2
   else cursor_reply 2; fi
-  echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; exit 2
+  echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; deny_exit 2
 }
 # A private folder holds the file list, its siblings and the report, so no buffer sits at a guessable name in a shared folder.
 # Tried in order. TMPDIR, the macOS per-user folder a bare mktemp uses, then /tmp. A path with a newline or carriage return is never used.
@@ -5209,8 +5317,8 @@ I13PY
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
-  if grep_has "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
-    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "Stripe|PayPalCheckout|$BRAINTREE_SDK|razorpay"
+  if grep_has "$STRIPE_SDK|PayPalCheckout|$BRAINTREE_SDK|razorpay"; then
+    grep_has "StoreKit|SKProduct|Product\.purchase|$XPLAT_IAP" || finding critical "APPLE-3.1.1-EXTERNAL-PAYMENT" "External payment SDK without StoreKit" "Route digital goods through in app purchase unless the app is a documented exempt category (Apple 3.1.1)." src "$STRIPE_SDK|PayPalCheckout|$BRAINTREE_SDK|razorpay"
   fi
   # Schedule 2 section 3.8(b). Privacy Policy and Terms of Use links within the app.
   # A terms label counts as a whole literal, in UI text, as a terms URL or as a short strings value.
@@ -7542,8 +7650,8 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
   fi
-  if grep_has "Stripe|PayPal|$BRAINTREE_SDK|razorpay"; then
-    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "Stripe|PayPal|$BRAINTREE_SDK|razorpay"
+  if grep_has "$STRIPE_SDK|PayPal|$BRAINTREE_SDK|razorpay"; then
+    grep_has "BillingClient|com\.android\.billingclient|$XPLAT_IAP" || finding critical "GOOGLE-PLAY-BILLING" "External payment without Play Billing" "Use Play Billing for in app digital goods." src "$STRIPE_SDK|PayPal|$BRAINTREE_SDK|razorpay"
   fi
   # Payments policy exception is literal. only a tax-exempt charity may take donations outside Play
   # billing (AnkiDroid, August 2026). A donate link to a funding platform is a Payments violation.
@@ -8706,18 +8814,22 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
 emit_report() {  # $1 is the exit code about to be returned
   if [ -n "$REPORT" ]; then
     exec 1>&3 3>&-
-    CURSOR_IDS="$(grep -oE '^ *\[CRITICAL\] [A-Za-z0-9._-]+' "$REPORT" 2>/dev/null | sed 's/^ *\[CRITICAL\] //' | sort -u | tr '\n' ' ')"
-    if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
+    # Only a finding line carries an ID. A deadline line or the closing advice also says [CRITICAL].
+    CURSOR_IDS="$(LC_ALL=C grep -oE '^  \[CRITICAL\] [A-Z0-9][A-Z0-9.-]*  ' "$REPORT" 2>/dev/null | sed -E 's/^  \[CRITICAL\] //; s/ +$//' | sort -u | tr '\n' ' ')"
+    if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
     rm -f "$REPORT" 2>/dev/null; REPORT=""
   elif [ "$CURSOR_FD" -eq 1 ]; then
     exec 1>&3 3>&-; CURSOR_FD=0
   fi
-  # A hook that lets a waived critical through says so on stderr too. The report went there already for exit 2 and Cursor.
-  [ -z "$STDIN_JSON" ] || [ -z "${WAIVED_TEXT:-}" ] || [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || printf '%s' "$WAIVED_TEXT" >&2
+  # A hook that lets a waived critical through says so on stderr too. The report went there already for exit 2, Cursor and Antigravity.
+  [ -z "$STDIN_JSON" ] || [ -z "${WAIVED_TEXT:-}" ] || [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ] || printf '%s' "$WAIVED_TEXT" >&2
   cursor_reply "$1"
 }
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
-trap 'emit_report 2; exit 143' INT TERM HUP
+# A signal to the whole process group can also run this trap in a child that was just forked, and a second reply would make
+# the JSON invalid. Only the main process replies. An empty answer counts as the main process, so a block is never lost.
+in_child() { local p; p="$(exec /bin/sh -c 'echo $PPID' 2>/dev/null)"; [ -n "$p" ] && [ "$p" != "$$" ]; }
+trap 'in_child && { trap - EXIT; exit 143; }; emit_report 2; deny_exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
   # The report sits in the private folder too. With no buffer it goes straight to stdout.
   REPORT=""; [ -n "$ASCG_DIR" ] && REPORT="$ASCG_DIR/ascg-report.out"
@@ -8726,8 +8838,8 @@ if [ -n "$STDIN_JSON" ]; then
     { [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; } || REPORT="/tmp/ascg-report.$$"
   fi
   if [ -n "$REPORT" ] && : >"$REPORT" 2>/dev/null; then exec 3>&1; exec >"$REPORT"; else REPORT=""; REPORT_DEGRADED=1; fi
-  # Unbuffered, Cursor still needs a clean stdout, so the live report goes to stderr instead.
-  if [ -z "$REPORT" ] && [ "$IS_CURSOR" -eq 1 ]; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
+  # Unbuffered, Cursor and Antigravity still need a clean stdout, so the live report goes to stderr instead.
+  if [ -z "$REPORT" ] && { [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; }; then exec 3>&1; exec 1>&2; CURSOR_FD=1; fi
 fi
 
 # A stale checklist gives false confidence. Every report names its rule pack version and the newest
@@ -9174,7 +9286,7 @@ if [ "$CRIT" -gt 0 ]; then
   echo "Next. Fix each [CRITICAL] line using its fix. line, then run the same command again."
   [ "$WAIVE_HOOK" -eq 0 ] || echo "Note. compliance-waivers.txt was not read. A hook reads it only when its owner allows it, see docs/WHAT-THE-SCAN-PROVES.md."
   [ "${REPORT_DEGRADED:-0}" = "1" ] && echo "BLOCKED. $CRIT critical rejection risk(s). Full report on stdout (no temp file available for buffering)." >&2
-  emit_report 2; exit 2
+  emit_report 2; deny_exit 2
 fi
 # A scan buffer that failed mid-run leaves the result unknown, never CLEAR.
 if [ -n "$SCAN_ERROR" ]; then

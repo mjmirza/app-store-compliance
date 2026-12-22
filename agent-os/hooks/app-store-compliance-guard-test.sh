@@ -1654,6 +1654,16 @@ rm -rf "$D"
 D="$(mk_braintree '')"; printf '{"packages":{"node_modules/@braintree/browser-detection":{"version":"2.0.1"}}}' > "$D/package-lock.json"; OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "@braintree/browser-detection is not a payment SDK" || ok "@braintree/browser-detection is not a payment SDK"
 rm -rf "$D"
+# A striped background or table row is not the Stripe SDK.
+D="$(mk_braintree '')"; rm -f "$D/package-lock.json"; mkdir -p "$D/android/app/src/main/java/t"; printf 'package t;\nimport t.background.StripesBackground;\n' > "$D/android/app/src/main/java/t/Queue.java"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'GOOGLE-PLAY-BILLING ' <<<"$OUT" && bad "A StripesBackground class is not the Stripe SDK" || ok "A StripesBackground class is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios List.swift 'import SwiftUI' 'struct StripedRow: View { var body: some View { Text("row") } }')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && bad "A StripedRow view is not the Stripe SDK" || ok "A StripedRow view is not the Stripe SDK"
+rm -rf "$D"
+D="$(mk_bt_ios Pay.swift 'import StripePaymentSheet' 'let s = StripeAPI.defaultPublishableKey')"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'APPLE-3.1.1-EXTERNAL-PAYMENT ' <<<"$OUT" && ok "StripePaymentSheet still fires external payment" || bad "StripePaymentSheet still fires external payment"
+rm -rf "$D"
 
 # 53 "renew automatically until cancelled" is a renewal notice, not an instruction to call.
 D="$(mktemp -d)"
@@ -4513,6 +4523,7 @@ shapes = {
   "codex": {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": cwd},
   "gemini": {"hook_event_name": "BeforeTool", "tool_name": "run_shell_command", "tool_input": {"command": cmd}, "cwd": cwd},
   "cursor": {"hook_event_name": "beforeShellExecution", "command": cmd, "cwd": cwd},
+  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
   "copilot-str": {"toolName": "bash", "toolArgs": json.dumps({"command": cmd}), "cwd": cwd},
   "copilot-obj": {"toolName": "bash", "toolArgs": {"command": cmd}, "cwd": cwd},
   "grok": {"hookEventName": "PreToolUse", "toolName": "run_terminal_command", "toolInput": {"command": cmd}, "cwd": cwd},
@@ -4525,6 +4536,7 @@ shapes = {
   "windsurf": {"agent_action_name": "pre_run_command", "tool_info": {"command_line": cmd, "cwd": cwd}},
   "vscode": {"hook_event_name": "PreToolUse", "tool_name": "runInTerminal", "tool_input": {"command": cmd}, "cwd": cwd},
   "kiro": {"hook_event_name": "preToolUse", "tool_name": "execute_bash", "tool_input": {"command": cmd}, "cwd": cwd},
+  "antigravity-read": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_02", "name": "read_file", "args": {"CommandLine": cmd, "Path": "x"}}, "cwd": cwd, "workspacePaths": [cwd]},
   "goose": {"hook_event_name": "PreToolUse", "tool_name": "shell", "tool_input": {"command": cmd}, "working_dir": cwd},
   "grok-read": {"hookEventName": "PreToolUse", "toolName": "Read", "toolInput": {"command": cmd, "path": "x"}, "cwd": cwd},
   "windsurf-read": {"agent_action_name": "pre_read_code", "tool_info": {"file_path": cmd, "cwd": cwd}},
@@ -4541,10 +4553,12 @@ for tier in "$PATH" "$NOJQ"; do
     RC="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" >/dev/null 2>&1; echo $? )"
     [ "$RC" = "2" ] && ok "h-$kind blocks a submit command and scans the payload cwd (tier=$tn)" || bad "h-$kind blocks a submit command and scans the payload cwd (tier=$tn rc=$RC)"
   done
-  for kind in write gemini-write copilot-edit grok-read grok-readfile windsurf-read; do
+  for kind in write gemini-write copilot-edit grok-read grok-readfile windsurf-read antigravity-read; do
     OUT="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" 2>&1 )"; RC=$?
     [ "$RC" = "0" ] && [ -z "$OUT" ] && ok "h-$kind a non-shell tool stays silent (tier=$tn)" || bad "h-$kind a non-shell tool stays silent (tier=$tn rc=$RC)"
   done
+  OUT="$( cd /tmp && harness_payload antigravity "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" 2>/dev/null )"; RC=$?
+  [ "$RC" = "0" ] && grep -q '^{"decision":"deny",' <<<"$OUT" && ok "h-antigravity denies a submit on exit 0 and scans the payload cwd (tier=$tn)" || bad "h-antigravity denies a submit on exit 0 and scans the payload cwd (tier=$tn rc=$RC)"
   RC="$( cd /tmp && harness_payload codex "ls -la" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" >/dev/null 2>&1; echo $? )"
   [ "$RC" = "0" ] && ok "h-ordinary an ordinary command stays silent (tier=$tn)" || bad "h-ordinary an ordinary command stays silent (tier=$tn rc=$RC)"
 done
@@ -4975,6 +4989,7 @@ kind, cmd, cwd, tool = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 shapes = {
   "bash": {"tool_name": tool, "tool_input": {"command": cmd}, "cwd": cwd},
   "cursor": {"hook_event_name": "beforeShellExecution", "command": cmd, "cwd": cwd},
+  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
   "copilot-str": {"toolName": "bash", "toolArgs": json.dumps({"command": cmd}), "cwd": cwd},
 }
 print(json.dumps(shapes[kind]))' "$1" "$2" "$3" "${4:-Bash}"
@@ -5103,6 +5118,137 @@ OUTJ="$( cd /tmp && cx_payload cursor "$FL deliver" "$EMPTY" | env -u CLAUDE_PRO
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("permission")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11-3 a NOT CHECKED Cursor submit still prints valid JSON" || bad "cx11-3 a NOT CHECKED Cursor submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload cursor "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"permission":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11-4 the no-tools tier also answers Cursor with JSON" || bad "cx11-4 the no-tools tier also answers Cursor with JSON (rc=$RC out=${OUTJ:0:60})"
+# CX11b Antigravity PreToolUse always gets decision JSON on stdout, the report on stderr
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'CLEAR' "$ERRF" && ok "cx11b-1 an allowed Antigravity submit prints decision allow JSON" || bad "cx11b-1 an allowed Antigravity submit prints decision allow JSON (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$D" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="deny" and d.get("reason") else 1)' && [ "$RC" -eq 0 ] && grep -q 'BLOCKED' "$ERRF" && ok "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 0" || bad "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 0 (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$EMPTY" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON" || bad "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
+OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
+[ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
+# CX11c every Antigravity deny exits 0 with one JSON object as the only stdout, whatever parser reads the payload.
+agy_case() {  # $1 label, $2 want (deny, allow, silent or exit2), $3 payload, then env assignments
+  local label="$1" want="$2" body="$3" out rc got; shift 3
+  out="$( cd "$EMPTY" && printf '%s' "$body" | env -u CLAUDE_PROJECT_DIR "$@" bash "$GUARD" 2>"$ERRF" )"; rc=$?
+  got="$(printf '%s' "$out" | python3 -c 'import json,sys
+t=sys.stdin.read()
+try: print(json.loads(t).get("decision") if t else "silent")
+except ValueError: print("prose")')"
+  [ "$rc" -eq 2 ] && [ "$got" = "silent" ] && got="exit2"
+  { [ "$want" = "exit2" ] || [ "$rc" -eq 0 ]; } && [ "$got" = "$want" ] && ok "$label" || bad "$label (want=$want got=$got rc=$rc)"
+}
+CX_NOJQ="$(mktemp -d)"; for b in "$CX_NOTOOLS"/*; do ln -s "$b" "$CX_NOJQ/${b##*/}"; done
+ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$CX_NOJQ/python3"
+BRKP="$(mktemp -d)"; BRK="$BRKP/a [b] c"; cp -R "$D" "$BRK"
+SUBJ="\"args\":{\"CommandLine\":\"$FL deliver\"}"
+RUNC="\"toolCall\":{\"name\":\"run_command\",$SUBJ}"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11c-1 no hookEventName is still answered with a deny (tier=$tn)" deny "{$RUNC,\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-2 an empty cwd falls back to workspacePaths (tier=$tn)" deny "{$RUNC,\"hookEventName\":\"PreToolUse\",\"cwd\":\"\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+  agy_case "cx11c-3 a toolCall with no name is scanned (tier=$tn)" deny "{\"toolCall\":{$SUBJ},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-4 a nested command key does not hide CommandLine (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver\",\"env\":{\"command\":\"ls\"}}},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-5 another toolCall tool stays silent (tier=$tn)" silent "{\"toolCall\":{\"name\":\"read_file\",$SUBJ},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-6 a Claude Code payload with a stray toolCall still exits 2 (tier=$tn)" exit2 "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$FL deliver\"},$RUNC,\"hookEventName\":\"PreToolUse\"}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11c-7 a top-level command with a toolCall that has no command line still exits 2 (tier=$tn)" exit2 "{\"toolCall\":{\"id\":\"1\"},\"command\":\"$FL deliver\"}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11c-8 an empty tool_input beside a stray toolCall stays silent (tier=$tn)" silent "{\"tool_name\":\"Bash\",\"tool_input\":{},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+done
+agy_case "cx11c-9 BLOCK_UNCHECKED denies on exit 0" deny "{$RUNC,\"cwd\":\"$EMPTY\"}" APP_STORE_GUARD_BLOCK_UNCHECKED=1
+agy_case "cx11c-10 required readiness denies on exit 0" deny "{$RUNC,\"cwd\":\"$CLEAN\"}" APP_STORE_GUARD_REQUIRE_READINESS=1
+printf '{"enforce":true,"checks":{}}' > "$CLEAN/.app-review-readiness.json"
+agy_case "cx11c-11 an enforced readiness file denies on exit 0" deny "{$RUNC,\"cwd\":\"$CLEAN\"}"
+# The trap is set just before the guard opens fd 3, so the first find that sees fd 3 holds the scan for the signal.
+SLOWB="$(mktemp -d)"; RFIND="$(command -v find)"
+printf '#!/bin/bash\nif [ ! -e "%s/started" ] && { : >&3; } 2>/dev/null; then touch "%s/started"; sleep 2; fi\nexec "%s" "$@"\n' "$SLOWB" "$SLOWB" "$RFIND" > "$SLOWB/find"; chmod +x "$SLOWB/find"
+for sig in TERM INT; do
+  for shape in antigravity claude; do
+    rm -f "$SLOWB/started"
+    if [ "$shape" = antigravity ]; then printf '{%s,"cwd":"%s"}' "$RUNC" "$D" > "$SLOWB/in"; else cx_payload bash "$FL deliver" "$D" > "$SLOWB/in"; fi
+    python3 - "$GUARD" "$SLOWB" "$sig" <<'PY' > "$SLOWB/res"
+import json, os, signal, subprocess, sys, time
+guard, box, sig = sys.argv[1:4]
+env = dict(os.environ, PATH=box + os.pathsep + os.environ["PATH"])
+env.pop("CLAUDE_PROJECT_DIR", None)
+with open(box + "/in") as src:
+    p = subprocess.Popen(["bash", guard], stdin=src, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+end = time.time() + 60
+while not os.path.exists(box + "/started") and time.time() < end:
+    time.sleep(0.05)
+time.sleep(0.3)
+p.send_signal(getattr(signal, "SIG" + sig))
+out = p.communicate(timeout=120)[0]
+print(p.returncode, json.loads(out)["decision"] if out else "silent")
+PY
+    want="0 deny"; [ "$shape" = claude ] && want="143 silent"
+    [ "$(cat "$SLOWB/res")" = "$want" ] && ok "cx11c-12 $sig during the scan, $shape gets $want" || bad "cx11c-12 $sig during the scan, $shape gets $want (got $(cat "$SLOWB/res"))"
+  done
+done
+# CX11d another tool's payload with a stray toolCall keeps exit 2, whichever of its own keys it carries
+CJ="\"$FL deliver\""; NLS='\nls'; ESCF='\u0066'
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-1 Copilot with a stray toolCall exits 2 (tier=$tn)" exit2 "{\"toolName\":\"bash\",\"toolArgs\":{\"command\":$CJ},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-2 Grok with a stray toolCall exits 2 (tier=$tn)" exit2 "{$RUNC,\"hookEventName\":\"PreToolUse\",\"toolName\":\"run_terminal_command\",\"toolInput\":{\"command\":$CJ}}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-3 Windsurf with a stray toolCall exits 2 (tier=$tn)" exit2 "{\"agent_action_name\":\"pre_run_command\",\"tool_info\":{\"command_line\":$CJ},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-4 a submit on the first of several lines is denied (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver$NLS\"}},\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11d-5 a submit written with a unicode escape is denied (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$ESCF${FL#f} deliver\"}},\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11d-6 a cwd that is no folder falls back to workspacePaths (tier=$tn)" deny "{$RUNC,\"cwd\":\"/no/such/folder\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+  agy_case "cx11d-7 the first real workspacePaths entry is scanned (tier=$tn)" deny "{$RUNC,\"workspacePaths\":[\"/no/such/folder\", \"$BRK\", \"$CLEAN\"]}" PATH="$tier"
+  agy_case "cx11d-8 a real cwd wins over workspacePaths (tier=$tn)" allow "{$RUNC,\"workspacePaths\":[\"$D\"],\"cwd\":\"$EMPTY\"}" PATH="$tier"
+done
+# With no report buffer the live report must stay off stdout. Only sandbox-exec can refuse the buffer, so this runs on macOS.
+if [ -n "${SB610:-}" ]; then
+  OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR sandbox-exec -p "$P610" bash "$GUARD" 2>"$ERRF" )"; RC=$?
+  printf '%s' "$OUTJ" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["decision"]=="deny" else 1)' 2>/dev/null && [ "$RC" -eq 0 ] && grep -q 'no temp file available for buffering' "$ERRF" \
+    && ok "cx11d-9 an unbuffered Antigravity deny is still the only stdout" || bad "cx11d-9 an unbuffered Antigravity deny is still the only stdout (rc=$RC out=${OUTJ:0:60})"
+fi
+# CX11e the block message names the findings on the report's finding lines and nothing else
+for shape in cursor antigravity; do
+  for app in "$D" "$EMPTY"; do
+    [ "$app" = "$D" ] && what="a blocked app" || what="an unchecked app"
+    OUTJ="$( cd "$EMPTY" && cx_payload "$shape" "$FL deliver" "$app" | env -u CLAUDE_PROJECT_DIR APP_STORE_GUARD_BLOCK_UNCHECKED=1 bash "$GUARD" 2>"$ERRF" )"
+    printf '%s' "$OUTJ" | python3 -c '
+import json, pathlib, re, sys
+d = json.load(sys.stdin)
+said = (d.get("reason") or d.get("agent_message")).split("Critical findings. ")[1].split("Fix each")[0].split()
+want = sorted(set(re.findall(r"(?m)^  \[CRITICAL\] (\S+)  ", pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))))
+sys.exit(0 if sorted(said) == (want or ["listed.", "none"]) else 1)' "$ERRF" 2>/dev/null \
+      && ok "cx11e $shape names only real finding IDs for $what" || bad "cx11e $shape names only real finding IDs for $what (out=${OUTJ:0:500})"
+  done
+done
+# CX11f a signal to the whole process group still gives one JSON object. A child that was just forked can run the trap before
+# bash resets it. That race is rare, so the shadowed find below signals the group and then runs the guard's own trap in a child.
+cat > "$SLOWB/env" <<'ENVF'
+trap() { case "$1" in *emit_report*) GUARD_TRAP="$1" ;; esac; builtin trap "$@"; }
+find() {
+  if [ "$BASH_SUBSHELL" -gt 0 ] && [ -n "${GUARD_TRAP:-}" ] && [ ! -e "$SLOWB/child" ] && { : >&3; } 2>/dev/null; then
+    touch "$SLOWB/child"; builtin trap '' TERM; kill -TERM "-$$"; eval "$GUARD_TRAP"
+  fi
+  command find "$@"
+}
+ENVF
+for shape in cursor antigravity; do
+  rm -f "$SLOWB/child"; cx_payload "$shape" "$FL deliver" "$D" > "$SLOWB/in"
+  SLOWB="$SLOWB" python3 - "$GUARD" "$SLOWB" <<'PY' > "$SLOWB/res" 2>&1
+import json, os, subprocess, sys
+guard, box = sys.argv[1:3]
+env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+env["BASH_ENV"] = box + "/env"
+with open(box + "/in") as src:
+    r = subprocess.run(["bash", guard], stdin=src, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, start_new_session=True, timeout=120)
+try:
+    d = json.loads(r.stdout)
+    said = d.get("decision") or d.get("permission")
+except ValueError:
+    said = "%d replies" % r.stdout.count("{")
+print(r.returncode, said, "child" if os.path.exists(box + "/child") else "no child")
+PY
+  want="0 deny child"; [ "$shape" = cursor ] && want="143 deny child"
+  [ "$(cat "$SLOWB/res")" = "$want" ] && ok "cx11f a process-group signal gives $shape one JSON object" || bad "cx11f a process-group signal gives $shape one JSON object (want=$want got=$(cat "$SLOWB/res"))"
+done
+rm -rf "$SLOWB" "$CX_NOJQ" "$BRKP"
 rm -rf "$CLEAN" "$D" "$EMPTY" "$ERRF"
 
 # CX16 a managed Expo config with single-quoted keys is read like a double-quoted one
@@ -7815,6 +7961,76 @@ let api = "https://staging.acme.io"')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 sh_at 'App/Net.swift:2' && ok "cmt-9 the finding names the string, not the comment above it" || bad "cmt-9 the finding names the string, not the comment above it"
 rm -rf "$D"
+# Issue #2498. A Swift host comparison or SMTP greeting does not set the connection target.
+cmt_case "2498-1 a normalized host comparison stays silent" 0 'let local = host.lowercased() == "localhost"'
+cmt_case "2498-2 a host inequality stays silent" 0 'guard host != "localhost" else { return }'
+cmt_case "2498-3 a reversed comparison stays silent" 0 'let local = "localhost" == host.lowercased()'
+cmt_case "2498-4 the SMTP greeting fallback stays silent" 0 'let smtp = SMTP(
+    hostname: configuration.host,
+    port: configuration.port,
+    domainName: configuration.from.split(separator: "@").last.map(String.init) ?? "localhost"
+)'
+cmt_case "2498-5 a host assignment still fires" 1 'let host = "localhost"'
+cmt_case "2498-6 a local URL still fires" 1 'let url = URL(string: "http://localhost:8080")'
+cmt_case "2498-7 a comparison must not hide a target on the same line" 1 'let local = host.lowercased() == "localhost"; let endpoint = "localhost"'
+cmt_case "2498-8 a domainName fallback outside SMTP still fires" 1 'let server = Server(hostname: configuration.host, domainName: overrideHost ?? "localhost")'
+cmt_case "2498-9 the SMTP connection host still fires" 1 'let smtp = SMTP(hostname: "localhost", domainName: "mail.acme.io")'
+D="$(mk_ship 'let local = host.lowercased() == "localhost"
+let endpoint = "http://localhost:8080"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-10 the finding names the endpoint below the comparison" || bad "2498-10 the finding names the endpoint below the comparison"
+rm -rf "$D"
+D="$(mk_ship 'let mail = SMTP(hostname: configuration.host, domainName: {
+    let endpoint = overrideHost ?? "localhost"
+    return greetingFrom(endpoint)
+}())')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-11 a host inside a closure still fires" || bad "2498-11 a host inside a closure still fires"
+rm -rf "$D"
+D="$(mk_ship '/*
+SMTP(hostname: configuration.host, domainName: name
+*/
+let endpoint = overrideHost ?? "localhost"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:4' && ok "2498-12 an incomplete example must not hide a host below it" || bad "2498-12 an incomplete example must not hide a host below it"
+rm -rf "$D"
+cmt_case "2498-13 a typed domainName declaration still fires" 1 '/*
+SMTP(hostname: configuration.host,
+*/
+let domainName: String = overrideHost ?? "localhost"'
+cmt_case "2498-14 a host after an inline example still fires" 1 '/* SMTP(hostname: host, domainName: name */ let endpoint = overrideHost ?? "localhost"'
+# A longer operator can assign, so only == and != count as a comparison.
+cmt_case "2498-22 a custom operator that ends in == still fires" 1 'config.host <== "localhost"'
+cmt_case "2498-23 a custom operator that starts with == still fires" 1 'let r = "localhost" ==> config.host'
+cmt_case "2498-24 an unspaced comparison stays silent" 0 'let local = host=="localhost" || "localhost"!=other'
+cmt_case "2498-25 a host in another type named like SMTP still fires" 1 'let smtp = MySMTP(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-26 the hostname of one SMTP does not excuse the next one" 1 'let a = SMTP(hostname: configuration.host); let b = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-27 a fallback of a whole nested argument still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name) ?? "localhost")'
+cmt_case "2498-28 a host at the end of a line inside a closure still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: { let endpoint = override ?? "localhost"
+ return greeting(endpoint) }())'
+cmt_case "2498-29 SMTP.init is the same initializer" 0 'let smtp = SMTP.init(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-30 a greeting in a file with CRLF line ends stays silent" 0 "$(printf 'let smtp = SMTP(\r\n    hostname: configuration.host,\r\n    domainName: name ?? "localhost"\r\n)\r')"
+cmt_case "2498-31 a generated line over 16384 characters keeps the plain scan" 1 "let pad = \"$(printf '%016400d' 0)\"; let local = host == \"localhost\""
+# Every condition on the SMTP greeting has a case that fires without it.
+cmt_case "2498-15 a domainName fallback with no hostname still fires" 1 'let smtp = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-16 a plain localhost domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: "localhost")'
+cmt_case "2498-17 a fallback in the argument after domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name, relay ?? "localhost")'
+cmt_case "2498-18 a fallback that goes on past localhost still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name ?? "localhost" + suffix)'
+cmt_case "2498-19 a fallback inside a nested call still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: pick(first: name ?? "localhost"))'
+cmt_case "2498-20 a domainName of a nested initializer still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name ?? "localhost"))'
+D="$(mk_ship 'let endpoint = "localhost"')"; BINAWK="$(mktemp -d)"
+printf '#!/bin/bash\ncase "$*" in *destinations*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v awk)" > "$BINAWK/awk"; chmod +x "$BINAWK/awk"
+OUT="$(PATH="$BINAWK:$PATH" bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:1' && ok "2498-21 a Swift file still fires when the awk pass fails" || bad "2498-21 a Swift file still fires when the awk pass fails"
+rm -rf "$D" "$BINAWK"
+# A sandbox that allows writes only in TMPDIR, run with the bash 3.2 that macOS ships.
+D="$(mk_ship 'let endpoint = "localhost"')"; SW="$(cd "$(mktemp -d)" && pwd -P)"
+SWP="(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$SW\") (subpath \"/dev\"))"
+if command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$SWP" /usr/bin/true 2>/dev/null; then
+  OUT="$(sandbox-exec -p "$SWP" /usr/bin/env TMPDIR="$SW" /bin/bash "$GUARD" "$D" 2>&1)"
+  sh_at 'App/Net.swift:1' && ok "2498-32 a Swift host still fires where only TMPDIR can be written" || bad "2498-32 a Swift host still fires where only TMPDIR can be written"
+fi
+rm -rf "$D" "$SW"
 D="$(mk_rn_ship api.ts '// Point at "http://localhost:3000" when debugging
 export const api = "https://api.acme.io";')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
