@@ -655,14 +655,14 @@
     },
     {
       "id": "RR-AU-CHILDREN-PRIVACY-CODE",
-      "revision": 1,
-      "title": "Australia's Children's Online Privacy Code must be registered by 9 December 2026",
+      "revision": 2,
+      "title": "Check whether Australia's Children's Online Privacy Code covers this service from 10 December 2027",
       "jurisdiction": "AU",
       "store": null,
-      "instrument": "Children's Online Privacy Code under the Privacy and Other Legislation Amendment Act 2024",
+      "instrument": "Privacy (Children's Online Privacy) Code 2026 (F2026L01709), sections 2, 7 to 9 and 25",
       "authority": "Office of the Australian Information Commissioner",
-      "standing": "proposed",
-      "takes_effect": "2026-12-09",
+      "standing": "in_force_later",
+      "takes_effect": "2027-12-10",
       "features": [
         "children",
         "personal_data"
@@ -670,19 +670,26 @@
       "proof": "owner_attested",
       "proof_items": [
         {
-          "what": "A review of the registered code text against the app once it is published",
+          "what": "A recorded scope assessment and, if covered, a review against the registered Code including the child-facing privacy policy where section 25 applies",
           "how": "owner_attested",
           "id": "owner-1"
         }
       ],
-      "check": "Watch for the registered code text and review the app against it once it is published.",
+      "check": "Check the service and activities against Privacy Act section 26GC and Code sections 7 to 9. Document any exclusion. For a covered service likely to be accessed by children, check that the child-facing privacy policy is prominent and age appropriate.",
       "sources": [
         {
-          "url": "https://www.oaic.gov.au/privacy/privacy-registers/privacy-codes/childrens-online-privacy-code",
-          "checked_on": "2026-11-05",
-          "quote": "the Code will be in place by 10 December 2026",
+          "url": "https://www.oaic.gov.au/__data/assets/pdf_file/0030/272568/Privacy-Children-s-Online-Privacy-Code-2026.PDF#page=18",
+          "checked_on": "2026-12-12",
+          "quote": "An APP entity must have a version of the entity’s APP privacy policy that is directed specifically at children.",
           "supports": [
-            "obligation",
+            "obligation"
+          ]
+        },
+        {
+          "url": "https://www.oaic.gov.au/privacy/privacy-registers/privacy-codes/privacy-codes-register",
+          "checked_on": "2026-12-12",
+          "quote": "In force: from 10 December 2027",
+          "supports": [
             "date"
           ]
         }
