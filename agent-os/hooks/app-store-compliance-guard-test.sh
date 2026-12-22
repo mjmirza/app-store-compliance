@@ -7790,6 +7790,14 @@ module.exports = p;"
   js_at "js-131 a double-quoted host in a helper object passed to define fires, as on main" vite.config.ts:1 vite.config.ts "const backend = { server: \"https://staging.acme.io\" };
 export default { define: { __BACKEND__: JSON.stringify(backend) } };"
   js_at "js-132 a Vite server.host localhost in a defineConfig arrow stays silent" 0 vite.config.ts "export default defineConfig(({ mode }) => ({ server: { host: 'localhost' } }));"
+  # #2505. Double-quoted dev server options on the config object are read by Babel too, so they stay silent as well.
+  js_at "js-265 a double-quoted Vite server and preview host stays silent" 0 vite.config.js 'export default { server: { host: "127.0.0.1", cors: { origin: ["http://localhost:5173"] } }, preview: { host: "localhost" } };'
+  js_at "js-266 a double-quoted proxy target under a defineConfig server stays silent" 0 vite.config.ts 'export default defineConfig({ server: { proxy: { "/api": "http://localhost:3000" } } });'
+  js_at "js-267 a double-quoted server block in a config function body stays silent" 0 vite.config.ts 'export default defineConfig(({ mode }) => { return { server: { host: "localhost" } }; });'
+  js_at "js-268 a double-quoted webpack devServer host stays silent" 0 webpack.config.js 'module.exports = { devServer: { host: "localhost", port: 8080 } };'
+  js_at "js-269 a double-quoted localhost beside the server block still fires" vite.config.ts:1 vite.config.ts 'export default defineConfig({ server: { host: "localhost" }, base: "http://localhost:8080/" });'
+  js_at "js-270 a server key inside define still fires" vite.config.ts:1 vite.config.ts 'export default { define: { server: JSON.stringify("http://localhost:8080") } };'
+  js_at "js-271 a server key in an object that is not the config still fires" vite.config.ts:1 vite.config.ts 'const hosts = { server: "http://localhost:8080" }; export default { define: { H: JSON.stringify(hosts) } };'
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
   js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -11163,6 +11171,25 @@ ad_case fire a.js 'await supabase.auth.signInWithPassword({ email, password })'
 ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
 ad_case fire a.js 'await signUp(email, password)'
 ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
+
+# ===== #2506 the web build cap sync copies into the native project is no app cookie code =====
+mk_cap_web() {  # a Capacitor app whose synced web build holds the CapacitorCookies web plugin
+  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App/public/assets"
+  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
+  printf '{"appId":"a.b","webDir":"dist"}' > "$d/capacitor.config.json"
+  printf 'console.log("ready");\n' > "$d/src/main.js"
+  printf 'class CapacitorCookiesPluginWeb{async getCookies(){return document.cookie}async setCookie(t){document.cookie=t.key+"="+t.value}}\n' > "$d/ios/App/App/public/assets/app-abc.js"
+  echo "$d"
+}
+D="$(mk_cap_web)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" || ok "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie"
+mkdir -p "$D/android/app/src/main/assets/public"; mv "$D/ios/App/App/public/assets/app-abc.js" "$D/android/app/src/main/assets/public/"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-2 the same plugin in the synced Android build is no app cookie" || ok "2506-2 the same plugin in the synced Android build is no app cookie"
+printf 'document.cookie = "ref=" + id;\n' > "$D/src/track.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-3 a cookie the app source sets still fires" || bad "2506-3 a cookie the app source sets still fires"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

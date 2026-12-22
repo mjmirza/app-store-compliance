@@ -504,6 +504,13 @@ nolock_has() {  # grep_has over the source list without lockfiles. Tests the out
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
 
+# The web build cap sync copies into the native project. Its app code is scanned in the source tree, the rest is framework code.
+CAP_COPY_RE='/(ios/App/App/public|android/app/src/main/assets/public)/'
+app_web_has() {  # nolock_has without the cap sync copies, so a framework's own cookie code is no app cookie (#2506)
+  nolock_has "$1" || return 1
+  [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | grep -Ev "$CAP_COPY_RE" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
+}
+
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
 apple_has() {  # 0 if regex found in a Swift or Objective-C source. Compose, Flutter and JS share names like Image( and Button
   [ -s "$FILELIST" ] || return 1
@@ -1825,19 +1832,49 @@ function devAliases(ast) {
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
 // Dev server options in a build config (Vite server and preview, webpack devServer) never reach the release build (#2505).
+// Only a key written directly on the config object counts. A define value or a helper object keeps the grep.
 const DEV_SERVER_KEYS = new Set(["server", "preview", "devServer"]);
 const keyName = (p) => !p.computed && p.key && (p.key.type === "Identifier" ? p.key.name : p.key.type === "StringLiteral" ? p.key.value : null);
-// True when every matching string in the config sits under a dev server key. Anything else keeps the grep.
-const devServerOnly = (node, inDev) => {
-  if (!node || typeof node.type !== "string") return true;
-  if (node.type === "StringLiteral" && re.test(node.value)) return inDev;
-  if (node.type === "TemplateLiteral" && re.test(node.quasis.map((q) => q.value.raw).join(""))) return inDev;
-  const dev = inDev || ((node.type === "ObjectProperty" || node.type === "ObjectMethod") && DEV_SERVER_KEYS.has(keyName(node)));
+const kids = (node) => {
+  const out = [];
   for (const k of Object.keys(node)) {
     if (k === "loc" || k === "leadingComments" || k === "trailingComments" || k === "innerComments") continue;
     const v = node[k];
-    if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === "string" && !devServerOnly(c, dev)) return false; }
-    else if (v && typeof v.type === "string" && !devServerOnly(v, dev)) return false;
+    if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === "string") out.push(c); }
+    else if (v && typeof v.type === "string") out.push(v);
+  }
+  return out;
+};
+// The config object. export default {...}, module.exports = {...}, or the object defineConfig takes or its function returns.
+const configRoots = (ast) => {
+  const roots = new Set();
+  const fnObj = (f) => {
+    if (!f || !/Function/.test(f.type)) return null;
+    if (f.body && f.body.type === "ObjectExpression") return f.body;
+    const ret = f.body && f.body.type === "BlockStatement" && f.body.body.find((st) => st.type === "ReturnStatement");
+    return ret && ret.argument && ret.argument.type === "ObjectExpression" ? ret.argument : null;
+  };
+  const visit = (n) => {
+    if (n.type === "ExportDefaultDeclaration" && n.declaration && n.declaration.type === "ObjectExpression") roots.add(n.declaration);
+    if (n.type === "AssignmentExpression" && n.right.type === "ObjectExpression" && n.left.type === "MemberExpression" && !n.left.computed && n.left.object.type === "Identifier" && n.left.object.name === "module" && n.left.property.name === "exports") roots.add(n.right);
+    if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === "defineConfig" && n.arguments[0]) {
+      const a = n.arguments[0];
+      if (a.type === "ObjectExpression") roots.add(a);
+      const o = fnObj(a); if (o) roots.add(o);
+    }
+    for (const c of kids(n)) visit(c);
+  };
+  visit(ast);
+  return roots;
+};
+// True when every matching string in the config sits under a dev server key of the config object. Anything else keeps the grep.
+const devServerOnly = (node, inDev, roots) => {
+  if (node.type === "StringLiteral" && re.test(node.value)) return inDev;
+  if (node.type === "TemplateLiteral" && re.test(node.quasis.map((q) => q.value.raw).join(""))) return inDev;
+  const root = node.type === "ObjectExpression" && roots.has(node);
+  for (const c of kids(node)) {
+    const dev = inDev || (root && (c.type === "ObjectProperty" || c.type === "ObjectMethod") && DEV_SERVER_KEYS.has(keyName(c)));
+    if (!devServerOnly(c, dev, roots)) return false;
   }
   return true;
 };
@@ -1851,7 +1888,7 @@ for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (CFG.has(f)) {
     let cfg = null;
     try { cfg = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, plugins: plugins }); } catch (e) { cfg = null; }
-    out.push(f + (cfg && devServerOnly(cfg.program, false) ? "\t-\t-" : "\t?"));
+    out.push(f + (cfg && devServerOnly(cfg.program, false, configRoots(cfg.program)) ? "\t-\t-" : "\t?"));
     continue;
   }
   let ast;
@@ -8456,7 +8493,7 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  if nolock_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
+  if app_web_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
       finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." nolock 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
     fi
@@ -8506,16 +8543,6 @@ has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.confi
   for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] && return 0; done
   [ -f "$1/app.json" ] && grep -qE '"(expo|displayName)"' "$1/app.json" 2>/dev/null && return 0
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
-  return 1
-}
-cap_sync_copy() {  # $1 a capacitor.config.* path. 0 when it is the copy cap sync writes under a Capacitor root's native folder (#2505)
-  local r f
-  case "$1" in
-    */ios/App/App/capacitor.config.json) r="${1%/ios/App/App/capacitor.config.json}" ;;
-    */android/app/src/main/assets/capacitor.config.json) r="${1%/android/app/src/main/assets/capacitor.config.json}" ;;
-    *) return 1 ;;
-  esac
-  for f in "$r"/capacitor.config.*; do [ -e "$f" ] && return 0; done
   return 1
 }
 rn_dependency() {  # $1 package.json. react-native or expo under "dependencies", never a dev or peer dependency (issue #655)
@@ -8597,7 +8624,6 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
-          */capacitor.config.*) cap_sync_copy "$m" && continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
           */package.json) { [ -d "$d/ios" ] || [ -d "$d/android" ]; } && rn_dependency "$m" && ! is_library "$d" || continue ;;  # issue #655
