@@ -237,13 +237,6 @@ def hook_cmd(tool, guard):
         )  # the cloud agent runs it from the repository root
     if tool == "auggie":
         return guard  # Auggie runs a script path by its extension and shebang, never a shell string
-    if os.name == "nt" and shutil.which("cygpath"):
-        # Git Bash cannot open a backslashed C:\ path; cygpath -m gives C:/...
-        r = subprocess.run(["cygpath", "-m", guard], capture_output=True, text=True)
-        guard = r.stdout.strip() or guard
-        if not re.search(r'["$`\\]', guard):
-            return 'bash "' + guard + '"'
-        # Double quotes would expand a $ or a backtick in the path, so such a path keeps single quotes.
     return "bash '" + guard.replace("'", "'\\''") + "'"
 
 
@@ -1360,9 +1353,8 @@ def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None,
     }
     found = which("bash")
     if found and not shadows and not _is_wsl_launcher(found, environ):
-        # Return the resolved path, not the bare name: CreateProcess searches
-        # System32 before PATH, so a bare "bash" can still hit the WSL launcher.
-        return found
+        # The full path, since Windows searches System32 before PATH and a bare bash can start the WSL launcher.
+        return found if found.lower().endswith("bash.exe") else "bash"
     if shadows:
         for d in _path_dirs(environ.get("PATH") or environ.get("Path") or ""):
             if _folder_key(d) in shadows:

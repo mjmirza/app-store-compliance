@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- On Windows with Git Bash, the installer writes the hook command with a `C:/...` path that Git Bash can open, and its check runs the bash it found by full path. Before, the command held a backslashed path, and a bare `bash` could start the WSL launcher in `System32`, so `install.sh --tool windsurf` was reported as broken. Install commands on macOS and Linux are unchanged.
+- On Windows, the installer checks a hook with the `bash.exe` it found on PATH, by its full path. Before, it started a bare `bash`, and Windows looks in `System32` first, so the WSL launcher could answer instead of Git Bash and a working install, `--tool windsurf` for one, was reported as broken with exit 127. The hook command itself is unchanged.
 
 ## 2.5.7 (2026-12-03)
 

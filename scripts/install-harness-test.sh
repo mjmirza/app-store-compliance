@@ -672,6 +672,10 @@ for first in ("C:/Program Files/Git/bin/bash.exe", "C:/msys64/usr/bin/bash.exe",
     got = ih.bash_executable(name="nt", which=lambda n, f=first: win(f), isfile=git, environ=env)
     assert norm(got) == norm(first), (first, got)
 
+# A bash.cmd that a lookup finds is no bash.exe, so it is never named.
+got = ih.bash_executable(name="nt", which=lambda n: win("C:/repo/bash.CMD"), isfile=git, environ=env)
+assert got == "bash", got
+
 # The WSL launcher and no Git Bash installed: unchanged.
 got = ih.bash_executable(name="nt", which=lambda n: win("C:/Windows/System32/bash.exe"), isfile=lambda p: False, environ=env)
 assert got == "bash", got
@@ -777,31 +781,6 @@ console.log(out.join(" "));
 else ok "opencode Git Bash check skipped, node not installed"; fi
 
 # 14 a project bash.exe in the current folder is passed over on Windows unless it is Git Bash (#2457)
-python3 - <<'PY' && ok "hook_cmd names the guard by a path Git Bash can open on Windows" || bad "hook_cmd names the guard by a path Git Bash can open on Windows"
-import os, sys, types
-sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
-import install_harness as ih
-B = chr(92)
-real = (ih.os, ih.shutil, ih.subprocess)
-
-def cmd(guard, name="nt", cyg=True):
-    ih.os = types.SimpleNamespace(name=name)
-    ih.shutil = types.SimpleNamespace(which=lambda n: "cygpath" if cyg else None)
-    ih.subprocess = types.SimpleNamespace(run=lambda a, **k: types.SimpleNamespace(stdout=a[2].replace(B, "/") + "\n"))
-    try:
-        return ih.hook_cmd("windsurf", guard)
-    finally:
-        ih.os, ih.shutil, ih.subprocess = real
-
-win = "C:/Users/a b/guard.sh".replace("/", B)
-assert cmd(win) == 'bash "C:/Users/a b/guard.sh"', cmd(win)
-# A dollar or a backtick would expand inside double quotes.
-assert cmd("C:/Users/$x/guard.sh".replace("/", B)) == "bash 'C:/Users/$x/guard.sh'"
-assert cmd("C:/Users/`x`/guard.sh".replace("/", B)) == "bash 'C:/Users/`x`/guard.sh'"
-# Without cygpath, and off Windows, the command is unchanged.
-assert cmd(win, cyg=False) == "bash '" + win + "'"
-assert cmd("/home/a/guard.sh", name="posix") == "bash '/home/a/guard.sh'"
-PY
 python3 - <<'PY' && ok "bash_executable passes over a project bash.exe in the current folder" || bad "bash_executable passes over a project bash.exe in the current folder"
 import os, posixpath, sys
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts"))
