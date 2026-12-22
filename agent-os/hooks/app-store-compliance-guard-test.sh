@@ -643,6 +643,52 @@ dw_case() {  # name expect(fire|quiet) file content [file content ...]
   [ "$got" = "$want" ] && ok "$name" || bad "$name"
   rm -rf "$D"
 }
+# #2495. A deletion under the newer names is weak only when its own file holds the mailto or deactivate.
+dw_case "dn-1 a real deleteUser beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-2 a real delete_account beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func delete_account() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-3 a real deleteMyAccount beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-4 a real requestAccountDeletion beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func requestAccountDeletion() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-5 a DeleteAccountView with a real delete beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View { var body: some View { Button("Delete") { api.delete("/users/me") } } }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-6 a deactivated in a comment elsewhere stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/B.swift '// deactivated when the list is empty\nlet b = 1\n'
+dw_case "dn-7 a support note in a comment of the deletion file stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// was mailto: before 2.0\nfunc deleteMyAccount() { api.delete("/users/me") }\n'
+dw_case "dn-8 a DeleteAccountView that only opens a mailto is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-9 a requestAccountDeletion that deactivates is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func requestAccountDeletion() { api.post("/me/deactivate") }\n'
+dw_case "dn-10 an app with no login gets no new finding" quiet \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-11 a deleteUser app with a DeleteAccountView that links to support is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-12 a deleteUser named only in a comment does not hide a mailto flow" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift '// deleteUser comes later\nstruct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-13 a newer name only in a comment gets no finding" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// AccountDeletion is planned\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
@@ -4385,6 +4431,58 @@ rr_run "$D"
 rm -rf "$D"
 D="$(mk_ios_clean)"; rr_run "$D"
 ! rr_has 'MISSING-USAGE-DESCRIPTION' && ! rr_has 'NO-ACCOUNT-DELETION' && [ "$RC" -eq 0 ] && ok "rr-A02-4 the clean iOS fixture stays clean" || bad "rr-A02-4 the clean iOS fixture stays clean (rc=$RC)"
+rm -rf "$D"
+# Deletion flows named the way apps name screens and routes, not only deleteAccount.
+D="$(mk_rr_ios '' 'class Session { func signIn() {} func removeAccount() async {} }
+struct DeleteAccountView: View { var body: some View { Button("Delete Account", role: .destructive) {} } }')"
+rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-10 a DeleteAccountView counts as account deletion" || bad "rr-A02-10 a DeleteAccountView counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let page = AccountDeletionWebview(url: "https://example.org/account-deletion")')"
+rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-11 an AccountDeletionWebview counts as account deletion" || bad "rr-A02-11 an AccountDeletionWebview counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} func removeAccount() {} }
+// struct DeleteAccountView comes later')"
+rr_run "$D"
+rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding" || bad "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding (rc=$RC)"
+rm -rf "$D"
+# The new deletion names also reach the weak-deletion check, so a mailto or deactivate flow is still reported.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteAccountView: View { var body: some View { Link("Email us", destination: URL(string: "mailto:support@example.com")!) } }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion" || bad "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func requestAccountDeletion() { api.post("/me/deactivate") }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ok "rr-A02-14 an account deletion request that only deactivates is a weak deletion" || bad "rr-A02-14 an account deletion request that only deactivates is a weak deletion (rc=$RC)"
+rm -rf "$D"
+# Every spelling DEL_FLOW_RE accepts, one at a time.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_user() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-15 func delete_user() {} counts as account deletion" || bad "rr-A02-15 func delete_user() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteUserView {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-16 struct DeleteUserView {} counts as account deletion" || bad "rr-A02-16 struct DeleteUserView {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func deleteMyAccount() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-17 func deleteMyAccount() {} counts as account deletion" || bad "rr-A02-17 func deleteMyAccount() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_my_account() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-18 func delete_my_account() {} counts as account deletion" || bad "rr-A02-18 func delete_my_account() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let p = "/account-deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-19 let p = /account-deletion counts as account deletion" || bad "rr-A02-19 let p = /account-deletion counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let e = "account_deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-20 let e = account_deletion counts as account deletion" || bad "rr-A02-20 let e = account_deletion counts as account deletion (rc=$RC)"
 rm -rf "$D"
 
 # A02b a purpose string that exists only in InfoPlist.strings satisfies nothing, Apple reads Info.plist (ITMS-90683)

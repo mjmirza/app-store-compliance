@@ -1653,6 +1653,8 @@ code_has() {  # grep_has over every file read raw, as in 1.0.0. Falls back to gr
   if [ "${CODE_OK:-0}" -eq 1 ]; then grep -Eqs -e "$1" "$FILELIST.code" 2>/dev/null; return; fi
   grep_has "$1"
 }
+# Deletion flow names (#2495), read by the 5.1.1 check. The weak-deletion check uses them only when no older name is present.
+DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json mention never proves an implementation
   [ -s "$FILELIST" ] || return 1
   [ -n "${CODE_STATE:-}" ] || { build_code; CODE_STATE=1; }
@@ -4422,7 +4424,8 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
   if grep_has "$ACCOUNT_RE"; then
-    if ! impl_has 'deleteAccount|delete_account|account deletion|deleteUser'; then
+    # Also the type and route spellings: DeleteAccountView, deleteMyAccount, AccountDeletionWebview, /account-deletion.
+    if ! impl_has "$DEL_FLOW_RE"; then
       finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." src "$ACCOUNT_RE"
     fi
   fi
@@ -7508,6 +7511,15 @@ DELPY
       [ -n "$DEL_N" ] || DEL_N="$(grep -En -m1 -e 'mailto:|deactivate' "$DEL_WEAK" 2>/dev/null | cut -d: -f1)"
       finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}${DEL_N:+:$DEL_N}"
     fi
+  # An app whose 5.1.1 finding is cleared only by a newer spelling (#2495). Its own deletion file decides, comments left out.
+  elif [ "$IOS_TARGET_ACTIVE" -eq 1 ] && grep_has "$ACCOUNT_RE" && ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then
+    while IFS= read -r DEL_WEAK; do
+      DEL_N="$(LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" "$DEL_WEAK" 2>/dev/null | LC_ALL=C grep -aEn "$DEL_FLOW_RE|mailto:|deactivate" \
+        | awk -v n="$DEL_FLOW_RE" '$0 ~ n { named = 1 } /mailto:|deactivate/ && !at { at = $0 } END { if (named && at) { sub(/:.*/, "", at); print at } }')"
+      [ -n "$DEL_N" ] || continue
+      finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}:$DEL_N"
+      break
+    done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE" 2>/dev/null | grep -E "$SRC_EXT_RE")
   fi
   if grep_has 'fixed-odds|betting'; then
     finding critical "APPLE-GAMBLING-BRAZIL-LICENSE" "Fixed-odds or betting keyword detected in sources" "Provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in App Review Info, set age rating to A18, and submit a new version to trigger verification (Apple policy May 8, 2026)." src 'fixed-odds|betting'
