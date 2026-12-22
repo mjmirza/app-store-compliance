@@ -504,11 +504,30 @@ nolock_has() {  # grep_has over the source list without lockfiles. Tests the out
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
 
-# The web build cap sync copies into the native project. Its app code is scanned in the source tree, the rest is framework code.
+# The web build cap sync copies into the native project. Every Capacitor app carries the CapacitorCookies plugin there.
 CAP_COPY_RE='/(ios/App/App/public|android/app/src/main/assets/public)/'
-app_web_has() {  # nolock_has without the cap sync copies, so a framework's own cookie code is no app cookie (#2506)
+# npm analytics SDKs that set their own cookies, as a package.json key. firebase is left out, since it is mostly auth or data.
+WEB_TRACKER_RE='"(posthog-js|react-ga4?|react-gtm-module|vue-gtag|mixpanel-browser|amplitude-js|@amplitude/analytics-browser|@segment/analytics-next|@hotjar/browser|react-facebook-pixel|@fullstory/browser|@microsoft/clarity|logrocket|@rudderstack/analytics-js|@snowplow/browser-tracker|@datadog/browser-rum)"[[:space:]]*:'
+# The source list without lockfiles, and without the synced copy of a Capacitor app whose own web source is in the scan.
+# With no such source, or with a tracker in package.json, the copy is the only proof of a cookie, so it stays (#2506).
+# Once a copy is left out, the .vue, .svelte, .astro, .mjs and .cjs files the source list lacks are read instead.
+app_web_list() {
+  local r f cap all more skip=""
+  all="$(grep -Ev "$LOCK_RE" "$FILELIST")"
+  more="$(find_app 12 -name '*.vue' -o -name '*.svelte' -o -name '*.astro' -o -name '*.mjs' -o -name '*.cjs')"
+  while IFS= read -r r; do
+    cap=0; for f in "$r"/capacitor.config.*; do [ -f "$f" ] && cap=1; done
+    [ "$cap" -eq 1 ] || continue
+    grep -Eqs -e "$WEB_TRACKER_RE" "$r/package.json" && continue
+    [ -n "$(printf '%s\n' "$all" "$more" | R="$r/" LC_ALL=C awk 'index($0, ENVIRON["R"]) == 1 { print substr($0, length(ENVIRON["R"]) + 1) }' \
+      | grep -E '[.](html|[cm]?js|[jt]sx?|vue|svelte|astro)$' | grep -Ev "^(ios|android)/|(^|/)[.]|[.]config[.][^/]*$|[.]d[.]ts$|$JS_NOSHIP_RE")" ] || continue
+    skip="${skip:+$skip$'\n'}$r/ios/App/App/public/"$'\n'"$r/android/app/src/main/assets/public/"
+  done < <(sed -nE "s#$CAP_COPY_RE.*##p" "$FILELIST" | sort -u)
+  if [ -n "$skip" ]; then printf '%s\n' "$all" ${more:+"$more"} | grep -Fv -e "$skip"; else printf '%s\n' "$all"; fi
+}
+app_web_has() {  # nolock_has over app_web_list
   nolock_has "$1" || return 1
-  [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | grep -Ev "$CAP_COPY_RE" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
+  [ -n "$(app_web_list | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
 
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
@@ -1651,6 +1670,7 @@ const [parserPath, pattern, cfgList] = process.argv.slice(1);
 const { parse } = require(parserPath);
 const re = new RegExp(pattern);
 // Build configs at a package root keep the double-quoted grep, so a dev setting in one reads exactly as before.
+// Only the server and preview options of a Vite config are left out, see devServerOnly.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
 // A localhost that is no backend. a dev-only branch or a hostname check holding only a localhost,
 // or a Capacitor or Ionic app origin with nothing else that matches.
@@ -1831,66 +1851,41 @@ function devAliases(ast) {
   REQUIRE_BOUND = (count.get("require") || 0) > 0; DEFINE_BOUND = (count.get("define") || 0) > 0; INCLUDES_DEFINED = incl; REGEXP_BOUND = (count.get("RegExp") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
-// The server and preview options of a Vite config configure the dev server and never reach the release build (#2505).
-// Only a key written directly on the config object counts. A define value or a helper object keeps the grep.
-const DEV_SERVER_KEYS = new Set(["server", "preview"]);
-const keyName = (p) => !p.computed && p.key && (p.key.type === "Identifier" ? p.key.name : p.key.type === "StringLiteral" ? p.key.value : null);
-const kids = (node) => {
-  const out = [];
-  for (const k of Object.keys(node)) {
-    if (k === "loc" || k === "leadingComments" || k === "trailingComments" || k === "innerComments") continue;
-    const v = node[k];
-    if (Array.isArray(v)) { for (const c of v) if (c && typeof c.type === "string") out.push(c); }
-    else if (v && typeof v.type === "string") out.push(v);
-  }
-  return out;
-};
-// The config object. export default {...}, module.exports = {...}, or the object defineConfig takes or its function returns.
-const configRoots = (ast) => {
-  const roots = new Set();
-  const fnObj = (f) => {
-    if (!f || !/Function/.test(f.type)) return null;
-    if (f.body && f.body.type === "ObjectExpression") return f.body;
-    const ret = f.body && f.body.type === "BlockStatement" && f.body.body.find((st) => st.type === "ReturnStatement");
-    return ret && ret.argument && ret.argument.type === "ObjectExpression" ? ret.argument : null;
-  };
-  const visit = (n) => {
-    if (n.type === "ExportDefaultDeclaration" && n.declaration && n.declaration.type === "ObjectExpression") roots.add(n.declaration);
-    if (n.type === "AssignmentExpression" && n.right.type === "ObjectExpression" && n.left.type === "MemberExpression" && !n.left.computed && n.left.object.type === "Identifier" && n.left.object.name === "module" && n.left.property.name === "exports") roots.add(n.right);
-    if (n.type === "CallExpression" && n.callee.type === "Identifier" && n.callee.name === "defineConfig" && n.arguments[0]) {
-      const a = n.arguments[0];
-      if (a.type === "ObjectExpression") roots.add(a);
-      const o = fnObj(a); if (o) roots.add(o);
+// The server and preview options of a Vite config set up the dev server and never reach the release build (#2505).
+// True when no host is left once those options of the exported config are blanked. Any doubt is false, and the grep decides.
+const devServerOnly = (code, plugins) => {
+  const is = (n, t) => !!n && n.type === t;
+  const mutates = (n) => Array.isArray(n) ? n.some(mutates) : !!n && typeof n.type === "string" && (/^(Assignment|Update)Expression$/.test(n.type) || Object.keys(n).some((k) => !SKIP_KEYS.has(k) && mutates(n[k])));
+  try {
+    const ast = parse(code, { sourceType: "unambiguous", plugins });
+    const cut = [];
+    for (const st of ast.program.body) {
+      const e = is(st, "ExpressionStatement") && is(st.expression, "AssignmentExpression") ? st.expression : null;
+      let n = is(st, "ExportDefaultDeclaration") ? st.declaration : e && code.slice(e.left.start, e.left.end) === "module.exports" ? e.right : null;
+      if (is(n, "CallExpression") && n.callee.name === "defineConfig") {
+        n = n.arguments[0];
+        if (n && /Function/.test(n.type)) n = is(n.body, "BlockStatement") ? (n.body.body.find((b) => is(b, "ReturnStatement")) || {}).argument : n.body;
+      }
+      if (is(n, "ObjectExpression")) cut.push(...n.properties.filter((p) => !p.computed && p.key && /^(server|preview)$/.test(p.key.name || p.key.value)));
     }
-    for (const c of kids(n)) visit(c);
-  };
-  visit(ast);
-  return roots;
-};
-// True when every matching string in the config sits under a dev server key of the config object. Anything else keeps the grep.
-const devServerOnly = (node, inDev, roots) => {
-  if (node.type === "StringLiteral" && re.test(node.value)) return inDev;
-  if (node.type === "TemplateLiteral" && re.test(node.quasis.map((q) => q.value.raw).join(""))) return inDev;
-  const root = node.type === "ObjectExpression" && roots.has(node);
-  for (const c of kids(node)) {
-    const dev = inDev || (root && (c.type === "ObjectProperty" || c.type === "ObjectMethod") && DEV_SERVER_KEYS.has(keyName(c)));
-    if (!devServerOnly(c, dev, roots)) return false;
-  }
-  return true;
+    if (!cut.length || cut.some(mutates)) return false;
+    // The grep path drops comments too.
+    const left = code.split("");
+    for (const p of cut.concat(ast.comments)) for (let i = p.start; i < p.end; i++) if (left[i] !== "\n") left[i] = " ";
+    const rest = left.join("");
+    // Any other mention keeps the grep, whatever its quotes. So does a .server read, which can carry the value into the build.
+    return !re.test(rest) && !/[.]\s*(server|preview)\b/.test(rest);
+  } catch (e) { return false; }
 };
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
   let code;
-  try { if (fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  const vite = CFG.has(f) && /(^|[/])vite[.]config[.][^/]*$/.test(f);
+  try { if ((CFG.has(f) && !vite) || fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
   const ts = /\.(ts|tsx|mts|cts)$/.test(f);
   const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
-  if (CFG.has(f)) {
-    let cfg = null;
-    try { cfg = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, plugins: plugins }); } catch (e) { cfg = null; }
-    out.push(f + (cfg && /(^|[/])vite[.]config[.][^/]*$/.test(f) && devServerOnly(cfg.program, false, configRoots(cfg.program)) ? "\t-\t-" : "\t?"));
-    continue;
-  }
+  if (vite) { out.push(f + (devServerOnly(code, plugins) ? "\t-\t-" : "\t?")); continue; }
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
@@ -2347,7 +2342,7 @@ release_string_has() {
   return 1
 }
 
-# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, nolock, manifest or apple.
+# Prints the first file and line that match, relative to the scanned folder. $1 is src, ship, nolock, appweb, manifest or apple.
 # ship reads SHIPLIST, so a check that leaves test files out never names one (issue #2397).
 hit_file() {
   [ -s "$FILELIST" ] || return 0
@@ -2358,6 +2353,8 @@ hit_file() {
     f="$(tr '\n' '\0' < "${SHIPLIST:-$FILELIST}" | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "nolock" ]; then
     f="$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
+  elif [ "$1" = "appweb" ]; then
+    f="$(app_web_list | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   elif [ "$1" = "apple" ]; then
     f="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$2" 2>/dev/null | head -1)"
   else
@@ -8495,7 +8492,7 @@ if [ "$IS_WEB" -eq 1 ]; then
   fi
   if app_web_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." nolock 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." appweb 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then

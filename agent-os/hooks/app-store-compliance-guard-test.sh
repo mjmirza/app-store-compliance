@@ -7798,6 +7798,32 @@ export default { define: { __BACKEND__: JSON.stringify(backend) } };"
   js_at "js-269 a double-quoted localhost beside the server block still fires" vite.config.ts:1 vite.config.ts 'export default defineConfig({ server: { host: "localhost" }, base: "http://localhost:8080/" });'
   js_at "js-270 a server key inside define still fires" vite.config.ts:1 vite.config.ts 'export default { define: { server: JSON.stringify("http://localhost:8080") } };'
   js_at "js-271 a server key in an object that is not the config still fires" vite.config.ts:1 vite.config.ts 'const hosts = { server: "http://localhost:8080" }; export default { define: { H: JSON.stringify(hosts) } };'
+  js_at "js-272 a host read from an imported object in a Vite define fires, as on main" vite.config.ts:2 vite.config.ts 'import staging from "./env.json";
+export default { define: { API: JSON.stringify("https://" + staging.host + "/v1") } };'
+  js_at "js-273 the same define beside a server block fires" vite.config.ts:2 vite.config.ts 'import staging from "./env.json";
+export default { server: { host: "localhost" }, define: { API: JSON.stringify("https://" + staging.host + "/v1") } };'
+  js_at "js-274 a quoted host in JSX text beside a server block fires" vite.config.js:1 vite.config.js 'export default { server: { port: 1 }, define: { A: r(<a>"https://staging.acme.io"</a>) } };'
+  js_at "js-275 a quoted host in a regex beside a server block fires" vite.config.js:1 vite.config.js 'export default { server: { port: 1 }, define: { A: /"https:..staging.acme.io"/.source } };'
+  js_at "js-276 a host assigned under server and reused in define fires" vite.config.ts:1 vite.config.ts 'let H; export default { server: { host: H = "http://localhost:3000" }, define: { API: JSON.stringify(H) } };'
+  js_at "js-277 a counter changed under server keeps the grep" vite.config.ts:1 vite.config.ts 'let n = 1; export default { server: { host: "localhost", port: n++ }, define: { N: n } };'
+  js_at "js-278 a config held in a variable and read back fires" vite.config.ts:1 vite.config.ts 'const c = defineConfig({ server: { proxy: { "/api": "https://staging.acme.io" } } }); c.define = { API: JSON.stringify(c.server.proxy["/api"]) }; export default c;'
+  js_at "js-279 a server host read back from module.exports fires" vite.config.js:1 vite.config.js 'module.exports = { server: { host: "localhost" } }; module.exports.define = { A: JSON.stringify(module.exports.server.host) };'
+  js_at "js-280 a single-quoted define host beside a double-quoted server host fires, as on main" vite.config.ts:1 vite.config.ts "export default { server: { host: \"localhost\" }, define: { A: JSON.stringify('https://staging.acme.io') } };"
+  js_at "js-281 a template define host beside a server block fires" vite.config.ts:1 vite.config.ts 'export default { server: { host: "localhost" }, define: { A: `"https://staging.acme.io"` } };'
+  js_at "js-282 a server key in a webpack config fires, as on main" webpack.config.js:1 webpack.config.js 'module.exports = { server: { host: "localhost" } };'
+  js_at "js-283 a server key passed to a call other than defineConfig fires" vite.config.js:1 vite.config.js 'export default foo({ server: { host: "localhost" } });'
+  js_at "js-284 a server key on a named export fires" vite.config.js:1 vite.config.js 'exports.x = { server: { host: "localhost" } };'
+  js_at "js-285 a computed server key fires" vite.config.js:1 vite.config.js 'export default { [server]: { host: "localhost" } };'
+  js_at "js-286 a double-quoted server host in module.exports stays silent" 0 vite.config.js 'module.exports = { server: { host: "localhost" } };'
+  js_at "js-287 a double-quoted server host in a defineConfig arrow stays silent" 0 vite.config.ts 'export default defineConfig(() => ({ server: { host: "localhost" } }));'
+  js_at "js-288 a quoted server key stays silent" 0 vite.config.js 'export default { "server": { host: "localhost" } };'
+  js_at "js-289 a server getter stays silent" 0 vite.config.js 'export default { get server() { return { host: "localhost" }; } };'
+  js_at "js-290 a host in a comment beside a server block stays silent" 0 vite.config.ts 'export default { server: { host: "localhost" } }; // was "https://staging.acme.io"'
+  # A config too deep to walk keeps the grep for itself and never drops the rows of the other files.
+  D="$(mk_js z.ts "export const a = 'https://staging.acme.io';")"
+  awk 'BEGIN { printf "export default { server: { x: \"a\""; for (i = 0; i < 5000; i++) printf "+\"a\""; print " } };" }' > "$D/vite.config.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"; rm -rf "$D"
+  sh_at src/z.ts:1 && ok "js-291 a very deep Vite config never hides a host in another file" || bad "js-291 a very deep Vite config never hides a host in another file"
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
   js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -10128,6 +10154,35 @@ printf 'document.cookie = "ref=" + id;\n' > "$D/src/track.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-3 a cookie the app source sets still fires" || bad "2506-3 a cookie the app source sets still fires"
 rm -rf "$D"
+cap_web_at() {  # name, expect (file:line the finding names, or 0 for silent), app, scanned folder when not the app
+  OUT="$(bash "$GUARD" "${4:-$3}" 2>&1)"
+  if [ "$2" = 0 ]; then ! grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "$1" || bad "$1"
+  else grep -qxF "      file. $2" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "$1" || bad "$1"; fi
+  rm -rf "$3"
+}
+CAP_JS=ios/App/App/public/assets/app-abc.js
+D="$(mk_cap_web)"; printf 'let a = 1;\ndocument.cookie = "ref=" + a;\n' > "$D/src/track.js"
+cap_web_at "2506-4 the finding names the app file, not the synced copy" src/track.js:2 "$D"
+D="$(mk_cap_web)"; rm -rf "$D/src"; mkdir "$D/dist"; cp "$D/$CAP_JS" "$D/dist/"
+cap_web_at "2506-5 with no web source in the scan the synced copy counts" "$CAP_JS:1" "$D"
+D="$(mk_cap_web)"; rm -rf "$D/src"; mkdir "$D/scripts"; echo 'let a = 1;' | tee "$D/scripts/build.js" "$D/vite.config.js" "$D/.eslintrc.js" > "$D/ios/App/hook.js"
+cap_web_at "2506-6 build scripts and configs are no web source" "$CAP_JS:1" "$D"
+D="$(mk_cap_web)"; echo '<html></html>' > "$D/ios/App/App/public/index.html"
+cap_web_at "2506-7 a scan of the native folder alone counts the copy" public/assets/app-abc.js:1 "$D" "$D/ios/App/App"
+D="$(mk_cap_web)"; rm "$D/capacitor.config.json"
+cap_web_at "2506-8 the same folder without a Capacitor config is app code" "$CAP_JS:1" "$D"
+D="$(mk_cap_web)"; printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0","posthog-js":"^1.0.0"}}' > "$D/package.json"
+cap_web_at "2506-9 an analytics SDK in package.json keeps the finding" "$CAP_JS:1" "$D"
+D="$(mk_cap_web)"; printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0","firebase":"^12.0.0"}}' > "$D/package.json"
+cap_web_at "2506-10 firebase in package.json is no analytics SDK" 0 "$D"
+D="$(mk_cap_web)"; echo 'document.cookie = "a=b";' > "$D/ios/App/App/own.js"
+cap_web_at "2506-11 a cookie elsewhere in the native project fires" ios/App/App/own.js:1 "$D"
+D="$(mk_cap_web)"; printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
+cap_web_at "2506-12 a cookie name only in the lockfile stays silent" 0 "$D"
+D="$(mk_cap_web)"; printf '<script>\ndocument.cookie = "a=b";\n</script>\n' > "$D/src/App.vue"
+cap_web_at "2506-13 a cookie in a Vue file the source list lacks fires" src/App.vue:2 "$D"
+D="$(mk_cap_web)"; rm "$D/src/main.js"; echo '<template></template>' > "$D/src/App.svelte"
+cap_web_at "2506-14 a Svelte file alone is web source" 0 "$D"
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
