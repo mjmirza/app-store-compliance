@@ -4385,15 +4385,15 @@ import re, sys
 lines = open(sys.argv[1], encoding="utf-8").read().split("\n")
 found = re.search(r"^WAIVABLE='([^']*)'", "\n".join(lines), re.M)
 ids = found.group(1).split() if found else []
-reads = {"src": ("grep_has", "code_has"), "nolock": ("nolock_has",), "release": ("release_string_has",)}
+reads = {"src": ("grep_has", "code_has"), "release": ("release_string_has",)}
 seen = set()
 for n, line in enumerate(lines):
-    m = re.search(r'finding critical "([^"]+)".*" (?:(src|nolock) (.+?)|at "[$]\w+" (\S+) (release|perm|perm-manifest))$', line)
+    m = re.search(r'finding critical "([^"]+)".*" (?:(src) (.+?)|at "[$]\w+" (\S+) (release|perm|perm-manifest|cookie))$', line)
     if not m or m[1] not in ids:
         continue
     kind, rx = m[2] or m[5], m[3] or m[4]
     near = "\n".join(lines[max(0, n - 5) : n + 1])
-    want = {"perm": f"permission_at {rx})", "perm-manifest": f"permission_at {rx} manifest)"}.get(kind)
+    want = {"perm": f"permission_at {rx})", "perm-manifest": f"permission_at {rx} manifest)", "cookie": f"web_cookie_at {rx})"}.get(kind)
     if (want in near) if want else any(f"{r} {rx}" in near for r in reads[kind]):
         seen.add(m[1])
     else:
@@ -4403,6 +4403,25 @@ WVPY
 )"
 WV_N="$(sed -n 's/^listed \([1-9][0-9]*\) same .*/\1/p' <<<"$OUT")"
 [ "$OUT" = "listed $WV_N same $WV_N" ] && ok "2503-65 every listed rule rechecks with what its trigger reads" || bad "2503-65 every listed rule rechecks with what its trigger reads ($OUT)"
+wv_case "2503-69 a line past 4096 characters waives nothing" fires "$WV_ID | App/Net.swift | $WV_SOON | long$(printf '%60000s' '')reason" 'line 1 was ignored, it is longer than 4096 characters'
+# Fleet Sweep matches a signed waiver on the file line, so a manifest finding must not gain one.
+D="$(mktemp -d)"; mkdir -p "$D/App"; printf '%s' "$PLIST_EMPTY" > "$D/App/Info.plist"
+printf '<?xml version="1.0"?><plist version="1.0"><dict><key>NSPrivacyTracking</key><true/></dict></plist>' > "$D/App/PrivacyInfo.xcprivacy"
+wv_scan env; WV_F="$(grep -A1 -E '\[(CRITICAL|HIGH|MEDIUM)\] *APPLE-ITMS-91064-' <<<"$OUT")"
+[ -n "$WV_F" ] && ! grep -q '^ *file\. ' <<<"$WV_F" && ok "2503-70 a privacy manifest finding prints no file line" || bad "2503-70 a privacy manifest finding prints no file line"
+rm -rf "$D"
+# A cookie waiver leaves the framework code of a synced web build out of the recheck, as the rule does (#2506).
+for WV_F in one:src/a.js one:src/b.js both: bundle:ios/App/App/public/app.js; do
+  D="$(mktemp -d)"; mkdir -p "$D/src" "$D/ios/App/App/public"; printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$D/package.json"
+  printf '{"appId":"a.b","webDir":"dist"}' > "$D/capacitor.config.json"
+  printf 'document.cookie = "a=1";\n' | tee "$D/src/a.js" > "$D/src/b.js"
+  printf 'x=document.cookie.match(/__FIREBASE_DEFAULTS__=([^;]+)/);\n' > "$D/ios/App/App/public/app.js"
+  [ "${WV_F%%:*}" != bundle ] || printf 'document.cookie = "app=1";\n' >> "$D/ios/App/App/public/app.js"
+  for WV_G in src/a.js src/b.js; do [ "${WV_F#*:}" = "$WV_G" ] || wv_line WEB-COOKIE-CONSENT "$WV_G"; done > "$D/compliance-waivers.txt"; wv_scan env
+  if [ "${WV_F%%:*}" = both ]; then grep -q '\[WAIVED\]   WEB-COOKIE-CONSENT ' <<<"$OUT" && ! grep -q '\[CRITICAL\] WEB-COOKIE-CONSENT ' <<<"$OUT"
+  else wv_block WEB-COOKIE-CONSENT "${WV_F#*:}"; fi && ok "2503-71 a cookie waiver, ${WV_F%%:*} ${WV_F#*:}" || bad "2503-71 a cookie waiver, ${WV_F%%:*} ${WV_F#*:}"
+  rm -rf "$D"
+done
 # A sandbox that allows writes in TMPDIR only. The macOS /bin/bash has no temp file for a here-string there.
 if command -v sandbox-exec >/dev/null 2>&1; then
   D="$(wv_app "$(wv_line "$WV_ID" App/Net.swift)")"; WV_TMP="$(cd "$(mktemp -d)" && pwd -P)"

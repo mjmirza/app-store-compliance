@@ -136,7 +136,7 @@ APPLE-2.1-STAGING-BACKEND | App/HostCheck.swift | 2027-03-01 | allow list for us
   - `GOOGLE-PLAY-BILLING`
   - `WEB-COOKIE-CONSENT`
   - `WEB-GDPR-COMPLIANCE`
-- The expiry is at most 180 days out. An expired, incomplete, repeated or misspelled line waives nothing, and the report names it. It also names a line that no finding used. Only the first 64 KB of the file are read, and the report says when there is more.
+- The expiry is at most 180 days out. An expired, incomplete, repeated or misspelled line waives nothing, and the report names it. It also names a line that no finding used. Only the first 64 KB of the file are read, and the report says when there is more. A line longer than 4096 characters waives nothing.
 - The file must be a regular file that the guard can read. A symbolic link waives nothing, and the report says why.
 - A waived finding still prints as `[WAIVED]` with its reason and expiry. It leaves the critical count, so the exit code can become 0.
 - Anyone who can edit the project can add a line, so review the file like code. Set `APP_STORE_GUARD_NO_WAIVERS=1` to ignore it, for example in a CI gate. Any value except empty or `0` does the same. Fleet Sweep always ignores it and reads only its own signed ledger, see [Fleet Sweep](FLEET-SWEEP.md). `scripts/release-audit.py` ignores it too, so its report lists every finding.

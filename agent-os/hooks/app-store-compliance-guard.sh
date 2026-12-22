@@ -2552,6 +2552,7 @@ else
       return p[2] + 0 >= 1 && p[2] + 0 <= 12 && p[3] + 0 >= 1 && p[3] + 0 <= n }
     function bad(why) { print "BAD|line " NR " was ignored, " why }
     /^ *(#|$)/ { next }
+    length($0) > 4096 { bad("it is longer than 4096 characters"); next }
     NF < 4 { bad("it needs ID | file | YYYY-MM-DD | reason"); next }
     { id = trim($1); file = trim($2); till = trim($3); why = $4; for (k = 5; k <= NF; k++) why = why "|" $k; why = trim(why) }
     id !~ /^[A-Z0-9][A-Za-z0-9._-]+$/ { bad("the finding ID is not one the guard prints"); next }
@@ -2581,8 +2582,9 @@ waive_recheck() {  # $1 kind, $2 regex, $3 list of the files left. Prints the ne
     release) (SHIPLIST="$3"; release_string_has "$2" && printf '%s' "$RELEASE_HIT") ;;
     perm) (FILELIST="$3"; BLOB_OK=0; permission_at "$2") ;;
     perm-manifest) (FILELIST="$3"; BLOB_OK=0; permission_at "$2" manifest) ;;
-    src|nolock) (FILELIST="$3"; h="$(hit_file "$1" "$2")"   # the trigger itself has the last word, on a fresh buffer
-      if [ -z "$h" ] && build_blob && case "$1" in src) grep_has "$2" ;; *) nolock_has "$2" ;; esac; then h='?'; fi; printf '%s' "$h") ;;
+    cookie) (FILELIST="$3"; BLOB_OK=0; web_cookie_at "$2") ;;
+    src) (FILELIST="$3"; h="$(hit_file src "$2")"   # the trigger itself has the last word, on a fresh buffer
+      if [ -z "$h" ] && build_blob && grep_has "$2"; then h='?'; fi; printf '%s' "$h") ;;
     *) printf '?' ;;
   esac
 }
@@ -2608,7 +2610,7 @@ waive_walk() {  # $1 id, $2 title, $3 location, $4 kind, $5 regex. 0 when a waiv
   for t in ${new[@]+"${new[@]}"}; do F_WAIVED+=("$t"); WAIVED=$((WAIVED+1)); WAIVED_TEXT="$WAIVED_TEXT$t"$'\n'; done
   WAIVE_LEFT="$w"; [ -z "$w" ]
 }
-# The optional pair names the file that triggered it. A waivable rule that uses at adds its regex and kind (release|perm|perm-manifest).
+# The optional pair names the file that triggered it. A waivable rule that uses at adds its regex and kind (release|perm|perm-manifest|cookie).
 finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at file:line [regex kind]]
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
@@ -5896,12 +5898,12 @@ ENTPY
       "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
       -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
       | while IFS= read -r manifest; do
-          python3 "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null | ASCG_F="${manifest#"${DIR%/}"/}" LC_ALL=C awk '{ print $0 "\t" ENVIRON["ASCG_F"] }'
+          python3 "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null
         done > "$FILELIST.manifest" 2>/dev/null || true
     if [ -s "$FILELIST.manifest" ]; then
-      while IFS="$(printf '\t')" read -r sev id msg manifest; do
+      while IFS="$(printf '\t')" read -r sev id msg; do
         [ -n "$id" ] || continue
-        finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files" at "$manifest"
+        finding "$sev" "$id" "$msg" "Correct the privacy manifest so its keys agree, then rebuild. Reference. https://developer.apple.com/documentation/bundleresources/privacy_manifest_files"
       done < "$FILELIST.manifest"
     fi
     rm -f "$FILELIST.manifest" 2>/dev/null || true
@@ -8747,10 +8749,10 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  COOKIE_AT="$(web_cookie_at 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent')"
+  COOKIE_RX='document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; COOKIE_AT="$(web_cookie_at "$COOKIE_RX")"
   if [ -n "$COOKIE_AT" ]; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT"
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT" "$COOKIE_RX" cookie
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then
