@@ -7727,6 +7727,76 @@ let api = "https://staging.acme.io"')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 sh_at 'App/Net.swift:2' && ok "cmt-9 the finding names the string, not the comment above it" || bad "cmt-9 the finding names the string, not the comment above it"
 rm -rf "$D"
+# Issue #2498. A Swift host comparison or SMTP greeting does not set the connection target.
+cmt_case "2498-1 a normalized host comparison stays silent" 0 'let local = host.lowercased() == "localhost"'
+cmt_case "2498-2 a host inequality stays silent" 0 'guard host != "localhost" else { return }'
+cmt_case "2498-3 a reversed comparison stays silent" 0 'let local = "localhost" == host.lowercased()'
+cmt_case "2498-4 the SMTP greeting fallback stays silent" 0 'let smtp = SMTP(
+    hostname: configuration.host,
+    port: configuration.port,
+    domainName: configuration.from.split(separator: "@").last.map(String.init) ?? "localhost"
+)'
+cmt_case "2498-5 a host assignment still fires" 1 'let host = "localhost"'
+cmt_case "2498-6 a local URL still fires" 1 'let url = URL(string: "http://localhost:8080")'
+cmt_case "2498-7 a comparison must not hide a target on the same line" 1 'let local = host.lowercased() == "localhost"; let endpoint = "localhost"'
+cmt_case "2498-8 a domainName fallback outside SMTP still fires" 1 'let server = Server(hostname: configuration.host, domainName: overrideHost ?? "localhost")'
+cmt_case "2498-9 the SMTP connection host still fires" 1 'let smtp = SMTP(hostname: "localhost", domainName: "mail.acme.io")'
+D="$(mk_ship 'let local = host.lowercased() == "localhost"
+let endpoint = "http://localhost:8080"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-10 the finding names the endpoint below the comparison" || bad "2498-10 the finding names the endpoint below the comparison"
+rm -rf "$D"
+D="$(mk_ship 'let mail = SMTP(hostname: configuration.host, domainName: {
+    let endpoint = overrideHost ?? "localhost"
+    return greetingFrom(endpoint)
+}())')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:2' && ok "2498-11 a host inside a closure still fires" || bad "2498-11 a host inside a closure still fires"
+rm -rf "$D"
+D="$(mk_ship '/*
+SMTP(hostname: configuration.host, domainName: name
+*/
+let endpoint = overrideHost ?? "localhost"')"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:4' && ok "2498-12 an incomplete example must not hide a host below it" || bad "2498-12 an incomplete example must not hide a host below it"
+rm -rf "$D"
+cmt_case "2498-13 a typed domainName declaration still fires" 1 '/*
+SMTP(hostname: configuration.host,
+*/
+let domainName: String = overrideHost ?? "localhost"'
+cmt_case "2498-14 a host after an inline example still fires" 1 '/* SMTP(hostname: host, domainName: name */ let endpoint = overrideHost ?? "localhost"'
+# A longer operator can assign, so only == and != count as a comparison.
+cmt_case "2498-22 a custom operator that ends in == still fires" 1 'config.host <== "localhost"'
+cmt_case "2498-23 a custom operator that starts with == still fires" 1 'let r = "localhost" ==> config.host'
+cmt_case "2498-24 an unspaced comparison stays silent" 0 'let local = host=="localhost" || "localhost"!=other'
+cmt_case "2498-25 a host in another type named like SMTP still fires" 1 'let smtp = MySMTP(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-26 the hostname of one SMTP does not excuse the next one" 1 'let a = SMTP(hostname: configuration.host); let b = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-27 a fallback of a whole nested argument still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name) ?? "localhost")'
+cmt_case "2498-28 a host at the end of a line inside a closure still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: { let endpoint = override ?? "localhost"
+ return greeting(endpoint) }())'
+cmt_case "2498-29 SMTP.init is the same initializer" 0 'let smtp = SMTP.init(hostname: configuration.host, domainName: name ?? "localhost")'
+cmt_case "2498-30 a greeting in a file with CRLF line ends stays silent" 0 "$(printf 'let smtp = SMTP(\r\n    hostname: configuration.host,\r\n    domainName: name ?? "localhost"\r\n)\r')"
+cmt_case "2498-31 a generated line over 16384 characters keeps the plain scan" 1 "let pad = \"$(printf '%016400d' 0)\"; let local = host == \"localhost\""
+# Every condition on the SMTP greeting has a case that fires without it.
+cmt_case "2498-15 a domainName fallback with no hostname still fires" 1 'let smtp = SMTP(domainName: name ?? "localhost")'
+cmt_case "2498-16 a plain localhost domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: "localhost")'
+cmt_case "2498-17 a fallback in the argument after domainName still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name, relay ?? "localhost")'
+cmt_case "2498-18 a fallback that goes on past localhost still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: name ?? "localhost" + suffix)'
+cmt_case "2498-19 a fallback inside a nested call still fires" 1 'let smtp = SMTP(hostname: configuration.host, domainName: pick(first: name ?? "localhost"))'
+cmt_case "2498-20 a domainName of a nested initializer still fires" 1 'let smtp = SMTP(hostname: configuration.host, options: Options(domainName: name ?? "localhost"))'
+D="$(mk_ship 'let endpoint = "localhost"')"; BINAWK="$(mktemp -d)"
+printf '#!/bin/bash\ncase "$*" in *destinations*) exit 2 ;; esac\nexec %s "$@"\n' "$(command -v awk)" > "$BINAWK/awk"; chmod +x "$BINAWK/awk"
+OUT="$(PATH="$BINAWK:$PATH" bash "$GUARD" "$D" 2>&1)"
+sh_at 'App/Net.swift:1' && ok "2498-21 a Swift file still fires when the awk pass fails" || bad "2498-21 a Swift file still fires when the awk pass fails"
+rm -rf "$D" "$BINAWK"
+# A sandbox that allows writes only in TMPDIR, run with the bash 3.2 that macOS ships.
+D="$(mk_ship 'let endpoint = "localhost"')"; SW="$(cd "$(mktemp -d)" && pwd -P)"
+SWP="(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$SW\") (subpath \"/dev\"))"
+if command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$SWP" /usr/bin/true 2>/dev/null; then
+  OUT="$(sandbox-exec -p "$SWP" /usr/bin/env TMPDIR="$SW" /bin/bash "$GUARD" "$D" 2>&1)"
+  sh_at 'App/Net.swift:1' && ok "2498-32 a Swift host still fires where only TMPDIR can be written" || bad "2498-32 a Swift host still fires where only TMPDIR can be written"
+fi
+rm -rf "$D" "$SW"
 D="$(mk_rn_ship api.ts '// Point at "http://localhost:3000" when debugging
 export const api = "https://api.acme.io";')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"

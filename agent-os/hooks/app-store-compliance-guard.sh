@@ -2331,14 +2331,40 @@ release_string_has() {
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
-        m="$(printf '%s\n' "$src" | LC_ALL=C awk '
+        devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
+          # Only the bare operand of == or != is a comparison, never of a longer operator such as <==.
+          # Swift-SMTP connects to hostname. Its domainName fallback identifies the client.
+          # Keep greeting local to the argument line. An unfinished example in a comment
+          # must never suppress an unrelated host fallback on a later line.
+          function destinations(s,    out, pre, t, greeting) {
+            if (!smtp && !index(s, "SMTP") && !index(s, "\"localhost\"")) return s
+            # Avoid repeated copies of a generated line. Keep the original scan if uncertain.
+            if (length(s) > 16384) { smtp=0; return s }
+            while (match(s, /"([^"\\]|\\.)*"|[][(){},]|[[:alpha:]_][[:alnum:]_]*[ \t]*:/)) {
+              pre=substr(s,1,RSTART-1); t=substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH)
+              if (index(pre, "*/")) smtp=0
+              if (!smtp && t == "(" && pre ~ /(^|[^[:alnum:]_])SMTP([.]init)?[ \t]*$/) {
+                smtp=1; host=greeting=0
+              } else if (smtp && (t == "(" || t == "{" || t == "[")) smtp++
+              else if (smtp && (t == ")" || t == "}" || t == "]")) smtp--
+              else if (smtp == 1 && t == ",") greeting=0
+              else if (smtp == 1 && t ~ /^hostname[ \t]*:$/) host=1
+              else if (smtp == 1 && host && pre ~ /^[ \t]*$/ && t ~ /^domainName[ \t]*:$/) greeting=1
+              if (t == "\"localhost\"" && (pre ~ /(^|[^-+*\/%<>=!&|^~?.])[!=]=[ \t]*$/ || s ~ /^[ \t]*[!=]=([^-+*\/%<>=!&|^~?.]|$)/ ||
+                  (smtp == 1 && greeting && pre ~ /[?][?][ \t]*$/ && s ~ /^[ \t\r]*([,)]|$)/))) t="\"\""
+              out=out pre t
+            }
+            return out s
+          }
           /^[ \t]*#if/    { d++; if ($0 ~ /#if[ \t]+DEBUG/ || $0 ~ /#if[ \t]+!RELEASE/) { dbg=d; skip=1 } print ""; next }
           /^[ \t]*#else/  { if (skip && d==dbg) skip=0; print ""; next }
           /^[ \t]*#elseif/ { print ""; next }
           /^[ \t]*#endif/ { if (skip && d==dbg) { skip=0; dbg=0 } d--; print ""; next }
           skip { print ""; next }
-          { print }
-        ' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
+          { print destinations($0) }
+        ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
+        # A pipe, since bash 3.2 needs a temp file outside TMPDIR for a here-string and would read nothing in a sandbox.
+        m="$(printf '%s\n' "$devsrc" | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.
