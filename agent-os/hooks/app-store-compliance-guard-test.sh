@@ -4964,6 +4964,22 @@ for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
   agy_case "cx11d-7 the first real workspacePaths entry is scanned (tier=$tn)" deny "{$RUNC,\"workspacePaths\":[\"/no/such/folder\", \"$BRK\", \"$CLEAN\"]}" PATH="$tier"
   agy_case "cx11d-8 a real cwd wins over workspacePaths (tier=$tn)" allow "{$RUNC,\"workspacePaths\":[\"$D\"],\"cwd\":\"$EMPTY\"}" PATH="$tier"
 done
+NLF='\n\nls'; BADB="$(python3 -c 'import sys; sys.stdout.buffer.write(bytes([255, 254]))')"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-10 a folder name that holds a blank line is left out (tier=$tn)" deny "{$RUNC,\"cwd\":\"$EMPTY$NLF\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+done
+agy_case "cx11d-11 a submit with bytes that are not UTF-8 is denied" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver $BADB\"}},\"cwd\":\"$D\"}" LC_ALL=en_US.UTF-8
+# A second signal that lands after the guard decided to reply and before the reply is out.
+cat > "$SLOWB/env2" <<'ENVF'
+printf() { case "$1" in '{"decision"'*|'{"permission"'*) kill -HUP $$ ;; esac; builtin printf "$@"; }
+ENVF
+agy_case "cx11d-12 a signal just before the reply never loses it" deny "{$RUNC,\"cwd\":\"$D\"}" BASH_ENV="$SLOWB/env2"
+if command -v sandbox-exec >/dev/null 2>&1; then
+  SBT="(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$(cd "${TMPDIR:-/tmp}" && pwd -P)\") (literal \"/dev/null\") (literal \"/dev/dtracehelper\"))"
+  OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$CX_NOTOOLS" /usr/bin/sandbox-exec -p "$SBT" /bin/bash "$GUARD" 2>"$ERRF" )"
+  case "$OUTJ" in '{"decision":"deny"'*) ok "cx11d-13 the no-tools tier keeps the folder when only TMPDIR can be written" ;; *) bad "cx11d-13 the no-tools tier keeps the folder when only TMPDIR can be written (out=${OUTJ:0:60})" ;; esac
+fi
 # With no report buffer the live report must stay off stdout. Only sandbox-exec can refuse the buffer, so this runs on macOS.
 if [ -n "${SB610:-}" ]; then
   OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR sandbox-exec -p "$P610" bash "$GUARD" 2>"$ERRF" )"; RC=$?

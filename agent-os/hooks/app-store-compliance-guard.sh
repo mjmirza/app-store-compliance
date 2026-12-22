@@ -43,6 +43,8 @@ IS_ANTIGRAVITY=0; AGY_CWD=""
 deny_exit() { [ "$IS_ANTIGRAVITY" -eq 1 ] && exit 0; exit "$1"; }  # $1 the exit code every other tool gets
 cursor_reply() {  # $1 exit code about to be returned. Prints the permission or decision JSON once, on the real stdout
   { [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; } && [ "$CURSOR_SENT" -eq 0 ] || return 0
+  # A signal between the flag and the print would end the run with no reply, which reads as allow.
+  trap '' INT TERM HUP
   CURSOR_SENT=1
   if [ "$1" -eq 2 ]; then
     local why="with ${CRIT:-0} critical rejection risk(s)"
@@ -166,7 +168,8 @@ sys.stdout.write(c or "")' 2>/dev/null
 antigravity_read() {
   local out="" flat tc rest str obj name dir v nl='
 '
-  printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null || return 1
+  # Bytes, not characters, since tr stops at a byte that is not valid UTF-8.
+  printf '%s' "$STDIN_JSON" | LC_ALL=C tr -d '\n\r' | LC_ALL=C grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null || return 1
   # Both parsers print + then cwd and each workspacePaths entry on its own line, an empty line, the command and a closing dot,
   # or - for any other shape. A folder name that holds a newline is left out.
   if tool_ok jq -n true; then
@@ -211,14 +214,15 @@ sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
     [ -n "$out" ] || return 1
     name="$(printf '%s' "$tc" | sed -E 's/"args"[[:space:]]*:[[:space:]]*'"$obj"'//' | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
     [ -z "$name" ] || [ "$name" = "run_command" ] || out=""
-    dir=""
-    while IFS= read -r v; do
+    # A pipe, since a here-document needs a temp file that a sandbox can refuse.
+    dir="$({
+      printf '%s' "$rest" | grep -oE '"cwd"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"cwd"[[:space:]]*:[[:space:]]*//'
+      printf '%s' "$rest" | grep -oE '"workspacePaths"[[:space:]]*:[[:space:]]*\[([^]"]|'"$str"')*\]' | head -1 | sed -E 's/^"workspacePaths"[[:space:]]*:[[:space:]]*//' | grep -oE "$str"
+    } | while IFS= read -r v; do
       v="${v#\"}"; v="$(printf '%s' "${v%\"}" | json_unescape)"
-      case "$v" in ''|*"$nl"*) ;; *) dir="$dir$v$nl" ;; esac
-    done <<AGY_DIRS
-$(printf '%s' "$rest" | grep -oE '"cwd"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"cwd"[[:space:]]*:[[:space:]]*//')
-$(printf '%s' "$rest" | grep -oE '"workspacePaths"[[:space:]]*:[[:space:]]*\[([^]"]|'"$str"')*\]' | head -1 | sed -E 's/^"workspacePaths"[[:space:]]*:[[:space:]]*//' | grep -oE "$str")
-AGY_DIRS
+      case "$v" in (''|*"$nl"*) ;; (*) printf '%s\n' "$v" ;; esac
+    done)"
+    [ -z "$dir" ] || dir="$dir$nl"
     out="+$dir$nl$out."
   fi
   [ "${out#+}" != "$out" ] || return 1
