@@ -66,7 +66,8 @@ def run_guard(guard, app_path, timeout):
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**os.environ, "APP_STORE_GUARD_OK": "0"},
+            # The reviewed ledger is the only waiver Fleet Sweep honours, never a file inside the app.
+            env={**os.environ, "APP_STORE_GUARD_OK": "0", "APP_STORE_GUARD_NO_WAIVERS": "1"},
         )
         return done.returncode, done.stdout
     except subprocess.TimeoutExpired as exc:

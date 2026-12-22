@@ -2534,12 +2534,98 @@ hit_file() {
 }
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
-F_CRIT=(); F_HIGH=(); F_MED=(); FOUND_IDS=""; POOL_PASS=0
-finding() {  # severity id title fix [src|manifest regex | at file:line]. The optional pair names the file that triggered it.
+F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; WAIVED=0
+# compliance-waivers.txt in the scanned folder lets one reviewed false positive, in one file, step aside until a date (#2503).
+# Only the critical rules listed here can be waived. Each one is rechecked in the other files with what its trigger reads.
+WAIVABLE=' APPLE-2.1-STAGING-BACKEND APPLE-3.1.1-EXTERNAL-PAYMENT APPLE-4.0-SIWA-RELAY-DOMAIN APPLE-5.1.1-MISSING-USAGE-DESCRIPTION APPLE-5.1.1-NO-ACCOUNT-DELETION APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED APPLE-GAMBLING-BRAZIL-LICENSE APPLE-PRIVACY-MANIFEST-MISSING RN-PRIVACY-MANIFEST-MISSING IONIC-UIWEBVIEW-DEPRECATED ANDROID-HEALTH-PERMISSIONS ANDROID-USER-DATA-DISCLOSURE GOOGLE-ANON-CHAT-MINOR-BLOCK GOOGLE-PERM-ACCESSIBILITY-MISUSE GOOGLE-PERM-ALL-FILES GOOGLE-PERM-BACKGROUND-LOCATION GOOGLE-PERM-SMS-CALLLOG GOOGLE-PLAY-AGE-SIGNALS-MISUSE GOOGLE-PLAY-BILLING WEB-COOKIE-CONSENT WEB-GDPR-COMPLIANCE '
+WAIVE_FILE="${DIR%/}/compliance-waivers.txt"; WAIVE_APP=""; WAIVERS=""; WAIVE_NOTES=""; WAIVE_USED=" "; WAIVE_HOOK=0; WAIVED_TEXT=""
+case "${APP_STORE_GUARD_NO_WAIVERS:-0}" in 0) ;; *) WAIVE_FILE="" ;; esac
+if [ -z "$WAIVE_FILE" ] || { [ ! -e "$WAIVE_FILE" ] && [ ! -L "$WAIVE_FILE" ]; }; then :
+elif [ -n "$STDIN_JSON" ] && [ "${APP_STORE_GUARD_WAIVERS:-0}" != "1" ]; then WAIVE_HOOK=1   # an agent can write the file, not the hook's environment
+elif [ -L "$WAIVE_FILE" ]; then WAIVE_NOTES="is a symbolic link, so it was not read. Use a regular file"
+elif [ ! -f "$WAIVE_FILE" ]; then WAIVE_NOTES="is not a regular file, so it was not read"
+elif [ ! -r "$WAIVE_FILE" ]; then WAIVE_NOTES="cannot be read, so it waives nothing. Check its permissions"
+else
+  # Control, C1, zero width, bidi and line separator characters become spaces, so a reason prints as the plain text it is.
+  WAIVE_READ="$(head -c 65536 "$WAIVE_FILE" | LC_ALL=C tr '\000-\011\013-\037\177' ' ' \
+    | LC_ALL=C sed -E $'s/\302[\200-\237]|\342\200[\213-\217\250-\256]|\342\201[\240-\257]|\330\234|\357\273\277/ /g; s/(^|[ -~])[\200-\277]+/\\1 /g' \
+    | LC_ALL=C awk -F'|' -v today="$(date -u +%Y-%m-%d)" -v ok="$WAIVABLE" '
+    function trim(x) { sub(/^ +/, "", x); sub(/ +$/, "", x); return x }
+    function day(x,  p, y, m) { split(x, p, "-"); y = p[1] + 0; m = p[2] + 0; if (m < 3) { y--; m += 12 }
+      return 365 * y + int(y / 4) - int(y / 100) + int(y / 400) + int((153 * (m - 3) + 2) / 5) + p[3] }
+    function dated(x,  p, n) { if (x !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 0; split(x, p, "-")
+      n = (p[2] == "02") ? ((p[1] % 4 == 0 && (p[1] % 100 != 0 || p[1] % 400 == 0)) ? 29 : 28) : (p[2] ~ /^(04|06|09|11)$/ ? 30 : 31)
+      return p[2] + 0 >= 1 && p[2] + 0 <= 12 && p[3] + 0 >= 1 && p[3] + 0 <= n }
+    function bad(why) { print "BAD|line " NR " was ignored, " why }
+    /^ *(#|$)/ { next }
+    length($0) > 4096 { bad("it is longer than 4096 characters"); next }
+    NF < 4 { bad("it needs ID | file | YYYY-MM-DD | reason"); next }
+    { id = trim($1); file = trim($2); till = trim($3); why = $4; for (k = 5; k <= NF; k++) why = why "|" $k; why = trim(why) }
+    id !~ /^[A-Z0-9][A-Za-z0-9._-]+$/ { bad("the finding ID is not one the guard prints"); next }
+    !index(ok, " " id " ") { bad(id " cannot be waived"); next }
+    file == "" || file == "-" { bad("it names no file, and a finding without a file cannot be waived"); next }
+    !dated(till) { bad("the expiry is not a YYYY-MM-DD date"); next }
+    day(till) < day(today) { bad("it expired on " till); next }
+    day(till) - day(today) > 180 { bad("the expiry is more than 180 days out"); next }
+    length(why) < 10 { bad("the reason is missing or too short to review"); next }
+    (id "|" file) in had { bad("it repeats line " had[id "|" file]); next }
+    { had[id "|" file] = NR; print "OK|" id "|" file "|" till "|" NR "|" why }')"
+  WAIVERS=$'\n'"$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^OK|//p')"$'\n'
+  WAIVE_NOTES="$(printf '%s\n' "$WAIVE_READ" | sed -n 's/^BAD|//p')"
+  [ "$(head -c 65537 "$WAIVE_FILE" | wc -c)" -le 65536 ] || WAIVE_NOTES="$WAIVE_NOTES"$'\n'"is over 64 KB, so nothing past that point was read"
+fi
+waiver_for() {  # $1 id, $2 location. Sets WAIVE_HIT to the date, line number and reason of the waiver for that id in that file
+  local p="$2" nl=$'\n'
+  [[ "$p" =~ ^(.*):[0-9]+$ ]] && p="${BASH_REMATCH[1]}"
+  p="${p#/}"
+  case "$p" in ''|*'|'*) return 1 ;; esac
+  case "$WAIVERS" in *"$nl$1|$WAIVE_APP$p|"*) ;; *) return 1 ;; esac
+  WAIVE_HIT="${WAIVERS#*"$nl$1|$WAIVE_APP$p|"}"; WAIVE_HIT="${WAIVE_HIT%%"$nl"*}"
+}
+waive_recheck() {  # $1 kind, $2 regex, $3 list of the files left. Prints the next location, or ? when it cannot tell
+  local h
+  case "$1" in
+    release) (SHIPLIST="$3"; release_string_has "$2" && printf '%s' "$RELEASE_HIT") ;;
+    perm) (FILELIST="$3"; BLOB_OK=0; permission_at "$2") ;;
+    perm-manifest) (FILELIST="$3"; BLOB_OK=0; permission_at "$2" manifest) ;;
+    cookie) (FILELIST="$3"; BLOB_OK=0; web_cookie_at "$2") ;;
+    src) (FILELIST="$3"; h="$(hit_file src "$2")"   # the trigger itself has the last word, on a fresh buffer
+      if [ -z "$h" ] && build_blob && grep_has "$2"; then h='?'; fi; printf '%s' "$h") ;;
+    *) printf '?' ;;
+  esac
+}
+waive_walk() {  # $1 id, $2 title, $3 location, $4 kind, $5 regex. 0 when a waiver covers every place, else WAIVE_LEFT still fires
+  local w="$3" f n t nr base list="$FILELIST" new=() used="$WAIVE_USED"
+  WAIVE_LEFT="$3"; waiver_for "$1" "$w" || return 1
+  [ "$4" != release ] || list="${SHIPLIST:-$FILELIST}"
+  base="$(mktemp "${ASCG_DIR:-${TMPDIR:-/tmp}}/ascg-waive.XXXXXX")" || w='?'
+  while waiver_for "$1" "$w"; do
+    f="$w"; n=""; [[ "$w" =~ ^(.*):([0-9]+)$ ]] && { f="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; }
+    f="${DIR%/}/$f"; t="${WAIVE_HIT#*|}"; nr="${t%%|*}"
+    n="$({ printf '%s\n' "$n"; LC_ALL=C grep -anE -e "$5" "$f" | cut -d: -f1; } | sort -nu | awk 'NF { if (++n <= 20) printf "%s%s", (n > 1 ? ", " : ""), $0 } END { if (n > 20) printf " and %d more", n - 20 }')"
+    t="  [WAIVED]   $1  $2"$'\n'"      file. $w"$'\n'"      lines. $n"$'\n'"      waived until ${WAIVE_HIT%%|*}. ${t#*|}"
+    case "$POOL_PASS$WAIVED_TEXT" in 1*"$t"*) ;; *) new+=("$t") ;; esac   # the pooled pass lists nothing twice
+    used="$used$nr "
+    # The release check stops at the first match, so only files after this one are new. Any failure lets the finding fire.
+    ASCG_F="$f" LC_ALL=C awk -v rel="$4" '$0 == ENVIRON["ASCG_F"] { on = 1; next } rel != "release" || on { print } END { exit !on }' "$list" > "$base.new" \
+      && mv -f "$base.new" "$base" && list="$base" && w="$(waive_recheck "$4" "$5" "$base"; :)" || w='?'
+  done
+  [ -z "$base" ] || rm -f "$base" "$base.new" "$base.blob"
+  WAIVE_USED="$used"
+  if [ "$w" = '?' ]; then WAIVE_NOTES="$WAIVE_NOTES"$'\n'"was not applied to $1, because the other files could not be rechecked"; return 1; fi
+  for t in ${new[@]+"${new[@]}"}; do F_WAIVED+=("$t"); WAIVED=$((WAIVED+1)); WAIVED_TEXT="$WAIVED_TEXT$t"$'\n'; done
+  WAIVE_LEFT="$w"; [ -z "$w" ]
+}
+# The optional pair names the file that triggered it. A waivable rule that uses at adds its regex and kind (release|perm|perm-manifest|cookie).
+finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at file:line [regex kind]]
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
-  FOUND_IDS="$FOUND_IDS|$1:$2|"
   case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
+  if [ "$1" = critical ] && [ -n "$WAIVERS" ]; then
+    if [ "${5:-}" = at ]; then waive_walk "$2" "$3" "$w" "${8:-}" "${7:-}"; else waive_walk "$2" "$3" "$w" "${5:-}" "${6:-}"; fi && return 0
+    w="$WAIVE_LEFT"
+  fi
+  FOUND_IDS="$FOUND_IDS|$1:$2|"
   case "$1" in
     critical) CRIT=$((CRIT+1)); t="  [CRITICAL] $2  $3" ;;
     high)     HIGH=$((HIGH+1)); t="  [HIGH]     $2  $3" ;;
@@ -2551,8 +2637,8 @@ finding() {  # severity id title fix [src|manifest regex | at file:line]. The op
 }
 flush_findings() {
   local t
-  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"}; do printf '%s\n' "$t"; done
-  F_CRIT=(); F_HIGH=(); F_MED=()
+  for t in ${F_CRIT[@]+"${F_CRIT[@]}"} ${F_HIGH[@]+"${F_HIGH[@]}"} ${F_MED[@]+"${F_MED[@]}"} ${F_WAIVED[@]+"${F_WAIVED[@]}"}; do printf '%s\n' "$t"; done
+  F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=()
 }
 
 # Cross-platform apps reach StoreKit and Play Billing through a plugin, so the native symbols never
@@ -4967,8 +5053,9 @@ fi
 # ===== iOS checks =====
 # Gated like the framework checks, so an Android-only command never meets an Apple finding.
 if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
-  if release_string_has 'localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'; then
-    finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG, an if (__DEV__) block, or a comment is fine. this only flags strings the release build actually compiles." at "$RELEASE_HIT"
+  RELEASE_RX='localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'
+  if release_string_has "$RELEASE_RX"; then
+    finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG, an if (__DEV__) block, or a comment is fine. this only flags strings the release build actually compiles." at "$RELEASE_HIT" "$RELEASE_RX" release
   fi
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
@@ -8111,17 +8198,17 @@ fi
 
 # ===== Android checks =====
 if [ "$IS_AND" -eq 1 ]; then
-  PERM_AT="$(permission_at 'ACCESS_BACKGROUND_LOCATION')"
+  PERM_RX='ACCESS_BACKGROUND_LOCATION'; PERM_AT="$(permission_at "$PERM_RX")"
   if [ -n "$PERM_AT" ]; then
-    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." at "$PERM_AT"
+    finding critical "GOOGLE-PERM-BACKGROUND-LOCATION" "Background location permission declared" "Justify with a core feature and prominent disclosure, or use foreground location." at "$PERM_AT" "$PERM_RX" perm
   fi
-  PERM_AT="$(permission_at 'MANAGE_EXTERNAL_STORAGE')"
+  PERM_RX='MANAGE_EXTERNAL_STORAGE'; PERM_AT="$(permission_at "$PERM_RX")"
   if [ -n "$PERM_AT" ]; then
-    finding critical "GOOGLE-PERM-ALL-FILES" "All files access declared" "Use scoped storage. Request all files access only for a qualifying use case." at "$PERM_AT"
+    finding critical "GOOGLE-PERM-ALL-FILES" "All files access declared" "Use scoped storage. Request all files access only for a qualifying use case." at "$PERM_AT" "$PERM_RX" perm
   fi
-  PERM_AT="$(permission_at 'android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)')"
+  PERM_RX='android\.permission\.(READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG)'; PERM_AT="$(permission_at "$PERM_RX")"
   if [ -n "$PERM_AT" ]; then
-    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." at "$PERM_AT"
+    finding critical "GOOGLE-PERM-SMS-CALLLOG" "SMS or Call Log permission declared" "Use the permissions declaration for an approved core use case, or drop it." at "$PERM_AT" "$PERM_RX" perm
   fi
   if grep_has 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
     finding critical "GOOGLE-PERM-ACCESSIBILITY-MISUSE" "AccessibilityService present" "Use it only for genuine accessibility and declare the use, or remove it." src 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'
@@ -8749,10 +8836,10 @@ ABIPY
   fi
   # Declared permissions in AndroidManifest.xml, the surface Play enforces on (#542). English words matched prose,
   # and bare API symbols match imports, comments and vendored SDKs. READ_MEDIA_* has its own check below.
-  PERM_AT="$(permission_at 'android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG|GET_ACCOUNTS|MANAGE_EXTERNAL_STORAGE)' manifest)"
+  PERM_RX='android\.permission\.(READ_CONTACTS|WRITE_CONTACTS|READ_SMS|SEND_SMS|RECEIVE_SMS|READ_CALL_LOG|WRITE_CALL_LOG|GET_ACCOUNTS|MANAGE_EXTERNAL_STORAGE)'; PERM_AT="$(permission_at "$PERM_RX" manifest)"
   if [ -n "$PERM_AT" ]; then
     if ! grep_has 'prominent disclosure|user consent|privacy consent|accept policy|[Pp]rominentDisclosure|[Dd]isclosureDialog|[Cc]onsentDialog|showDisclosure|requestConsent'; then
-      finding critical "ANDROID-USER-DATA-DISCLOSURE" "Missing prominent disclosure for sensitive user data" "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent." at "$PERM_AT"
+      finding critical "ANDROID-USER-DATA-DISCLOSURE" "Missing prominent disclosure for sensitive user data" "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent." at "$PERM_AT" "$PERM_RX" perm-manifest
     fi
   fi
   # Prints the first file:line that uses the advertising ID, or nothing. A removed AD_ID permission (firebase-analytics
@@ -9102,10 +9189,10 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  COOKIE_AT="$(web_cookie_at 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent')"
+  COOKIE_RX='document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; COOKIE_AT="$(web_cookie_at "$COOKIE_RX")"
   if [ -n "$COOKIE_AT" ]; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT"
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT" "$COOKIE_RX" cookie
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then
@@ -9298,6 +9385,8 @@ emit_report() {  # $1 is the exit code about to be returned
   elif [ "$CURSOR_FD" -eq 1 ]; then
     exec 1>&3 3>&-; CURSOR_FD=0
   fi
+  # A hook that lets a waived critical through says so on stderr too. The report went there already for exit 2, Cursor and Antigravity.
+  [ -z "$STDIN_JSON" ] || [ -z "${WAIVED_TEXT:-}" ] || [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ] || printf '%s' "$WAIVED_TEXT" >&2
   cursor_reply "$1"
 }
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
@@ -9671,7 +9760,8 @@ EOF3
 $ROOTS
 EOF2
     fi
-    DIR="$ROOT"
+    DIR="$ROOT"; WAIVE_APP=""   # the app folder as a waiver writes it, also for a linked app
+    [ "${ROOT%/}" = "$PROJECT_ROOT" ] || WAIVE_APP="${ROOT#"$PROJECT_ROOT"/}"; WAIVE_APP="${WAIVE_APP%/}${WAIVE_APP:+/}"
     [ -L "${DIR%/}" ] && DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"   # a linked app (issue #657) is walked through its target
     echo "App. $ROOT"
     scan_tree
@@ -9694,10 +9784,10 @@ EOF
   # A split native app and the root it left are also scanned as one, as in 1.0.0, so evidence that spans
   # both (a shared source file and the split app) still counts. Only findings not listed above are added.
   if [ -n "$SPLIT_NATIVE" ]; then
-    NESTED_PRUNE=(${POOL_PRUNE[@]+"${POOL_PRUNE[@]}"}); INHERIT_FW=""; DIR="$PROJECT_ROOT"; POOL_PASS=1
+    NESTED_PRUNE=(${POOL_PRUNE[@]+"${POOL_PRUNE[@]}"}); INHERIT_FW=""; DIR="$PROJECT_ROOT"; WAIVE_APP=""; POOL_PASS=1
     scan_tree >/dev/null
     POOL_PASS=0
-    if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} ))" -gt 0 ]; then
+    if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} + ${#F_WAIVED[@]} ))" -gt 0 ]; then
       echo "App. $PROJECT_ROOT with its split native apps, scanned as one as in 1.0.0"
       flush_findings
     fi
@@ -9722,6 +9812,19 @@ fi
 if [ -n "${TIER3_NOTE:-}" ]; then
   echo "Note. GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK is a manual check. A launcher activity may lock orientation or resizing in the merged release manifest at $TIER3_NOTE. Confirm it by hand (references/rules/android.md)."
 fi
+printf '%s\n' "$WAIVE_NOTES" | while IFS= read -r w; do [ -z "$w" ] || echo "Note. compliance-waivers.txt $w."; done
+printf '%s\n' "$WAIVERS" | while IFS='|' read -r id w _ n _; do
+  [ -n "$id" ] || continue
+  case "$WAIVE_USED" in *" $n "*) continue ;; esac
+  case "$FOUND_IDS" in
+    *"|critical:$id|"*) echo "Note. compliance-waivers.txt line $n was not used. $id fires in a file that no line covers." ;;
+    *) echo "Note. compliance-waivers.txt line $n was not used. This scan found no critical $id in $w. Remove that line." ;;
+  esac
+done
+if [ "$WAIVED" -gt 0 ]; then
+  echo "Waived. $WAIVED finding(s) stepped aside through compliance-waivers.txt. Each is listed above with its lines, reason and expiry."
+  log_err "compliance-waivers.txt waived $WAIVED critical finding(s)"
+fi
 echo "Summary. critical=$CRIT high=$HIGH medium=$MED"
 # Printed before every exit, so a blocked run still says whether every app root was scanned (Fleet Sweep reads it).
 COV_WHY=""
@@ -9745,6 +9848,7 @@ if [ "$CRIT" -gt 0 ]; then
   echo ""
   echo "BLOCKED. $CRIT critical rejection risk(s) above. Fix them, or set APP_STORE_GUARD_OK=1 to override."
   echo "Next. Fix each [CRITICAL] line using its fix. line, then run the same command again."
+  [ "$WAIVE_HOOK" -eq 0 ] || echo "Note. compliance-waivers.txt was not read. A hook reads it only when its owner allows it, see docs/WHAT-THE-SCAN-PROVES.md."
   [ "${REPORT_DEGRADED:-0}" = "1" ] && echo "BLOCKED. $CRIT critical rejection risk(s). Full report on stdout (no temp file available for buffering)." >&2
   emit_report 2; deny_exit 2
 fi
