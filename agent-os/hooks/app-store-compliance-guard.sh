@@ -494,8 +494,6 @@ permission_at() {
 
 # braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
 BRAINTREE_SDK='(^|[^@])braintree'
-# Deletion flow names (#2495). The 5.1.1 check and the weak-deletion check share them, so a new spelling reaches both.
-DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
@@ -1573,6 +1571,8 @@ code_has() {  # grep_has over every file read raw, as in 1.0.0. Falls back to gr
   if [ "${CODE_OK:-0}" -eq 1 ]; then grep -Eqs -e "$1" "$FILELIST.code" 2>/dev/null; return; fi
   grep_has "$1"
 }
+# Deletion flow names (#2495). The 5.1.1 check and the weak-deletion check share them, so a new spelling reaches both.
+DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json mention never proves an implementation
   [ -s "$FILELIST" ] || return 1
   [ -n "${CODE_STATE:-}" ] || { build_code; CODE_STATE=1; }
