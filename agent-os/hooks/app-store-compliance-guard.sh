@@ -586,6 +586,86 @@ nolock_has() {  # grep_has over the source list without lockfiles. Tests the out
   [ -n "$(grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | head -n 1)" ]
 }
 
+# cap sync copies the web build into the native project. This prints the first line of such a file that matches once the
+# CapacitorCookies web plugin and Firebase's read of its own cookie are cut out. Any other shape stays in (#2506).
+CAP_COOKIE_PY='import re, sys
+with open(sys.argv[1], encoding="utf-8", errors="surrogateescape", newline="") as fh:
+    s = fh.read()
+pat = re.compile(sys.argv[2])
+# Each method with a pattern it always holds and the number of matches in it.
+METHODS = (("getCookies", "CAP_COOKIE", 1), ("setCookie", r"document\.cookie\s*=\s*`\$\{[\w$]+\}=\$\{", 2), ("deleteCookie", r"document\.cookie\s*=\s*`\$\{[\w$]+\.key\}=; Max-Age=0`", 1), ("clearCookies", r"document\.cookie\s*=\s*[\w$]+\.replace\(/\^ \+/,\s*[^)]*\)\.replace\(/=\.\*/,\s*`=;expires=", 2), ("clearAllCookies", r"\.clearCookies\(\)", 0))
+SKIP = re.compile(r"\x22(?:\\.|[^\x22\\\n])*\x22|\x27(?:\\.|[^\x27\\\n])*\x27|//[^\n]*|/\*.*?\*/|(?<=\()/(?:\\.|[^/\\\n])+/", re.S)
+
+def close(i):  # the index after the brace that closes the one before i. An open quote or a slash that is no comment or (/regex/ gives up
+    stack = ["{"]
+    while stack:
+        c = s[i]
+        if stack[-1] == "`":
+            if c == "\\":
+                i += 1
+            elif c == "`":
+                stack.pop()
+            elif s.startswith("${", i):
+                stack.append("{")
+                i += 1
+        else:
+            m = SKIP.match(s, i)
+            if m:
+                i = m.end()
+                continue
+            if c in "/\x22\x27":
+                raise ValueError
+            if c in "{`":
+                stack.append(c)
+            elif c == "}":
+                stack.pop()
+        i += 1
+    return i
+
+def plugin_end(i):  # the end of the five methods that start at i, or None
+    for name, mark, hits in METHODS:
+        m = re.compile(r"\s*(?:async\s+)?" + name + r"\s*\(\s*[\w$]*\s*\)\s*\{").match(s, i)
+        if not m:
+            return None
+        start, i = i, close(m.end())
+        if not re.search(mark, s[start:i]) or len(pat.findall(s, start, i)) != hits:
+            return None
+    return i if re.compile(r"\s*\}").match(s, i) else None
+
+cuts = [m.span() for m in re.finditer(r"document\.cookie\.match\(/__FIREBASE_DEFAULTS__=\(\[\^;\]\+\)/\)", s)]
+for m in re.finditer(r"(?:async\s+)?getCookies\s*\(", s):
+    if re.search(r"\bclass\b[^{}]*\{\s*$", s[max(0, m.start() - 300):m.start()]):
+        try:
+            end = plugin_end(m.start())
+        except (IndexError, ValueError):
+            end = None
+        if end:
+            cuts.append((m.start(), end))
+        else:
+            break
+for a, b in cuts:
+    s = s[:a] + re.sub(r"[^\n]", " ", s[a:b]) + s[b:]
+m = pat.search(s)
+print(s.count("\n", 0, m.start()) + 1 if m else "-")'
+web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and the framework code of a synced web build aside
+  local f n root
+  grep_has "$1" || return 0
+  root="$(cd "$DIR" 2>/dev/null && pwd -P)"
+  grep -Ev "$LOCK_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIl -e "$1" 2>/dev/null | while IFS= read -r f; do
+    n=""
+    case "$root/${f#"${DIR%/}"/}" in
+      */ios/App/App/public/*|*/android/app/src/main/assets/public/*)
+        # "-" says nothing is left. No python3, an unreadable file or any other answer gives the plain result below.
+        if n="$(python3 -I -c "$CAP_COOKIE_PY" "$f" "$1" </dev/null 2>/dev/null)"; then :; else n=""; fi
+        [ "$n" = - ] && continue
+        case "$n" in *[!0-9]*) n="" ;; esac ;;
+    esac
+    [ -n "$n" ] || n="$(grep -En -m1 -e "$1" "$f" 2>/dev/null | cut -d: -f1)"
+    printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+    break
+  done
+}
+
 APPLE_SRC_RE='[.](swift|m|mm|h)$'
 apple_has() {  # 0 if regex found in a Swift or Objective-C source. Compose, Flutter and JS share names like Image( and Button
   [ -s "$FILELIST" ] || return 1
@@ -1653,6 +1733,8 @@ code_has() {  # grep_has over every file read raw, as in 1.0.0. Falls back to gr
   if [ "${CODE_OK:-0}" -eq 1 ]; then grep -Eqs -e "$1" "$FILELIST.code" 2>/dev/null; return; fi
   grep_has "$1"
 }
+# Deletion flow names (#2495), read by the 5.1.1 check. The weak-deletion check uses them only when no older name is present.
+DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json mention never proves an implementation
   [ -s "$FILELIST" ] || return 1
   [ -n "${CODE_STATE:-}" ] || { build_code; CODE_STATE=1; }
@@ -1726,6 +1808,7 @@ const [parserPath, pattern, cfgList] = process.argv.slice(1);
 const { parse } = require(parserPath);
 const re = new RegExp(pattern);
 // Build configs at a package root keep the double-quoted grep, so a dev setting in one reads exactly as before.
+// Only the server and preview options of a Vite config are left out, see devServerOnly.
 const CFG = new Set(cfgList ? fs.readFileSync(cfgList, "utf8").split("\n").filter(Boolean) : []);
 // A localhost that is no backend. a dev-only branch or a hostname check holding only a localhost,
 // or a Capacitor or Ionic app origin with nothing else that matches.
@@ -1906,13 +1989,41 @@ function devAliases(ast) {
   REQUIRE_BOUND = (count.get("require") || 0) > 0; DEFINE_BOUND = (count.get("define") || 0) > 0; INCLUDES_DEFINED = incl; REGEXP_BOUND = (count.get("RegExp") || 0) > 0;
   for (const [k, init] of cand) { const v = devTest(init); if (v && count.get(k) === 1) DEV_ALIAS.set(k, v); }
 }
+// The server and preview options of a Vite config set up the dev server and never reach the release build (#2505).
+// True when no host is left once those options of the exported config are blanked. Any doubt is false, and the grep decides.
+const devServerOnly = (code, plugins) => {
+  const is = (n, t) => !!n && n.type === t;
+  const mutates = (n) => Array.isArray(n) ? n.some(mutates) : !!n && typeof n.type === "string" && (/^(Assignment|Update)Expression$/.test(n.type) || Object.keys(n).some((k) => !SKIP_KEYS.has(k) && mutates(n[k])));
+  try {
+    const ast = parse(code, { sourceType: "unambiguous", plugins });
+    const cut = [];
+    for (const st of ast.program.body) {
+      const e = is(st, "ExpressionStatement") && is(st.expression, "AssignmentExpression") ? st.expression : null;
+      let n = is(st, "ExportDefaultDeclaration") ? st.declaration : e && code.slice(e.left.start, e.left.end) === "module.exports" ? e.right : null;
+      if (is(n, "CallExpression") && n.callee.name === "defineConfig") {
+        n = n.arguments[0];
+        if (n && /Function/.test(n.type)) n = is(n.body, "BlockStatement") ? (n.body.body.find((b) => is(b, "ReturnStatement")) || {}).argument : n.body;
+      }
+      if (is(n, "ObjectExpression")) cut.push(...n.properties.filter((p) => !p.computed && p.key && /^(server|preview)$/.test(p.key.name || p.key.value)));
+    }
+    if (!cut.length || cut.some(mutates)) return false;
+    // The grep path drops comments too.
+    const left = code.split("");
+    for (const p of cut.concat(ast.comments)) for (let i = p.start; i < p.end; i++) if (left[i] !== "\n") left[i] = " ";
+    const rest = left.join("");
+    // Any other mention keeps the grep, whatever its quotes. So does a second server, preview or module.exports, which can carry the value into the build.
+    return !re.test(rest) && !/\b(server|preview)\b/.test(rest) && rest.split("module.exports").length < 3;
+  } catch (e) { return false; }
+};
 const out = [];
 for (const f of fs.readFileSync(0, "utf8").split("\n")) {
   if (!f) continue;
   let code;
-  try { if (CFG.has(f) || fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
+  const vite = CFG.has(f) && /(^|[/])vite[.]config[.][^/]*$/.test(f);
+  try { if ((CFG.has(f) && !vite) || fs.statSync(f).size > 4194304) { out.push(f + "\t?"); continue; } code = fs.readFileSync(f, "utf8"); } catch (e) { out.push(f + "\t?"); continue; }
   const ts = /\.(ts|tsx|mts|cts)$/.test(f);
   const plugins = ts ? (/\.tsx$/.test(f) ? ["typescript", "jsx"] : ["typescript"]) : ["jsx", "flow"];
+  if (vite) { out.push(f + (devServerOnly(code, plugins) ? "\t-\t-" : "\t?")); continue; }
   let ast;
   try { ast = parse(code, { sourceType: "unambiguous", errorRecovery: false, allowReturnOutsideFunction: true, allowImportExportEverywhere: true, allowAwaitOutsideFunction: true, allowUndeclaredExports: true, plugins: plugins.concat(["decorators-legacy"]) }); }
   catch (e) { out.push(f + "\t?"); continue; }
@@ -4507,7 +4618,8 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
   if grep_has "$ACCOUNT_RE"; then
-    if ! impl_has 'deleteAccount|delete_account|account deletion|deleteUser'; then
+    # Also the type and route spellings: DeleteAccountView, deleteMyAccount, AccountDeletionWebview, /account-deletion.
+    if ! impl_has "$DEL_FLOW_RE"; then
       finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." src "$ACCOUNT_RE"
     fi
   fi
@@ -7593,6 +7705,15 @@ DELPY
       [ -n "$DEL_N" ] || DEL_N="$(grep -En -m1 -e 'mailto:|deactivate' "$DEL_WEAK" 2>/dev/null | cut -d: -f1)"
       finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}${DEL_N:+:$DEL_N}"
     fi
+  # An app whose 5.1.1 finding is cleared only by a newer spelling (#2495). Its own deletion file decides, comments left out.
+  elif [ "$IOS_TARGET_ACTIVE" -eq 1 ] && grep_has "$ACCOUNT_RE" && ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then
+    while IFS= read -r DEL_WEAK; do
+      DEL_N="$(LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" "$DEL_WEAK" 2>/dev/null | LC_ALL=C grep -aEn "$DEL_FLOW_RE|mailto:|deactivate" \
+        | awk -v n="$DEL_FLOW_RE" '$0 ~ n { named = 1 } /mailto:|deactivate/ && !at { at = $0 } END { if (named && at) { sub(/:.*/, "", at); print at } }')"
+      [ -n "$DEL_N" ] || continue
+      finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}:$DEL_N"
+      break
+    done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE" 2>/dev/null | grep -E "$SRC_EXT_RE")
   fi
   if grep_has 'fixed-odds|betting'; then
     finding critical "APPLE-GAMBLING-BRAZIL-LICENSE" "Fixed-odds or betting keyword detected in sources" "Provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in App Review Info, set age rating to A18, and submit a new version to trigger verification (Apple policy May 8, 2026)." src 'fixed-odds|betting'
@@ -8626,9 +8747,10 @@ if [ "$IS_WEB" -eq 1 ]; then
       finding critical "WEB-GDPR-COMPLIANCE" "Processing web personal data without GDPR compliance controls" "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion." src 'processData|personalData|submitForm|registerWeb|webForm'
     fi
   fi
-  if nolock_has 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'; then
+  COOKIE_AT="$(web_cookie_at 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent')"
+  if [ -n "$COOKIE_AT" ]; then
     if ! nolock_has 'cookieBanner|cookieConsentBanner|acceptCookies|cookiePreferences'; then
-      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." nolock 'document\.cookie|setCookie|cookieStore|js-cookie|cookieConsent'
+      finding critical "WEB-COOKIE-CONSENT" "Setting non-essential cookies without prior cookie consent" "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent." at "$COOKIE_AT"
     fi
   fi
   if grep_has 'localStorage\.setItem|localStorage'; then

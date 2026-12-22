@@ -643,6 +643,52 @@ dw_case() {  # name expect(fire|quiet) file content [file content ...]
   [ "$got" = "$want" ] && ok "$name" || bad "$name"
   rm -rf "$D"
 }
+# #2495. A deletion under the newer names is weak only when its own file holds the mailto or deactivate.
+dw_case "dn-1 a real deleteUser beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-2 a real delete_account beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func delete_account() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-3 a real deleteMyAccount beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-4 a real requestAccountDeletion beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func requestAccountDeletion() { api.delete("/users/me") }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-5 a DeleteAccountView with a real delete beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View { var body: some View { Button("Delete") { api.delete("/users/me") } } }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-6 a deactivated in a comment elsewhere stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/B.swift '// deactivated when the list is empty\nlet b = 1\n'
+dw_case "dn-7 a support note in a comment of the deletion file stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// was mailto: before 2.0\nfunc deleteMyAccount() { api.delete("/users/me") }\n'
+dw_case "dn-8 a DeleteAccountView that only opens a mailto is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-9 a requestAccountDeletion that deactivates is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func requestAccountDeletion() { api.post("/me/deactivate") }\n'
+dw_case "dn-10 an app with no login gets no new finding" quiet \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-11 a deleteUser app with a DeleteAccountView that links to support is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-12 a deleteUser named only in a comment does not hide a mailto flow" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift '// deleteUser comes later\nstruct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-13 a newer name only in a comment gets no finding" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// AccountDeletion is planned\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
@@ -4620,6 +4666,58 @@ rm -rf "$D"
 D="$(mk_ios_clean)"; rr_run "$D"
 ! rr_has 'MISSING-USAGE-DESCRIPTION' && ! rr_has 'NO-ACCOUNT-DELETION' && [ "$RC" -eq 0 ] && ok "rr-A02-4 the clean iOS fixture stays clean" || bad "rr-A02-4 the clean iOS fixture stays clean (rc=$RC)"
 rm -rf "$D"
+# Deletion flows named the way apps name screens and routes, not only deleteAccount.
+D="$(mk_rr_ios '' 'class Session { func signIn() {} func removeAccount() async {} }
+struct DeleteAccountView: View { var body: some View { Button("Delete Account", role: .destructive) {} } }')"
+rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-10 a DeleteAccountView counts as account deletion" || bad "rr-A02-10 a DeleteAccountView counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let page = AccountDeletionWebview(url: "https://example.org/account-deletion")')"
+rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-11 an AccountDeletionWebview counts as account deletion" || bad "rr-A02-11 an AccountDeletionWebview counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} func removeAccount() {} }
+// struct DeleteAccountView comes later')"
+rr_run "$D"
+rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding" || bad "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding (rc=$RC)"
+rm -rf "$D"
+# The new deletion names also reach the weak-deletion check, so a mailto or deactivate flow is still reported.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteAccountView: View { var body: some View { Link("Email us", destination: URL(string: "mailto:support@example.com")!) } }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion" || bad "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func requestAccountDeletion() { api.post("/me/deactivate") }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ok "rr-A02-14 an account deletion request that only deactivates is a weak deletion" || bad "rr-A02-14 an account deletion request that only deactivates is a weak deletion (rc=$RC)"
+rm -rf "$D"
+# Every spelling DEL_FLOW_RE accepts, one at a time.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_user() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-15 func delete_user() {} counts as account deletion" || bad "rr-A02-15 func delete_user() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteUserView {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-16 struct DeleteUserView {} counts as account deletion" || bad "rr-A02-16 struct DeleteUserView {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func deleteMyAccount() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-17 func deleteMyAccount() {} counts as account deletion" || bad "rr-A02-17 func deleteMyAccount() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_my_account() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-18 func delete_my_account() {} counts as account deletion" || bad "rr-A02-18 func delete_my_account() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let p = "/account-deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-19 let p = /account-deletion counts as account deletion" || bad "rr-A02-19 let p = /account-deletion counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let e = "account_deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-20 let e = account_deletion counts as account deletion" || bad "rr-A02-20 let e = account_deletion counts as account deletion (rc=$RC)"
+rm -rf "$D"
 
 # A02b a purpose string that exists only in InfoPlist.strings satisfies nothing, Apple reads Info.plist (ITMS-90683)
 D="$(mk_rr_ios '' 'import AVFoundation
@@ -8240,6 +8338,48 @@ module.exports = p;"
   js_at "js-131 a double-quoted host in a helper object passed to define fires, as on main" vite.config.ts:1 vite.config.ts "const backend = { server: \"https://staging.acme.io\" };
 export default { define: { __BACKEND__: JSON.stringify(backend) } };"
   js_at "js-132 a Vite server.host localhost in a defineConfig arrow stays silent" 0 vite.config.ts "export default defineConfig(({ mode }) => ({ server: { host: 'localhost' } }));"
+  # #2505. Double-quoted dev server options on the config object are read by Babel too, so they stay silent as well.
+  js_at "js-265 a double-quoted Vite server and preview host stays silent" 0 vite.config.js 'export default { server: { host: "127.0.0.1", cors: { origin: ["http://localhost:5173"] } }, preview: { host: "localhost" } };'
+  js_at "js-266 a double-quoted proxy target under a defineConfig server stays silent" 0 vite.config.ts 'export default defineConfig({ server: { proxy: { "/api": "http://localhost:3000" } } });'
+  js_at "js-267 a double-quoted server block in a config function body stays silent" 0 vite.config.ts 'export default defineConfig(({ mode }) => { return { server: { host: "localhost" } }; });'
+  js_at "js-268 a double-quoted webpack devServer host still fires, as on main" webpack.config.js:1 webpack.config.js 'module.exports = { devServer: { host: "localhost", port: 8080 } };'
+  js_at "js-269 a double-quoted localhost beside the server block still fires" vite.config.ts:1 vite.config.ts 'export default defineConfig({ server: { host: "localhost" }, base: "http://localhost:8080/" });'
+  js_at "js-270 a server key inside define still fires" vite.config.ts:1 vite.config.ts 'export default { define: { server: JSON.stringify("http://localhost:8080") } };'
+  js_at "js-271 a server key in an object that is not the config still fires" vite.config.ts:1 vite.config.ts 'const hosts = { server: "http://localhost:8080" }; export default { define: { H: JSON.stringify(hosts) } };'
+  js_at "js-272 a host read from an imported object in a Vite define fires, as on main" vite.config.ts:2 vite.config.ts 'import staging from "./env.json";
+export default { define: { API: JSON.stringify("https://" + staging.host + "/v1") } };'
+  js_at "js-273 the same define beside a server block fires" vite.config.ts:2 vite.config.ts 'import staging from "./env.json";
+export default { server: { host: "localhost" }, define: { API: JSON.stringify("https://" + staging.host + "/v1") } };'
+  js_at "js-274 a quoted host in JSX text beside a server block fires" vite.config.js:1 vite.config.js 'export default { server: { port: 1 }, define: { A: r(<a>"https://staging.acme.io"</a>) } };'
+  js_at "js-275 a quoted host in a regex beside a server block fires" vite.config.js:1 vite.config.js 'export default { server: { port: 1 }, define: { A: /"https:..staging.acme.io"/.source } };'
+  js_at "js-276 a host assigned under server and reused in define fires" vite.config.ts:1 vite.config.ts 'let H; export default { server: { host: H = "http://localhost:3000" }, define: { API: JSON.stringify(H) } };'
+  js_at "js-277 a counter changed under server keeps the grep" vite.config.ts:1 vite.config.ts 'let n = 1; export default { server: { host: "localhost", port: n++ }, define: { N: n } };'
+  js_at "js-278 a config held in a variable and read back fires" vite.config.ts:1 vite.config.ts 'const c = defineConfig({ server: { proxy: { "/api": "https://staging.acme.io" } } }); c.define = { API: JSON.stringify(c.server.proxy["/api"]) }; export default c;'
+  js_at "js-279 a server host read back from module.exports fires" vite.config.js:1 vite.config.js 'module.exports = { server: { host: "localhost" } }; module.exports.define = { A: JSON.stringify(module.exports.server.host) };'
+  js_at "js-280 a single-quoted define host beside a double-quoted server host fires, as on main" vite.config.ts:1 vite.config.ts "export default { server: { host: \"localhost\" }, define: { A: JSON.stringify('https://staging.acme.io') } };"
+  js_at "js-281 a template define host beside a server block fires" vite.config.ts:1 vite.config.ts 'export default { server: { host: "localhost" }, define: { A: `"https://staging.acme.io"` } };'
+  js_at "js-282 a server key in a webpack config fires, as on main" webpack.config.js:1 webpack.config.js 'module.exports = { server: { host: "localhost" } };'
+  js_at "js-283 a server key passed to a call other than defineConfig fires" vite.config.js:1 vite.config.js 'export default foo({ server: { host: "localhost" } });'
+  js_at "js-284 a server key on a named export fires" vite.config.js:1 vite.config.js 'exports.x = { server: { host: "localhost" } };'
+  js_at "js-285 a computed server key fires" vite.config.js:1 vite.config.js 'export default { [server]: { host: "localhost" } };'
+  js_at "js-286 a double-quoted server host in module.exports stays silent" 0 vite.config.js 'module.exports = { server: { host: "localhost" } };'
+  js_at "js-287 a double-quoted server host in a defineConfig arrow stays silent" 0 vite.config.ts 'export default defineConfig(() => ({ server: { host: "localhost" } }));'
+  js_at "js-288 a quoted server key stays silent" 0 vite.config.js 'export default { "server": { host: "localhost" } };'
+  js_at "js-289 a server getter stays silent" 0 vite.config.js 'export default { get server() { return { host: "localhost" }; } };'
+  js_at "js-290 a host in a comment beside a server block stays silent" 0 vite.config.ts 'export default { server: { host: "localhost" } }; // was "https://staging.acme.io"'
+  # A config too deep to walk keeps the grep for itself and never drops the rows of the other files.
+  D="$(mk_js z.ts "export const a = 'https://staging.acme.io';")"
+  awk 'BEGIN { printf "export default { server: { x: \"a\""; for (i = 0; i < 5000; i++) printf "+\"a\""; print " } };" }' > "$D/vite.config.js"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"; rm -rf "$D"
+  sh_at src/z.ts:1 && ok "js-291 a very deep Vite config never hides a host in another file" || bad "js-291 a very deep Vite config never hides a host in another file"
+  js_at "js-292 a server host read back with brackets fires" vite.config.js:1 vite.config.js 'module.exports = { server: { host: "localhost" } }; const c = module.exports; c.define = { A: JSON.stringify(c["server"].host) };'
+  js_at "js-293 a preview host read back with single-quoted brackets fires" vite.config.js:1 vite.config.js "module.exports = { preview: { host: \"localhost\" } }; const c = module.exports; c.define = { A: JSON.stringify(c['preview'].host) };"
+  VC='export default { server: { proxy: { "/api": "https://staging.acme.io" } }, plugins: [{ name: "x", '
+  js_at "js-294 a proxy host a plugin takes from the config by destructuring fires" vite.config.ts:1 vite.config.ts "$VC"'config({ server }) { return { define: { API: JSON.stringify(server.proxy["/api"]) } }; } }] };'
+  VC='module.exports = { server: { host: "https://staging.acme.io" } }; '
+  js_at "js-295 a server host destructured from module.exports fires" vite.config.js:1 vite.config.js "$VC"'const { server: s } = module.exports; module.exports.define = { A: JSON.stringify(s.host) };'
+  js_at "js-296 module.exports written out as a whole fires" vite.config.js:1 vite.config.js "$VC"'module.exports.define = { A: JSON.stringify(Object.values(module.exports)) };'
+  js_at "js-297 a Vite config that does not parse fires" vite.config.js:1 vite.config.js 'export default { server: { host: "localhost" } ; };'
   js_at "js-133 a Vite server.host localhost in an exported const stays silent" 0 vite.config.ts "const config = { server: { host: 'localhost' } };
 export default config;"
   js_at "js-134 a double-quoted host under a proxy key in a Vite define fires, as on main" vite.config.ts:1 vite.config.ts "export default defineConfig({ define: { proxy: JSON.stringify(\"https://staging.acme.io\") } });"
@@ -10551,6 +10691,77 @@ gs_check "i13-var-3 control, a 12.0 through a variable beside a simulator-only 1
 D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\n#include "Missing.xcconfig"\n' > "$D/Config/App.xcconfig"
 i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
 gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
+
+# ===== #2506 the cookie code of Capacitor and Firebase in a synced web build is no app cookie =====
+# The yardstick. The report equals the one main gives for the same web app without Capacitor and Firebase in it.
+CAP_GET='async getCookies(){let e=document.cookie,t={};return e.split(";").forEach(i=>{if(i.length<=0)return;let[s,n]=i.replace(/=/,"CAP_COOKIE").split("CAP_COOKIE");s=F(s).trim(),n=F(n).trim(),t[s]=n}),t}'
+CAP_SET='async setCookie(e){try{let t=H(e.key),i=H(e.value),s=e.expires?`; expires=${e.expires.replace("expires=","")}`:"",n=(e.path||"/").replace("path=",""),o=e.url!=null&&e.url.length>0?`domain=${e.url}`:"";document.cookie=`${t}=${i||""}${s}; path=${n}; ${o};`}catch(t){return Promise.reject(t)}}'
+CAP_DEL='async deleteCookie(e){try{document.cookie=`${e.key}=; Max-Age=0`}catch(t){return Promise.reject(t)}}'
+CAP_CLEAR='async clearCookies(){try{let e=document.cookie.split(";")||[];for(let t of e)document.cookie=t.replace(/^ +/,"").replace(/=.*/,`=;expires=${new Date().toUTCString()};path=/`)}catch(e){return Promise.reject(e)}}'
+CAP_ALL='async clearAllCookies(){try{await this.clearCookies()}catch(e){return Promise.reject(e)}}'
+cap_class() { printf 'S=class extends C{%s},I=k("CapacitorCookies",{web:()=>new S});' "$1"; }
+CAP_WEB="$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR$CAP_ALL")"  # esbuild output of @capacitor/core 8
+FB_WEB='ee=()=>{if(typeof document>"u")return;let t;try{t=document.cookie.match(/__FIREBASE_DEFAULTS__=([^;]+)/)}catch{return}let e=t&&g(t[1]);return e?JSON.parse(e):void 0};'
+CAP_JS=ios/App/App/public/assets/app-abc.js
+mk_cap_web() {  # a Capacitor app whose synced web build holds $1, at $2 when given
+  local d f; d="$(mktemp -d)"; f="$d/${2:-$CAP_JS}"; mkdir -p "$d/src" "$d/ios/App/App" "${f%/*}"
+  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
+  printf '{"appId":"a.b","webDir":"dist"}' > "$d/capacitor.config.json"
+  printf 'console.log("ready");\n' > "$d/src/main.js"
+  printf '%s\n' "$1" > "$f"
+  echo "$d"
+}
+cap_web_at() {  # name, expect (file:line the finding names, or 0 for silent), app
+  OUT="$(bash "$GUARD" "$3" 2>&1)"
+  if [ "$2" = 0 ]; then ! grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "$1" || bad "$1"
+  else grep -qxF "      file. $2" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "$1" || bad "$1"; fi
+  rm -rf "$3"
+}
+cap_web_at "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" 0 "$(mk_cap_web "$CAP_WEB")"
+cap_web_at "2506-2 the same plugin in the synced Android build is no app cookie" 0 "$(mk_cap_web "$CAP_WEB" android/app/src/main/assets/public/app.js)"
+cap_web_at "2506-3 the Firebase defaults reader is no app cookie" 0 "$(mk_cap_web "$FB_WEB$CAP_WEB")"
+low() { printf '%s' "$1" | sed -e 's/^async //' -e 's/{/{return a(this,null,function*(){/' -e 's/await/yield/' -e 's/$/)}/'; }  # esbuild for an older target
+cap_web_at "2506-4 the plugin with async lowered to generators is no app cookie" 0 "$(mk_cap_web "$(cap_class "$(low "$CAP_GET")$(low "$CAP_SET")$(low "$CAP_DEL")$(low "$CAP_CLEAR")$(low "$CAP_ALL")")")"
+D="$(mk_cap_web "$CAP_WEB")"; printf 'let a = 1;\ndocument.cookie = "ref=" + a;\n' > "$D/src/track.js"
+cap_web_at "2506-5 a cookie the app source sets fires and is the one named" src/track.js:2 "$D"
+# A cookie library, a tracker or a stale build has its cookie code in the synced build only.
+cap_web_at "2506-6 a cookie beside the plugin in the same chunk fires at its own line" "$CAP_JS:3" "$(mk_cap_web "$FB_WEB
+$CAP_WEB
+set(e,t){document.cookie=e+\"=\"+t}")"
+D="$(mk_cap_web "$CAP_WEB")"; echo 'document.cookie="ph_"+k+"="+v' > "$D/ios/App/App/public/assets/vendor.js"
+cap_web_at "2506-7 a cookie in another chunk fires there, not at the plugin" ios/App/App/public/assets/vendor.js:1 "$D"
+cap_web_at "2506-8 app code that calls the plugin fires" "$CAP_JS:2" "$(mk_cap_web "$CAP_WEB
+I.setCookie({key:\"ref\",value:r});")"
+# A shape that is not exactly the framework's is not cut, so the file counts in full.
+cap_web_at "2506-9 an extra cookie write in a plugin method fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR${CAP_ALL/try/document.cookie=\"_id=1\";try}")")"
+cap_web_at "2506-10 a class without the last method fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR")")"
+cap_web_at "2506-11 a sixth method in the class fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET$CAP_DEL$CAP_CLEAR${CAP_ALL}track(){}")")"
+cap_web_at "2506-12 a method that sets another cookie fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET${CAP_DEL/=; Max-Age=0/=1; Max-Age=9}$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-13 the same methods outside a class fire" "$CAP_JS:1" "$(mk_cap_web "${CAP_WEB/class extends C/}")"
+cap_web_at "2506-14 a slash the reader cannot place fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$(printf '%s' "$CAP_GET" | sed 's#length<=0#length/2<=0#')$CAP_SET$CAP_DEL$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-15 a read of another cookie fires" "$CAP_JS:1" "$(mk_cap_web "${FB_WEB/__FIREBASE_DEFAULTS__/__session}")"
+cap_web_at "2506-16 the plugin outside a synced build fires, as on main" www/app.js:1 "$(mk_cap_web "$CAP_WEB" www/app.js)"
+D="$(mk_cap_web "$CAP_WEB")"; echo '<html></html>' > "$D/ios/App/App/public/index.html"
+OUT="$(cd "$D/ios/App/App" && bash "$GUARD" . 2>&1)"
+! grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-17 a scan from inside the native folder cuts the plugin" || bad "2506-17 a scan from inside the native folder cuts the plugin"
+rm -rf "$D"
+D="$(mk_cap_web "$CAP_WEB")"; printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
+cap_web_at "2506-18 a cookie name only in the lockfile stays silent" 0 "$D"
+D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\nexit 1\n' > "$D.bin/python3"; chmod +x "$D.bin/python3"
+OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
+grep -qF "file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-19 without a working python3 the file counts in full" || bad "2506-19 without a working python3 the file counts in full"
+rm -rf "$D" "$D.bin"
+for CAP_OUT in ':' 'echo hello'; do
+  D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\n%s\n' "$CAP_OUT" > "$D.bin/python3"; chmod +x "$D.bin/python3"
+  OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
+  grep -qxF "      file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-20 a python3 that runs only [$CAP_OUT] counts the file in full" || bad "2506-20 a python3 that runs only [$CAP_OUT] counts the file in full"
+  rm -rf "$D" "$D.bin"
+done
+cap_web_at "2506-21 a deleteCookie that writes its own cookie name fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET$CAP_SET${CAP_DEL/\`\$\{e.key\}=; Max-Age=0\`/\"_track=\"+u()+\"=; Max-Age=0; path=/\"}$CAP_CLEAR$CAP_ALL")")"
+cap_web_at "2506-22 a setCookie that writes its own cookie name fires" "$CAP_JS:1" "$(mk_cap_web "$(cap_class "$CAP_GET${CAP_SET/document.cookie=\`\$\{t\}=/document.cookie=\`_fbp_\$\{t\}=}$CAP_DEL$CAP_CLEAR$CAP_ALL")")"
+# Each unclosed class once cost a read to the end of the file, minutes for this one.
+SECONDS=0; cap_web_at "2506-23 a file of unclosed classes still fires" "$CAP_JS:1" "$(mk_cap_web "$(awk 'BEGIN { for (i = 0; i < 12000; i++) printf "class A{getCookies(){"; print "document.cookie=1" }')")"
+[ "$SECONDS" -lt 120 ] && ok "2506-24 a file of unclosed classes does not stall the scan" || bad "2506-24 a file of unclosed classes does not stall the scan ($SECONDS s)"
 
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
