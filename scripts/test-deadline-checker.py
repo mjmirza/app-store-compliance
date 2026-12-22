@@ -242,17 +242,19 @@ class TestDeadlineDayBoundary(unittest.TestCase):
             with open(out_md) as f:
                 warnings = f.read().split("## Full Chronological Timeline")[0]
             self.assertIn("None. Every past date is covered in the playbook.", warnings)
+            self.assertIn("### Active / Overdue Deadlines (Action Required)", warnings)
             # A blank absorbed_into covers nothing, in the timeline and in the checker alike.
             rows[0]["absorbed_into"] = "   "
             with open(path, "w") as f:
                 json.dump({"deadlines": rows}, f)
             result = self._run("generate-timeline.py", {"DEADLINES_FILE": path, "TIMELINE_OUTPUT_FILE": out_md})
             with open(out_md) as f:
-                warnings = f.read().split("## Full Chronological Timeline")[0]
+                warnings, history = f.read().split("## Full Chronological Timeline")
             checker = self._run("deadline-checker.py", {"DEADLINES_FILE": path}).stdout
         self.assertIn("Due Yesterday Act", warnings)
         self.assertNotIn("None. Every past date", warnings)
         self.assertNotIn("absorbed into", checker)
+        self.assertNotIn("**Covered in:**", history)
         self.assertIn("Due Yesterday Act", checker)
 
 
