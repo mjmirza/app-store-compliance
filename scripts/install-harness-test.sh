@@ -243,6 +243,17 @@ run --tool antigravity >/dev/null; run --tool antigravity doctor >/dev/null; RC=
 run --tool antigravity uninstall >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "lint-checker" in d and "app-store-compliance" not in d else 1)' "$(cfg antigravity)" \
   && ok "antigravity uninstall removes only its named hook and keeps other named hooks" || bad "antigravity uninstall removes only its named hook and keeps other named hooks"
+# A foreign entry with a shape the installer does not know keeps every byte through install, repair and uninstall
+fresh; mkdir -p "$H/.gemini/config"; ODD="$WORK/agy-odd.json"
+python3 -c 'import json,pathlib,sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"odd":{"PreToolUse":[1,{"matcher":"caf"+chr(233),"hooks":"x"}]}},indent=2,ensure_ascii=False)+chr(10),encoding="utf-8")' "$ODD"; cp "$ODD" "$(cfg antigravity)"
+odd_kept() { python3 -c 'import pathlib,sys; odd,now=(pathlib.Path(p).read_bytes() for p in sys.argv[1:3]); sys.exit(0 if now.startswith(odd[:-3]) else 1)' "$ODD" "$(cfg antigravity)"; }
+OUT="$(run --tool antigravity 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && ! grep -q Traceback <<<"$OUT" && [ "$(count antigravity)" = "1" ] && odd_kept && ok "antigravity install keeps a foreign entry it does not understand byte for byte" || bad "antigravity install keeps a foreign entry it does not understand byte for byte (rc=$RC)"
+python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text(encoding="utf-8")); d["app-store-compliance"]["enabled"]=False; p.write_text(json.dumps(d,indent=2,ensure_ascii=False)+chr(10),encoding="utf-8")' "$(cfg antigravity)"
+OUT="$(run --tool antigravity 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && [ "$(count antigravity)" = "1" ] && odd_kept && ok "antigravity repair keeps the foreign entry byte for byte" || bad "antigravity repair keeps the foreign entry byte for byte (rc=$RC)"
+run --tool antigravity uninstall >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && cmp -s "$ODD" "$(cfg antigravity)" && ok "antigravity uninstall gives back the file with only the foreign entry" || bad "antigravity uninstall gives back the file with only the foreign entry (rc=$RC)"
 # --tool all discovers ~/.gemini/antigravity without needing a pre-existing ~/.gemini/config
 fresh; mkdir -p "$H/.gemini/antigravity"
 OUT="$(run --tool all --dry-run)"

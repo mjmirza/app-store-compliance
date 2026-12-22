@@ -1135,6 +1135,9 @@ def register_antigravity(lay, cmd, dry):
         spec = data[name]
         if not isinstance(spec, dict) or not isinstance(spec.get("PreToolUse"), list):
             continue
+        # Another hook with a shape this installer does not know is left as it is.
+        if not all(isinstance(g, dict) and isinstance(g.get("hooks", []), list) for g in spec["PreToolUse"]):
+            continue
         if not ours_in("nested", spec["PreToolUse"], cmd, guard):
             continue
         kept = without_ours("nested", spec["PreToolUse"], cmd, guard)
