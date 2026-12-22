@@ -199,12 +199,12 @@ def child_env():
 CHILD_ENV = None
 
 
-def run_command(args, cwd=ROOT):
+def run_command(args, cwd=ROOT, extra_env=None):
     global CHILD_ENV
     try:
         if CHILD_ENV is None:
             CHILD_ENV = child_env()
-        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env=CHILD_ENV)
+        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env={**CHILD_ENV, **(extra_env or {})})
         return res.returncode, res.stdout, res.stderr
     except Exception as e:
         return -1, "", str(e)
@@ -484,7 +484,8 @@ def main():
     print("Step 2 of 2. Scanning your app...", flush=True)
 
     # Run the compliance guard
-    guard_code, guard_out, guard_err = run_command(["bash", guard_path, target_dir])
+    # The report lists every finding, so a waiver file inside the app is ignored, as in Fleet Sweep.
+    guard_code, guard_out, guard_err = run_command(["bash", guard_path, target_dir], extra_env={"APP_STORE_GUARD_NO_WAIVERS": "1"})
 
     # Run metadata-audit.py
     # The pulled listing from --metadata when given, otherwise the app folder itself

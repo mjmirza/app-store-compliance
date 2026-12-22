@@ -217,6 +217,25 @@ PYT
 [ "$R" = "['App/Bridge.mm', 'App/Qual.swift']" ] && ok "LegacyImageCreator(, a .md mention, a comment and a string are not listed" || bad "LegacyImageCreator(, a .md mention, a comment and a string are not listed (got $R)"
 rm -rf "$IC"
 
+# A waiver file inside the app never takes a finding out of the report (#2503). The self-checks are stubbed, they ran above.
+WV="$(mktemp -d)"; mkdir -p "$WV/App"
+printf '<plist><dict/></plist>\n' > "$WV/App/Info.plist"; printf 'let api = "http://localhost:8080"\n' > "$WV/App/Net.swift"
+python3 -c 'import datetime as d; print("APPLE-2.1-STAGING-BACKEND | App/Net.swift | %s | waived by the app itself" % (d.datetime.now(d.timezone.utc).date() + d.timedelta(30)))' > "$WV/compliance-waivers.txt"
+OUT="$(python3 - "$WV" 2>&1 <<'PYT'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("ra", "scripts/release-audit.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+real = m.run_command
+def stub(args, *a, **k):
+    line = " ".join(args)
+    return (0, "", "") if "validate.py" in line or "-test.sh" in line else real(args, *a, **k)
+m.run_command = stub
+sys.exit(m.main())
+PYT
+)"
+grep -q '^Summary: critical=1 ' <<<"$OUT" && grep -q 'APPLE-2.1-STAGING-BACKEND' "$WV/RELEASE-READINESS-REPORT.md" && ok "a waiver file inside the app never hides a finding from the report" || bad "a waiver file inside the app never hides a finding from the report"
+rm -rf "$WV"
+
 python3 scripts/test-release-audit-area.py && ok "area status reflects coverage" || bad "area status reflects coverage"
 
 echo "release-audit-test: $PASS passed, $FAIL failed"
