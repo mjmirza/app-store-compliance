@@ -10110,6 +10110,25 @@ D="$(i13_dir)"; printf 'IPHONEOS_DEPLOYMENT_TARGET[sdk=iphonesimulator*] = 12.0\
 i13_pbx "$D/App.xcodeproj" '' '' '' '' App.xcconfig App.xcconfig ''
 gs_check "i13-inc-5 control, a required include of a missing file keeps the warning" "$D" "$I13" 1
 
+# ===== #2506 the web build cap sync copies into the native project is no app cookie code =====
+mk_cap_web() {  # a Capacitor app whose synced web build holds the CapacitorCookies web plugin
+  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App/public/assets"
+  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
+  printf '{"appId":"a.b","webDir":"dist"}' > "$d/capacitor.config.json"
+  printf 'console.log("ready");\n' > "$d/src/main.js"
+  printf 'class CapacitorCookiesPluginWeb{async getCookies(){return document.cookie}async setCookie(t){document.cookie=t.key+"="+t.value}}\n' > "$d/ios/App/App/public/assets/app-abc.js"
+  echo "$d"
+}
+D="$(mk_cap_web)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" || ok "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie"
+mkdir -p "$D/android/app/src/main/assets/public"; mv "$D/ios/App/App/public/assets/app-abc.js" "$D/android/app/src/main/assets/public/"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-2 the same plugin in the synced Android build is no app cookie" || ok "2506-2 the same plugin in the synced Android build is no app cookie"
+printf 'document.cookie = "ref=" + id;\n' > "$D/src/track.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"
+grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-3 a cookie the app source sets still fires" || bad "2506-3 a cookie the app source sets still fires"
+rm -rf "$D"
+
 # ===== Issue 2431. Build output and tool caches never ship, so they are not app source. =====
 # Lockfiles stay in the scan. Only the checks that read their dependency metadata as app code skip them.
 for VD in grafana-data graphify-out .superpowers .next dist-dev; do
@@ -11171,25 +11190,6 @@ ad_case fire a.js 'await supabase.auth.signInWithPassword({ email, password })'
 ad_case fire a.kt 'auth.signInWithEmailAndPassword(e, p)'
 ad_case fire a.js 'await signUp(email, password)'
 ad_case fire a.dart 'await FirebaseAuth.instance.createAccount();'
-
-# ===== #2506 the web build cap sync copies into the native project is no app cookie code =====
-mk_cap_web() {  # a Capacitor app whose synced web build holds the CapacitorCookies web plugin
-  local d; d="$(mktemp -d)"; mkdir -p "$d/src" "$d/ios/App/App/public/assets"
-  printf '{"name":"x","dependencies":{"@capacitor/core":"^8.0.0"}}' > "$d/package.json"
-  printf '{"appId":"a.b","webDir":"dist"}' > "$d/capacitor.config.json"
-  printf 'console.log("ready");\n' > "$d/src/main.js"
-  printf 'class CapacitorCookiesPluginWeb{async getCookies(){return document.cookie}async setCookie(t){document.cookie=t.key+"="+t.value}}\n' > "$d/ios/App/App/public/assets/app-abc.js"
-  echo "$d"
-}
-D="$(mk_cap_web)"; OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie" || ok "2506-1 the CapacitorCookies web plugin in the synced iOS build is no app cookie"
-mkdir -p "$D/android/app/src/main/assets/public"; mv "$D/ios/App/App/public/assets/app-abc.js" "$D/android/app/src/main/assets/public/"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && bad "2506-2 the same plugin in the synced Android build is no app cookie" || ok "2506-2 the same plugin in the synced Android build is no app cookie"
-printf 'document.cookie = "ref=" + id;\n' > "$D/src/track.js"
-OUT="$(bash "$GUARD" "$D" 2>&1)"
-grep -q 'WEB-COOKIE-CONSENT' <<<"$OUT" && ok "2506-3 a cookie the app source sets still fires" || bad "2506-3 a cookie the app source sets still fires"
-rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
