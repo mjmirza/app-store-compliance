@@ -647,8 +647,10 @@ for m in re.finditer(r"(?:async\s+)?getCookies\s*\(", s):
             cuts.append((m.start(), end))
         else:
             break
+t = list(s)   # one copy of the file, not one per cut
 for a, b in cuts:
-    s = s[:a] + re.sub(r"[^\n]", " ", s[a:b]) + s[b:]
+    t[a:b] = re.sub(r"[^\n]", " ", s[a:b])
+s = "".join(t)
 m = pat.search(s)
 print(s.count("\n", 0, m.start()) + 1 if m else "-")'
 web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and the framework code of a synced web build aside
