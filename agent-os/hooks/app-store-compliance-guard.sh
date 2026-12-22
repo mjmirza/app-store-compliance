@@ -3573,7 +3573,13 @@ def resolve_js(dirn, spec):
         if b.endswith(jsx):
             bases.append(b[: -len(jsx)])
     mode = os.environ.get("RC_JS_PLATFORM", "")
-    for group in (bases, [] if os.path.isfile(os.path.join(b, "package.json")) else [os.path.join(b, "index")]):
+    own_pkg = os.path.isfile(os.path.join(b, "package.json"))
+    # Strict: a same-named folder may be what the bundler picks, so read both, and give up on one with a package.json.
+    strict = os.environ.get("RC_STRICT") == "1"
+    if strict and own_pkg:
+        return []
+    every = []
+    for group in (bases, [] if own_pkg else [os.path.join(b, "index")]):
         picks = []
         for ext in JS_SRC_EXT:
             files = [x + pre + ext for x in group for pre in PLATFORM_PRE if os.path.isfile(x + pre + ext)]
@@ -3585,9 +3591,10 @@ def resolve_js(dirn, spec):
                 picks += [f for f in files if not f[: -len(ext)].endswith((".ios", ".native"))]
             else:
                 picks += files
-        if picks:
+        if picks and not strict:
             return picks
-    return []
+        every += picks
+    return every
 
 
 TOK_CACHE, PROV_CACHE = {}, {}
@@ -4079,6 +4086,8 @@ OCC_NAMES = {"RevenueCatUI"} | JS_MEMBERS
 OCC_RISKY = re.compile(
     r"\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bPlugins\s*\[|\bReflect\s*\.|\bObject\s*\.\s*assign\b"
     r"|defineProperty|setPrototypeOf|__proto__|\bnew\s+Proxy\b"
+    # The Function constructor reached as x.constructor.constructor, with dots or bracketed names.
+    r"|constructor['\"`]?\s*\]?\s*(?:\.|\[\s*['\"`])\s*constructor\b"
 )
 # Files that may reach the UI object: they name it, its package, a relative path, or load a module at run time.
 RAW_TRIGGER = re.compile(
@@ -4088,6 +4097,7 @@ RAW_TRIGGER = re.compile(
 # Characters that end a comment or join words differently for JS than for a plain text reader.
 RAW_ODD = re.compile("[" + chr(0xFEFF) + chr(0xA0) + chr(0x2028) + chr(0x2029) + "]|\r(?!\n)|" + chr(92) + chr(92) + "u")
 ID_CH = "A-Za-z0-9_$"
+RAW_WORD = re.compile("[" + ID_CH + "]+")
 RAW_IMPORT = re.compile(
     r"^[ \t]*import[ \t]+((?:type[ \t]+)?["
     + ID_CH
@@ -4221,19 +4231,17 @@ def raw_text_bad(s):
             i, j = raw_word(s, m.start(), m.end())
             if not inside(i) and not raw_direct_call(s, i, j):
                 return True
-    for b in binds:
-        for m in re.finditer(
-            r"(?<![" + ID_CH + r"])" + re.escape(b) + r"(?![" + ID_CH + r"])", s
-        ):
-            if not inside(m.start()) and not raw_binding_ok(s, m.start(), m.end()):
-                return True
+    # One pass over every whole identifier, not one regex per bound name.
+    for m in RAW_WORD.finditer(s) if binds else ():
+        if m.group() in binds and not inside(m.start()) and not raw_binding_ok(s, m.start(), m.end()):
+            return True
     return False
 
 
 BIN_TRIGGERS = [b"RevenueCatUI", b"presentPaywall", b"./", b"import(", b"require(", b"\\u"] + [x.encode() for x in JS_UI]
 # Every literal that OCC_RISKY, RAW_TRIGGER or BIN_TRIGGERS needs. A file holding none of them is never bad.
 OCC_QUICK = BIN_TRIGGERS + [
-    b"eval", b"Function", b"Plugins", b"Reflect", b"Object", b"defineProperty", b"setPrototypeOf", b"__proto__", b"Proxy",
+    b"eval", b"Function", b"constructor", b"Plugins", b"Reflect", b"Object", b"defineProperty", b"setPrototypeOf", b"__proto__", b"Proxy",
     b"import", b"require",
 ]
 # The strict scan reads every file, so a tree past this budget keeps the finding instead of being read.
@@ -4402,7 +4410,8 @@ revenuecat_paywall_present() {
     fi
     cands="$cands$f
 "
-  done < <(grep -E "$SRC_EXT_RE" "$FILELIST")
+  # One grep pass first. Stripping comments never adds a match, so a file with no raw match is skipped as before.
+  done < <(grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lE -e "$RC_PAYWALL_RE" -e "$RC_INDIRECT_RE" /dev/null 2>/dev/null)
   # Without python3 nothing one level away counts, so the finding reports as before.
   [ -n "$cands" ] && command -v python3 >/dev/null 2>&1 || return 1
   # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.

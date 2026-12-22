@@ -8097,6 +8097,79 @@ odd_rc '\342\200\250'
 gs_check "subt-409 a U+2028 in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 odd_rc '\342\200\251'
 gs_check "subt-410 a U+2029 in a file importing a newly followed barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A folder named like the barrel may be what the bundler picks, so a strict barrel is read beside it, not instead of it.
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.mjs"
+mkdir -p "$D/src/iap"; printf "export { default } from '@acme/paywall';\n" > "$D/src/iap/index.ts"
+gs_check "subt-411 a folder index beside a strict .mjs barrel re-exporting another paywall is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.mjs"
+mkdir -p "$D/src/iap"; printf '{"main":"lib.js"}' > "$D/src/iap/package.json"
+printf "export { default } from '@acme/paywall';\n" > "$D/src/iap/lib.js"
+gs_check "subt-412 a same-named folder with its own package.json beside a strict .mjs barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_rn "import R from './iap';
+await R.presentPaywall();")"
+printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap.mjs"
+mkdir -p "$D/src/iap"; printf "export { default } from 'react-native-purchases-ui';\n" > "$D/src/iap/index.mjs"
+gs_clear "subt-413 a folder index beside a strict .mjs barrel that re-exports the same UI stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+# Checks of the strict scan that each need a fixture of their own.
+cap_strict() {  # a Capacitor paywall behind a strict .mjs barrel, plus $1 at $2
+  D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+  [ -z "$2" ] || printf -- "$1" > "$D/$2"
+}
+cap_strict 'const own = {};\012registerPlugin(\047RevenueCatUI\047, { web: own });\012' src/web.js
+gs_check "subt-414 a second registerPlugin of RevenueCatUI beside a strict barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+cap_strict 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012export * from \047@acme/own-ui\047;\012' src/iap.mjs
+gs_check "subt-415 a second star export of another package in a strict barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+cap_strict 'import U from \047app/src/iap\047;\012U[pick()] = f;\012' src/patch.js
+printf '{"name":"app","dependencies":{"app":"file:.","@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"}}' > "$D/package.json"
+gs_check "subt-416 a declared package path naming a strict barrel file that writes a computed key is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+mkdir -p "$D/src/iap"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap/index.mjs"
+printf -- 'import U from \047app/src/iap\047;\012U[pick()] = f;\012' > "$D/src/patch.js"
+printf '{"name":"app","dependencies":{"app":"file:.","@capacitor/core":"6.0.0","@capacitor/ios":"6.0.0"}}' > "$D/package.json"
+gs_check "subt-417 a declared package path naming a strict barrel folder that writes a computed key is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+cap_strict '' ''
+mkdir -p "$D/android/app/build"
+dd if=/dev/zero of="$D/android/app/build/a.bin" bs=1 count=0 seek=21000000 2>/dev/null
+dd if=/dev/zero of="$D/android/app/build/b.bin" bs=1 count=0 seek=21000000 2>/dev/null
+gs_check "subt-418 two files under the per-file cap but past the strict byte budget together keep the finding" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+cap_strict '' ''
+mkdir -p "$D/android/app/build/many"
+(cd "$D/android/app/build/many" && seq 1 20001 | sed 's/^/f/' | xargs touch)
+gs_check "subt-419 a tree past the strict file count budget keeps the finding" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+cap_strict 'const m = await import(\047./iap\047);\012wrap(m);\012' src/lazy.js
+gs_check "subt-420 a dynamic import of a strict barrel passed on whole is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# A data file, since the source scan already keeps the finding for an unreadable source file.
+cap_strict 'data\012' src/locked.dat
+chmod 000 "$D/src/locked.dat"
+gs_check "subt-421 an unreadable data file beside a strict barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+# The paywall file list is filtered by one grep pass. A name with spaces still reaches the barrel check.
+D="$(subt_cap "export const policy2 = 1;")"
+mkdir -p "$D/src/my mods"
+printf -- 'import { RevenueCatUI } from \047../iap\047;\012await RevenueCatUI.presentPaywall();\012' > "$D/src/my mods/pay wall.ts"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+gs_clear "subt-422 a paywall file with spaces in its path behind a strict barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+D="$(subt_cap "export const policy2 = 1;")"
+mkdir -p "$D/src/my mods"
+printf -- 'import { RevenueCatUI } from \047../iap\047;\012await RevenueCatUI.presentPaywall();\012' > "$D/src/my mods/pay wall.ts"
+printf -- 'export { CustomerCenter as RevenueCatUI } from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+gs_check "subt-423 a paywall file with spaces in its path behind a barrel exporting another object is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+printf -- '[].constructor.constructor(\047globalThis.x = 1\047)();\012' > "$D/src/patch.js"
+gs_check "subt-424 a Function reached through constructor.constructor beside a strict barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
+printf -- 'export class Store {\012  constructor() { this.name = this.constructor.name; }\012}\012' > "$D/src/store.js"
+gs_clear "subt-425 a class constructor beside a strict barrel stays silent" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
 mkdir -p "$D/src"; printf -- 'export * from \047@revenuecat/purchases-capacitor-ui\047;\012' > "$D/src/iap.mjs"
