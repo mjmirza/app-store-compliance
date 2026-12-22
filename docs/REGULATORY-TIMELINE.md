@@ -1,13 +1,13 @@
 # Global Regulatory Compliance Timeline
 
 This document compiles every registered global regulatory deadline tracking regional, national, and platform requirements.
-Last compiled: 2026-12-22 11:29:07 UTC
+Last compiled: 2026-12-22 11:34:43 UTC
 
 ## Active and Approaching Compliance Warnings
 
 ### Active / Overdue Deadlines (Action Required)
 
-None. Every past date is covered in the playbook, and the full timeline below names the section for each.
+None. Every past date is covered in the playbook. Its record under Detailed Compliance Records names the section.
 
 ### Approaching Deadlines (Within 90 Days)
 

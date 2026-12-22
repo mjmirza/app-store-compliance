@@ -205,10 +205,39 @@ class TestDeadlineDayBoundary(unittest.TestCase):
             self.assertNotIn("Due Yesterday Act", text)
             self.assertIn("Due Today Act", text)
             self.assertIn("Due Tomorrow Act", text)
-        self.assertIn("None. Every past date is covered in the playbook", warnings)
+        self.assertIn("None. Every past date is covered in the playbook. Its record under Detailed Compliance Records", warnings)
         self.assertIn("Due Yesterday Act", history)
         self.assertIn("### ID: DUE-YESTERDAY-ACT", history)
         self.assertEqual(history.count("**Covered in:** docs/APPLE.md"), 1)
+
+    def test_covered_heading_without_approaching_and_blank_absorbed_into(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._db(tmp)
+            with open(path) as f:
+                db = json.load(f)
+            rows = [r for r in db["deadlines"] if r["law"] == "Due Yesterday Act"]
+            rows[0]["absorbed_into"] = "docs/APPLE.md"
+            with open(path, "w") as f:
+                json.dump({"deadlines": rows}, f)
+            out_md = os.path.join(tmp, "timeline.md")
+            result = self._run("generate-timeline.py", {"DEADLINES_FILE": path, "TIMELINE_OUTPUT_FILE": out_md})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(out_md) as f:
+                warnings = f.read().split("## Full Chronological Timeline")[0]
+            self.assertIn("None. Every past date is covered in the playbook.", warnings)
+            # A blank absorbed_into covers nothing, in the timeline and in the checker alike.
+            rows[0]["absorbed_into"] = "   "
+            with open(path, "w") as f:
+                json.dump({"deadlines": rows}, f)
+            result = self._run("generate-timeline.py", {"DEADLINES_FILE": path, "TIMELINE_OUTPUT_FILE": out_md})
+            with open(out_md) as f:
+                warnings = f.read().split("## Full Chronological Timeline")[0]
+            checker = self._run("deadline-checker.py", {"DEADLINES_FILE": path}).stdout
+        self.assertIn("Due Yesterday Act", warnings)
+        self.assertNotIn("None. Every past date", warnings)
+        self.assertNotIn("absorbed into", checker)
+        self.assertIn("Due Yesterday Act", checker)
 
 
 class TestDatabaseReadAsUtf8(unittest.TestCase):

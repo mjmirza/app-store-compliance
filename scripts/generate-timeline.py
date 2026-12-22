@@ -122,6 +122,12 @@ def main():
     md_lines.append("## Active and Approaching Compliance Warnings")
     md_lines.append("")
 
+    if not overdue_warnings and any(i["remaining_days"] < 0 for i in parsed_items):
+        # Every past date is covered, so the heading stays and says so.
+        md_lines.append("### Active / Overdue Deadlines (Action Required)")
+        md_lines.append("")
+        md_lines.append("None. Every past date is covered in the playbook. Its record under Detailed Compliance Records names the section.")
+        md_lines.append("")
     if not overdue_warnings and not approaching_warnings:
         md_lines.append("No active or approaching deadlines within a rolling 90-day window.")
         md_lines.append("")
@@ -136,12 +142,6 @@ def main():
                 md_lines.append(
                     f"| {item['priority'].upper()} | {item['jurisdiction']} | {item['law']} | {item['requirement']} | {item['effective_date']} | {item['grace_period']} | {item['mandatory_date']} | {item['enforcement_date']} | {overdue_days} days | {item['affected_repository_sections']} |"
                 )
-            md_lines.append("")
-        elif any(i["remaining_days"] < 0 for i in parsed_items):
-            # Every past date is covered, so the heading stays and says so.
-            md_lines.append("### Active / Overdue Deadlines (Action Required)")
-            md_lines.append("")
-            md_lines.append("None. Every past date is covered in the playbook, and the full timeline below names the section for each.")
             md_lines.append("")
 
         if approaching_warnings:
