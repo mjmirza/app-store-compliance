@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `APPLE-3.1.1-EXTERNAL-PAYMENT` and `GOOGLE-PLAY-BILLING` no longer fire on a word that only starts with `Stripe`, such as a `StripesBackground` drawable or a `StripedRow` view. Before, an app with no payment code at all, AntennaPod for one, was blocked by a critical finding. `Stripe` followed by anything but a lowercase letter still fires, so `import Stripe`, `StripePaymentSheet`, `StripeAPI` and `com.stripe.android.Stripe` are unchanged.
+- `APPLE-3.1.1-EXTERNAL-PAYMENT` and `GOOGLE-PLAY-BILLING` no longer fire when `Stripe` is followed by a lowercase letter, such as a `StripesBackground` drawable or a `StripedRow` view. Before, an app with no payment code at all, AntennaPod for one, was blocked by a critical finding. `Stripe` followed by anything but a lowercase letter still fires, so `import Stripe`, `StripePaymentSheet`, `StripeAPI` and `com.stripe.android.Stripe` are unchanged. The manual grep recipes for both checks use the same pattern.
 
 ## 2.5.7 (2026-12-03)
 
