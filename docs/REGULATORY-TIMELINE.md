@@ -1,7 +1,7 @@
 # Global Regulatory Compliance Timeline
 
 This document compiles every registered global regulatory deadline tracking regional, national, and platform requirements.
-Last compiled: 2026-12-22 19:07:17 UTC
+Last compiled: 2026-12-22 18:12:04 UTC
 
 ## Active and Approaching Compliance Warnings
 
