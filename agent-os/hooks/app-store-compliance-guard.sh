@@ -8910,6 +8910,16 @@ has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.confi
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
   return 1
 }
+cap_synced_dir() {  # $1 dir. True for the native folder where cap sync writes a copy of the config of the app above it (#2505)
+  local o f
+  case "$1" in
+    */ios/App/App) o="${1%/ios/App/App}" ;;
+    */android/app/src/main/assets) o="${1%/android/app/src/main/assets}" ;;
+    *) return 1 ;;
+  esac
+  for f in "$o"/capacitor.config.*; do [ -e "$f" ] && return 0; done
+  return 1
+}
 rn_dependency() {  # $1 package.json. react-native or expo under "dependencies", never a dev or peer dependency (issue #655)
   tr -d '\n\r' < "$1" 2>/dev/null | grep -oE '"dependencies"[[:space:]]*:[[:space:]]*\{[^}]*\}' | grep -E '"(react-native|expo)"[[:space:]]*:' >/dev/null
 }
@@ -8991,6 +9001,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
+          */capacitor.config.json) cap_synced_dir "$d" && continue ;;
           */package.json) { [ -d "$d/ios" ] || [ -d "$d/android" ]; } && rn_dependency "$m" && ! is_library "$d" || continue ;;  # issue #655
         esac
         printf '%s\n' "$d"
