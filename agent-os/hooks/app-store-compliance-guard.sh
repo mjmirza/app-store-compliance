@@ -1657,6 +1657,8 @@ code_has() {  # grep_has over every file read raw, as in 1.0.0. Falls back to gr
   if [ "${CODE_OK:-0}" -eq 1 ]; then grep -Eqs -e "$1" "$FILELIST.code" 2>/dev/null; return; fi
   grep_has "$1"
 }
+# Deletion flow names (#2495), read by the 5.1.1 check. The weak-deletion check uses them only when no older name is present.
+DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json mention never proves an implementation
   [ -s "$FILELIST" ] || return 1
   [ -n "${CODE_STATE:-}" ] || { build_code; CODE_STATE=1; }
@@ -2335,14 +2337,40 @@ release_string_has() {
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
-        m="$(printf '%s\n' "$src" | LC_ALL=C awk '
+        devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
+          # Only the bare operand of == or != is a comparison, never of a longer operator such as <==.
+          # Swift-SMTP connects to hostname. Its domainName fallback identifies the client.
+          # Keep greeting local to the argument line. An unfinished example in a comment
+          # must never suppress an unrelated host fallback on a later line.
+          function destinations(s,    out, pre, t, greeting) {
+            if (!smtp && !index(s, "SMTP") && !index(s, "\"localhost\"")) return s
+            # Avoid repeated copies of a generated line. Keep the original scan if uncertain.
+            if (length(s) > 16384) { smtp=0; return s }
+            while (match(s, /"([^"\\]|\\.)*"|[][(){},]|[[:alpha:]_][[:alnum:]_]*[ \t]*:/)) {
+              pre=substr(s,1,RSTART-1); t=substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH)
+              if (index(pre, "*/")) smtp=0
+              if (!smtp && t == "(" && pre ~ /(^|[^[:alnum:]_])SMTP([.]init)?[ \t]*$/) {
+                smtp=1; host=greeting=0
+              } else if (smtp && (t == "(" || t == "{" || t == "[")) smtp++
+              else if (smtp && (t == ")" || t == "}" || t == "]")) smtp--
+              else if (smtp == 1 && t == ",") greeting=0
+              else if (smtp == 1 && t ~ /^hostname[ \t]*:$/) host=1
+              else if (smtp == 1 && host && pre ~ /^[ \t]*$/ && t ~ /^domainName[ \t]*:$/) greeting=1
+              if (t == "\"localhost\"" && (pre ~ /(^|[^-+*\/%<>=!&|^~?.])[!=]=[ \t]*$/ || s ~ /^[ \t]*[!=]=([^-+*\/%<>=!&|^~?.]|$)/ ||
+                  (smtp == 1 && greeting && pre ~ /[?][?][ \t]*$/ && s ~ /^[ \t\r]*([,)]|$)/))) t="\"\""
+              out=out pre t
+            }
+            return out s
+          }
           /^[ \t]*#if/    { d++; if ($0 ~ /#if[ \t]+DEBUG/ || $0 ~ /#if[ \t]+!RELEASE/) { dbg=d; skip=1 } print ""; next }
           /^[ \t]*#else/  { if (skip && d==dbg) skip=0; print ""; next }
           /^[ \t]*#elseif/ { print ""; next }
           /^[ \t]*#endif/ { if (skip && d==dbg) { skip=0; dbg=0 } d--; print ""; next }
           skip { print ""; next }
-          { print }
-        ' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
+          { print destinations($0) }
+        ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
+        # A pipe, since bash 3.2 needs a temp file outside TMPDIR for a here-string and would read nothing in a sandbox.
+        m="$(printf '%s\n' "$devsrc" | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.
@@ -4400,7 +4428,8 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
   if grep_has "$ACCOUNT_RE"; then
-    if ! impl_has 'deleteAccount|delete_account|account deletion|deleteUser'; then
+    # Also the type and route spellings: DeleteAccountView, deleteMyAccount, AccountDeletionWebview, /account-deletion.
+    if ! impl_has "$DEL_FLOW_RE"; then
       finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." src "$ACCOUNT_RE"
     fi
   fi
@@ -7486,6 +7515,15 @@ DELPY
       [ -n "$DEL_N" ] || DEL_N="$(grep -En -m1 -e 'mailto:|deactivate' "$DEL_WEAK" 2>/dev/null | cut -d: -f1)"
       finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}${DEL_N:+:$DEL_N}"
     fi
+  # An app whose 5.1.1 finding is cleared only by a newer spelling (#2495). Its own deletion file decides, comments left out.
+  elif [ "$IOS_TARGET_ACTIVE" -eq 1 ] && grep_has "$ACCOUNT_RE" && ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then
+    while IFS= read -r DEL_WEAK; do
+      DEL_N="$(LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" "$DEL_WEAK" 2>/dev/null | LC_ALL=C grep -aEn "$DEL_FLOW_RE|mailto:|deactivate" \
+        | awk -v n="$DEL_FLOW_RE" '$0 ~ n { named = 1 } /mailto:|deactivate/ && !at { at = $0 } END { if (named && at) { sub(/:.*/, "", at); print at } }')"
+      [ -n "$DEL_N" ] || continue
+      finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}:$DEL_N"
+      break
+    done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE" 2>/dev/null | grep -E "$SRC_EXT_RE")
   fi
   if grep_has 'fixed-odds|betting'; then
     finding critical "APPLE-GAMBLING-BRAZIL-LICENSE" "Fixed-odds or betting keyword detected in sources" "Provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in App Review Info, set age rating to A18, and submit a new version to trigger verification (Apple policy May 8, 2026)." src 'fixed-odds|betting'
