@@ -82,13 +82,21 @@ check("a feature rule applies with it", rr.applies(f, {"DE"}, {"apple"}, {"crypt
 check("a rule with no features applies to every app", rr.applies(base, {"DE"}, {"apple"}, set()))
 check("the real EU withdrawal rule never blocks while unverified",
       not any(r["blocks_release"] for r in rr.due(real, {"DE"}, {"apple"}, {"subscriptions"}, d) if r["id"] == "RR-EU-WITHDRAWAL-FUNCTION"))
-check("the Children's Code is proposed, so it never blocks",
-      not any(r["blocks_release"] for r in rr.due(real, {"AU"}, {"apple"}, {"children"}, dt.date(2027, 6, 1)) if r["id"] == "RR-AU-CHILDREN-PRIVACY-CODE"))
+def children_code(day):
+    return next(r for r in rr.due(real, {"AU"}, {"apple"}, {"children"}, day)
+                if r["id"] == "RR-AU-CHILDREN-PRIVACY-CODE")
+
+check("registration does not start the Children's Code obligations",
+      not children_code(dt.date(2026, 12, 10))["blocks_release"]
+      and not children_code(dt.date(2027, 12, 9))["blocks_release"])
+check("the registered Children's Code requires a fresh attestation from commencement",
+      children_code(dt.date(2027, 12, 10))["blocks_release"]
+      and children_code(dt.date(2027, 12, 10))["revision"] == 2)
 print("\n".join(results))
 EOF
 while read -r line; do case "$line" in FAIL*) bad "${line#FAIL }" ;; "") ;; Traceback*|*Error*) bad "python harness. $line" ;; *) ok ;; esac; done < "$T/py.txt"
 # A harness that dies early prints few lines, which must never read as green.
-[ "$(grep -c . "$T/py.txt")" -eq 45 ] && ok || bad "python harness expected 45 checks, ran $(grep -c . "$T/py.txt") checks"
+[ "$(grep -c . "$T/py.txt")" -eq 46 ] && ok || bad "python harness expected 46 checks, ran $(grep -c . "$T/py.txt") checks"
 
 # Command line.
 python3 "$RR" validate > "$T/out.txt" 2>&1; [ $? = 0 ] && grep -q "OK" "$T/out.txt" && ok || bad "validate exits 0 on the real register"
