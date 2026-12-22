@@ -4896,6 +4896,7 @@ except ValueError: print("prose")')"
 }
 CX_NOJQ="$(mktemp -d)"; for b in "$CX_NOTOOLS"/*; do ln -s "$b" "$CX_NOJQ/${b##*/}"; done
 ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$CX_NOJQ/python3"
+BRKP="$(mktemp -d)"; BRK="$BRKP/a [b] c"; cp -R "$D" "$BRK"
 SUBJ="\"args\":{\"CommandLine\":\"$FL deliver\"}"
 RUNC="\"toolCall\":{\"name\":\"run_command\",$SUBJ}"
 for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
@@ -4940,7 +4941,70 @@ PY
     [ "$(cat "$SLOWB/res")" = "$want" ] && ok "cx11c-12 $sig during the scan, $shape gets $want" || bad "cx11c-12 $sig during the scan, $shape gets $want (got $(cat "$SLOWB/res"))"
   done
 done
-rm -rf "$SLOWB" "$CX_NOJQ"
+# CX11d another tool's payload with a stray toolCall keeps exit 2, whichever of its own keys it carries
+CJ="\"$FL deliver\""; NLS='\nls'; ESCF='\u0066'
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11d-1 Copilot with a stray toolCall exits 2 (tier=$tn)" exit2 "{\"toolName\":\"bash\",\"toolArgs\":{\"command\":$CJ},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-2 Grok with a stray toolCall exits 2 (tier=$tn)" exit2 "{$RUNC,\"hookEventName\":\"PreToolUse\",\"toolName\":\"run_terminal_command\",\"toolInput\":{\"command\":$CJ}}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-3 Windsurf with a stray toolCall exits 2 (tier=$tn)" exit2 "{\"agent_action_name\":\"pre_run_command\",\"tool_info\":{\"command_line\":$CJ},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11d-4 a submit on the first of several lines is denied (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver$NLS\"}},\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11d-5 a submit written with a unicode escape is denied (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$ESCF${FL#f} deliver\"}},\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11d-6 a cwd that is no folder falls back to workspacePaths (tier=$tn)" deny "{$RUNC,\"cwd\":\"/no/such/folder\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+  agy_case "cx11d-7 the first real workspacePaths entry is scanned (tier=$tn)" deny "{$RUNC,\"workspacePaths\":[\"/no/such/folder\", \"$BRK\", \"$CLEAN\"]}" PATH="$tier"
+  agy_case "cx11d-8 a real cwd wins over workspacePaths (tier=$tn)" allow "{$RUNC,\"workspacePaths\":[\"$D\"],\"cwd\":\"$EMPTY\"}" PATH="$tier"
+done
+# With no report buffer the live report must stay off stdout. Only sandbox-exec can refuse the buffer, so this runs on macOS.
+if [ -n "${SB610:-}" ]; then
+  OUTJ="$( cd "$EMPTY" && printf '{%s,"cwd":"%s"}' "$RUNC" "$D" | env -u CLAUDE_PROJECT_DIR sandbox-exec -p "$P610" bash "$GUARD" 2>"$ERRF" )"; RC=$?
+  printf '%s' "$OUTJ" | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["decision"]=="deny" else 1)' 2>/dev/null && [ "$RC" -eq 0 ] && grep -q 'no temp file available for buffering' "$ERRF" \
+    && ok "cx11d-9 an unbuffered Antigravity deny is still the only stdout" || bad "cx11d-9 an unbuffered Antigravity deny is still the only stdout (rc=$RC out=${OUTJ:0:60})"
+fi
+# CX11e the block message names the findings on the report's finding lines and nothing else
+for shape in cursor antigravity; do
+  for app in "$D" "$EMPTY"; do
+    [ "$app" = "$D" ] && what="a blocked app" || what="an unchecked app"
+    OUTJ="$( cd "$EMPTY" && cx_payload "$shape" "$FL deliver" "$app" | env -u CLAUDE_PROJECT_DIR APP_STORE_GUARD_BLOCK_UNCHECKED=1 bash "$GUARD" 2>"$ERRF" )"
+    printf '%s' "$OUTJ" | python3 -c '
+import json, pathlib, re, sys
+d = json.load(sys.stdin)
+said = (d.get("reason") or d.get("agent_message")).split("Critical findings. ")[1].split("Fix each")[0].split()
+want = sorted(set(re.findall(r"(?m)^  \[CRITICAL\] (\S+)  ", pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))))
+sys.exit(0 if sorted(said) == (want or ["listed.", "none"]) else 1)' "$ERRF" 2>/dev/null \
+      && ok "cx11e $shape names only real finding IDs for $what" || bad "cx11e $shape names only real finding IDs for $what (out=${OUTJ:0:500})"
+  done
+done
+# CX11f a signal to the whole process group still gives one JSON object. A child that was just forked can run the trap before
+# bash resets it. That race is rare, so the shadowed find below signals the group and then runs the guard's own trap in a child.
+cat > "$SLOWB/env" <<'ENVF'
+trap() { case "$1" in *emit_report*) GUARD_TRAP="$1" ;; esac; builtin trap "$@"; }
+find() {
+  if [ "$BASH_SUBSHELL" -gt 0 ] && [ -n "${GUARD_TRAP:-}" ] && [ ! -e "$SLOWB/child" ] && { : >&3; } 2>/dev/null; then
+    touch "$SLOWB/child"; builtin trap '' TERM; kill -TERM "-$$"; eval "$GUARD_TRAP"
+  fi
+  command find "$@"
+}
+ENVF
+for shape in cursor antigravity; do
+  rm -f "$SLOWB/child"; cx_payload "$shape" "$FL deliver" "$D" > "$SLOWB/in"
+  SLOWB="$SLOWB" python3 - "$GUARD" "$SLOWB" <<'PY' > "$SLOWB/res" 2>&1
+import json, os, subprocess, sys
+guard, box = sys.argv[1:3]
+env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+env["BASH_ENV"] = box + "/env"
+with open(box + "/in") as src:
+    r = subprocess.run(["bash", guard], stdin=src, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, start_new_session=True, timeout=120)
+try:
+    d = json.loads(r.stdout)
+    said = d.get("decision") or d.get("permission")
+except ValueError:
+    said = "%d replies" % r.stdout.count("{")
+print(r.returncode, said, "child" if os.path.exists(box + "/child") else "no child")
+PY
+  want="0 deny child"; [ "$shape" = cursor ] && want="143 deny child"
+  [ "$(cat "$SLOWB/res")" = "$want" ] && ok "cx11f a process-group signal gives $shape one JSON object" || bad "cx11f a process-group signal gives $shape one JSON object (want=$want got=$(cat "$SLOWB/res"))"
+done
+rm -rf "$SLOWB" "$CX_NOJQ" "$BRKP"
 rm -rf "$CLEAN" "$D" "$EMPTY" "$ERRF"
 
 # CX16 a managed Expo config with single-quoted keys is read like a double-quoted one

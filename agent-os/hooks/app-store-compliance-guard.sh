@@ -164,15 +164,16 @@ sys.stdout.write(c or "")' 2>/dev/null
 # Google Antigravity's toolCall payload. Sets IS_ANTIGRAVITY, CMD and AGY_CWD, or returns 1 when any other tool's key is
 # present, so a stray toolCall never turns another tool's exit 2 into 0. A missing hookEventName or tool name still scans.
 antigravity_read() {
-  local out="" flat tc rest str obj name dir nl='
+  local out="" flat tc rest str obj name dir v nl='
 '
   printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null || return 1
-  # Both parsers print + then the folder, a newline, the command and a closing dot, or - for any other shape.
+  # Both parsers print + then cwd and each workspacePaths entry on its own line, an empty line, the command and a closing dot,
+  # or - for any other shape. A folder name that holds a newline is left out.
   if tool_ok jq -n true; then
     out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | . as $d
       | if (try .toolCall.args.CommandLine catch null | type) == "string"
           and (["tool_name","toolName","tool_info","hook_event_name","tool_input","toolInput","toolArgs","agent_action_name","command"] | map(select(. as $k | $d | has($k))) | length) == 0
-        then "+" + ([.cwd, (try .workspacePaths[0] catch null)] | map(select(type == "string" and . != "")) | .[0] // "") + "\n"
+        then "+" + ([.cwd, (.workspacePaths | if type == "array" then .[] else empty end)] | map(select(type == "string" and . != "" and (contains("\n") | not)) + "\n") | add // "") + "\n"
           + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
         else "-" end else "-" end' 2>/dev/null)" || out=""
   fi
@@ -190,10 +191,10 @@ line = args.get("CommandLine") if isinstance(args, dict) else None
 res = "-"
 if isinstance(line, str) and not any(k in d for k in OTHER):
     paths, name = d.get("workspacePaths"), tc.get("name")
-    dirs = [d.get("cwd"), paths[0] if isinstance(paths, list) and paths else None]
-    folder = next((v for v in dirs if isinstance(v, str) and v), "")
+    dirs = [d.get("cwd")] + (paths if isinstance(paths, list) else [])
+    folders = "".join(v + "\n" for v in dirs if isinstance(v, str) and v and "\n" not in v)
     shell = name is None or name is False or name == "run_command"
-    res = "+" + folder + "\n" + (line if shell else "") + "."
+    res = "+" + folders + "\n" + (line if shell else "") + "."
 sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
   fi
   if [ -z "$out" ]; then
@@ -210,12 +211,24 @@ sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
     [ -n "$out" ] || return 1
     name="$(printf '%s' "$tc" | sed -E 's/"args"[[:space:]]*:[[:space:]]*'"$obj"'//' | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
     [ -z "$name" ] || [ "$name" = "run_command" ] || out=""
-    dir="$(printf '%s' "$rest" | grep -oE '"(cwd"[[:space:]]*:|workspacePaths"[[:space:]]*:[[:space:]]*\[)[[:space:]]*"([^"\\]|\\.)+"' | sort | head -1 | sed -E 's/^"[A-Za-z]+"[[:space:]]*:[[:space:]]*(\[[[:space:]]*)?"//; s/"$//' | json_unescape)"
+    dir=""
+    while IFS= read -r v; do
+      v="${v#\"}"; v="$(printf '%s' "${v%\"}" | json_unescape)"
+      case "$v" in ''|*"$nl"*) ;; *) dir="$dir$v$nl" ;; esac
+    done <<AGY_DIRS
+$(printf '%s' "$rest" | grep -oE '"cwd"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"cwd"[[:space:]]*:[[:space:]]*//')
+$(printf '%s' "$rest" | grep -oE '"workspacePaths"[[:space:]]*:[[:space:]]*\[([^]"]|'"$str"')*\]' | head -1 | sed -E 's/^"workspacePaths"[[:space:]]*:[[:space:]]*//' | grep -oE "$str")
+AGY_DIRS
     out="+$dir$nl$out."
   fi
   [ "${out#+}" != "$out" ] || return 1
   out="${out#+}"; out="${out%.}"
-  IS_ANTIGRAVITY=1; AGY_CWD="${out%%"$nl"*}"; CMD="${out#*"$nl"}"
+  IS_ANTIGRAVITY=1; AGY_CWD=""
+  # The first real folder wins, so a real cwd always does and a cwd that is not a folder falls back to the workspace.
+  while v="${out%%"$nl"*}"; out="${out#*"$nl"}"; [ -n "$v" ]; do
+    [ -z "$AGY_CWD" ] && [ -d "$v" ] && AGY_CWD="$v"
+  done
+  CMD="$out"
 }
 
 if [ -n "$STDIN_JSON" ]; then
@@ -8677,7 +8690,8 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
 emit_report() {  # $1 is the exit code about to be returned
   if [ -n "$REPORT" ]; then
     exec 1>&3 3>&-
-    CURSOR_IDS="$(grep -oE '\[CRITICAL\] [A-Za-z0-9._-]+' "$REPORT" 2>/dev/null | sed 's/^\[CRITICAL\] //' | sort -u | tr '\n' ' ')"
+    # Only a finding line carries an ID. A deadline line or the closing advice also says [CRITICAL].
+    CURSOR_IDS="$(LC_ALL=C grep -oE '^  \[CRITICAL\] [A-Z0-9][A-Z0-9.-]*  ' "$REPORT" 2>/dev/null | sed -E 's/^  \[CRITICAL\] //; s/ +$//' | sort -u | tr '\n' ' ')"
     if [ "$1" -eq 2 ] || [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; then cat "$REPORT" >&2; else cat "$REPORT"; fi
     rm -f "$REPORT" 2>/dev/null; REPORT=""
   elif [ "$CURSOR_FD" -eq 1 ]; then
@@ -8686,7 +8700,10 @@ emit_report() {  # $1 is the exit code about to be returned
   cursor_reply "$1"
 }
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
-trap 'emit_report 2; deny_exit 143' INT TERM HUP
+# A signal to the whole process group can also run this trap in a child that was just forked, and a second reply would make
+# the JSON invalid. Only the main process replies. An empty answer counts as the main process, so a block is never lost.
+in_child() { local p; p="$(exec /bin/sh -c 'echo $PPID' 2>/dev/null)"; [ -n "$p" ] && [ "$p" != "$$" ]; }
+trap 'in_child && { trap - EXIT; exit 143; }; emit_report 2; deny_exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
   # The report sits in the private folder too. With no buffer it goes straight to stdout.
   REPORT=""; [ -n "$ASCG_DIR" ] && REPORT="$ASCG_DIR/ascg-report.out"
