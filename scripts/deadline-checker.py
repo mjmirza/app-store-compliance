@@ -140,7 +140,7 @@ def main():
             "priority": d.get("priority", "Medium"),
             "sections": sections_str,
             "remaining_days": remaining_days,
-            "absorbed_into": d.get("absorbed_into", ""),
+            "absorbed_into": str(d.get("absorbed_into") or "").strip(),
         }
 
         if remaining_days < 0 and item["absorbed_into"]:
