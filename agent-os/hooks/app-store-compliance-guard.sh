@@ -1571,7 +1571,7 @@ code_has() {  # grep_has over every file read raw, as in 1.0.0. Falls back to gr
   if [ "${CODE_OK:-0}" -eq 1 ]; then grep -Eqs -e "$1" "$FILELIST.code" 2>/dev/null; return; fi
   grep_has "$1"
 }
-# Deletion flow names (#2495). The 5.1.1 check and the weak-deletion check share them, so a new spelling reaches both.
+# Deletion flow names (#2495), read by the 5.1.1 check. The weak-deletion check uses them only when no older name is present.
 DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json mention never proves an implementation
   [ -s "$FILELIST" ] || return 1
@@ -5644,11 +5644,6 @@ def rx(s):
 
 
 TRIG = re.compile("deleteAccount|delete account")
-NAMED = re.compile("deleteAccount")
-if os.environ.get("ASCG_DEL_NEW") == "1":
-    # The app uses only the newer spellings (#2495). A function counts, a screen named DeleteAccountView does not.
-    NAMED = re.compile("^_*(?:delete_?(?:[Mm]y_?)?[Aa]ccount|delete_[Uu]ser|[a-z][A-Za-z0-9_]*[Aa]ccount_?[Dd]eletion)")
-    TRIG = re.compile("delete_?(?:[Mm]y_?)?[Aa]ccount|delete_[Uu]ser|[a-z][A-Za-z0-9_]*[Aa]ccount_?[Dd]eletion")
 WEAK = re.compile("mailto:|deactivate")
 LAYOUT = rx("NSLayoutConstraint~s*~.~s*deactivate")
 STR = rx(
@@ -6702,13 +6697,13 @@ def main():
             if not TRIG.search(line):
                 continue
             # A deleting function, or a switch arm labelled with the deletion, is where the path starts.
-            fn = is_label(clean[p][i]) and any(NAMED.search(t) for t in IDENT.findall(clean[p][i]))
+            fn = is_label(clean[p][i]) and "deleteAccount" in clean[p][i]
             if fn:
-                entry.update(t for t in IDENT.findall(clean[p][i]) if NAMED.search(t))
+                entry.update(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t)
             anchored = anchored or fn
-            names = set(t for t in IDENT.findall(clean[p][i]) if NAMED.search(t)) if fn else set()
+            names = set(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t) if fn else set()
             for t in IDENT.findall(clean[p][i]):
-                if NAMED.search(t) and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
+                if "deleteAccount" in t and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
                     anchored = fn = True
                     entry.add(t)
                     names.add(t)
@@ -7390,18 +7385,13 @@ DELPY
   }
   # An account, user or me path ending in deactivate, a bare /deactivate, or a deactivateAccount style call.
   DEL_ACCT_DEACT_RE='(accounts?|users?|me|profile|self|members?)/deactivate|["'"'"'`]/?(api/)?(v[0-9]+/)?deactivate["'"'"'`?/]|deactivate(Account|User|Me|Profile)'
-  # An app that main already read by one of these names is judged as before. Only an app that relies on the newer
-  # spellings takes the new path, so no app that was clean gets a finding (#2495).
-  DEL_NEW=0; DEL_CHECK=0
-  if grep_has 'deleteAccount|delete account'; then DEL_CHECK=1
-  elif ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then DEL_CHECK=1; DEL_NEW=1; fi
-  if [ "$DEL_CHECK" -eq 1 ]; then
+  if grep_has 'deleteAccount|delete account'; then
     # The deleting file, then the code the deletion calls across files, then an account deactivation endpoint or a deletion mailto.
     # Where the calls cannot be followed, any mailto: or deactivate counts, as before.
     DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'deleteAccount|delete account' 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
     DEL_N=""; DEL_FOLLOW=""
     if [ -z "$DEL_WEAK" ]; then
-      DEL_FOLLOW="$(ASCG_DEL_NEW=$DEL_NEW del_follow | head -1)"
+      DEL_FOLLOW="$(del_follow | head -1)"
       case "$DEL_FOLLOW" in WEAK*) DEL_WEAK="$(printf '%s\n' "$DEL_FOLLOW" | cut -f2)"; DEL_N="$(printf '%s\n' "$DEL_FOLLOW" | cut -f3)" ;; esac
     fi
     [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_ACCT_DEACT_RE" 2>/dev/null | head -1)"
@@ -7413,6 +7403,15 @@ DELPY
       [ -n "$DEL_N" ] || DEL_N="$(grep -En -m1 -e 'mailto:|deactivate' "$DEL_WEAK" 2>/dev/null | cut -d: -f1)"
       finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}${DEL_N:+:$DEL_N}"
     fi
+  # An app whose 5.1.1 finding is cleared only by a newer spelling (#2495). Its own deletion file decides, comments left out.
+  elif [ "$IOS_TARGET_ACTIVE" -eq 1 ] && grep_has "$ACCOUNT_RE" && ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then
+    while IFS= read -r DEL_WEAK; do
+      DEL_N="$(LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" "$DEL_WEAK" 2>/dev/null | LC_ALL=C grep -aEn "$DEL_FLOW_RE|mailto:|deactivate" \
+        | awk -v n="$DEL_FLOW_RE" '$0 ~ n { named = 1 } /mailto:|deactivate/ && !at { at = $0 } END { if (named && at) { sub(/:.*/, "", at); print at } }')"
+      [ -n "$DEL_N" ] || continue
+      finding high "APPLE-ACCOUNT-DELETION-WEAK" "Account removal may be deactivate or mailto only" "Provide genuine in app deletion of the account and its data, not a deactivate or external form." at "${DEL_WEAK#"${DIR%/}"/}:$DEL_N"
+      break
+    done < <(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE" 2>/dev/null | grep -E "$SRC_EXT_RE")
   fi
   if grep_has 'fixed-odds|betting'; then
     finding critical "APPLE-GAMBLING-BRAZIL-LICENSE" "Fixed-odds or betting keyword detected in sources" "Provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in App Review Info, set age rating to A18, and submit a new version to trigger verification (Apple policy May 8, 2026)." src 'fixed-odds|betting'

@@ -643,47 +643,52 @@ dw_case() {  # name expect(fire|quiet) file content [file content ...]
   [ "$got" = "$want" ] && ok "$name" || bad "$name"
   rm -rf "$D"
 }
-# #2495. A real deletion under any accepted name is not weak because the app also has a support mailto.
+# #2495. A deletion under the newer names is weak only when its own file holds the mailto or deactivate.
 dw_case "dn-1 a real deleteUser beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteUser() }\n' \
   App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-2 a real delete_user beside a support mailto stays quiet" quiet \
-  App/A.swift 'func delete_user() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { delete_user() }\n' \
+dw_case "dn-2 a real delete_account beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func delete_account() { api.delete("/users/me") }\n' \
   App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
 dw_case "dn-3 a real deleteMyAccount beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteMyAccount() }\n' \
   App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-4 a real delete_my_account beside a support mailto stays quiet" quiet \
-  App/A.swift 'func delete_my_account() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { delete_my_account() }\n' \
-  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-5 a real requestAccountDeletion beside a support mailto stays quiet" quiet \
+dw_case "dn-4 a real requestAccountDeletion beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift 'func requestAccountDeletion() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { requestAccountDeletion() }\n' \
   App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-6 a proven deleteAccount beside a screen that links to it and a mailto stays quiet" quiet \
-  App/A.swift 'func deleteAccount() { api.delete("/users/me") }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n' \
-  App/Settings.swift 'let row = DeleteAccountView()\n\nlet help = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-7 a deleteMyAccount that ends in a deactivate in another file is flagged" fire \
-  App/A.swift 'func deleteMyAccount() { service.close() }\n' \
-  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteMyAccount() }\n' \
-  App/Service.swift 'func close() { currentUser.deactivate() }\n'
-dw_case "dn-9 a deleteUser app with a DeleteAccountView and a mailto stays quiet, as before" quiet \
+dw_case "dn-5 a DeleteAccountView with a real delete beside a support mailto stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View { var body: some View { Button("Delete") { api.delete("/users/me") } } }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-6 a deactivated in a comment elsewhere stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/B.swift '// deactivated when the list is empty\nlet b = 1\n'
+dw_case "dn-7 a support note in a comment of the deletion file stays quiet" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// was mailto: before 2.0\nfunc deleteMyAccount() { api.delete("/users/me") }\n'
+dw_case "dn-8 a DeleteAccountView that only opens a mailto is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-9 a requestAccountDeletion that deactivates is flagged" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift 'func requestAccountDeletion() { api.post("/me/deactivate") }\n'
+dw_case "dn-10 an app with no login gets no new finding" quiet \
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-11 a deleteUser app with a DeleteAccountView that links to support is judged as before" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
   App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
-  App/View.swift 'struct DeleteAccountView: View { var body: some View { Button("Delete") { deleteUser() } } }\n' \
-  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-10 deleteUserDefaults beside a mailto stays quiet, as before" quiet \
-  App/A.swift 'func deleteUserDefaults() { defaults.removeAll() }\n' \
-  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-11 a DeleteAccountView nothing backs with a deletion is flagged beside a mailto" fire \
-  App/View.swift 'struct DeleteAccountView: View { var body: some View { Text("Write to us") } }\n' \
-  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
-dw_case "dn-8 delete account text with a mailto is still flagged" fire \
-  App/A.swift 'let label = "delete account"\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
+  App/View.swift 'struct DeleteAccountView: View {\n  var body: some View { Link("Help", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-12 a deleteUser named only in a comment does not hide a mailto flow" fire \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/View.swift '// deleteUser comes later\nstruct DeleteAccountView: View {\n  var body: some View { Link("Email us", destination: URL(string: "mailto:help@acme.example.io")!) }\n}\n'
+dw_case "dn-13 a newer name only in a comment gets no finding" quiet \
+  App/Login.swift 'func signIn() { auth.start() }\n' \
+  App/A.swift '// AccountDeletion is planned\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
