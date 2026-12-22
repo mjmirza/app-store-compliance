@@ -5644,6 +5644,11 @@ def rx(s):
 
 
 TRIG = re.compile("deleteAccount|delete account")
+NAMED = re.compile("deleteAccount")
+if os.environ.get("ASCG_DEL_NEW") == "1":
+    # The app uses only the newer spellings (#2495). A function counts, a screen named DeleteAccountView does not.
+    NAMED = re.compile("^_*(?:delete_?(?:[Mm]y_?)?[Aa]ccount|delete_[Uu]ser|[a-z][A-Za-z0-9_]*[Aa]ccount_?[Dd]eletion)")
+    TRIG = re.compile("delete_?(?:[Mm]y_?)?[Aa]ccount|delete_[Uu]ser|[a-z][A-Za-z0-9_]*[Aa]ccount_?[Dd]eletion")
 WEAK = re.compile("mailto:|deactivate")
 LAYOUT = rx("NSLayoutConstraint~s*~.~s*deactivate")
 STR = rx(
@@ -6697,13 +6702,13 @@ def main():
             if not TRIG.search(line):
                 continue
             # A deleting function, or a switch arm labelled with the deletion, is where the path starts.
-            fn = is_label(clean[p][i]) and "deleteAccount" in clean[p][i]
+            fn = is_label(clean[p][i]) and any(NAMED.search(t) for t in IDENT.findall(clean[p][i]))
             if fn:
-                entry.update(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t)
+                entry.update(t for t in IDENT.findall(clean[p][i]) if NAMED.search(t))
             anchored = anchored or fn
-            names = set(t for t in IDENT.findall(clean[p][i]) if "deleteAccount" in t) if fn else set()
+            names = set(t for t in IDENT.findall(clean[p][i]) if NAMED.search(t)) if fn else set()
             for t in IDENT.findall(clean[p][i]):
-                if "deleteAccount" in t and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
+                if NAMED.search(t) and def_at(lines, clean[p], i, fn_pats(re.escape(t)), js):
                     anchored = fn = True
                     entry.add(t)
                     names.add(t)
@@ -7385,13 +7390,18 @@ DELPY
   }
   # An account, user or me path ending in deactivate, a bare /deactivate, or a deactivateAccount style call.
   DEL_ACCT_DEACT_RE='(accounts?|users?|me|profile|self|members?)/deactivate|["'"'"'`]/?(api/)?(v[0-9]+/)?deactivate["'"'"'`?/]|deactivate(Account|User|Me|Profile)'
-  if grep_has "$DEL_FLOW_RE|delete account"; then
+  # An app that main already read by one of these names is judged as before. Only an app that relies on the newer
+  # spellings takes the new path, so no app that was clean gets a finding (#2495).
+  DEL_NEW=0; DEL_CHECK=0
+  if grep_has 'deleteAccount|delete account'; then DEL_CHECK=1
+  elif ! impl_has 'delete_account|account deletion|deleteUser' && impl_has "$DEL_FLOW_RE"; then DEL_CHECK=1; DEL_NEW=1; fi
+  if [ "$DEL_CHECK" -eq 1 ]; then
     # The deleting file, then the code the deletion calls across files, then an account deactivation endpoint or a deletion mailto.
     # Where the calls cannot be followed, any mailto: or deactivate counts, as before.
-    DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE|delete account" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
+    DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'deleteAccount|delete account' 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
     DEL_N=""; DEL_FOLLOW=""
     if [ -z "$DEL_WEAK" ]; then
-      DEL_FOLLOW="$(del_follow | head -1)"
+      DEL_FOLLOW="$(ASCG_DEL_NEW=$DEL_NEW del_follow | head -1)"
       case "$DEL_FOLLOW" in WEAK*) DEL_WEAK="$(printf '%s\n' "$DEL_FOLLOW" | cut -f2)"; DEL_N="$(printf '%s\n' "$DEL_FOLLOW" | cut -f3)" ;; esac
     fi
     [ -n "$DEL_WEAK" ] || DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_ACCT_DEACT_RE" 2>/dev/null | head -1)"

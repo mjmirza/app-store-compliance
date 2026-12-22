@@ -643,6 +643,47 @@ dw_case() {  # name expect(fire|quiet) file content [file content ...]
   [ "$got" = "$want" ] && ok "$name" || bad "$name"
   rm -rf "$D"
 }
+# #2495. A real deletion under any accepted name is not weak because the app also has a support mailto.
+dw_case "dn-1 a real deleteUser beside a support mailto stays quiet" quiet \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteUser() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-2 a real delete_user beside a support mailto stays quiet" quiet \
+  App/A.swift 'func delete_user() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { delete_user() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-3 a real deleteMyAccount beside a support mailto stays quiet" quiet \
+  App/A.swift 'func deleteMyAccount() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteMyAccount() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-4 a real delete_my_account beside a support mailto stays quiet" quiet \
+  App/A.swift 'func delete_my_account() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { delete_my_account() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-5 a real requestAccountDeletion beside a support mailto stays quiet" quiet \
+  App/A.swift 'func requestAccountDeletion() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { requestAccountDeletion() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-6 a proven deleteAccount beside a screen that links to it and a mailto stays quiet" quiet \
+  App/A.swift 'func deleteAccount() { api.delete("/users/me") }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteAccount() }\n' \
+  App/Settings.swift 'let row = DeleteAccountView()\n\nlet help = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-7 a deleteMyAccount that ends in a deactivate in another file is flagged" fire \
+  App/A.swift 'func deleteMyAccount() { service.close() }\n' \
+  App/DeleteButton.swift 'let deleteButton = Button("Delete") { deleteMyAccount() }\n' \
+  App/Service.swift 'func close() { currentUser.deactivate() }\n'
+dw_case "dn-9 a deleteUser app with a DeleteAccountView and a mailto stays quiet, as before" quiet \
+  App/A.swift 'func deleteUser() { api.delete("/users/me") }\n' \
+  App/View.swift 'struct DeleteAccountView: View { var body: some View { Button("Delete") { deleteUser() } } }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-10 deleteUserDefaults beside a mailto stays quiet, as before" quiet \
+  App/A.swift 'func deleteUserDefaults() { defaults.removeAll() }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-11 a DeleteAccountView nothing backs with a deletion is flagged beside a mailto" fire \
+  App/View.swift 'struct DeleteAccountView: View { var body: some View { Text("Write to us") } }\n' \
+  App/Support.swift 'let support = URL(string: "mailto:help@acme.example.io")\n'
+dw_case "dn-8 delete account text with a mailto is still flagged" fire \
+  App/A.swift 'let label = "delete account"\nlet mail = URL(string: "mailto:help@acme.example.io")\n'
 dw_case "df-1 a deactivate in a service the deletion calls is flagged" fire \
   App/Settings.swift 'func deleteAccount() { accountService.remove() }\n' \
   App/AccountService.swift 'func remove() { currentUser.deactivate() }\n'
@@ -4398,6 +4439,31 @@ D="$(mk_rr_ios '' 'class A { func signIn() {} }
 func requestAccountDeletion() { api.post("/me/deactivate") }')"
 rr_run "$D"
 rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ok "rr-A02-14 an account deletion request that only deactivates is a weak deletion" || bad "rr-A02-14 an account deletion request that only deactivates is a weak deletion (rc=$RC)"
+rm -rf "$D"
+# Every spelling DEL_FLOW_RE accepts, one at a time.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_user() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-15 func delete_user() {} counts as account deletion" || bad "rr-A02-15 func delete_user() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteUserView {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-16 struct DeleteUserView {} counts as account deletion" || bad "rr-A02-16 struct DeleteUserView {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func deleteMyAccount() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-17 func deleteMyAccount() {} counts as account deletion" || bad "rr-A02-17 func deleteMyAccount() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func delete_my_account() {}')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-18 func delete_my_account() {} counts as account deletion" || bad "rr-A02-18 func delete_my_account() {} counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let p = "/account-deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-19 let p = /account-deletion counts as account deletion" || bad "rr-A02-19 let p = /account-deletion counts as account deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+let e = "account_deletion"')"; rr_run "$D"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-20 let e = account_deletion counts as account deletion" || bad "rr-A02-20 let e = account_deletion counts as account deletion (rc=$RC)"
 rm -rf "$D"
 
 # A02b a purpose string that exists only in InfoPlist.strings satisfies nothing, Apple reads Info.plist (ITMS-90683)
