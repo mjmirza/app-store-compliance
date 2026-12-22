@@ -494,6 +494,8 @@ permission_at() {
 
 # braintree as on main, except right after @, the npm helper scope (sanitize-url), which is not the payment SDK.
 BRAINTREE_SDK='(^|[^@])braintree'
+# Deletion flow names (#2495). The 5.1.1 check and the weak-deletion check share them, so a new spelling reaches both.
+DEL_FLOW_RE='[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'
 
 # Lockfiles stay in the source list, since a native module pulled in by a JS dependency may be named only there.
 # The funding or resolved URL of a dependency is not app code, so the checks that read one as app code skip them (#2431).
@@ -4315,7 +4317,7 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   ACCOUNT_RE='(signIn|logIn|createAccount|signUp)($|[^a-z]|to)|LoginView|OAuth|FirebaseAuth'
   if grep_has "$ACCOUNT_RE"; then
     # Also the type and route spellings: DeleteAccountView, deleteMyAccount, AccountDeletionWebview, /account-deletion.
-    if ! impl_has '[Dd]elete_?([Mm]y_?)?[Aa]ccount|[Aa]ccount[ _-]?[Dd]eletion|[Dd]elete_?[Uu]ser'; then
+    if ! impl_has "$DEL_FLOW_RE"; then
       finding critical "APPLE-5.1.1-NO-ACCOUNT-DELETION" "Account creation found but no in app account deletion" "Add an in app account deletion flow (Apple 5.1.1(v))." src "$ACCOUNT_RE"
     fi
   fi
@@ -7383,10 +7385,10 @@ DELPY
   }
   # An account, user or me path ending in deactivate, a bare /deactivate, or a deactivateAccount style call.
   DEL_ACCT_DEACT_RE='(accounts?|users?|me|profile|self|members?)/deactivate|["'"'"'`]/?(api/)?(v[0-9]+/)?deactivate["'"'"'`?/]|deactivate(Account|User|Me|Profile)'
-  if grep_has 'deleteAccount|delete account'; then
+  if grep_has "$DEL_FLOW_RE|delete account"; then
     # The deleting file, then the code the deletion calls across files, then an account deactivation endpoint or a deletion mailto.
     # Where the calls cannot be followed, any mailto: or deactivate counts, as before.
-    DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e 'deleteAccount|delete account' 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
+    DEL_WEAK="$(tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e "$DEL_FLOW_RE|delete account" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -EIl -e 'mailto:|deactivate' 2>/dev/null | head -1)"
     DEL_N=""; DEL_FOLLOW=""
     if [ -z "$DEL_WEAK" ]; then
       DEL_FOLLOW="$(del_follow | head -1)"

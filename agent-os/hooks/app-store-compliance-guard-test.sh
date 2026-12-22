@@ -4376,17 +4376,28 @@ rm -rf "$D"
 D="$(mk_rr_ios '' 'class Session { func signIn() {} func removeAccount() async {} }
 struct DeleteAccountView: View { var body: some View { Button("Delete Account", role: .destructive) {} } }')"
 rr_run "$D"
-! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-5 a DeleteAccountView counts as account deletion" || bad "rr-A02-5 a DeleteAccountView counts as account deletion (rc=$RC)"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-10 a DeleteAccountView counts as account deletion" || bad "rr-A02-10 a DeleteAccountView counts as account deletion (rc=$RC)"
 rm -rf "$D"
 D="$(mk_rr_ios '' 'class A { func signIn() {} }
 let page = AccountDeletionWebview(url: "https://example.org/account-deletion")')"
 rr_run "$D"
-! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-6 an AccountDeletionWebview counts as account deletion" || bad "rr-A02-6 an AccountDeletionWebview counts as account deletion (rc=$RC)"
+! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-11 an AccountDeletionWebview counts as account deletion" || bad "rr-A02-11 an AccountDeletionWebview counts as account deletion (rc=$RC)"
 rm -rf "$D"
 D="$(mk_rr_ios '' 'class A { func signIn() {} func removeAccount() {} }
 // struct DeleteAccountView comes later')"
 rr_run "$D"
-rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "rr-A02-7 removeAccount alone and a commented DeleteAccountView still raise the finding" || bad "rr-A02-7 removeAccount alone and a commented DeleteAccountView still raise the finding (rc=$RC)"
+rr_has 'APPLE-5.1.1-NO-ACCOUNT-DELETION' && ok "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding" || bad "rr-A02-12 removeAccount alone and a commented DeleteAccountView still raise the finding (rc=$RC)"
+rm -rf "$D"
+# The new deletion names also reach the weak-deletion check, so a mailto or deactivate flow is still reported.
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+struct DeleteAccountView: View { var body: some View { Link("Email us", destination: URL(string: "mailto:support@example.com")!) } }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ! rr_has 'NO-ACCOUNT-DELETION' && ok "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion" || bad "rr-A02-13 a DeleteAccountView that only opens a mailto is a weak deletion (rc=$RC)"
+rm -rf "$D"
+D="$(mk_rr_ios '' 'class A { func signIn() {} }
+func requestAccountDeletion() { api.post("/me/deactivate") }')"
+rr_run "$D"
+rr_has 'APPLE-ACCOUNT-DELETION-WEAK' && ok "rr-A02-14 an account deletion request that only deactivates is a weak deletion" || bad "rr-A02-14 an account deletion request that only deactivates is a weak deletion (rc=$RC)"
 rm -rf "$D"
 
 # A02b a purpose string that exists only in InfoPlist.strings satisfies nothing, Apple reads Info.plist (ITMS-90683)

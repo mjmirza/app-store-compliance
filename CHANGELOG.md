@@ -10,7 +10,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- `APPLE-5.1.1-NO-ACCOUNT-DELETION` also accepts the names apps give a deletion screen or route: `DeleteAccountView`, `deleteMyAccount`, `AccountDeletionWebview`, `/account-deletion`. Before, an app whose deletion flow was only named that way, Open Food Facts (smooth-app) for one, was blocked by a critical finding. A bare `removeAccount`, which often only signs a user out, still raises it.
+- `APPLE-5.1.1-NO-ACCOUNT-DELETION` also accepts the names apps give a deletion screen or route: `DeleteAccountView`, `deleteMyAccount`, `AccountDeletionWebview`, `/account-deletion`. Before, an app whose deletion flow was only named that way, Open Food Facts (smooth-app) for one, was blocked by a critical finding. Any identifier or text built on those words counts, such as `delete_user`, `DeleteUser...` and a capitalised `Account Deletion`. A bare `removeAccount`, which often only signs a user out, still raises it. The same names now reach `APPLE-ACCOUNT-DELETION-WEAK`, so a deletion screen that only opens a mailto or calls a deactivate endpoint is still reported.
 
 ## 2.5.7 (2026-12-03)
 
