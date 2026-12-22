@@ -2281,7 +2281,8 @@ release_string_has() {
           skip { print ""; next }
           { print destinations($0) }
         ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
-        m="$(LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" <<< "$devsrc" 2>/dev/null)" ;;
+        # A pipe, since bash 3.2 needs a temp file outside TMPDIR for a here-string and would read nothing in a sandbox.
+        m="$(printf '%s\n' "$devsrc" | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.

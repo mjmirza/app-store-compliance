@@ -7643,6 +7643,14 @@ printf '#!/bin/bash\ncase "$*" in *destinations*) exit 2 ;; esac\nexec %s "$@"\n
 OUT="$(PATH="$BINAWK:$PATH" bash "$GUARD" "$D" 2>&1)"
 sh_at 'App/Net.swift:1' && ok "2498-21 a Swift file still fires when the awk pass fails" || bad "2498-21 a Swift file still fires when the awk pass fails"
 rm -rf "$D" "$BINAWK"
+# A sandbox that allows writes only in TMPDIR, run with the bash 3.2 that macOS ships.
+D="$(mk_ship 'let endpoint = "localhost"')"; SW="$(cd "$(mktemp -d)" && pwd -P)"
+SWP="(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"$SW\") (subpath \"/dev\"))"
+if command -v sandbox-exec >/dev/null 2>&1 && sandbox-exec -p "$SWP" /usr/bin/true 2>/dev/null; then
+  OUT="$(sandbox-exec -p "$SWP" /usr/bin/env TMPDIR="$SW" /bin/bash "$GUARD" "$D" 2>&1)"
+  sh_at 'App/Net.swift:1' && ok "2498-32 a Swift host still fires where only TMPDIR can be written" || bad "2498-32 a Swift host still fires where only TMPDIR can be written"
+fi
+rm -rf "$D" "$SW"
 D="$(mk_rn_ship api.ts '// Point at "http://localhost:3000" when debugging
 export const api = "https://api.acme.io";')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
