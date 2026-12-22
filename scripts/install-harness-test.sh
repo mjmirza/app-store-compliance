@@ -217,10 +217,17 @@ sys.exit(0 if g["matcher"]=="run_command" and h["type"]=="command" and h["timeou
 [ -f "$H/.gemini/config/skills/app-store-compliance/SKILL.md" ] && [ ! -e "$H/.agents/skills/app-store-compliance" ] \
   && ok "antigravity installs the skill into ~/.gemini/config/skills, where Antigravity loads it" || bad "antigravity installs the skill into ~/.gemini/config/skills, where Antigravity loads it"
 AGYLOG="$WORK/agy-payload$RANDOM.json"; AGYG="$(gdir antigravity)/app-store-compliance-guard.sh"; cp "$AGYG" "$WORK/agy-guard.bak"
-printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && exit 2\nexit 0\n' "$AGYLOG" "$AGYLOG" > "$AGYG"
-run --tool antigravity doctor >/dev/null
+printf '#!/usr/bin/env bash\ncat > "%s"\ngrep -q deliver "%s" && echo "{\\"decision\\":\\"deny\\"}"\nexit 0\n' "$AGYLOG" "$AGYLOG" > "$AGYG"
+run --tool antigravity doctor >/dev/null; RC=$?
+[ "$RC" -eq 0 ] && ok "antigravity doctor accepts a deny decision on exit 0" || bad "antigravity doctor accepts a deny decision on exit 0 (rc=$RC)"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); tc=d.get("toolCall",{}); sys.exit(0 if d.get("hookEventName")=="PreToolUse" and tc.get("name")=="run_command" and "CommandLine" in tc.get("args",{}) and d.get("cwd") else 1)' "$AGYLOG" 2>/dev/null \
   && ok "antigravity doctor feeds a PreToolUse toolCall payload with run_command and CommandLine" || bad "antigravity doctor feeds a PreToolUse toolCall payload with run_command and CommandLine"
+# Antigravity ignores a non-zero exit and reads no decision from empty output, so neither one blocks
+for stub in 'echo "{\"decision\":\"deny\"}"; exit 2' 'exit 2' 'exit 0' 'echo BLOCKED; exit 0' 'echo "{\"decision\":\"allow\"}"; exit 0'; do
+  printf '#!/usr/bin/env bash\nif grep -q deliver; then %s; fi\nexit 0\n' "$stub" > "$AGYG"
+  OUT="$(run --tool antigravity doctor)"; RC=$?
+  [ "$RC" -eq 1 ] && grep -q 'FAIL.*did not block a submit command' <<<"$OUT" && ok "antigravity doctor fails a guard that does [$stub]" || bad "antigravity doctor fails a guard that does [$stub] (rc=$RC)"
+done
 cp "$WORK/agy-guard.bak" "$AGYG"
 # disabled hook or wrong matcher or short timeout fails doctor, and reinstall repairs cleanly
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["app-store-compliance"]["enabled"]=False; json.dump(d,open(p,"w"))' "$(cfg antigravity)"

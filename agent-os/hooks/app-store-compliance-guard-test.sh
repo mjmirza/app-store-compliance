@@ -4292,7 +4292,6 @@ shapes = {
   "windsurf": {"agent_action_name": "pre_run_command", "tool_info": {"command_line": cmd, "cwd": cwd}},
   "vscode": {"hook_event_name": "PreToolUse", "tool_name": "runInTerminal", "tool_input": {"command": cmd}, "cwd": cwd},
   "kiro": {"hook_event_name": "preToolUse", "tool_name": "execute_bash", "tool_input": {"command": cmd}, "cwd": cwd},
-  "antigravity": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_01", "name": "run_command", "args": {"CommandLine": cmd}}, "cwd": cwd, "workspacePaths": [cwd]},
   "antigravity-read": {"hookEventName": "PreToolUse", "toolCall": {"id": "toolu_02", "name": "read_file", "args": {"CommandLine": cmd, "Path": "x"}}, "cwd": cwd, "workspacePaths": [cwd]},
   "goose": {"hook_event_name": "PreToolUse", "tool_name": "shell", "tool_input": {"command": cmd}, "working_dir": cwd},
   "grok-read": {"hookEventName": "PreToolUse", "toolName": "Read", "toolInput": {"command": cmd, "path": "x"}, "cwd": cwd},
@@ -4306,7 +4305,7 @@ print(json.dumps(shapes[kind]))' "$1" "$2" "$3"; }
 SUB="fastlane deliver"
 for tier in "$PATH" "$NOJQ"; do
   tn="${tier##*/}"; [ "$tier" = "$PATH" ] && tn=jq
-  for kind in codex gemini cursor copilot-str copilot-obj opencode grok grok-cmd grok-monitor grok-bash droid auggie windsurf vscode kiro antigravity goose; do
+  for kind in codex gemini cursor copilot-str copilot-obj opencode grok grok-cmd grok-monitor grok-bash droid auggie windsurf vscode kiro goose; do
     RC="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" >/dev/null 2>&1; echo $? )"
     [ "$RC" = "2" ] && ok "h-$kind blocks a submit command and scans the payload cwd (tier=$tn)" || bad "h-$kind blocks a submit command and scans the payload cwd (tier=$tn rc=$RC)"
   done
@@ -4314,6 +4313,8 @@ for tier in "$PATH" "$NOJQ"; do
     OUT="$( cd /tmp && harness_payload "$kind" "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" 2>&1 )"; RC=$?
     [ "$RC" = "0" ] && [ -z "$OUT" ] && ok "h-$kind a non-shell tool stays silent (tier=$tn)" || bad "h-$kind a non-shell tool stays silent (tier=$tn rc=$RC)"
   done
+  OUT="$( cd /tmp && harness_payload antigravity "$SUB" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" 2>/dev/null )"; RC=$?
+  [ "$RC" = "0" ] && grep -q '^{"decision":"deny",' <<<"$OUT" && ok "h-antigravity denies a submit on exit 0 and scans the payload cwd (tier=$tn)" || bad "h-antigravity denies a submit on exit 0 and scans the payload cwd (tier=$tn rc=$RC)"
   RC="$( cd /tmp && harness_payload codex "ls -la" "$D" | env -u CLAUDE_PROJECT_DIR PATH="$tier" bash "$GUARD" >/dev/null 2>&1; echo $? )"
   [ "$RC" = "0" ] && ok "h-ordinary an ordinary command stays silent (tier=$tn)" || bad "h-ordinary an ordinary command stays silent (tier=$tn rc=$RC)"
 done
@@ -4877,11 +4878,69 @@ OUTJ="$( cd /tmp && cx_payload cursor "$FL deliver" "$CLEAN" | env CLAUDE_PROJEC
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'CLEAR' "$ERRF" && ok "cx11b-1 an allowed Antigravity submit prints decision allow JSON" || bad "cx11b-1 an allowed Antigravity submit prints decision allow JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$D" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
-printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="deny" and d.get("reason") else 1)' && [ "$RC" -eq 2 ] && grep -q 'BLOCKED' "$ERRF" && ok "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 2" || bad "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 2 (rc=$RC out=${OUTJ:0:60})"
+printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="deny" and d.get("reason") else 1)' && [ "$RC" -eq 0 ] && grep -q 'BLOCKED' "$ERRF" && ok "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 0" || bad "cx11b-2 a blocked Antigravity submit prints decision deny JSON and exits 0 (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$EMPTY" | env -u CLAUDE_PROJECT_DIR bash "$GUARD" 2>"$ERRF" )"; RC=$?
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON" || bad "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
+# CX11c every Antigravity deny exits 0 with one JSON object as the only stdout, whatever parser reads the payload.
+agy_case() {  # $1 label, $2 want (deny, allow, silent or exit2), $3 payload, then env assignments
+  local label="$1" want="$2" body="$3" out rc got; shift 3
+  out="$( cd "$EMPTY" && printf '%s' "$body" | env -u CLAUDE_PROJECT_DIR "$@" bash "$GUARD" 2>"$ERRF" )"; rc=$?
+  got="$(printf '%s' "$out" | python3 -c 'import json,sys
+t=sys.stdin.read()
+try: print(json.loads(t).get("decision") if t else "silent")
+except ValueError: print("prose")')"
+  [ "$rc" -eq 2 ] && [ "$got" = "silent" ] && got="exit2"
+  { [ "$want" = "exit2" ] || [ "$rc" -eq 0 ]; } && [ "$got" = "$want" ] && ok "$label" || bad "$label (want=$want got=$got rc=$rc)"
+}
+CX_NOJQ="$(mktemp -d)"; for b in "$CX_NOTOOLS"/*; do ln -s "$b" "$CX_NOJQ/${b##*/}"; done
+ln -s "$(pyenv which python3 2>/dev/null || command -v python3)" "$CX_NOJQ/python3"
+SUBJ="\"args\":{\"CommandLine\":\"$FL deliver\"}"
+RUNC="\"toolCall\":{\"name\":\"run_command\",$SUBJ}"
+for tier in "$PATH" "$CX_NOJQ" "$CX_NOTOOLS"; do
+  case "$tier" in "$CX_NOJQ") tn=python3 ;; "$CX_NOTOOLS") tn=no-tools ;; *) tn=jq ;; esac
+  agy_case "cx11c-1 no hookEventName is still answered with a deny (tier=$tn)" deny "{$RUNC,\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-2 an empty cwd falls back to workspacePaths (tier=$tn)" deny "{$RUNC,\"hookEventName\":\"PreToolUse\",\"cwd\":\"\",\"workspacePaths\":[\"$D\"]}" PATH="$tier"
+  agy_case "cx11c-3 a toolCall with no name is scanned (tier=$tn)" deny "{\"toolCall\":{$SUBJ},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-4 a nested command key does not hide CommandLine (tier=$tn)" deny "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"$FL deliver\",\"env\":{\"command\":\"ls\"}}},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-5 another toolCall tool stays silent (tier=$tn)" silent "{\"toolCall\":{\"name\":\"read_file\",$SUBJ},\"hookEventName\":\"PreToolUse\",\"cwd\":\"$D\"}" PATH="$tier"
+  agy_case "cx11c-6 a Claude Code payload with a stray toolCall still exits 2 (tier=$tn)" exit2 "{\"hook_event_name\":\"PreToolUse\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"$FL deliver\"},$RUNC,\"hookEventName\":\"PreToolUse\"}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11c-7 a top-level command with a toolCall that has no command line still exits 2 (tier=$tn)" exit2 "{\"toolCall\":{\"id\":\"1\"},\"command\":\"$FL deliver\"}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+  agy_case "cx11c-8 an empty tool_input beside a stray toolCall stays silent (tier=$tn)" silent "{\"tool_name\":\"Bash\",\"tool_input\":{},$RUNC}" PATH="$tier" CLAUDE_PROJECT_DIR="$D"
+done
+agy_case "cx11c-9 BLOCK_UNCHECKED denies on exit 0" deny "{$RUNC,\"cwd\":\"$EMPTY\"}" APP_STORE_GUARD_BLOCK_UNCHECKED=1
+agy_case "cx11c-10 required readiness denies on exit 0" deny "{$RUNC,\"cwd\":\"$CLEAN\"}" APP_STORE_GUARD_REQUIRE_READINESS=1
+printf '{"enforce":true,"checks":{}}' > "$CLEAN/.app-review-readiness.json"
+agy_case "cx11c-11 an enforced readiness file denies on exit 0" deny "{$RUNC,\"cwd\":\"$CLEAN\"}"
+# The trap is set just before the guard opens fd 3, so the first find that sees fd 3 holds the scan for the signal.
+SLOWB="$(mktemp -d)"; RFIND="$(command -v find)"
+printf '#!/bin/bash\nif [ ! -e "%s/started" ] && { : >&3; } 2>/dev/null; then touch "%s/started"; sleep 2; fi\nexec "%s" "$@"\n' "$SLOWB" "$SLOWB" "$RFIND" > "$SLOWB/find"; chmod +x "$SLOWB/find"
+for sig in TERM INT; do
+  for shape in antigravity claude; do
+    rm -f "$SLOWB/started"
+    if [ "$shape" = antigravity ]; then printf '{%s,"cwd":"%s"}' "$RUNC" "$D" > "$SLOWB/in"; else cx_payload bash "$FL deliver" "$D" > "$SLOWB/in"; fi
+    python3 - "$GUARD" "$SLOWB" "$sig" <<'PY' > "$SLOWB/res"
+import json, os, signal, subprocess, sys, time
+guard, box, sig = sys.argv[1:4]
+env = dict(os.environ, PATH=box + os.pathsep + os.environ["PATH"])
+env.pop("CLAUDE_PROJECT_DIR", None)
+with open(box + "/in") as src:
+    p = subprocess.Popen(["bash", guard], stdin=src, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True,
+                         preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
+end = time.time() + 60
+while not os.path.exists(box + "/started") and time.time() < end:
+    time.sleep(0.05)
+time.sleep(0.3)
+p.send_signal(getattr(signal, "SIG" + sig))
+out = p.communicate(timeout=120)[0]
+print(p.returncode, json.loads(out)["decision"] if out else "silent")
+PY
+    want="0 deny"; [ "$shape" = claude ] && want="143 silent"
+    [ "$(cat "$SLOWB/res")" = "$want" ] && ok "cx11c-12 $sig during the scan, $shape gets $want" || bad "cx11c-12 $sig during the scan, $shape gets $want (got $(cat "$SLOWB/res"))"
+  done
+done
+rm -rf "$SLOWB" "$CX_NOJQ"
 rm -rf "$CLEAN" "$D" "$EMPTY" "$ERRF"
 
 # CX16 a managed Expo config with single-quoted keys is read like a double-quoted one

@@ -1586,7 +1586,7 @@ def bash_executable(which=None, isfile=None, environ=None, name=None, cwds=None,
     return "bash"
 
 
-def run_hook(cmd_line, payload, cwd, tool=None):
+def run_hook(cmd_line, payload, cwd, tool=None, stdout_only=False):
     env = {
         k: v
         for k, v in os.environ.items()
@@ -1605,7 +1605,16 @@ def run_hook(cmd_line, payload, cwd, tool=None):
         # the WSL launcher failing to start is an interpreter failure (126),
         # not a guard that let the command through with exit 1 (#2445)
         return 126, out
-    return r.returncode, out
+    return r.returncode, r.stdout.strip() if stdout_only else out
+
+
+def antigravity_denies(rc, stdout):
+    """Antigravity ignores a hook that exits non-zero, so only exit 0 with a deny decision on stdout blocks."""
+    try:
+        reply = json.loads(stdout)
+    except ValueError:
+        return False
+    return rc == 0 and isinstance(reply, dict) and reply.get("decision") == "deny"
 
 
 def run_plugin(plugin, command, cwd):
@@ -1811,8 +1820,9 @@ def check_hooks(tool, lay, guard, app, repo_dir):
 def prove(line, tool, style, app, run_dir):
     """Feeds a submit command and an ordinary one to the registered command, in the tool's own payload shape."""
     label = {"vscode": " for VS Code", "copilot": " for Copilot"}.get(style, "")
-    rc, out = run_hook(line, payload_for(tool, style, SUBMIT, app), run_dir, tool)
-    if rc == 2:
+    agy = tool == "antigravity"
+    rc, out = run_hook(line, payload_for(tool, style, SUBMIT, app), run_dir, tool, stdout_only=agy)
+    if antigravity_denies(rc, out) if agy else rc == 2:
         ok(
             "the registered command blocks a submit command in this tool's own payload shape"
             + label
@@ -1823,7 +1833,7 @@ def prove(line, tool, style, app, run_dir):
             + label
             + " (exit "
             + str(rc)
-            + ", expected 2)"
+            + (", expected 0 with a deny decision as the only stdout)" if agy else ", expected 2)")
             + (": " + out if out else "")
         )
     rc, out = run_hook(line, payload_for(tool, style, "ls -la", app), run_dir, tool)

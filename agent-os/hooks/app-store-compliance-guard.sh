@@ -34,32 +34,28 @@ elif [ ! -t 0 ]; then
   # An empty hook payload has no command to judge; falling back to scanning the working directory can take minutes.
   [ -z "$STDIN_JSON" ] && exit 0
 fi
-# Cursor beforeShellExecution and Antigravity PreToolUse read a JSON decision object on stdout; prose there is a schema error.
-IS_CURSOR=0; IS_ANTIGRAVITY=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
+# Cursor beforeShellExecution reads a permission object on stdout, prose there is a schema error (cursor.com/docs/hooks).
+IS_CURSOR=0; CURSOR_SENT=0; CURSOR_FD=0; CURSOR_IDS=""
 printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"hook_event_name"[[:space:]]*:[[:space:]]*"beforeShellExecution"' >/dev/null && IS_CURSOR=1
-printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"hookEventName"[[:space:]]*:[[:space:]]*"PreToolUse"' >/dev/null \
-  && printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null \
-  && IS_ANTIGRAVITY=1
-cursor_reply() {  # $1 exit code about to be returned. Prints the permission/decision JSON once, on the real stdout
-  [ "$CURSOR_SENT" -eq 0 ] || return 0
-  if [ "$IS_CURSOR" -eq 1 ]; then
-    CURSOR_SENT=1
-    if [ "$1" -eq 2 ]; then
-      local why="with ${CRIT:-0} critical rejection risk(s)"
-      [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
-      printf '{"permission":"deny","user_message":"App Store Compliance Guard blocked this submit %s.","agent_message":"Blocked by app-store-compliance-guard %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "$why" "${CURSOR_IDS:-none listed.}"
-    else
-      printf '{"permission":"allow"}\n'
-    fi
-  elif [ "$IS_ANTIGRAVITY" -eq 1 ]; then
-    CURSOR_SENT=1
-    if [ "$1" -eq 2 ]; then
-      local why="with ${CRIT:-0} critical rejection risk(s)"
-      [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
+# Google Antigravity PreToolUse reads a decision object on stdout. antigravity_read sets this once it knows the payload.
+IS_ANTIGRAVITY=0; AGY_CWD=""
+# Antigravity ignores a hook that exits non-zero, so its deny only counts on exit 0 (antigravity.google/docs/hooks).
+deny_exit() { [ "$IS_ANTIGRAVITY" -eq 1 ] && exit 0; exit "$1"; }  # $1 the exit code every other tool gets
+cursor_reply() {  # $1 exit code about to be returned. Prints the permission or decision JSON once, on the real stdout
+  { [ "$IS_CURSOR" -eq 1 ] || [ "$IS_ANTIGRAVITY" -eq 1 ]; } && [ "$CURSOR_SENT" -eq 0 ] || return 0
+  CURSOR_SENT=1
+  if [ "$1" -eq 2 ]; then
+    local why="with ${CRIT:-0} critical rejection risk(s)"
+    [ "${CRIT:-0}" -eq 0 ] && why="because the scan did not finish"
+    if [ "$IS_ANTIGRAVITY" -eq 1 ]; then
       printf '{"decision":"deny","reason":"App Store Compliance Guard blocked this submit %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "${CURSOR_IDS:-none listed.}"
-    else
-      printf '{"decision":"allow"}\n'
+      return 0
     fi
+    printf '{"permission":"deny","user_message":"App Store Compliance Guard blocked this submit %s.","agent_message":"Blocked by app-store-compliance-guard %s. Critical findings. %s Fix each one using the report on stderr, or set APP_STORE_GUARD_OK=1 to override."}\n' "$why" "$why" "${CURSOR_IDS:-none listed.}"
+  elif [ "$IS_ANTIGRAVITY" -eq 1 ]; then
+    printf '{"decision":"allow"}\n'
+  else
+    printf '{"permission":"allow"}\n'
   fi
 }
 
@@ -69,7 +65,7 @@ tool_ok() { command -v "$1" >/dev/null 2>&1 && "$@" >/dev/null 2>&1; }   # prese
 payload_command() {
   local out
   if tool_ok jq -n true; then
-    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // .toolCall.name? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","run_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolCall.args.CommandLine? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
+    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
   fi
   if tool_ok python3 -c pass; then
     out="$(printf '%s' "$STDIN_JSON" | python3 -c '
@@ -79,27 +75,14 @@ try:
 except Exception:
     sys.exit(4)
 c = None
-SHELLS = ("Bash", "PowerShell", "bash", "powershell", "run_shell_command", "run_command", "shell", "Execute", "launch-process", "execute_bash", "execute_cmd", "runInTerminal", "run_in_terminal", "run_terminal_command", "run_terminal_cmd", "monitor", "execute_pwsh")
+SHELLS = ("Bash", "PowerShell", "bash", "powershell", "run_shell_command", "shell", "Execute", "launch-process", "execute_bash", "execute_cmd", "runInTerminal", "run_in_terminal", "run_terminal_command", "run_terminal_cmd", "monitor", "execute_pwsh")
 info = d.get("tool_info") if isinstance(d, dict) else None
-tc = d.get("toolCall") if isinstance(d, dict) else None
 default = "shell" if isinstance(info, dict) and isinstance(info.get("command_line"), str) else "Bash"
-if isinstance(d, dict):
-    if "tool_name" in d:
-        t = d.get("tool_name")
-    elif "toolName" in d:
-        t = d.get("toolName")
-    elif isinstance(tc, dict):
-        t = tc.get("name")
-    else:
-        t = default
-else:
-    t = None
+t = d.get("tool_name", d.get("toolName", default)) if isinstance(d, dict) else None
 if isinstance(d, dict) and isinstance(t, str) and t in SHELLS:
     ti = d.get("tool_input")
     if not isinstance(ti, dict) and isinstance(d.get("toolInput"), dict):
         ti = d["toolInput"]
-    if not isinstance(ti, dict) and isinstance(tc, dict) and isinstance(tc.get("args"), dict) and isinstance(tc["args"].get("CommandLine"), str):
-        ti = {"command": tc["args"]["CommandLine"]}
     if not isinstance(ti, dict) and isinstance(info, dict) and isinstance(info.get("command_line"), str):
         ti = {"command": info["command_line"]}
     ta = d.get("toolArgs")
@@ -123,12 +106,7 @@ sys.stdout.buffer.write((c or "").encode("utf-8"))' 2>/dev/null)"; rc=$?
   # A named tool that is not a shell stays quiet here too, the same list jq and python3 use.
   tn="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"(tool_name|toolName)"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
   if [ -n "$tn" ] && [ "$(printf '%s' "$STDIN_JSON" | grep -oE '"(tool_name|toolName)"[[:space:]]*:' | wc -l | tr -d ' ')" -eq 1 ]; then
-    case "$tn" in Bash|PowerShell|bash|powershell|run_shell_command|run_command|shell|Execute|launch-process|execute_bash|execute_cmd|runInTerminal|run_in_terminal|run_terminal_command|run_terminal_cmd|monitor|execute_pwsh) ;; *) return 0 ;; esac
-  elif [ -z "$tn" ] && [ "$IS_ANTIGRAVITY" -eq 1 ]; then
-    tn="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"toolCall"[[:space:]]*:[[:space:]]*\{([^{}]|\{[^{}]*\})*"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*"name"[[:space:]]*:[[:space:]]*"//; s/"$//')"
-    if [ -n "$tn" ]; then
-      case "$tn" in run_command) ;; *) return 0 ;; esac
-    fi
+    case "$tn" in Bash|PowerShell|bash|powershell|run_shell_command|shell|Execute|launch-process|execute_bash|execute_cmd|runInTerminal|run_in_terminal|run_terminal_command|run_terminal_cmd|monitor|execute_pwsh) ;; *) return 0 ;; esac
   fi
   body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"tool_input"[[:space:]]*:[[:space:]]*\{([^{}]|\{[^{}]*\})*"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1)"
   if [ -z "$body" ]; then
@@ -137,7 +115,6 @@ sys.stdout.buffer.write((c or "").encode("utf-8"))' 2>/dev/null)"; rc=$?
   fi
   [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"command"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1)"
   [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"command_line"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 | sed 's/"command_line"/"command"/')"
-  [ -z "$body" ] && body="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -oE '"CommandLine"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' | head -1 | sed 's/"CommandLine"/"command"/')"
   [ -z "$body" ] && return 0
   printf '%s' "$body" | sed -E 's/.*"command"[[:space:]]*:[[:space:]]*"//; s/"$//' | json_unescape
 }
@@ -162,7 +139,7 @@ json_unescape() {
 # The working folder another harness reports in the payload (Codex, Gemini CLI, Cursor, Copilot CLI send cwd).
 payload_cwd() {
   if tool_ok jq -n true; then
-    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // (.workspacePaths[0]? | strings) // empty) else empty end' 2>/dev/null
+    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null
     return 0
   fi
   if tool_ok python3 -c pass; then
@@ -174,10 +151,9 @@ except Exception:
     sys.exit(0)
 c = None
 if isinstance(d, dict):
-    ti, info, roots, paths = d.get("tool_input"), d.get("tool_info"), d.get("workspace_roots"), d.get("workspacePaths")
+    ti, info, roots = d.get("tool_input"), d.get("tool_info"), d.get("workspace_roots")
     for v in (d.get("cwd"), info.get("cwd") if isinstance(info, dict) else None, d.get("working_dir"),
-              ti.get("cwd") if isinstance(ti, dict) else None, roots[0] if isinstance(roots, list) and roots else None,
-              paths[0] if isinstance(paths, list) and paths else None):
+              ti.get("cwd") if isinstance(ti, dict) else None, roots[0] if isinstance(roots, list) and roots else None):
         if isinstance(v, str) and v:
             c = v
             break
@@ -185,10 +161,67 @@ sys.stdout.write(c or "")' 2>/dev/null
   fi
 }
 
+# Google Antigravity's toolCall payload. Sets IS_ANTIGRAVITY, CMD and AGY_CWD, or returns 1 when any other tool's key is
+# present, so a stray toolCall never turns another tool's exit 2 into 0. A missing hookEventName or tool name still scans.
+antigravity_read() {
+  local out="" flat tc rest str obj name dir nl='
+'
+  printf '%s' "$STDIN_JSON" | tr -d '\n\r' | grep -E '"toolCall"[[:space:]]*:[[:space:]]*\{' >/dev/null || return 1
+  # Both parsers print + then the folder, a newline, the command and a closing dot, or - for any other shape.
+  if tool_ok jq -n true; then
+    out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | . as $d
+      | if (try .toolCall.args.CommandLine catch null | type) == "string"
+          and (["tool_name","toolName","tool_info","hook_event_name","tool_input","toolInput","toolArgs","agent_action_name","command"] | map(select(. as $k | $d | has($k))) | length) == 0
+        then "+" + ([.cwd, (try .workspacePaths[0] catch null)] | map(select(type == "string" and . != "")) | .[0] // "") + "\n"
+          + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
+        else "-" end else "-" end' 2>/dev/null)" || out=""
+  fi
+  if [ -z "$out" ] && tool_ok python3 -c pass; then
+    out="$(printf '%s' "$STDIN_JSON" | python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
+except Exception:
+    d = None
+OTHER = ("tool_name", "toolName", "tool_info", "hook_event_name", "tool_input", "toolInput", "toolArgs", "agent_action_name", "command")
+tc = d.get("toolCall") if isinstance(d, dict) else None
+args = tc.get("args") if isinstance(tc, dict) else None
+line = args.get("CommandLine") if isinstance(args, dict) else None
+res = "-"
+if isinstance(line, str) and not any(k in d for k in OTHER):
+    paths, name = d.get("workspacePaths"), tc.get("name")
+    dirs = [d.get("cwd"), paths[0] if isinstance(paths, list) and paths else None]
+    folder = next((v for v in dirs if isinstance(v, str) and v), "")
+    shell = name is None or name is False or name == "run_command"
+    res = "+" + folder + "\n" + (line if shell else "") + "."
+sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
+  fi
+  if [ -z "$out" ]; then
+    # No working tool. Cut the toolCall object out, so its keys and the top-level keys are told apart.
+    flat="$(printf '%s' "$STDIN_JSON" | tr -d '\n\r')"
+    str='"([^"\\]|\\.)*"'; obj='\{([^{}"]|'"$str"'|\{([^{}"]|'"$str"')*\})*\}'
+    # A nested object inside args needs one more level than obj holds.
+    obj='\{([^{}"]|'"$str"'|'"$obj"')*\}'
+    tc="$(printf '%s' "$flat" | grep -oE '"toolCall"[[:space:]]*:[[:space:]]*'"$obj" | head -1)"
+    rest="$(printf '%s' "$flat" | sed -E 's/"toolCall"[[:space:]]*:[[:space:]]*'"$obj"'//')"
+    [ -n "$tc" ] || tc="$flat"
+    printf '%s' "$rest" | grep -E '"(tool_name|toolName|tool_info|hook_event_name|tool_input|toolInput|toolArgs|agent_action_name|command)"[[:space:]]*:' >/dev/null && return 1
+    out="$(printf '%s' "$tc" | grep -oE '"CommandLine"[[:space:]]*:[[:space:]]*'"$str" | head -1 | sed -E 's/^"CommandLine"[[:space:]]*:[[:space:]]*"//; s/"$//' | json_unescape)"
+    [ -n "$out" ] || return 1
+    name="$(printf '%s' "$tc" | sed -E 's/"args"[[:space:]]*:[[:space:]]*'"$obj"'//' | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | sed -E 's/.*:[[:space:]]*"//; s/"$//')"
+    [ -z "$name" ] || [ "$name" = "run_command" ] || out=""
+    dir="$(printf '%s' "$rest" | grep -oE '"(cwd"[[:space:]]*:|workspacePaths"[[:space:]]*:[[:space:]]*\[)[[:space:]]*"([^"\\]|\\.)+"' | sort | head -1 | sed -E 's/^"[A-Za-z]+"[[:space:]]*:[[:space:]]*(\[[[:space:]]*)?"//; s/"$//' | json_unescape)"
+    out="+$dir$nl$out."
+  fi
+  [ "${out#+}" != "$out" ] || return 1
+  out="${out#+}"; out="${out%.}"
+  IS_ANTIGRAVITY=1; AGY_CWD="${out%%"$nl"*}"; CMD="${out#*"$nl"}"
+}
+
 if [ -n "$STDIN_JSON" ]; then
   # Only a shell tool call (Bash, run_shell_command, Grok run_terminal_command, and kin) carries a shell command. The jq and python3 tiers check the top-level tool_name.
   # The no-tools tier cannot tell a top-level key from a nested one, so it scans rather than skips.
-  CMD="$(payload_command 2>/dev/null | tr -d '\000')"
+  antigravity_read || CMD="$(payload_command 2>/dev/null | tr -d '\000')"
   # Fold a backslash-newline continuation (odd trailing backslashes) into one space. Bare newlines stay,
   # and grep matches per line, so a trigger split across two commands is never invented.
   CMD="$(printf '%s' "$CMD" | tr -d '\r' | awk '
@@ -368,7 +401,7 @@ SELS
   fi
   DIR="${CLAUDE_PROJECT_DIR:-}"
   if [ -z "$DIR" ]; then
-    PCWD="$(payload_cwd 2>/dev/null)"
+    if [ "$IS_ANTIGRAVITY" -eq 1 ]; then PCWD="$AGY_CWD"; else PCWD="$(payload_cwd 2>/dev/null)"; fi
     if [ -n "$PCWD" ] && [ -d "$PCWD" ]; then DIR="$PCWD"
     elif [ -n "${GEMINI_PROJECT_DIR:-}" ] && [ -d "${GEMINI_PROJECT_DIR}" ]; then DIR="$GEMINI_PROJECT_DIR"
     elif [ -n "${AUGMENT_PROJECT_DIR:-}" ] && [ -d "${AUGMENT_PROJECT_DIR}" ]; then DIR="$AUGMENT_PROJECT_DIR"
@@ -2412,7 +2445,7 @@ block_unchecked() {
   if declare -F emit_report >/dev/null; then
     echo "BLOCKED. Nothing was checked, and APP_STORE_GUARD_BLOCK_UNCHECKED=1 is set."; emit_report 2
   else cursor_reply 2; fi
-  echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; exit 2
+  echo "$1 Blocked because APP_STORE_GUARD_BLOCK_UNCHECKED=1." >&2; deny_exit 2
 }
 # A private folder holds the file list, its siblings and the report, so no buffer sits at a guessable name in a shared folder.
 # Tried in order. TMPDIR, the macOS per-user folder a bare mktemp uses, then /tmp. A path with a newline or carriage return is never used.
@@ -8653,7 +8686,7 @@ emit_report() {  # $1 is the exit code about to be returned
   cursor_reply "$1"
 }
 # A hook timeout sends TERM. Flush what was buffered to stderr so the partial report is not lost.
-trap 'emit_report 2; exit 143' INT TERM HUP
+trap 'emit_report 2; deny_exit 143' INT TERM HUP
 if [ -n "$STDIN_JSON" ]; then
   # The report sits in the private folder too. With no buffer it goes straight to stdout.
   REPORT=""; [ -n "$ASCG_DIR" ] && REPORT="$ASCG_DIR/ascg-report.out"
@@ -9095,7 +9128,7 @@ if [ "$CRIT" -gt 0 ]; then
   echo "BLOCKED. $CRIT critical rejection risk(s) above. Fix them, or set APP_STORE_GUARD_OK=1 to override."
   echo "Next. Fix each [CRITICAL] line using its fix. line, then run the same command again."
   [ "${REPORT_DEGRADED:-0}" = "1" ] && echo "BLOCKED. $CRIT critical rejection risk(s). Full report on stdout (no temp file available for buffering)." >&2
-  emit_report 2; exit 2
+  emit_report 2; deny_exit 2
 fi
 # A scan buffer that failed mid-run leaves the result unknown, never CLEAR.
 if [ -n "$SCAN_ERROR" ]; then
