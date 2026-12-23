@@ -412,7 +412,8 @@ SELS
   wrapper_body() {  # every runner and make segment, so a later web build never masks an earlier submit
     local sg
     runner_body "$CMD_MATCH"
-    printf '%s\n' "$CMD_MATCH" | tr ';&|$()`' '\n\n\n\n\n\n\n' | while IFS= read -r sg; do
+    printf '%s\n' "$CMD_MATCH" | tr ';&|$()`' '\n\n\n\n\n\n\n' \
+      | grep -E 'npm|bun|yarn|turbo|lerna|nx|make' | awk '!seen[$0]++' | while IFS= read -r sg; do   # only a runner has a body
       [ -n "$sg" ] && runner_body "$sg"
     done
   }
@@ -451,6 +452,9 @@ fi
 # See docs/CROSS-PLATFORM-FRAMEWORKS.md: an Android-only command beats a committed ios/
 # folder for the Apple-only checks below (standalone mode has no CMD, unaffected).
 CMD_TARGET_ANDROID_ONLY=0
+# Each distinct segment below costs a few processes. Past this many the Apple checks simply stay on, so a very long
+# command cannot run into the hook timeout, which would let the submit through unchecked.
+SEG_MAX=300
 # An Android token must be the gradle task, the platform flag or the build verb itself, never a word inside another argument.
 W_END='([[:space:]]|$)'
 AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/])gradlew?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
@@ -462,7 +466,11 @@ if [ -n "$CMD" ]; then
   # Beside an Android submit only a known harmless command keeps it Android only. Anything else may upload to Apple.
   SAFE_SEG_RE='^(cd|pushd|popd|echo|printf|export|unset|set|true|false|:|test|sleep|ls|pwd|mkdir|rm|cp|mv|cat|touch|tee|grep|head|tail|wc|date|clear)$'
   SUBST=0; printf '%s' "$CMD" | grep_q -E '\$\(|`|<\(|>\(|=\(' && SUBST=1
+  SEG_N=0
   while IFS= read -r SEG; do
+    # One segment that is not Android beside a submit already settles it.
+    [ "$SEG_ALL_AND" -eq 0 ] && [ "$SEG_SUBMITS" -gt 0 ] && break
+    SEG_N=$((SEG_N+1)); [ "$SEG_N" -le "$SEG_MAX" ] || { SEG_SUBMITS=1; SEG_ALL_AND=0; break; }
     W1="$(printf '%s' "$SEG" | awk '{ sub(/^[ \t({!]+/, ""); while (match($0, /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/)) $0 = substr($0, RLENGTH + 1); print $1 }')"
     [ -n "$W1" ] || continue
     if ! submits "$SEG"; then
@@ -473,7 +481,7 @@ if [ -n "$CMD" ]; then
     SEGN="$(fl_norm "$SEG")"
     { printf '%s' "$SEGN" | grep_q -iE "$AND_TARGET_RE" && ! printf '%s' "$SEGN" | grep_q -iE "$IOS_TARGET_RE"; } || SEG_ALL_AND=0
   done <<SEGS
-$(printf '%s\n' "$CMD_MATCH" | tr ';&|' '\n\n\n')
+$(printf '%s' "$CMD" | grep_q -iE "$IOS_TARGET_RE" || printf '%s\n' "$CMD_MATCH" | tr ';&|' '\n\n\n' | awk 'NF && !seen[$0]++')
 SEGS
   if printf '%s' "$CMD" | grep_q -iE "$IOS_TARGET_RE"; then
     :   # an Apple word anywhere in the command keeps the Apple checks, as on main
@@ -494,8 +502,9 @@ SEGS
           k=k substr($0, i+1, j-i-1); b=b " "; i=j+1; continue }
         if (c == ";" || c == "&" || c == "|" || c == "(" || c == ")") { print k sep b; k=""; b=""; i++; continue }
         k=k c; b=b c; i++ }
-      print k sep b }')"
+      print k sep b }' | awk '!seen[$0]++')"
     NQ_SUB=0; NQ_AND=1; NQ_WRAP=0; NQ_WRAP_AND=1
+    [ "$(printf '%s\n' "$CMD_PAIRS" | wc -l)" -le "$SEG_MAX" ] || { CMD_PAIRS=""; NQ_AND=0; NQ_WRAP_AND=0; }
     while IFS="$NQ_SEP" read -r NQK NQB; do
       NQW="$(printf '%s' "$NQK" | awk '{ sub(/^[ \t({!]+/, ""); while (match($0, /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/)) $0 = substr($0, RLENGTH + 1); print $1 }')"
       [ -n "$NQW" ] || continue
@@ -1690,10 +1699,34 @@ ICPY
 
 # Where a purpose string can live. Info.plist and its strings, build settings, XcodeGen, Expo config.
 CONFIG_FILES_RE='(\.plist|\.pbxproj|\.xcconfig|\.ya?ml|/project\.json|/config\.xml|/Project\.swift|/Tuist/.*\.swift|\.csproj|/app\.json|/app\.config\.[cm]?[jt]s)$'
-config_has() {  # 0 if regex found in a config file, never in Swift or Kotlin source or a comment there
+# 0 if a config file holds a purpose string that shows the user something. A key in a comment or set to "" does not.
+# Any other spelling counts, and never Swift or Kotlin source. $1 must match within one key name.
+IFS= read -r -d '' PURPOSE_AWK <<'PURPOSE' || :
+function done_file(   a, b, o) {
+  if (t == "") return
+  o=""
+  while ((a=index(t, "<!--")) > 0) { o=o substr(t, 1, a-1); t=substr(t, a+4); b=index(t, "-->"); if (!b) { t=""; break }; t=substr(t, b+3) }
+  t=o t; gsub(X, "", t); gsub(E, "", t); if (t ~ re) hit=1
+  t="" }
+# A quote right after the empty pair means the value was not empty, as in """ or a doubled '' in a YAML string.
+BEGIN { re=ENVIRON["ASCG_RE"]; X="<key>[ \t\n]*(" re ")[ \t\n]*</key>[ \t\n]*(<string>[ \t\n]*</string>|<string[ \t\n]*/>)"
+  E="(" re ")[\"\047]?[ \t]*[:=][ \t]*(\"[ \t]*\"|\047[ \t]*\047)[ \t]*([^\"\047 \t]|$)" }
+FNR == 1 { done_file() }
+{ l=$0; sub(/\r$/, "", l) }
+# Only XML spans lines. Joining a large project.pbxproj would take minutes in macOS awk.
+FILENAME ~ /[.](plist|xml|csproj)$/ { t=t l "\n"; next }
+FILENAME ~ /[.]ya?ml$/ && l ~ /^[ \t]*#/ { next }
+FILENAME ~ /[.](xcconfig|swift|[cm]?[jt]s)$/ && l ~ /^[ \t]*[\/][\/]/ { next }
+FILENAME ~ /[.]xcconfig$/ && l ~ ("(" re ")[^=]*=[ \t]*$") { next }
+l ~ re { gsub(E, "", l); if (l ~ re) hit=1 }
+END { done_file(); if (hit) print "yes" }
+PURPOSE
+purpose_has() {
   [ -s "$FILELIST" ] || return 1
   local out
-  out="$(grep -E "$CONFIG_FILES_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | head -1)"
+  # Only the files that name the key are read whole. The test is on the output, since xargs may run several batches.
+  out="$(grep -E "$CONFIG_FILES_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | sed 's|^[^/]|./&|' | tr '\n' '\0' \
+    | ASCG_RE="$1" LC_ALL=C xargs -0 bash -c '[ "$#" -eq 0 ] || exec awk "$0" "$@"' "$PURPOSE_AWK" 2>/dev/null)"
   [ -n "$out" ]
 }
 
@@ -1753,12 +1786,27 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
   grep_has "$1"
 }
 
-# The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's.
+# The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's,
+# and one in a test folder belongs to the test bundle.
 own_privacy_manifest() {
-  find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
+  local m t rest
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    rest="${m#"$DIR"}"
+    case "$rest" in *Tests/*) ;; *) return 0 ;; esac
+    # DrivingTests can be an app. It is one when it holds source of its own and none of that is test code.
+    t="$DIR${rest%Tests/*}Tests"
+    # The output is tested, not the pipe, because a reader that stops early fails the pipe.
+    [ -n "$(find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | head -n 1)" ] || continue
+    [ -n "$(find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
+      | xargs -0 grep -lE 'import +(XCTest|Testing|Quick|Nimble)|<XCTest/' /dev/null 2>/dev/null)" ] || return 0
+  done <<MANIFESTS
+$(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
-    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
-    | grep . >/dev/null
+    -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
+    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null)
+MANIFESTS
+  return 1
 }
 
 # True only if a STRING LITERAL containing the regex appears in RELEASE-reachable source. For
@@ -2658,9 +2706,9 @@ set_output_prune() {  # rebuilt whenever DIR changes. The scanned folder itself 
   local e
   DIR_NAME="$(cd "$DIR" 2>/dev/null && pwd -P)"; DIR_NAME="${DIR_NAME##*/}"
   e="$(printf '%s' "${DIR%/}" | sed 's/[][*?\\]/\\&/g')"
-  OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \) \) \
+  OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .toolchains -o -name .fvm -o -name .next -o \( -name dist-dev -not -path '*/src/dist-dev' \) \) \
     -not -path "$e" -not -path "$e/" \))
-  [ "$DIR_NAME" = src ] && OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .next \
+  [ "$DIR_NAME" = src ] && OUTPUT_PRUNE=(-o \( \( -name grafana-data -o -name graphify-out -o -name .superpowers -o -name .toolchains -o -name .fvm -o -name .next \
     -o \( -name dist-dev -not -path '*/src/dist-dev' -not -path "$e/dist-dev" \) \) -not -path "$e" -not -path "$e/" \))
   return 0
 }
@@ -2670,7 +2718,7 @@ output_path() {  # 0 if any folder in a path from find is a pruned build or cach
   prev="$DIR_NAME"
   while [ -n "$rest" ]; do
     rest="${rest#/}"; part="${rest%%/*}"; [ "$part" = "$rest" ] && rest="" || rest="${rest#*/}"
-    case "$part" in grafana-data|graphify-out|.superpowers|.next) return 0 ;; dist-dev) [ "$prev" = src ] || return 0 ;; esac
+    case "$part" in grafana-data|graphify-out|.superpowers|.toolchains|.fvm|.next) return 0 ;; dist-dev) [ "$prev" = src ] || return 0 ;; esac
     prev="$part"
   done
   return 1
@@ -4784,6 +4832,47 @@ while IFS= read -r g; do
 done < <(find_app 6 -name 'build.gradle.kts' -o -name 'build.gradle' -o -name 'libs.versions.toml')
 }
 
+# Writes the paths on stdin to the file list and proves that every one arrived. A full disk can keep an empty or cut
+# list, which would end CLEAR with nothing read.
+list_write() {
+  local n
+  n="$(ASCG_L="$FILELIST" LC_ALL=C awk 'BEGIN { f=ENVIRON["ASCG_L"]; printf "" > f } { print > f } END { if (close(f) != 0) exit 1; print NR }' 2>/dev/null)" || n=""
+  [ -n "$n" ] && [ "$n" = "$(wc -l < "$FILELIST" 2>/dev/null | tr -d '[:space:]')" ]
+}
+# Folders never read as source and the file types that are, for the walk below.
+SRC_PRUNE=(-name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \)
+  -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage
+  -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests
+  -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache)
+SRC_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java'
+  -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts'
+  -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx'
+  -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
+  -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
+  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml')
+# find never follows a link, so code an app compiles through a linked folder outside the project is not read. The report
+# says so. Reading it was tried and mixed in other apps, their settings and their packages.
+linked_note() {
+  local l t n=0 names="" ROOT_REAL
+  ROOT_REAL="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
+  while IFS= read -r l; do
+    [ -n "$l" ] && [ -d "$l" ] || continue
+    case "${l##*/}" in node_modules|Pods|build|dist|DerivedData|vendor|Carthage|*Tests|test|tests|.*) continue ;; esac
+    output_path "$l" && continue
+    t="$(cd "$l" 2>/dev/null && pwd -P)" || continue
+    case "$t/" in "$ROOT_REAL"/*|*/node_modules/*|*/.pub-cache/*) continue ;; esac
+    case "$ROOT_REAL/" in "${t%/}"/*) continue ;; esac
+    linked_app_dir "$l" && continue
+    [ -n "$(find -H "$l" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" \) -prune \) -o -type f \( -name '*.swift' -o -name '*.m' -o -name '*.kt' -o -name '*.java' -o -name '*.dart' \
+      -o -name '*.[jt]s' -o -name '*.[jt]sx' -o -name '*.cs' \) -print 2>/dev/null | head -n 1)" ] || continue
+    n=$((n+1)); names="$names${names:+, }${l#"${DIR%/}"/}"
+    [ "$n" -lt 5 ] || { names="$names and maybe more"; break; }
+  done <<LINKS
+$(find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name Pods -o -name build -o -name DerivedData -o -name vendor -o -name Carthage \
+  -o -name '*Tests' -o -name ephemeral -o -name '.?*' "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -type l -print 2>/dev/null)
+LINKS
+  [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Check them by hand, or scan them inside a copy of the project."
+}
 scan_tree() {
   set_output_prune   # every pass, including the pooled one, prunes relative to its own root
 
@@ -4793,22 +4882,10 @@ scan_tree() {
 # scanned as empty, and it still walked every excluded tree. Test code, Python virtualenvs, and
 # bundled web output (dist) never ship in the binary, and a virtualenv's vendored JSON otherwise
 # reads as app source. .xcprivacy is scanned because NSPrivacyCollectedDataTypes lives there.
-find "$DIR" -mindepth 1 \
-  \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \) \
-    -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage \
-    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
-    -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
-    "${OUTPUT_PRUNE[@]}" \
-    ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-  -o -type f \( \
-  -name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' \
-  -o -name '*.xml' -o -name '*.plist' -o -name '*.gradle' -o -name '*.kts' \
-  -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx' \
-  -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml' \
-  -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy' \
-  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' \
-  \) -print 2>/dev/null \
-  > "$FILELIST" || : 2>/dev/null >> "$FILELIST" || SCAN_ERROR="the file list could not be written to $FILELIST"
+{ find "$DIR" -mindepth 1 \
+    \( -type d \( "${SRC_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
+    -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null || :; } | list_write || SCAN_ERROR="the file list could not be written to $FILELIST"
+[ "$POOL_PASS" -eq 1 ] || linked_note
 # JS and TS test files (*.test.ts, *.spec.tsx) sit next to the code they test and never ship, unless
 # app code or a web page names one (an import, a require, a <script src>). Then every test file stays.
 JS_TEST_RE='[.](test|spec)[.][jt]sx?$'
@@ -4825,9 +4902,9 @@ grep '/package[.]json$' "$FILELIST" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -
 # Test files stay in the source list, so they still count as evidence the way they always did.
 # Only the release-string checks (staging host, placeholder text) read SHIPLIST, which leaves them out.
 # Lockfiles never ship either. A registry or funding URL there is dependency metadata, not a release string (#2431).
-# CI config, end-to-end flows and npm scripts never ship either, imported or not (issue #2397).
+# CI and editor config, end-to-end flows and npm scripts never ship either, imported or not (issue #2397).
 # Matched below the project root, so a project that itself sits in a folder named e2e is still read.
-NOSHIP_RE='(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines)[.]ya?ml$'
+NOSHIP_RE='^ci/|(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|[.]vscode|[.]idea|[.]fleet|[.]zed|[.]devcontainer|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines)[.]ya?ml$'
 # package.json ships only when code imports or requires it. Any path naming package.json counts, an
 # extensionless one through a relative or alias path. Vue, Svelte, Astro and .mjs files are not in the source list, so they are found here too.
 { grep -v '/package[.]json$' "$FILELIST" 2>/dev/null | grep -Ev "$LOCK_RE"
@@ -4844,6 +4921,8 @@ if awk -v root="${DIR%/}/" -v n="$NOSHIP_RE" -v t="$SHIP_TEST_RE" -v k="$ROUTE_K
   SHIPLIST="$FILELIST.ship"
 fi
 build_blob
+# Later checks read here-documents, which need the same disk, so a buffer that was cut short leaves the result unknown.
+[ "$BLOB_OK" -eq 1 ] || SCAN_ERROR="${SCAN_ERROR:-the scan buffer could not be written in full, so the disk may be full}"
 CODE_STATE=""
 
 # ----- platform detection -----
@@ -4965,7 +5044,9 @@ fi
 if grep_has 'iOS bug|apple bug|broken on iOS'; then
   finding medium "APPLE-2.3-NEGATIVE-APPLE-SENTIMENT" "Negative Apple or iOS bug reference in copy" "Remove negative references to Apple and iOS bugs (fastlane precheck negative_apple_sentiment)." src 'iOS bug|apple bug|broken on iOS'
 fi
-if grep_has 'loot ?box|gacha|mystery box|random reward'; then
+# The odds rule covers rewards a user can pay for, so the word alone in an app that sells nothing is no finding.
+if grep_has 'loot ?box|gacha|mystery box|random reward' \
+  && grep_has "$XPLAT_IAP|StoreKit|SKPayment|SKProduct|BillingClient|billingclient|vending[.]BILLING|[Pp]urchas|[Cc]heckout|[Pp]ayment|[Ss]tripe|[Pp]ay[Pp]al|[Rr]evenue[Cc]at|[Cc]urrency|[Cc]oins|[Gg]ems|[Cc]redits|[Tt]okens|[Pp]rice|[Bb]uy|[Cc]oin|[Dd]iamond|[Ww]allet|[Pp]aywall|[Ss]ubscri|[Aa]dapty|[Ss]uperwall|[Qq]onversion"; then
   finding high "BOTH-LOOTBOX-ODDS" "Random reward mechanic present" "Disclose the odds for every random reward before purchase (Apple 3.1.1, Google gambling)." src 'loot ?box|gacha|mystery box|random reward'
 fi
 
@@ -5071,16 +5152,16 @@ if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
     fi
   fi
   if code_has 'AVCaptureDevice|UIImagePickerController'; then
-    config_has 'NSCameraUsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason." src 'AVCaptureDevice|UIImagePickerController'
+    purpose_has 'NSCameraUsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Camera used without NSCameraUsageDescription" "Add NSCameraUsageDescription with a specific reason." src 'AVCaptureDevice|UIImagePickerController'
   fi
   if code_has 'CLLocationManager'; then
-    config_has 'NSLocation.*UsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location used without a location usage description" "Add the matching NSLocation usage description with a specific reason." src 'CLLocationManager'
+    purpose_has 'NSLocation[A-Za-z]*UsageDescription' || finding critical "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Location used without a location usage description" "Add the matching NSLocation usage description with a specific reason." src 'CLLocationManager'
   fi
   if code_has 'PHPhotoLibrary'; then
-    config_has 'NSPhotoLibrary.*UsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Photos used without a photo library usage description" "Add NSPhotoLibraryUsageDescription with a specific reason." src 'PHPhotoLibrary'
+    purpose_has 'NSPhotoLibrary[A-Za-z]*UsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Photos used without a photo library usage description" "Add NSPhotoLibraryUsageDescription with a specific reason." src 'PHPhotoLibrary'
   fi
   if code_has 'CNContactStore'; then
-    config_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
+    purpose_has 'NSContactsUsageDescription' || finding high "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION" "Contacts used without NSContactsUsageDescription" "Add NSContactsUsageDescription with a specific reason." src 'CNContactStore'
   fi
 # GoogleSignin login calls, read by the trusted @babel/parser (#2378). Prints file and 1 or 0, or file and ?
 # when it cannot parse. It only adds the Google trigger and never reads Sign in with Apple.
@@ -5872,7 +5953,7 @@ I13PY
   # tracking SDK that is not present.
   if grep_has 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'; then
     ATT_MISS=""
-    config_has 'NSUserTrackingUsageDescription|userTrackingPermission' || ATT_MISS="NSUserTrackingUsageDescription in Info.plist or the build settings"
+    purpose_has 'NSUserTrackingUsageDescription|userTrackingPermission' || ATT_MISS="NSUserTrackingUsageDescription in Info.plist or the build settings"
     impl_has 'requestTrackingAuthorization|requestTrackingPermission' || ATT_MISS="${ATT_MISS:+$ATT_MISS and }the ATTrackingManager.requestTrackingAuthorization call"
     [ -z "$ATT_MISS" ] || finding high "APPLE-5.1.2-MISSING-ATT" "Tracking SDK without App Tracking Transparency, missing $ATT_MISS" "Call the ATT prompt and add NSUserTrackingUsageDescription, both are required (Apple 5.1.2)." src 'AppsFlyerLib|import AppsFlyer|AdjustConfig|AdjustEvent|import Adjust[^A-Za-z]|BranchEvent|BranchUniversalObject|import Branch[^A-Za-z]|FBSDKCoreKit|FBSDKLogin|ASIdentifierManager|advertisingIdentifier'
   fi
@@ -8858,7 +8939,9 @@ ABIPY
       finding high "ANDROID-ADVERTISING-ID" "Google Play Advertising ID usage without disclosure or opt-out" "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy." at "$ADID_AT"
     fi
   fi
-  if grep_has 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'; then
+  # checkSelfPermission alone reads a state and asks the user nothing. It counts beside any call that does ask.
+  if grep_has 'requestPermissions|shouldShowRequestPermissionRationale' \
+    || { grep_has 'checkSelfPermission' && grep_has 'RequestPermission|RequestMultiplePermissions|[Pp]ermissionState|launchPermissionRequest|PermissionsAndroid|EasyPermissions|PermissionX|Dexter|RxPermissions|rxpermissions|TedPermission|tedpermission|permission_handler|[Rr]equest[A-Za-z]*Permission'; }; then
     if ! grep_has 'permission explanation|showPermissionRationale|explainPermission'; then
       finding high "ANDROID-RUNTIME-PERMISSIONS" "Sensitive runtime permissions requested without validation" "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully." src 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'
     fi

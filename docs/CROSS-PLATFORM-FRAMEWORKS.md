@@ -148,7 +148,7 @@ These are limits, not bugs waiting for a fix. Plan around them.
   guard does not yet check.
 - **The PrivacyInfo.xcprivacy check reads the app's own manifest only.**
   A manifest under `Pods`, `Carthage`, `node_modules`, SwiftPM `.build` or
-  checkouts, `SourcePackages` or Flutter `.symlinks` does not count. A managed
+  checkouts, `SourcePackages`, Flutter `.symlinks` or a tests folder does not count. A managed
   Expo app passes with `expo.ios.privacyManifests` in its app config, since EAS
   generates the native project at build time.
 - **Expo Continuous Native Generation (CNG) is modeled for config only.** A
