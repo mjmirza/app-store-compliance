@@ -13179,8 +13179,11 @@ rm -rf "$D"
 D="$(gg_ios)"; printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; gg_t "the app's own privacy manifest counts" silent APPLE-PRIVACY-MANIFEST-MISSING
 mkdir -p "$D/DrivingTests"; mv "$D/App/PrivacyInfo.xcprivacy" "$D/DrivingTests/"
 gg_t "a tests folder with a manifest and no source does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
-printf '@main struct A: App {}\n' > "$D/DrivingTests/Main.swift"; gg_t "an app folder that is only named like tests keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
-printf 'import XCTest\n' > "$D/DrivingTests/T.swift"; gg_t "a privacy manifest only in the tests folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
+printf '@main struct A: App {}\n' > "$D/DrivingTests/Main.swift"; mkdir -p "$D/DrivingTests/UnitTests"; printf 'import XCTest\n' > "$D/DrivingTests/UnitTests/T.swift"
+gg_t "an app folder that is only named like tests keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
+for i in 'Quick' 'XCTest' 'Testing'; do
+  printf 'import %s\n' "$i" > "$D/DrivingTests/T.swift"; gg_t "a manifest in a test bundle that uses $i does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
+done
 rm -rf "$D"
 # Purpose strings. A comment or an empty value does not count, in each format one can live in.
 CAM='let s = AVCaptureDevice.default(for: .video)\n'
@@ -13209,6 +13212,7 @@ gg_cfg "an empty YAML value" fires project.yml '  NSCameraUsageDescription: ""\n
 gg_cfg "a YAML value" silent project.yml '  NSCameraUsageDescription: Scan receipts\n'
 gg_cfg "a YAML value that starts with a doubled quote" silent project.yml "  NSCameraUsageDescription: '''Scan'' needs the camera'\n"
 gg_cfg "a Swift multiline value" silent Project.swift 'let p = ["NSCameraUsageDescription": """\n  Scan receipts\n  """]\n'
+gg_cfg "an empty value in an old text plist" fires App/Old.plist '{ NSCameraUsageDescription = ""; }'
 gg_cfg "an empty JSON value" fires app.json '{"expo":{"ios":{"infoPlist":{"NSCameraUsageDescription": ""}}}}\n'
 gg_cfg "a build setting after an unclosed comment in a script" silent App.xcodeproj/project.pbxproj 'shellScript = "echo <!-- x";\nINFOPLIST_KEY_NSCameraUsageDescription = "Scan";\n'
 awk 'BEGIN { for (i=0; i<60000; i++) print "    AAAA" i " = {isa = PBXBuildFile; fileRef = BBBB; name = F.swift; settings = X; };"; print "INFOPLIST_KEY_NSCameraUsageDescription = \"Scan\";" }' > "$D/App.xcodeproj/project.pbxproj"
@@ -13217,32 +13221,17 @@ T0=$SECONDS; gg_t "purpose string, a project file of several MB" silent MISSING-
 printf 'X=1;\n' > "$D/App.xcodeproj/project.pbxproj"
 mkdir -p "$D/A B"; gg_cfg "a path with a space" silent "A B/Info.plist" '<plist><dict><key>NSCameraUsageDescription</key><string>Scan</string></dict></plist>'
 rm -rf "$D"
-# Source behind a link out of the project is read, and nothing else a link can point at.
-D="$(gg_ios)"; X="$(mktemp -d)"; mkdir "$X/Shared"; printf 'let u = "http://localhost:3000"\n' > "$X/Shared/A.swift"
-gg_t "control, no link" silent STAGING-BACKEND
-ln -s "$X/Shared" "$D/App/Shared"; gg_t "source behind a linked folder is read" fires STAGING-BACKEND; rm "$D/App/Shared"
-ln -s "$X/Shared/A.swift" "$D/App/B.swift"; gg_t "a linked source file is read" fires STAGING-BACKEND; rm "$D/App/B.swift"
-for n in vendor node_modules AppTests .cache; do ln -s "$X/Shared" "$D/$n"; gg_t "a folder linked as $n stays unread" silent STAGING-BACKEND; rm "$D/$n"; done
-mkdir -p "$X/node_modules/p"; cp "$X/Shared/A.swift" "$X/node_modules/p/"; ln -s "$X/node_modules/p" "$D/App/p"; gg_t "a link into a package cache stays unread" silent STAGING-BACKEND; rm "$D/App/p"
-printf 'let x = UserDefaults.standard\n' > "$X/Shared/A.swift"; rm "$D/App/PrivacyInfo.xcprivacy"; ln -s "$X/Shared" "$D/App/Shared"
-gg_t "linked source without a manifest" fires APPLE-PRIVACY-MANIFEST-MISSING
-for n in .build/checkouts/Sdk SourcePackages/Sdk .hidden; do
-  mkdir -p "$X/Shared/$n"; printf '%s' "$PLIST_EMPTY" > "$X/Shared/$n/PrivacyInfo.xcprivacy"
-  gg_t "a package manifest in $n behind a link does not count" fires APPLE-PRIVACY-MANIFEST-MISSING; rm -rf "$X/Shared/$n"
-done
-mkdir -p "$D/.claude/skills" "$X/Other"; ln -s "$X/Other" "$D/.claude/skills/m"; printf '%s' "$PLIST_EMPTY" > "$X/Other/PrivacyInfo.xcprivacy"
-gg_t "a manifest linked under a hidden folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
-printf '%s' "$PLIST_EMPTY" > "$X/Shared/PrivacyInfo.xcprivacy"; gg_t "a manifest in the linked folder counts" silent APPLE-PRIVACY-MANIFEST-MISSING
-# Another app or an example behind the link neither lends its purpose string nor adds its own findings.
-printf 'let d = AVCaptureDevice.default(for: .video)\n' > "$X/Other/Cam.swift"; gg_t "code linked under a hidden folder stays unread" silent MISSING-USAGE-DESCRIPTION
-mkdir -p "$X/Shared/other/App.xcodeproj" "$X/Shared/Example"; cp "$X/Other/Cam.swift" "$X/Shared/other/"
-gg_t "another app inside a linked folder stays unread" silent MISSING-USAGE-DESCRIPTION
-cp "$X/Other/Cam.swift" "$D/App/Cam.swift"; printf '<plist><dict><key>NSCameraUsageDescription</key><string>Scan</string></dict></plist>' > "$X/Shared/Example/Info.plist"
-gg_t "a plist behind a linked folder is not the app's" fires MISSING-USAGE-DESCRIPTION
-rm "$D/App/Info.plist"; ln -s "$X/Shared/Example/Info.plist" "$D/App/Info.plist"; gg_t "an Info.plist that is itself a link counts" silent MISSING-USAGE-DESCRIPTION
-rm -rf "$D" "$X"
-D="$(gg_ios)"; X="$(mktemp -d)"; i=0; while [ "$i" -lt 230 ]; do mkdir "$X/s$i"; printf 'let a = 1\n' > "$X/s$i/A.swift"; ln -s "$X/s$i" "$D/App/s$i"; i=$((i+1)); done
-gg_t "more than 200 links are named in the report" fires 'More than 200 links'
+# Source behind a link out of the project is not read, and the report names it. It neither adds nor hides a finding.
+D="$(gg_ios)"; X="$(mktemp -d)"; mkdir "$X/Shared" "$X/Empty"
+printf 'let u = "http://localhost:3000"\nlet d = AVCaptureDevice.default(for: .video)\n' > "$X/Shared/A.swift"
+gg_t "no link, no note" silent '^Linked source'
+ln -s "$X/Shared" "$D/App/Shared"; gg_t "a linked source folder is named in the report" fires '^Linked source.*App/Shared'
+gg_t "a linked source folder adds no backend finding" silent STAGING-BACKEND
+gg_t "a linked source folder adds no camera finding" silent MISSING-USAGE-DESCRIPTION
+printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; mv "$D/App/PrivacyInfo.xcprivacy" "$X/Shared/"
+gg_t "a manifest behind a link does not stand in for the app's own" fires APPLE-PRIVACY-MANIFEST-MISSING
+rm "$D/App/Shared"; mkdir "$D/.claude"; ln -s "$X/Shared" "$D/.claude/s"; ln -s "$X/Shared" "$D/vendor"; ln -s "$X/Empty" "$D/Assets"; ln -s "$D/App" "$D/Same"
+gg_t "links to packages, hidden folders, assets or back into the project are not named" silent '^Linked source'
 rm -rf "$D" "$X"
 # Editor and CI folders and SDK copies never ship. The same line in app code still fires.
 for p in .vscode/launch.json .idea/run.json ci/run.js .devcontainer/devcontainer.json .toolchains/flutter/lib/a.swift .fvm/flutter_sdk/a.swift; do

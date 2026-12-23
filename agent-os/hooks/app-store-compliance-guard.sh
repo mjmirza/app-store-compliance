@@ -1706,7 +1706,7 @@ function done_file(   a, b, o) {
   if (t == "") return
   o=""
   while ((a=index(t, "<!--")) > 0) { o=o substr(t, 1, a-1); t=substr(t, a+4); b=index(t, "-->"); if (!b) { t=""; break }; t=substr(t, b+3) }
-  t=o t; gsub(X, "", t); if (t ~ re) hit=1
+  t=o t; gsub(X, "", t); gsub(E, "", t); if (t ~ re) hit=1
   t="" }
 # A quote right after the empty pair means the value was not empty, as in """ or a doubled '' in a YAML string.
 BEGIN { re=ENVIRON["ASCG_RE"]; X="<key>[ \t\n]*(" re ")[ \t\n]*</key>[ \t\n]*(<string>[ \t\n]*</string>|<string[ \t\n]*/>)"
@@ -1789,17 +1789,16 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
 # The app's own privacy manifest. A copy under Pods, Carthage, node_modules, SwiftPM or Flutter symlinks is the SDK's,
 # and one in a test folder belongs to the test bundle.
 own_privacy_manifest() {
-  [ "${LINKED_MANIFEST:-0}" = 1 ] && return 0   # it came with a linked source folder, see linked_sources
   local m t rest
   while IFS= read -r m; do
     [ -n "$m" ] || continue
     rest="${m#"$DIR"}"
     case "$rest" in *Tests/*) ;; *) return 0 ;; esac
-    # DrivingTests can be an app. It is one when it holds source and none of that source is test code.
-    t="${rest%%Tests/*}Tests"
-    find "$DIR$t" -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | grep . >/dev/null || continue
-    find "$DIR$t" -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
-      | xargs -0 grep -lE 'XCTest|import Testing' /dev/null 2>/dev/null | grep . >/dev/null || return 0
+    # DrivingTests can be an app. It is one when it holds source of its own and none of that is test code.
+    t="$DIR${rest%Tests/*}Tests"
+    find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | grep . >/dev/null || continue
+    find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
+      | xargs -0 grep -lE 'XCTest|import (Testing|Quick|Nimble)' /dev/null 2>/dev/null | grep . >/dev/null || return 0
   done <<MANIFESTS
 $(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
@@ -4839,7 +4838,7 @@ list_write() {
   n="$(ASCG_L="$FILELIST" LC_ALL=C awk 'BEGIN { f=ENVIRON["ASCG_L"]; printf "" > f } { print > f } END { if (close(f) != 0) exit 1; print NR }' 2>/dev/null)" || n=""
   [ -n "$n" ] && [ "$n" = "$(wc -l < "$FILELIST" 2>/dev/null | tr -d '[:space:]')" ]
 }
-# The one list of folders never read as source and of file types that are, for the walk below and linked_sources.
+# Folders never read as source and the file types that are, for the walk below.
 SRC_PRUNE=(-name node_modules -o -name Pods -o -name .git -o -name build -o \( -name dist -not -path '*/src/dist' \)
   -o -name DerivedData -o -name vendor -o -name .dart_tool -o -name Carthage
   -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests
@@ -4850,59 +4849,28 @@ SRC_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -nam
   -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
   -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
   -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml')
-# Through a linked folder only code and its manifest are read. A plist or build setting there is another target's.
-LINK_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' -o -name '*.js' -o -name '*.jsx'
-  -o -name '*.ts' -o -name '*.tsx' -o -name '*.dart' -o -name '*.cs' -o -name '*.rs' -o -name '*.xcprivacy')
-LINK_PRUNE=(-o -name checkouts -o -name SourcePackages -o -name ephemeral -o -name '.?*')
-# find never follows a link, so source an app compiles through a link out of the project was not read. One level only.
-# Links back into the project, to a parent, a linked app (scanned on its own) or a package cache are left alone.
-linked_sources() {
-  local l t r home out n d skip links=0 ROOT_REAL
-  LINKED_MANIFEST=0
+# find never follows a link, so code an app compiles through a linked folder outside the project is not read. The report
+# says so. Reading it was tried and mixed in other apps, their settings and their packages.
+linked_note() {
+  local l t n=0 names="" ROOT_REAL
   ROOT_REAL="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
-  home="$(cd "${HOME:-/}" 2>/dev/null && pwd -P)"
   while IFS= read -r l; do
-    [ -n "$l" ] || continue
-    r="${l##*/}"
-    if [ ! -d "$l" ]; then
-      case "$r" in *.swift|*.m|*.h|*.kt|*.java|*.xml|*.plist|*.gradle|*.kts|*.json|*.js|*.jsx|*.ts|*.tsx|*.dart|*.xcconfig|*.yaml|*.yml|*.pbxproj|*.entitlements|*.html|*.xcprivacy|*.cs|*.rs|*.csproj|*.xaml|*.toml) ;; *) continue ;; esac
-    fi
-    case "$r" in node_modules|Pods|build|dist|DerivedData|vendor|Carthage|*Tests|androidTest|__tests__|test|tests|integration_test|venv|site-packages|bazel-*|.*) continue ;; esac
+    [ -n "$l" ] && [ -d "$l" ] || continue
+    case "${l##*/}" in node_modules|Pods|build|dist|DerivedData|vendor|Carthage|*Tests|test|tests|.*) continue ;; esac
     output_path "$l" && continue
-    if [ -d "$l" ]; then t="$(cd "$l" 2>/dev/null && pwd -P)" || continue
-    elif [ -f "$l" ]; then
-      t="$(readlink "$l" 2>/dev/null)" || continue
-      case "$t" in /*) ;; *) t="${l%/*}/$t" ;; esac
-      t="$(cd "${t%/*}/" 2>/dev/null && pwd -P)/${t##*/}"
-    else continue; fi
-    case "$t/" in "$ROOT_REAL"/*|*/node_modules/*|*/.pub-cache/*|*/DerivedData/*|*/Pods/*|*/.gradle/*|*/.fvm/*|*/Caches/*|/nix/store/*) continue ;; esac
+    t="$(cd "$l" 2>/dev/null && pwd -P)" || continue
+    case "$t/" in "$ROOT_REAL"/*|*/node_modules/*|*/.pub-cache/*) continue ;; esac
     case "$ROOT_REAL/" in "${t%/}"/*) continue ;; esac
-    [ "$t" = "$home" ] && continue
-    links=$((links+1))
-    if [ "$links" -gt 200 ]; then echo "Linked source. More than 200 links leave the project, so the rest were not read, from ${l#"${DIR%/}"/} on."; break; fi
-    if [ -f "$l" ]; then out="$l"
-    else
-      linked_app_dir "$l" && continue
-      # Another app further down (an example, a sibling in a packages folder) is not this app's source.
-      skip="$(find -H "$l" -mindepth 2 -maxdepth 8 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" \) -prune \) \
-        -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'settings.gradle*' -o -name 'build.gradle*' -o -name app.json -o -name 'app.config.*' \
-        -o -name 'capacitor.config.*' -o -name pubspec.yaml -o -name ProjectVersion.txt \) -print 2>/dev/null | sed 's|/[^/]*$||; s|/ProjectSettings$||' | sort -u \
-        | while IFS= read -r d; do dir_has_app_marker "$d" && printf '%s/\n' "$d"; done)"
-      out="$(find -H "$l" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" \) -prune \) \
-        -o -type f \( "${LINK_NAMES[@]}" \) -print 2>/dev/null | ASCG_SKIP="$skip" awk '
-          BEGIN { n=split(ENVIRON["ASCG_SKIP"], k, "\n") } { for (i=1; i<=n; i++) if (k[i] != "" && index($0, k[i]) == 1) next; print }' | head -n 5001)"
-      [ -n "$out" ] || continue
-      n="$(printf '%s\n' "$out" | wc -l | tr -d '[:space:]')"
-      if [ "$n" -gt 5000 ]; then
-        echo "Linked folder. ${l#"${DIR%/}"/} points outside the project at more than 5000 source files, so it was not read. Scan it on its own."; continue
-      fi
-    fi
-    case "$out"$'\n' in */PrivacyInfo.xcprivacy$'\n'*) LINKED_MANIFEST=1 ;; esac
-    printf '%s\n' "$out" >> "$FILELIST" 2>/dev/null || SCAN_ERROR="the file list could not be written to $FILELIST"
+    linked_app_dir "$l" && continue
+    find -H "$l" -maxdepth 4 -type f \( -name '*.swift' -o -name '*.m' -o -name '*.kt' -o -name '*.java' -o -name '*.dart' \
+      -o -name '*.[jt]s' -o -name '*.[jt]sx' -o -name '*.cs' \) -print 2>/dev/null | head -n 1 | grep . >/dev/null || continue
+    n=$((n+1)); names="$names${names:+, }${l#"${DIR%/}"/}"
+    [ "$n" -lt 5 ] || { names="$names and maybe more"; break; }
   done <<LINKS
-$(find "$DIR" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" \
-  "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -type l -print 2>/dev/null)
+$(find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name Pods -o -name build -o -name DerivedData -o -name vendor -o -name Carthage \
+  -o -name '*Tests' -o -name ephemeral -o -name '.?*' "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -type l -print 2>/dev/null)
 LINKS
+  [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Scan each one on its own."
 }
 scan_tree() {
   set_output_prune   # every pass, including the pooled one, prunes relative to its own root
@@ -4916,7 +4884,7 @@ scan_tree() {
 { find "$DIR" -mindepth 1 \
     \( -type d \( "${SRC_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
     -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null || :; } | list_write || SCAN_ERROR="the file list could not be written to $FILELIST"
-[ -n "$SCAN_ERROR" ] || linked_sources
+[ "$POOL_PASS" -eq 1 ] || linked_note
 # JS and TS test files (*.test.ts, *.spec.tsx) sit next to the code they test and never ship, unless
 # app code or a web page names one (an import, a require, a <script src>). Then every test file stays.
 JS_TEST_RE='[.](test|spec)[.][jt]sx?$'
