@@ -7671,7 +7671,7 @@ await RevenueCatUI.presentPaywall();")"
 printf 'export * from '"'"'./fake'"'"';\nexport * from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\n' > "$D/src/iap.cts"
 printf 'export const RevenueCatUI = {};\n' > "$D/src/fake.ts"
 printf 'import { CustomerCenter } from '"'"'@revenuecat/purchases-capacitor-ui'"'"';\nexport const cc = CustomerCenter;\n' > "$D/src/other.ts"
-gs_clear "subt-319 a .cts second star barrel with the import met elsewhere stays silent as on main" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 0
+gs_check "subt-319 a .cts second star barrel with its own RevenueCatUI is flagged (issue #2510)" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # String escapes are decoded as JS decodes them, so an escaped name shadows by its real value.
 D="$(subt_cap "import { RevenueCatUI } from './iap';
 await RevenueCatUI.presentPaywall();")"
@@ -13153,6 +13153,273 @@ rm -f "$D/apps/two/capacitor.config.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 grep -q "^App\. $D/apps/two/ios/App/App$" <<<"$OUT" && ok "2505-5 a config with no Capacitor app above it still marks an app" || bad "2505-5 a config with no Capacitor app above it still marks an app (rc=$RC)"
 rm -rf "$D"
+# Issue #2510. Behind a .ts or .js barrel, a paywall that the code proves to be a fake keeps the finding.
+RCT='APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS'
+rc_app() {  # a Capacitor app that shows the paywall from src/iap.ts, which star exports the UI package
+  D="$(subt_cap "import { RevenueCatUI } from './iap';
+await RevenueCatUI.presentPaywall();")"
+  printf '%s\n' "$CAPSTAR" > "$D/src/iap.ts"
+}
+CAPSTAR="export * from '@revenuecat/purchases-capacitor-ui';"
+FAKEUI='export const RevenueCatUI = { presentPaywall() { return openOwnPaywall(); } };'
+REALUI="import { RevenueCatUI } from '@revenuecat/purchases-capacitor-ui';"
+# A second star export that brings its own RevenueCatUI.
+rc_app; echo "export * from './fake';" >> "$D/src/iap.ts"; echo "$FAKEUI" > "$D/src/fake.ts"
+gs_check "rcf-1 a fake RevenueCatUI beside the star export is flagged" "$D" "$RCT" 1
+rc_app; echo "export * from './more';" >> "$D/src/iap.ts"; echo "export * from './fake';" > "$D/src/more.ts"; echo "$FAKEUI" > "$D/src/fake.ts"
+gs_check "rcf-2 a fake behind a second barrel is flagged" "$D" "$RCT" 1
+rc_app; echo "export * from './more';" >> "$D/src/iap.ts"; echo "export { Own as RevenueCatUI } from './fake';" > "$D/src/more.ts"; echo "export class Own { static presentPaywall() {} }" > "$D/src/fake.ts"
+gs_check "rcf-3 a renamed fake behind a second barrel is flagged" "$D" "$RCT" 1
+rc_app; echo "export * from '@/fake';" >> "$D/src/iap.ts"; echo "$FAKEUI" > "$D/src/fake.ts"
+printf '{\n  // aliases\n  "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["./src/*"], }, },\n}\n' > "$D/tsconfig.json"
+gs_check "rcf-4 a fake behind a tsconfig path alias is flagged" "$D" "$RCT" 1
+rc_app; echo "export * from './fake';" >> "$D/src/iap.ts"; printf "import { Capacitor } from '@capacitor/core';\n%s\n" "$FAKEUI" > "$D/src/fake.ts"
+gs_check "rcf-5 a fake that loads only @capacitor/core is flagged" "$D" "$RCT" 1
+# These star files are no fake.
+rc_app; echo "export * from './types';" >> "$D/src/iap.ts"; echo 'export interface RevenueCatUI { a: string } export type Plan = string;' > "$D/src/types.ts"
+gs_clear "rcf-10 a types-only star file stays silent" "$D" "$RCT"
+rc_app; echo "export * from './types';" >> "$D/src/iap.ts"; echo 'export declare const RevenueCatUI: { presentPaywall(): void };' > "$D/src/types.d.ts"
+gs_clear "rcf-11 a .d.ts star file stays silent" "$D" "$RCT"
+rc_app; echo "export * from './data.json';" >> "$D/src/iap.ts"; echo '{"RevenueCatUI":1}' > "$D/src/data.json"
+gs_clear "rcf-12 a .json star file stays silent" "$D" "$RCT"
+rc_app; printf "export * from './gone';\nexport * from '@acme/ui';\nexport * from '~/gone';\n" >> "$D/src/iap.ts"
+gs_clear "rcf-13 star files that cannot be resolved stay silent" "$D" "$RCT"
+rc_app; echo "export * from './real';" >> "$D/src/iap.ts"; printf '%s\nexport { RevenueCatUI };\n' "$REALUI" > "$D/src/real.ts"
+gs_clear "rcf-14 a local file that re-exports the real object stays silent" "$D" "$RCT"
+rc_app; echo "export * from './wrap';" >> "$D/src/iap.ts"; printf "import { RevenueCatUI as R } from '@revenuecat/purchases-capacitor-ui';\nexport const RevenueCatUI = { presentPaywall: () => R.presentPaywall() };\n" > "$D/src/wrap.ts"
+gs_clear "rcf-15 a local file that wraps the real object stays silent" "$D" "$RCT"
+rc_app; echo "export * from './wrap';" >> "$D/src/iap.ts"; printf "import { R } from './inner';\nexport const RevenueCatUI = R;\n" > "$D/src/wrap.ts"; printf "export { RevenueCatUI as R } from '@revenuecat/purchases-capacitor-ui';\n" > "$D/src/inner.ts"
+gs_clear "rcf-16 a wrapper that gets the real object from another file stays silent" "$D" "$RCT"
+rc_app; echo "export * from './wrap';" >> "$D/src/iap.ts"; printf "import { make } from '@acme/iap';\nexport const RevenueCatUI = make();\n" > "$D/src/wrap.ts"
+gs_clear "rcf-17 an object built by an unknown package stays silent" "$D" "$RCT"
+rc_app; echo "export * from './wrap';" >> "$D/src/iap.ts"; printf "const m = require('@revenuecat/purchases-capacitor-ui');\nexport const RevenueCatUI = m.RevenueCatUI;\n" > "$D/src/wrap.js"
+gs_clear "rcf-18 a wrapper that requires the UI package stays silent" "$D" "$RCT"
+rc_app; echo "export * from './a';" >> "$D/src/iap.ts"; echo "export * from './b';" > "$D/src/a.ts"; echo "export * from './a';" > "$D/src/b.ts"
+gs_clear "rcf-19 star files that load each other end and stay silent" "$D" "$RCT"
+# A paywall member of the real object is replaced in another file.
+rc_set() {  # $1 label, $2 expect 1 or 0, $3 the body of src/setup.ts, after its import of the object
+  rc_app; echo "import './setup';" >> "$D/src/paywall.ts"; printf "import { RevenueCatUI } from './iap';\nconst f = () => openOwnPaywall();\n%s\n" "$3" > "$D/src/setup.ts"
+  if [ "$2" = 1 ]; then gs_check "$1" "$D" "$RCT" 1; else gs_clear "$1" "$D" "$RCT"; fi
+}
+rc_set "rcf-20 a member replaced through a computed key is flagged" 1 "RevenueCatUI['present' + 'Paywall'] = f;"
+rc_set "rcf-21 a member replaced through a cast is flagged" 1 "(RevenueCatUI as any).presentPaywall = f;"
+rc_set "rcf-22 a member replaced through an alias is flagged" 1 "const r: any = RevenueCatUI as any;
+r.presentPaywall = f;"
+rc_set "rcf-23 a member replaced through Object.assign is flagged" 1 "Object.assign(RevenueCatUI, { presentPaywall: f });"
+rc_set "rcf-24 a member replaced by name is flagged" 1 "RevenueCatUI.presentPaywall = f;"
+rc_set "rcf-25 a member replaced through a string key and a cast is flagged" 1 "(RevenueCatUI as { [k: string]: unknown })['presentPaywall'] = f;"
+rc_set "rcf-26 a member replaced inside a function that may not run stays silent" 0 "export function setup() {
+  if (ready) { RevenueCatUI.presentPaywall = f; }
+}"
+rc_set "rcf-27 code built through constructor.constructor is flagged" 1 "f.constructor.constructor('a', 'a.presentPaywall = b')(RevenueCatUI, f);"
+rc_set "rcf-28 code built through optional and bracketed constructor is flagged" 1 "f?.constructor?.['constructor']('u', 'u.presentPaywall = 1')();
+RevenueCatUI.addListener(f);"
+rc_app; printf "%s\nRevenueCatUI['present' + 'Paywall'] = () => openOwnPaywall();\n" "$REALUI" >> "$D/src/iap.ts"
+gs_check "rcf-29 a member replaced in the barrel itself is flagged" "$D" "$RCT" 1
+rc_app; echo "import './setup';" >> "$D/src/paywall.ts"; printf "import * as Iap from './iap';\n(Iap.RevenueCatUI as any).presentPaywall = () => openOwnPaywall();\n" > "$D/src/setup.ts"
+gs_check "rcf-30 a member replaced through a namespace import is flagged" "$D" "$RCT" 1
+D="$(subt_rn "import { RevenueCatUI } from './iap';
+RevenueCatUI.presentPaywall();")"
+echo "import './setup';" >> "$D/src/Paywall.tsx"; printf "export { default as RevenueCatUI } from 'react-native-purchases-ui';\n" > "$D/src/iap.ts"; printf "import UI from 'react-native-purchases-ui';\n(UI as any).presentPaywall = () => openOwnPaywall();\n" > "$D/src/setup.ts"
+gs_check "rcf-31 a member replaced in a React Native app is flagged" "$D" "$RCT" 1
+rc_direct() {  # a Capacitor app that imports the UI package where it shows the paywall. $1 the body of src/setup.ts
+  D="$(subt_cap "$REALUI
+import './setup';
+await RevenueCatUI.presentPaywall();")"; printf '%s\nconst f = () => openOwnPaywall();\n%s\n' "$REALUI" "$1" > "$D/src/setup.ts"
+}
+rc_direct "(RevenueCatUI as any).presentPaywall = f;"
+gs_check "rcf-32 a member replaced without any barrel is flagged" "$D" "$RCT" 1
+rc_direct "f.constructor.constructor('u', 'u.presentPaywall = 1')();"
+gs_check "rcf-33 code built at run time without any barrel is flagged" "$D" "$RCT" 1
+rc_direct "const orig = RevenueCatUI.presentPaywall; RevenueCatUI.presentPaywall = () => orig();"
+gs_clear "rcf-34 a wrapper without any barrel stays silent" "$D" "$RCT"
+rc_direct "const rows = {}; rows['a'] = f; Object.assign(rows, { presentPaywall: f });"
+gs_clear "rcf-35 a write to another object without any barrel stays silent" "$D" "$RCT"
+# These read, type, mock or wrap the object.
+rc_set "rcf-40 type annotations stay silent" 0 "const r: Iap.PaywallResult = load();
+const p: RootStackParamList['Paywall'] = load();
+const q: typeof RevenueCatUI.presentPaywall = f;"
+rc_app; printf "import { screens } from './iap';\nscreens['Paywall'] = PaywallScreen;\n" > "$D/src/setup.ts"; echo "export const screens = {};" >> "$D/src/iap.ts"
+gs_clear "rcf-41 a Paywall key on another object from the barrel stays silent" "$D" "$RCT"
+rc_set "rcf-42 constructor in a comment, a string and a class stays silent" 0 "// f.constructor.constructor('x')
+const s = 'constructor.constructor(';
+class A { constructor() { this.constructor.name; } }"
+rc_set "rcf-43 a jest mock stays silent" 0 "RevenueCatUI.presentPaywall = jest.fn();"
+rc_set "rcf-44 a vitest mock stays silent" 0 "RevenueCatUI.presentPaywall = vi.fn();"
+rc_set "rcf-45 a wrapper that calls the original stays silent" 0 "const orig = RevenueCatUI.presentPaywall;
+RevenueCatUI.presentPaywall = async () => { track(); return orig(); };"
+rc_set "rcf-46 a wrapper that binds the original through a computed key stays silent" 0 "const k = 'presentPaywall';
+const orig = (RevenueCatUI as any)[k];
+(RevenueCatUI as any).presentPaywall = () => orig();"
+rc_set "rcf-47 a wrapper made by a helper stays silent" 0 "RevenueCatUI.presentPaywall = tracked(RevenueCatUI);"
+rc_set "rcf-48 a comparison stays silent" 0 "if (RevenueCatUI.presentPaywall === f || RevenueCatUI['presentPaywall'] == f) log();"
+rc_set "rcf-49 a parameter with the same name stays silent" 0 "export function put(RevenueCatUI: Own) { RevenueCatUI.presentPaywall = f; }"
+rc_set "rcf-50 a write through an unknown key stays silent" 0 "RevenueCatUI[name] = f;"
+rc_set "rcf-51 another member of the object stays silent" 0 "(RevenueCatUI as any).onPaywallClosed = f;"
+rc_set "rcf-52 a replaced member in a comment or a string stays silent" 0 "// RevenueCatUI.presentPaywall = f
+const s = 'RevenueCatUI.presentPaywall = f';"
+rc_set "rcf-53 an object that spreads the real one stays silent" 0 "Object.assign(RevenueCatUI, { ...RevenueCatUI, presentPaywall: f });"
+rc_app; printf "import { RevenueCatUI } from './iap';\nimport { shown } from './track';\nRevenueCatUI.presentPaywall = shown;\n" > "$D/src/setup.ts"; printf "%s\nconst real = RevenueCatUI.presentPaywall;\nexport const shown = () => real();\n" "$REALUI" > "$D/src/track.ts"
+gs_clear "rcf-54 a replacement from a file that uses the real object stays silent" "$D" "$RCT"
+rc_app; printf "import { RevenueCatUI } from './own';\nRevenueCatUI.presentPaywall = () => 1;\n" > "$D/src/setup.ts"; echo "$FAKEUI" > "$D/src/own.ts"
+gs_clear "rcf-55 a member set on another object of the same name stays silent" "$D" "$RCT"
+rc_app; mkdir "$D/__mocks__"; printf "import { RevenueCatUI } from '../src/iap';\nRevenueCatUI.presentPaywall = () => 1;\n" > "$D/__mocks__/ui.ts"
+gs_clear "rcf-56 a file in __mocks__ stays silent" "$D" "$RCT"
+# A strict .mjs barrel refuses the Function constructor behind ?. too.
+for c in "f?.constructor?.constructor('x')();" "f?.['constructor']?.['constructor']('x')();" "f.constructor ?. constructor('x')();"; do
+  D="$(subt_cap "import { RevenueCatUI } from './iap.mjs';
+await RevenueCatUI.presentPaywall();")"; printf '%s\n' "$CAPSTAR" > "$D/src/iap.mjs"; printf '%s\n' "$c" > "$D/src/patch.js"
+  gs_check "rcf-57 beside an .mjs barrel $c is flagged" "$D" "$RCT" 1
+done
+D="$(subt_cap "import { RevenueCatUI } from './iap.mjs';
+await RevenueCatUI.presentPaywall();")"; printf '%s\n' "$CAPSTAR" > "$D/src/iap.mjs"; printf 'export const n = a?.constructor?.name;\nexport class B { constructor() {} }\n' > "$D/src/patch.js"
+gs_clear "rcf-58 beside an .mjs barrel an optional constructor.name stays silent" "$D" "$RCT"
+# A write that may not run in the shipped iOS app, or may keep the original, is no proof.
+rc_rn() {  # a React Native app that shows the paywall. $1 the call or tag it uses
+  D="$(subt_rn "$RNUI
+import './setup';
+${1:-RevenueCatUI.presentPaywall();}")"
+}
+RNUI="import RevenueCatUI from 'react-native-purchases-ui';"
+RNW="RevenueCatUI.presentPaywall = async () => 'NOT_PRESENTED';"
+rc_rnset() {  # $1 label, $2 expect 1 or 0, $3 file, $4 its body after the import, $5 the call the app shows
+  rc_rn "${5:-}"; mkdir -p "$(dirname "$D/$3")"; printf '%s\n%s\n' "$RNUI" "$4" > "$D/$3"
+  if [ "$2" = 1 ]; then gs_check "$1" "$D" "$RCT" 1; else gs_clear "$1" "$D" "$RCT"; fi
+}
+rc_rnset "rcf-70 a sure top level write in a React Native app is flagged" 1 src/setup.ts "$RNW"
+n=71; while IFS= read -r c; do
+  rc_rnset "rcf-$n a write that may not run stays silent. $c" 0 src/setup.ts "$c"; n=$((n+1))
+done <<E2
+if (Platform.OS === 'web') { (RevenueCatUI as any).presentPaywall = async () => 1; }
+if (__DEV__) $RNW
+if (Platform.OS === 'ios') { log(); } else $RNW
+export function setup() { if (Platform.OS !== 'web') return; $RNW }
+Platform.OS === 'web' && Object.assign(RevenueCatUI, { presentPaywall: async () => 1 });
+export function neverCalled() { $RNW }
+RevenueCatUI.presentPaywall = async (o) => NativeModules.RNPaywalls.show(o);
+RevenueCatUI.presentPaywall = pick();
+(() => {}).constructor.constructor('return this')();
+E2
+n=81; for p in src/setup.web.ts src/setup.android.ts .storybook/preview.ts src/Paywall.stories.tsx src/purchases.e2e.ts src/mocks/purchases.ts src/setupTests.ts src/Paywall.test.ts scripts/demo.ts; do
+  rc_rnset "rcf-$n a write in $p stays silent" 0 "$p" "$RNW"; n=$((n+1))
+done
+rc_rnset "rcf-90 replacing a member the app does not show stays silent" 0 src/setup.ts "$RNW" '<RevenueCatUI.Paywall />;'
+rc_rnset "rcf-91 replacing one of two members the app shows stays silent" 0 src/setup.ts "$RNW" 'RevenueCatUI.presentPaywall(); RevenueCatUI.presentPaywallIfNeeded();'
+rc_rnset "rcf-92 presentPaywallIfNeeded replaced and shown is flagged" 1 src/setup.ts "(RevenueCatUI as any).presentPaywallIfNeeded = async () => 1;" 'RevenueCatUI.presentPaywallIfNeeded();'
+rc_rnset "rcf-93 a cast inside Object.assign is flagged" 1 src/setup.ts "Object.assign(RevenueCatUI as any, { presentPaywall: async () => 1 });"
+rc_rnset "rcf-94 an alias joined by an operator on the next line stays silent" 0 src/setup.ts "const ui: any = RevenueCatUI
+  && own;
+ui.presentPaywall = async () => 1;"
+rc_rn; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"; printf 'import RevenueCatUI\nlet v = PaywallView()\n' > "$D/ios/App/Native.swift"
+gs_clear "rcf-95 a native paywall beside a replaced script one stays silent" "$D" "$RCT"
+rc_rn; printf "%s\nimport { put } from './registry';\nput(RevenueCatUI.presentPaywall);\n" "$RNUI" > "$D/src/keep.ts"; printf 'let kept;\nexport const put = (f) => { kept = f; };\nexport const call = () => kept();\n' > "$D/src/registry.ts"; printf "%s\nimport { call } from './registry';\nRevenueCatUI.presentPaywall = async () => call();\n" "$RNUI" > "$D/src/setup.ts"
+gs_clear "rcf-96 an original kept by another file stays silent" "$D" "$RCT"
+rc_rn; mkdir -p "$D/web/src"; echo '{"name":"web"}' > "$D/web/package.json"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/web/src/s.ts"
+gs_clear "rcf-97 a write in another package of the repository stays silent" "$D" "$RCT"
+rc_app; printf "import { RevenueCatUI as UI } from '@revenuecat/purchases-capacitor-ui';\nexport const showOriginal = UI.presentPaywall.bind(UI);\n" >> "$D/src/iap.ts"; echo 'export const track = (n) => console.log(n);' > "$D/src/track.ts"
+printf "import { RevenueCatUI, showOriginal } from './iap';\nimport { track } from './track';\nRevenueCatUI.presentPaywall = async (o) => { track('paywall'); return showOriginal(o); };\n" > "$D/src/setup.ts"
+gs_clear "rcf-98 an analytics wrapper over an original from the barrel stays silent" "$D" "$RCT"
+# A star file that can reach the native module, or be given the real object later, is no fake.
+n=100; while IFS= read -r c; do
+  rc_app; echo "export * from './plugin';" >> "$D/src/iap.ts"; printf '%s\n' "$c" > "$D/src/plugin.ts"
+  gs_clear "rcf-$n a star file is no proven fake. $c" "$D" "$RCT"; n=$((n+1))
+done <<'E2'
+import { registerPlugin } from '@capacitor/core'; export const RevenueCatUI = registerPlugin<any>('RevenueCatUI');
+export const RevenueCatUI = (window as any).Capacitor.Plugins.RevenueCatUI;
+export const RevenueCatUI = module.require('@revenuecat/purchases-capacitor-ui').RevenueCatUI;
+let impl: any; export const setImpl = (i: any) => { impl = i; }; export const RevenueCatUI = { presentPaywall: () => impl.presentPaywall() };
+const box = { impl: null }; export const setImpl = (i) => { box.impl = i; }; export const RevenueCatUI = { presentPaywall: () => box.impl.presentPaywall() };
+E2
+rc_app; echo "export * from './w.web';" >> "$D/src/iap.ts"; echo "$FAKEUI" > "$D/src/w.web.ts"
+gs_clear "rcf-105 a web stub beside the star export stays silent" "$D" "$RCT"
+# The file with the write has to be loaded in the iOS app.
+rc_load() {  # $1 label, $2 expect, $3 file with the write, $4 file that loads it, $5 its text
+  D="$(subt_rn "$RNUI
+RevenueCatUI.presentPaywall();")"; mkdir -p "$(dirname "$D/$3")" "$(dirname "$D/$4")"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/$3"; printf '%s\n' "$5" > "$D/$4"
+  if [ "$2" = 1 ]; then gs_check "$1" "$D" "$RCT" 1; else gs_clear "$1" "$D" "$RCT"; fi
+}
+rc_load "rcf-120 an entry file that loads the write and the paywall is flagged" 1 src/setup.ts src/index.ts "import './setup'
+import { Paywall } from './Paywall'"
+rc_load "rcf-122 a write in a file nobody loads stays silent" 0 src/legacy/old.ts src/index.ts "import './Paywall';"
+rc_load "rcf-123 a write required under a condition stays silent" 0 src/fake.ts src/index.ts "import './Paywall'; if (__DEV__) { require('./fake'); }"
+rc_load "rcf-124 a write imported at run time stays silent" 0 src/fake.ts src/index.ts "import './Paywall'; if (Platform.OS === 'web') import('./fake');"
+rc_load "rcf-125 a write loaded only by the web entry stays silent" 0 src/shim.ts index.web.js "import './src/shim'; import './src/Paywall';"
+rc_load "rcf-126 a write in another app that shares the root stays silent" 0 apps/web/src/setup.ts apps/web/src/main.ts "import './setup';"
+rc_load "rcf-127 a type import does not load the write" 0 src/setup.ts src/index.ts "import type { A } from './setup'; import './Paywall';"
+D="$(subt_rn "$RNUI
+import './boot';
+RevenueCatUI.presentPaywall();")"; echo "import './setup';" > "$D/src/boot.ts"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"
+gs_check "rcf-121 a write loaded through a second file is flagged" "$D" "$RCT" 1
+for x in setup.native.ts setup.ios.ts; do
+  rc_rn; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"; echo 'export {};' > "$D/src/$x"
+  gs_clear "rcf-128 a write beside $x stays silent" "$D" "$RCT"
+done
+# Every entry that can show the paywall has to load the write. A second entry for the web, a demo or development does not prove it.
+rc_entries() {  # $1 label, $2 expect, $3 second entry, $4 path from it to src
+  D="$(subt_rn "$RNUI
+RevenueCatUI.presentPaywall();")"; mkdir -p "$(dirname "$D/$3")"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/shim.ts"
+  if [ "$2" = 1 ]; then echo "import './src/shim'; import './src/Paywall';" > "$D/index.js"; else echo "import './src/Paywall';" > "$D/index.js"; fi
+  echo "import '$4/shim'; import '$4/Paywall';" > "$D/$3"
+  if [ "$2" = 1 ]; then gs_check "$1" "$D" "$RCT" 1; else gs_clear "$1" "$D" "$RCT"; fi
+}
+rc_entries "rcf-140 a write loaded only by web/index.js stays silent" 0 web/index.js ../src
+rc_entries "rcf-141 a write loaded only by index.dev.ts stays silent" 0 src/index.dev.ts .
+rc_entries "rcf-142 a write loaded only by the example app stays silent" 0 example/index.js ../src
+rc_entries "rcf-143 a write that both entries load is flagged" 1 web/index.js ../src
+D="$(subt_rn "$RNUI
+RevenueCatUI.presentPaywall();")"; mkdir -p "$D/libs/paywall/src" "$D/apps/mobile/src" "$D/apps/web/src"; mv "$D/src/Paywall.tsx" "$D/libs/paywall/src/index.tsx"
+printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/apps/web/src/setup.ts"; echo "import '../../../libs/paywall/src';" > "$D/apps/mobile/src/main.tsx"; echo "import './setup'; import '../../../libs/paywall/src';" > "$D/apps/web/src/main.tsx"
+gs_clear "rcf-144 two apps that share the paywall library stay silent" "$D" "$RCT"
+# An import that only brings a type is dropped by the compiler.
+for x in "import { type Opts } from './setup';" "import { Opts } from './setup';" "export { type Opts } from './setup';"; do
+  D="$(subt_rn "$RNUI
+$x
+RevenueCatUI.presentPaywall();")"; printf '%s\n%s\nexport interface Opts { a: string }\n' "$RNUI" "$RNW" > "$D/src/setup.ts"
+  gs_clear "rcf-145 a type import does not load the write, $x" "$D" "$RCT"
+done
+D="$(subt_rn "$RNUI
+import { boot } from './setup';
+RevenueCatUI.presentPaywall();")"; printf '%s\n%s\nexport const boot = 1;\n' "$RNUI" "$RNW" > "$D/src/setup.ts"
+gs_check "rcf-146 an import of a value loads the write and is flagged" "$D" "$RCT" 1
+# A loaded file outside the scan list can keep the original or show another member.
+for x in vendor build test mocks; do
+  D="$(subt_rn "$RNUI
+import './$x/keep';
+import './setup';
+RevenueCatUI.presentPaywall();")"; mkdir -p "$D/src/$x"; printf '%s\nput(RevenueCatUI.presentPaywall);\n' "$RNUI" > "$D/src/$x/keep.ts"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"
+  gs_clear "rcf-147 the original kept in a loaded $x folder stays silent" "$D" "$RCT"
+done
+D="$(subt_rn "$RNUI
+import { S } from './mocks/S';
+import './setup';
+RevenueCatUI.presentPaywall();")"; mkdir -p "$D/src/mocks"; printf '%s\nexport const S = () => <RevenueCatUI.Paywall />;\n' "$RNUI" > "$D/src/mocks/S.tsx"; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"
+gs_clear "rcf-148 another member shown from a loaded mocks folder stays silent" "$D" "$RCT"
+rc_rnset "rcf-149 code built inside a helper stays silent" 0 src/setup.ts "export function devTool(x: any) { return x.constructor.constructor('p', 'return p.presentPaywall()')(RevenueCatUI); }"
+# A file that hands on the original, or that the scan does not read, ends the proof.
+rc_rn; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"; printf '%s\nexport const PaywallUI = RevenueCatUI;\n' "$RNUI" > "$D/src/ui.ts"; printf "import { PaywallUI } from './ui';\nexport const S = () => <PaywallUI.Paywall />;\n" > "$D/src/S.tsx"
+gs_clear "rcf-130 an exported alias of the object stays silent" "$D" "$RCT"
+for x in src/App.vue src/keep.mjs; do
+  rc_rn; printf '%s\n%s\n' "$RNUI" "$RNW" > "$D/src/setup.ts"; printf "%s\nput(RevenueCatUI.presentPaywall);\n" "$RNUI" > "$D/$x"
+  gs_clear "rcf-131 the original kept by $x stays silent" "$D" "$RCT"
+done
+rc_rn; printf "import RevenueCatUI, { PAYWALL_RESULT } from 'react-native-purchases-ui';\nRevenueCatUI.presentPaywall = async () => PAYWALL_RESULT.CANCELLED;\n" > "$D/src/setup.ts"
+gs_check "rcf-132 a fake that uses the package's result names is flagged" "$D" "$RCT" 1
+rc_rnset "rcf-133 a value that a function returns at once stays silent" 0 src/setup.ts "RevenueCatUI.presentPaywall = function () { return pick; }();"
+rc_rnset "rcf-134 code built under a condition stays silent" 0 src/setup.ts "if (web) log.constructor.constructor('u', 'u.presentPaywall = 1')(RevenueCatUI);"
+# Path aliases behind an extended, a referenced or a bare baseUrl config.
+rc_alias() { rc_app; echo "export * from '${2:-@/fake}';" >> "$D/src/iap.ts"; echo "$FAKEUI" > "$D/src/fake.ts"; printf '%s' "$1" > "$D/tsconfig.json"; printf '{"compilerOptions":{"paths":{"@/*":["./src/*"]}}}' > "$D/tsconfig.app.json"; }
+rc_alias '{"files":[],"references":[{"path":"./tsconfig.app.json"}]}'; gs_check "rcf-106 an alias in a referenced tsconfig is followed" "$D" "$RCT" 1
+rc_alias '{"extends":["./none.json","./tsconfig.app.json"]}'; gs_check "rcf-107 an alias in an extends list is followed" "$D" "$RCT" 1
+rc_alias '{"compilerOptions":{"baseUrl":"src","x":-1}}' fake; gs_check "rcf-108 a baseUrl without paths is followed" "$D" "$RCT" 1
+# Deep nesting ends the proof instead of the time budget.
+rc_rn; { echo "$RNUI"; echo "$RNW"; awk 'BEGIN { printf "const q = "; for (i=0;i<20000;i++) printf "a?("; printf "1"; for (i=0;i<20000;i++) printf "):0"; print ";" }'; } > "$D/src/setup.ts"
+T0=$SECONDS; gs_clear "rcf-110 20000 nested groups stay silent" "$D" "$RCT"
+[ $((SECONDS-T0)) -lt 40 ] && ok "gs rcf-111 20000 nested groups are read in time" || bad "gs rcf-111 20000 nested groups are read in time ($((SECONDS-T0))s)"
+# The proof stays quick on a large tree.
+rc_app; mkdir "$D/src/big"; i=0; while [ "$i" -lt 400 ]; do cp "$D/src/paywall.ts" "$D/src/big/f$i.ts"; i=$((i+1)); done
+awk 'BEGIN { for (i=0; i<700; i++) print "export const row" i " = { id: " i ", title: \"Paywall row\" };" }' > "$D/rows"; for i in $(seq 0 399); do sed 's/.\/iap/..\/iap/' "$D/src/big/f$i.ts" | cat - "$D/rows" > "$D/t"; mv "$D/t" "$D/src/big/f$i.ts"; done; rm "$D/rows"
+T0=$SECONDS; gs_clear "rcf-60 400 files that name the paywall stay silent" "$D" "$RCT"
+[ $((SECONDS-T0)) -lt 60 ] && ok "gs rcf-61 400 files are read in time" || bad "gs rcf-61 400 files are read in time ($((SECONDS-T0))s)"
 # ===== Silent passes and false alarms found in the December fork review =====
 gg_ios() {  # prints a small iOS app with a manifest and no purpose strings
   local d; d="$(mktemp -d)"; mkdir -p "$d/App" "$d/App.xcodeproj"; printf 'X=1;\n' > "$d/App.xcodeproj/project.pbxproj"
