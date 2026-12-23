@@ -13177,7 +13177,10 @@ grep -q '^NOT CHECKED' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && [ "$RC" -eq 
 rm -rf "$D"
 # Privacy manifest. A test bundle's own copy is not the app's.
 D="$(gg_ios)"; printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; gg_t "the app's own privacy manifest counts" silent APPLE-PRIVACY-MANIFEST-MISSING
-mkdir -p "$D/AppTests"; mv "$D/App/PrivacyInfo.xcprivacy" "$D/AppTests/"; gg_t "a privacy manifest only in the tests folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
+mkdir -p "$D/DrivingTests"; mv "$D/App/PrivacyInfo.xcprivacy" "$D/DrivingTests/"
+gg_t "a tests folder with a manifest and no source does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
+printf '@main struct A: App {}\n' > "$D/DrivingTests/Main.swift"; gg_t "an app folder that is only named like tests keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
+printf 'import XCTest\n' > "$D/DrivingTests/T.swift"; gg_t "a privacy manifest only in the tests folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
 rm -rf "$D"
 # Purpose strings. A comment or an empty value does not count, in each format one can live in.
 CAM='let s = AVCaptureDevice.default(for: .video)\n'
@@ -13204,6 +13207,14 @@ gg_cfg "an xcconfig value" silent A.xcconfig 'INFOPLIST_KEY_NSCameraUsageDescrip
 gg_cfg "a commented YAML line" fires project.yml '  # NSCameraUsageDescription: Scan\n'
 gg_cfg "an empty YAML value" fires project.yml '  NSCameraUsageDescription: ""\n'
 gg_cfg "a YAML value" silent project.yml '  NSCameraUsageDescription: Scan receipts\n'
+gg_cfg "a YAML value that starts with a doubled quote" silent project.yml "  NSCameraUsageDescription: '''Scan'' needs the camera'\n"
+gg_cfg "a Swift multiline value" silent Project.swift 'let p = ["NSCameraUsageDescription": """\n  Scan receipts\n  """]\n'
+gg_cfg "an empty JSON value" fires app.json '{"expo":{"ios":{"infoPlist":{"NSCameraUsageDescription": ""}}}}\n'
+gg_cfg "a build setting after an unclosed comment in a script" silent App.xcodeproj/project.pbxproj 'shellScript = "echo <!-- x";\nINFOPLIST_KEY_NSCameraUsageDescription = "Scan";\n'
+awk 'BEGIN { for (i=0; i<60000; i++) print "    AAAA" i " = {isa = PBXBuildFile; fileRef = BBBB; name = F.swift; settings = X; };"; print "INFOPLIST_KEY_NSCameraUsageDescription = \"Scan\";" }' > "$D/App.xcodeproj/project.pbxproj"
+T0=$SECONDS; gg_t "purpose string, a project file of several MB" silent MISSING-USAGE-DESCRIPTION
+[ $((SECONDS-T0)) -lt 40 ] && ok "gg a project file of several MB is read in time" || bad "gg a project file of several MB is read in time ($((SECONDS-T0))s)"
+printf 'X=1;\n' > "$D/App.xcodeproj/project.pbxproj"
 mkdir -p "$D/A B"; gg_cfg "a path with a space" silent "A B/Info.plist" '<plist><dict><key>NSCameraUsageDescription</key><string>Scan</string></dict></plist>'
 rm -rf "$D"
 # Source behind a link out of the project is read, and nothing else a link can point at.
@@ -13215,7 +13226,23 @@ for n in vendor node_modules AppTests .cache; do ln -s "$X/Shared" "$D/$n"; gg_t
 mkdir -p "$X/node_modules/p"; cp "$X/Shared/A.swift" "$X/node_modules/p/"; ln -s "$X/node_modules/p" "$D/App/p"; gg_t "a link into a package cache stays unread" silent STAGING-BACKEND; rm "$D/App/p"
 printf 'let x = UserDefaults.standard\n' > "$X/Shared/A.swift"; rm "$D/App/PrivacyInfo.xcprivacy"; ln -s "$X/Shared" "$D/App/Shared"
 gg_t "linked source without a manifest" fires APPLE-PRIVACY-MANIFEST-MISSING
+for n in .build/checkouts/Sdk SourcePackages/Sdk .hidden; do
+  mkdir -p "$X/Shared/$n"; printf '%s' "$PLIST_EMPTY" > "$X/Shared/$n/PrivacyInfo.xcprivacy"
+  gg_t "a package manifest in $n behind a link does not count" fires APPLE-PRIVACY-MANIFEST-MISSING; rm -rf "$X/Shared/$n"
+done
+mkdir -p "$D/.claude/skills" "$X/Other"; ln -s "$X/Other" "$D/.claude/skills/m"; printf '%s' "$PLIST_EMPTY" > "$X/Other/PrivacyInfo.xcprivacy"
+gg_t "a manifest linked under a hidden folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
 printf '%s' "$PLIST_EMPTY" > "$X/Shared/PrivacyInfo.xcprivacy"; gg_t "a manifest in the linked folder counts" silent APPLE-PRIVACY-MANIFEST-MISSING
+# Another app or an example behind the link neither lends its purpose string nor adds its own findings.
+printf 'let d = AVCaptureDevice.default(for: .video)\n' > "$X/Other/Cam.swift"; gg_t "code linked under a hidden folder stays unread" silent MISSING-USAGE-DESCRIPTION
+mkdir -p "$X/Shared/other/App.xcodeproj" "$X/Shared/Example"; cp "$X/Other/Cam.swift" "$X/Shared/other/"
+gg_t "another app inside a linked folder stays unread" silent MISSING-USAGE-DESCRIPTION
+cp "$X/Other/Cam.swift" "$D/App/Cam.swift"; printf '<plist><dict><key>NSCameraUsageDescription</key><string>Scan</string></dict></plist>' > "$X/Shared/Example/Info.plist"
+gg_t "a plist behind a linked folder is not the app's" fires MISSING-USAGE-DESCRIPTION
+rm "$D/App/Info.plist"; ln -s "$X/Shared/Example/Info.plist" "$D/App/Info.plist"; gg_t "an Info.plist that is itself a link counts" silent MISSING-USAGE-DESCRIPTION
+rm -rf "$D" "$X"
+D="$(gg_ios)"; X="$(mktemp -d)"; i=0; while [ "$i" -lt 230 ]; do mkdir "$X/s$i"; printf 'let a = 1\n' > "$X/s$i/A.swift"; ln -s "$X/s$i" "$D/App/s$i"; i=$((i+1)); done
+gg_t "more than 200 links are named in the report" fires 'More than 200 links'
 rm -rf "$D" "$X"
 # Editor and CI folders and SDK copies never ship. The same line in app code still fires.
 for p in .vscode/launch.json .idea/run.json ci/run.js .devcontainer/devcontainer.json .toolchains/flutter/lib/a.swift .fvm/flutter_sdk/a.swift; do
@@ -13225,14 +13252,14 @@ done
 D="$(gg_ios)"; mkdir -p "$D/App/ci"; printf 'let u = "http://localhost:3000"\n' > "$D/App/ci/A.swift"; gg_t "a ci folder inside the app source is still read" fires STAGING-BACKEND; rm -rf "$D"
 # Loot boxes need something to pay for.
 D="$(gg_and)"; printf 'val t = "loot box"\n' > "$D/app/src/main/java/A.kt"; gg_t "the words loot box in an app that sells nothing" silent BOTH-LOOTBOX-ODDS
-for c in 'val b = BillingClient.newBuilder(c)' 'fun spendGems() {}' 'val price = 3' 'fun openCheckout() {}'; do
+for c in 'val b = BillingClient.newBuilder(c)' 'fun spendGems() {}' 'val price = 3' 'fun openCheckout() {}' 'fun showPaywall() {}' 'wallet.coin += 1' 'Adapty.activate()'; do
   printf '%s\n' "$c" > "$D/app/src/main/java/B.kt"; gg_t "a loot box beside $c" fires BOTH-LOOTBOX-ODDS
 done
 rm -rf "$D"
 # A permission that is only checked asks the user nothing.
 D="$(gg_and)"; CHK='fun f() = ContextCompat.checkSelfPermission(this, CAMERA)'
 printf '%s\n' "$CHK" > "$D/app/src/main/java/A.kt"; gg_t "a permission that is only checked" silent ANDROID-RUNTIME-PERMISSIONS
-for c in 'ActivityCompat.requestPermissions(a, p, 1)' 'registerForActivityResult(ActivityResultContracts.RequestPermission()) {}' 'val s = rememberPermissionState(CAMERA)' 'PermissionsAndroid.request(x)'; do
+for c in 'ActivityCompat.requestPermissions(a, p, 1)' 'registerForActivityResult(ActivityResultContracts.RequestPermission()) {}' 'val s = rememberPermissionState(CAMERA)' 'PermissionsAndroid.request(x)' 'RxPermissions(this).request(x)' 'TedPermission.create().check()'; do
   printf '%s\n%s\n' "$CHK" "$c" > "$D/app/src/main/java/A.kt"; gg_t "a permission checked and asked for with ${c%%(*}" fires ANDROID-RUNTIME-PERMISSIONS
 done
 rm -rf "$D"

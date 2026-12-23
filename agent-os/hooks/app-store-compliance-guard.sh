@@ -1703,28 +1703,29 @@ CONFIG_FILES_RE='(\.plist|\.pbxproj|\.xcconfig|\.ya?ml|/project\.json|/config\.x
 # Any other spelling counts, and never Swift or Kotlin source. $1 must match within one key name.
 IFS= read -r -d '' PURPOSE_AWK <<'PURPOSE' || :
 function done_file(   a, b, o) {
-  if (!n) return
+  if (t == "") return
   o=""
   while ((a=index(t, "<!--")) > 0) { o=o substr(t, 1, a-1); t=substr(t, a+4); b=index(t, "-->"); if (!b) { t=""; break }; t=substr(t, b+3) }
-  t=o t
-  gsub("<key>[ \t\n]*(" re ")[ \t\n]*</key>[ \t\n]*(<string>[ \t\n]*</string>|<string[ \t\n]*/>)", "", t)
-  gsub("(" re ")[\"\047]?[ \t]*[:=][ \t]*(\"[ \t]*\"|\047[ \t]*\047)", "", t)
-  if (t ~ re) hit=1
-  t=""; n=0 }
-BEGIN { re=ENVIRON["ASCG_RE"] }
+  t=o t; gsub(X, "", t); if (t ~ re) hit=1
+  t="" }
+# A quote right after the empty pair means the value was not empty, as in """ or a doubled '' in a YAML string.
+BEGIN { re=ENVIRON["ASCG_RE"]; X="<key>[ \t\n]*(" re ")[ \t\n]*</key>[ \t\n]*(<string>[ \t\n]*</string>|<string[ \t\n]*/>)"
+  E="(" re ")[\"\047]?[ \t]*[:=][ \t]*(\"[ \t]*\"|\047[ \t]*\047)[ \t]*([^\"\047 \t]|$)" }
 FNR == 1 { done_file() }
-{ l=$0; sub(/\r$/, "", l)
-  if (FILENAME ~ /[.]ya?ml$/ && l ~ /^[ \t]*#/) l=""
-  if (FILENAME ~ /[.](xcconfig|swift|[cm]?[jt]s)$/ && l ~ /^[ \t]*[\/][\/]/) l=""
-  if (FILENAME ~ /[.]xcconfig$/ && l ~ ("(" re ")[^=]*=[ \t]*$")) l=""
-  t=t l "\n"; n=1 }
+{ l=$0; sub(/\r$/, "", l) }
+# Only XML spans lines. Joining a large project.pbxproj would take minutes in macOS awk.
+FILENAME ~ /[.](plist|xml|csproj)$/ { t=t l "\n"; next }
+FILENAME ~ /[.]ya?ml$/ && l ~ /^[ \t]*#/ { next }
+FILENAME ~ /[.](xcconfig|swift|[cm]?[jt]s)$/ && l ~ /^[ \t]*[\/][\/]/ { next }
+FILENAME ~ /[.]xcconfig$/ && l ~ ("(" re ")[^=]*=[ \t]*$") { next }
+l ~ re { gsub(E, "", l); if (l ~ re) hit=1 }
 END { done_file(); if (hit) print "yes" }
 PURPOSE
 purpose_has() {
   [ -s "$FILELIST" ] || return 1
   local out
   # Only the files that name the key are read whole. The test is on the output, since xargs may run several batches.
-  out="$(grep -E "$CONFIG_FILES_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | tr '\n' '\0' \
+  out="$(grep -E "$CONFIG_FILES_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -EIls -e "$1" 2>/dev/null | sed 's|^[^/]|./&|' | tr '\n' '\0' \
     | ASCG_RE="$1" LC_ALL=C xargs -0 bash -c '[ "$#" -eq 0 ] || exec awk "$0" "$@"' "$PURPOSE_AWK" 2>/dev/null)"
   [ -n "$out" ]
 }
@@ -1789,11 +1790,23 @@ impl_has() {  # comment-stripped source and HTML only. a .strings, plist or json
 # and one in a test folder belongs to the test bundle.
 own_privacy_manifest() {
   [ "${LINKED_MANIFEST:-0}" = 1 ] && return 0   # it came with a linked source folder, see linked_sources
-  find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
+  local m t rest
+  while IFS= read -r m; do
+    [ -n "$m" ] || continue
+    rest="${m#"$DIR"}"
+    case "$rest" in *Tests/*) ;; *) return 0 ;; esac
+    # DrivingTests can be an app. It is one when it holds source and none of that source is test code.
+    t="${rest%%Tests/*}Tests"
+    find "$DIR$t" -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | grep . >/dev/null || continue
+    find "$DIR$t" -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
+      | xargs -0 grep -lE 'XCTest|import Testing' /dev/null 2>/dev/null | grep . >/dev/null || return 0
+  done <<MANIFESTS
+$(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
-    -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
-    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
-    | grep . >/dev/null
+    -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
+    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null)
+MANIFESTS
+  return 1
 }
 
 # True only if a STRING LITERAL containing the regex appears in RELEASE-reachable source. For
@@ -4837,21 +4850,27 @@ SRC_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -nam
   -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
   -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
   -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml')
+# Through a linked folder only code and its manifest are read. A plist or build setting there is another target's.
+LINK_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -name '*.java' -o -name '*.js' -o -name '*.jsx'
+  -o -name '*.ts' -o -name '*.tsx' -o -name '*.dart' -o -name '*.cs' -o -name '*.rs' -o -name '*.xcprivacy')
+LINK_PRUNE=(-o -name checkouts -o -name SourcePackages -o -name ephemeral -o -name '.?*')
 # find never follows a link, so source an app compiles through a link out of the project was not read. One level only.
 # Links back into the project, to a parent, a linked app (scanned on its own) or a package cache are left alone.
 linked_sources() {
-  local l t r home out n ROOT_REAL
+  local l t r home out n d skip links=0 ROOT_REAL
   LINKED_MANIFEST=0
   ROOT_REAL="$(cd "$DIR" 2>/dev/null && pwd -P)" || return 0
   home="$(cd "${HOME:-/}" 2>/dev/null && pwd -P)"
   while IFS= read -r l; do
     [ -n "$l" ] || continue
     r="${l##*/}"
+    if [ ! -d "$l" ]; then
+      case "$r" in *.swift|*.m|*.h|*.kt|*.java|*.xml|*.plist|*.gradle|*.kts|*.json|*.js|*.jsx|*.ts|*.tsx|*.dart|*.xcconfig|*.yaml|*.yml|*.pbxproj|*.entitlements|*.html|*.xcprivacy|*.cs|*.rs|*.csproj|*.xaml|*.toml) ;; *) continue ;; esac
+    fi
     case "$r" in node_modules|Pods|build|dist|DerivedData|vendor|Carthage|*Tests|androidTest|__tests__|test|tests|integration_test|venv|site-packages|bazel-*|.*) continue ;; esac
     output_path "$l" && continue
     if [ -d "$l" ]; then t="$(cd "$l" 2>/dev/null && pwd -P)" || continue
     elif [ -f "$l" ]; then
-      [ -n "$(find "$l" \( "${SRC_NAMES[@]}" \) -print 2>/dev/null)" ] || continue
       t="$(readlink "$l" 2>/dev/null)" || continue
       case "$t" in /*) ;; *) t="${l%/*}/$t" ;; esac
       t="$(cd "${t%/*}/" 2>/dev/null && pwd -P)/${t##*/}"
@@ -4859,11 +4878,19 @@ linked_sources() {
     case "$t/" in "$ROOT_REAL"/*|*/node_modules/*|*/.pub-cache/*|*/DerivedData/*|*/Pods/*|*/.gradle/*|*/.fvm/*|*/Caches/*|/nix/store/*) continue ;; esac
     case "$ROOT_REAL/" in "${t%/}"/*) continue ;; esac
     [ "$t" = "$home" ] && continue
+    links=$((links+1))
+    if [ "$links" -gt 200 ]; then echo "Linked source. More than 200 links leave the project, so the rest were not read, from ${l#"${DIR%/}"/} on."; break; fi
     if [ -f "$l" ]; then out="$l"
     else
       linked_app_dir "$l" && continue
-      out="$(find -H "$l" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" \) -prune \) \
-        -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null | head -n 5001)"
+      # Another app further down (an example, a sibling in a packages folder) is not this app's source.
+      skip="$(find -H "$l" -mindepth 2 -maxdepth 8 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" \) -prune \) \
+        -o \( -name '*.xcodeproj' -o -name '*.xcworkspace' -o -name 'settings.gradle*' -o -name 'build.gradle*' -o -name app.json -o -name 'app.config.*' \
+        -o -name 'capacitor.config.*' -o -name pubspec.yaml -o -name ProjectVersion.txt \) -print 2>/dev/null | sed 's|/[^/]*$||; s|/ProjectSettings$||' | sort -u \
+        | while IFS= read -r d; do dir_has_app_marker "$d" && printf '%s/\n' "$d"; done)"
+      out="$(find -H "$l" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" \) -prune \) \
+        -o -type f \( "${LINK_NAMES[@]}" \) -print 2>/dev/null | ASCG_SKIP="$skip" awk '
+          BEGIN { n=split(ENVIRON["ASCG_SKIP"], k, "\n") } { for (i=1; i<=n; i++) if (k[i] != "" && index($0, k[i]) == 1) next; print }' | head -n 5001)"
       [ -n "$out" ] || continue
       n="$(printf '%s\n' "$out" | wc -l | tr -d '[:space:]')"
       if [ "$n" -gt 5000 ]; then
@@ -4873,7 +4900,7 @@ linked_sources() {
     case "$out"$'\n' in */PrivacyInfo.xcprivacy$'\n'*) LINKED_MANIFEST=1 ;; esac
     printf '%s\n' "$out" >> "$FILELIST" 2>/dev/null || SCAN_ERROR="the file list could not be written to $FILELIST"
   done <<LINKS
-$(find "$DIR" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" -o -name .symlinks -o -name ephemeral \
+$(find "$DIR" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" "${LINK_PRUNE[@]}" \
   "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -type l -print 2>/dev/null)
 LINKS
 }
@@ -5050,7 +5077,7 @@ if grep_has 'iOS bug|apple bug|broken on iOS'; then
 fi
 # The odds rule covers rewards a user can pay for, so the word alone in an app that sells nothing is no finding.
 if grep_has 'loot ?box|gacha|mystery box|random reward' \
-  && grep_has "$XPLAT_IAP|StoreKit|SKPayment|SKProduct|BillingClient|billingclient|vending[.]BILLING|[Pp]urchas|[Cc]heckout|[Pp]ayment|[Ss]tripe|[Pp]ay[Pp]al|[Rr]evenue[Cc]at|[Cc]urrency|[Cc]oins|[Gg]ems|[Cc]redits|[Tt]okens|[Pp]rice|[Bb]uy"; then
+  && grep_has "$XPLAT_IAP|StoreKit|SKPayment|SKProduct|BillingClient|billingclient|vending[.]BILLING|[Pp]urchas|[Cc]heckout|[Pp]ayment|[Ss]tripe|[Pp]ay[Pp]al|[Rr]evenue[Cc]at|[Cc]urrency|[Cc]oins|[Gg]ems|[Cc]redits|[Tt]okens|[Pp]rice|[Bb]uy|[Cc]oin|[Dd]iamond|[Ww]allet|[Pp]aywall|[Ss]ubscri|[Aa]dapty|[Ss]uperwall|[Qq]onversion"; then
   finding high "BOTH-LOOTBOX-ODDS" "Random reward mechanic present" "Disclose the odds for every random reward before purchase (Apple 3.1.1, Google gambling)." src 'loot ?box|gacha|mystery box|random reward'
 fi
 
@@ -8945,7 +8972,7 @@ ABIPY
   fi
   # checkSelfPermission alone reads a state and asks the user nothing. It counts beside any call that does ask.
   if grep_has 'requestPermissions|shouldShowRequestPermissionRationale' \
-    || { grep_has 'checkSelfPermission' && grep_has 'RequestPermission|RequestMultiplePermissions|[Pp]ermissionState|launchPermissionRequest|PermissionsAndroid|EasyPermissions|PermissionX|Dexter|permission_handler|[Rr]equest[A-Za-z]*Permission'; }; then
+    || { grep_has 'checkSelfPermission' && grep_has 'RequestPermission|RequestMultiplePermissions|[Pp]ermissionState|launchPermissionRequest|PermissionsAndroid|EasyPermissions|PermissionX|Dexter|RxPermissions|rxpermissions|TedPermission|tedpermission|permission_handler|[Rr]equest[A-Za-z]*Permission'; }; then
     if ! grep_has 'permission explanation|showPermissionRationale|explainPermission'; then
       finding high "ANDROID-RUNTIME-PERMISSIONS" "Sensitive runtime permissions requested without validation" "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully." src 'requestPermissions|checkSelfPermission|shouldShowRequestPermissionRationale'
     fi
