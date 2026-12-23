@@ -9113,7 +9113,7 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'VpnService|HealthConnect|health\.connect|BankAccount|cryptocurrency'; then
     finding high "GOOGLE-ORG-REGISTRATION-REQUIRED" "Regulated-category signals (VPN, health, finance), organization account required from 30 Sep 2026" "Publish from an organization account with a D-U-N-S number matching the Dun and Bradstreet profile (Play Console Help 10788890)." src 'VpnService|HealthConnect|health\.connect|BankAccount|cryptocurrency'
   fi
-  # Geofencing is no longer an approved foreground-service use case for API 37 targets (Play Console Help 16965181).
+  # Geofencing is no longer an approved foreground-service use case from 27 January 2027 (Play Console Help 16965181).
   if grep_has 'FOREGROUND_SERVICE_LOCATION' && grep_has '[Gg]eofenc'; then
     finding high "GOOGLE-FGS-GEOFENCE-REMOVED" "Foreground service used for geofencing" "Move to the Geofence API (GeofencingClient) and drop FOREGROUND_SERVICE_LOCATION if geofencing was its only use." src '[Gg]eofenc'
   fi
@@ -9125,13 +9125,13 @@ if [ "$IS_AND" -eq 1 ]; then
   if grep_has 'generateImage|imageGeneration|text-to-image|faceSwap|stable-diffusion' && ! grep_has '[Mm]oderation|safetyClassifier|contentFilter'; then
     finding high "GOOGLE-GENAI-NCII-CONTROLS" "Generative image or video feature without moderation controls" "Add input and output moderation for intimate and deepfake content, document tested safety prompts, and give the reviewer a full-access test account." src 'generateImage|imageGeneration|text-to-image|faceSwap|stable-diffusion'
   fi
-  # From February 2027 release builds must be R8-optimized (25 percent minimum coverage, Play Console Help 17492799).
+  # From 15 February 2027 release builds must be R8-optimized (25 percent minimum coverage, Play Console Help 18852573).
   R8_ON=0
   while IFS= read -r g; do
     grep -qE '(isMinifyEnabled|minifyEnabled)[[:space:]=]+true' "$g" 2>/dev/null && { R8_ON=1; break; }
   done < <(find_tree -type f \( -name '*.gradle' -o -name '*.kts' \) -print)
   if [ "$R8_ON" -eq 0 ] && [ "$IS_UNITY" -eq 0 ] && [ "$IS_MAUI" -eq 0 ]; then
-    finding high "ANDROID-R8-OPTIMIZATION-MISSING" "No release build type with minifyEnabled true" "Enable R8 (isMinifyEnabled = true, isShrinkResources = true) in the release build type before February 2027."
+    finding high "ANDROID-R8-OPTIMIZATION-MISSING" "No release build type with minifyEnabled true" "Enable R8 (isMinifyEnabled = true, isShrinkResources = true) in the release build type before 15 February 2027."
   fi
   # From April 2027 sign-in apps must restore sign-in state on a new device (Restore Credentials API).
   if grep_has 'signInWith|CredentialManager|FirebaseAuth|LoginActivity' && ! grep_has 'RestoreCredential'; then
