@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- Philippines, section 3.12 of `docs/GLOBAL-REGULATORY-2026.md`. For a business operating there, tax registration and the badge its app or site shows, privacy registration and its seal, the new privacy impact assessment rule, seller details, and Google Play's loan app disclosure. Two dates are tracked, `PH-NPC-PIA-2027` (11 April 2027, per Baker McKenzie) and `PH-BIR-SEAL-BADGE-2026` (passed on 31 October 2026).
+
 ### Changed
 
 - Linked 15 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them, and added the duties of the Vermont, Washington and Oklahoma laws to `docs/GLOBAL-REGULATORY-2026.md`. Once they pass, they move to the history and no longer count as unhandled. Two more, Apple's On-Demand Resources block and Google's global developer verification, have no announced day. They carry `day_announced: false`, stay listed as open, and `validate.py` warns about them for 90 days before it fails.
