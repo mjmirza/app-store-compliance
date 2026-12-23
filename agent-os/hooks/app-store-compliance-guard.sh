@@ -3982,7 +3982,9 @@ def provides_of(path):
         # A lone CR, U+2028 or U+2029 ends a // comment the lexer reads to LF. NBSP and non-ASCII split names.
         bad = src is None or not src.isascii() or "\r" in src.replace("\r\n", "")
         t = None if bad else toks_of(path)
-        PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
+        prov = PROV_CACHE[real] = None if t is None else barrel_provides(t, strict)
+        if prov and not strict:
+            PROV_CACHE[real] = {n: v for n, v in prov.items() if v != "obj" or not star_faked(path, n)}
     return PROV_CACHE[real]
 
 
@@ -4450,8 +4452,8 @@ OCC_NAMES = {"RevenueCatUI"} | JS_MEMBERS
 OCC_RISKY = re.compile(
     r"\beval\s*\(|\bnew\s+Function\b|\bFunction\s*\(|\bPlugins\s*\[|\bReflect\s*\.|\bObject\s*\.\s*assign\b"
     r"|defineProperty|setPrototypeOf|__proto__|\bnew\s+Proxy\b"
-    # The Function constructor reached as x.constructor.constructor, with dots or bracketed names.
-    r"|constructor['\"`]?\s*\]?\s*(?:\.|\[\s*['\"`])\s*constructor\b"
+    # The Function constructor reached as x.constructor.constructor, with dots, ?. or bracketed names.
+    r"|constructor['\"`]?\s*\]?\s*(?:\?\s*\.\s*(?:\[\s*['\"`])?|\.|\[\s*['\"`])\s*constructor\b"
 )
 # Files that may reach the UI object: they name it, its package, a relative path, or load a module at run time.
 RAW_TRIGGER = re.compile(
@@ -4693,6 +4695,775 @@ def all_js():
         return None
 
 
+# Issue #2510. Proof that a followed barrel hands out a fake paywall. Anything not understood is no proof.
+MOCK_IDS = {"jest", "vi", "vitest", "sinon", "jasmine"}
+# Packages that never hand out a RevenueCat object. Any other package may wrap it, so it ends the proof.
+INERT_PKGS = {
+    "react",
+    "react-dom",
+    "react-native",
+    "vue",
+    "svelte",
+    "rxjs",
+    "@capacitor/core",
+    "@angular/core",
+    "@ionic/react",
+    "@ionic/vue",
+    "@ionic/angular",
+}
+VALUE_KW = ("const", "let", "var", "function", "class", "enum")
+PROOF_MAX_BYTES, PROOF_LEX_BYTES, PROOF_DEPTH = 60_000_000, 10_000_000, 60
+# Names that can hand out the native module without its package. A file that uses one is never proven to be a fake.
+DOUBT_IDS = {"registerPlugin", "Plugins", "NativeModules", "TurboModuleRegistry", "requireNativeModule", "requireNativeComponent", "globalThis", "window", "global", "self", "nativePromise", "nativeCallback", "eval"}
+# No file has a write of this shape in almost every app, and then nothing is lexed.
+WRITE_HINT = re.compile(rb"(?:Paywall|IfNeeded|ContainerView|[]])\s*=(?![=>])|[.]\s*assign\b")
+NOSHIP = re.compile(os.environ.get("RC_NOSHIP") or "(?!)")
+OTHER_PLATFORM = re.compile(r"[.](web|android|windows|macos)[.][cm]?[jt]sx?$")
+TS_CACHE = {}
+
+
+def text_of(t):
+    return t[3][1] if len(t) > 3 else t[1]
+
+
+def json_config(path):
+    # A tsconfig allows comments and trailing commas. The JS lexer drops the first, this drops the second.
+    src = read(path)
+    toks = None if src is None else js_tokens(src.lstrip(chr(0xFEFF)))
+    if (
+        not toks
+        or toks[-1] is BAD
+        or any(t[0] not in ("p", "str", "id", "num") for t in toks)
+    ):
+        return {}
+    out = []
+    for k, t in enumerate(toks):
+        if (
+            is_(t, "p", ",")
+            and at(toks, k + 1) is not None
+            and at(toks, k + 1)[:2] in (("p", "}"), ("p", "]"))
+        ):
+            continue
+        out.append(json.dumps(text_of(t)) if t[0] == "str" else t[1])
+    try:
+        data = json.loads("".join(out))
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def ts_paths(dirn):
+    # (base folder, paths) of the nearest tsconfig.json or jsconfig.json, with the configs it extends or references.
+    if dirn in TS_CACHE:
+        return TS_CACHE[dirn]
+    out, d = (None, {}), os.path.abspath(dirn)
+    for _ in range(12):
+        cfg = next(
+            (
+                c
+                for c in (
+                    os.path.join(d, "tsconfig.json"),
+                    os.path.join(d, "jsconfig.json"),
+                )
+                if os.path.isfile(c)
+            ),
+            None,
+        )
+        if cfg:
+            queue, seen = [cfg], set()
+            while queue and len(seen) < 10:
+                cfg = queue.pop(0)
+                if cfg in seen:
+                    continue
+                seen.add(cfg)
+                data = json_config(cfg)
+                opts = data.get("compilerOptions")
+                opts = opts if isinstance(opts, dict) else {}
+                base, paths = opts.get("baseUrl"), opts.get("paths")
+                if isinstance(paths, dict) or isinstance(base, str):
+                    out = (
+                        os.path.join(os.path.dirname(cfg), base if isinstance(base, str) else "."),
+                        dict(paths) if isinstance(paths, dict) else {},
+                    )
+                    if isinstance(base, str):
+                        out[1].setdefault("*", ["*"])
+                    break
+                ext, refs = data.get("extends"), data.get("references")
+                more = ext[::-1] if isinstance(ext, list) else [ext]
+                more += [r.get("path") for r in refs if isinstance(r, dict)] if isinstance(refs, list) else []
+                for m in more:
+                    if isinstance(m, str) and m.startswith("."):
+                        m = os.path.join(os.path.dirname(cfg), m)
+                        queue.append(os.path.join(m, "tsconfig.json") if os.path.isdir(m) else m if m.endswith(".json") else m + ".json")
+            break
+        up = os.path.dirname(d)
+        if up == d:
+            break
+        d = up
+    TS_CACHE[dirn] = out
+    return out
+
+
+def resolve_any(dirn, spec):
+    # A relative path, or a path alias from the nearest tsconfig. Empty when neither names a file.
+    if spec.startswith("."):
+        return resolve_js(dirn, spec)
+    base, paths = ts_paths(dirn)
+    for pat, targets in paths.items():
+        pre, star, post = pat.partition("*")
+        if not (
+            spec == pat
+            or star
+            and spec.startswith(pre)
+            and spec.endswith(post)
+            and len(spec) >= len(pre) + len(post)
+        ):
+            continue
+        mid = spec[len(pre) : len(spec) - len(post)] if star else ""
+        for t in targets if isinstance(targets, list) else []:
+            hit = (
+                resolve_js(base, "./" + t.replace("*", mid))
+                if isinstance(t, str)
+                else []
+            )
+            if hit:
+                return hit
+    return []
+
+
+def specs_of(toks):
+    # Every module a file loads. None stands for a load whose name is not a plain string.
+    out = []
+    for k, t in enumerate(toks):
+        nx = at(toks, k + 1)
+        if t[0] == "id" and t[1] in ("from", "import") and is_(nx, "str"):
+            out.append(text_of(nx))
+        elif (
+            t[0] == "id"
+            and t[1] in ("require", "import")
+            and is_(nx, "p", "(")
+            and not member_dot(toks, k)
+        ):
+            arg = at(toks, k + 2)
+            out.append(text_of(arg) if is_(arg, "str") else None)
+    return out
+
+
+def shipped(path):
+    # Tests, stories, mocks, scripts and files for another platform never run in the iOS app.
+    rel = os.path.relpath(path, os.environ.get("RC_ROOT") or "/")
+    return runtime_file(path) and not NOSHIP.search(rel) and not OTHER_PLATFORM.search(rel)
+
+
+def runtime_file(path):
+    return path.endswith(JS_EXT) and not re.search(r"[.]d[.][cm]?ts$", path)
+
+
+def may_reach_ui(path, seen, skip=(), stateless=False):
+    # skip holds imports that do not count, stateless makes kept state in any loaded file count as doubt.
+    # True unless the file and everything it loads are known not to touch the RevenueCat UI package.
+    real = os.path.realpath(path)
+    if real in seen:
+        return False
+    seen.add(real)
+    toks = toks_of(path) if len(seen) < 60 else None
+    if toks is None or any(t[0] == "id" and (t[1] in DOUBT_IDS or t[1] == "require" and member_dot(toks, k)) for k, t in enumerate(toks)):
+        return True
+    if stateless and keeps_state(toks):
+        return True
+    if any(t[0] == "str" and "revenuecat" in (text_of(t) or "").lower() and text_of(t) not in skip for t in toks):
+        return True
+    for spec in specs_of(toks):
+        if spec in skip:
+            continue
+        if spec is None or spec in JS_UI:
+            return True
+        hits = resolve_any(os.path.dirname(path), spec)
+        if not hits and spec not in INERT_PKGS:
+            return True
+        if any(may_reach_ui(h, seen, (), stateless) for h in hits if runtime_file(h)):
+            return True
+    return False
+
+
+def value_names(toks):
+    # Names a const, let, var, function, class or enum of this file declares. A declare statement makes none.
+    out = set()
+    for k, t in enumerate(toks):
+        if (
+            t[0] == "id"
+            and t[1] in VALUE_KW
+            and not member_dot(toks, k)
+            and is_(at(toks, k + 1), "id")
+            and not is_(at(toks, k - 1), "id", "declare")
+        ):
+            out.add(at(toks, k + 1)[1])
+    return out
+
+
+def export_of(toks, name):
+    # How a file exports name as a value: ("own",), ("from", spec, original) or None. Then its star specifiers.
+    found, stars, values = None, [], value_names(toks)
+    imports = {
+        loc: (spec, imp if kind != "ns" else None)
+        for spec, kind, imp, loc, _ in parse_imports(toks)
+    }
+    for k, t in enumerate(toks):
+        if not is_(t, "id", "export") or not stmt_start(toks, k):
+            continue
+        a, b = at(toks, k + 1), at(toks, k + 2)
+        if is_(a, "p", "*") and is_(b, "id", "from") and is_(at(toks, k + 3), "str"):
+            stars.append(text_of(at(toks, k + 3)))
+        elif is_(a, "p", "{"):
+            items, e = name_list(toks, k + 2)
+            src = at(toks, e + 1) if is_(at(toks, e), "id", "from") else None
+            for orig, alias, typ in items or []:
+                if typ or alias != name:
+                    continue
+                if src is not None:
+                    found = ("from", text_of(src), orig) if is_(src, "str") else None
+                elif orig in imports:
+                    found = ("from",) + imports[orig] if imports[orig][1] else None
+                elif orig in values:
+                    found = ("own",)
+        elif is_(a, "id", "default"):
+            if name == "default" and not (
+                is_(b, "id", "interface") or is_(b, "id", "type")
+            ):
+                imp = imports.get(b[1]) if is_(b, "id") else None
+                found = (("from",) + imp if imp[1] else None) if imp else ("own",)
+        elif is_(a, "id"):
+            j = k + 1
+            while (
+                is_(at(toks, j), "id")
+                and at(toks, j)[1] in ("async", "abstract") + VALUE_KW
+            ):
+                j += 1
+            if j > k + 1 and is_(at(toks, j), "p", "*"):
+                j += 1
+            if j > k + 1 and is_(at(toks, j), "id", name):
+                found = ("own",)
+    return found, stars
+
+
+def is_write(toks, k):
+    # toks[k] is the = of an assignment, not part of ==, ===, => or a comparison.
+    return is_(at(toks, k), "p", "=") and (at(toks, k + 1) or ("",))[:2] not in (("p", "="), ("p", ">"))
+
+
+def keeps_state(toks):
+    # let, var or a member write. The real object can be put in later by another file.
+    return any(
+        is_(t, "id", "let") or is_(t, "id", "var") or t[0] in ("id", "p") and is_write(toks, k + 1) and (is_(t, "p", "]") or member_dot(toks, k))
+        for k, t in enumerate(toks)
+    )
+
+
+def exports_fake(path, name, seen):
+    # The file hands out its own value under this name, and nothing it loads can be the real object.
+    real = os.path.realpath(path)
+    if real in seen or len(seen) > 20 or not shipped(path):
+        return False
+    seen.add(real)
+    toks = toks_of(path)
+    if toks is None:
+        return False
+    found, stars = export_of(toks, name)
+    dirn = os.path.dirname(path)
+    if found == ("own",):
+        return not may_reach_ui(path, set(), (), True)
+    if found:
+        hits = resolve_any(dirn, found[1])
+        return bool(hits) and all(exports_fake(h, found[2], seen) for h in hits)
+    for spec in stars:
+        hits = resolve_any(dirn, spec)
+        if hits and all(exports_fake(h, name, seen) for h in hits):
+            return True
+    return False
+
+
+def star_faked(path, name):
+    # A star export beside the UI package's star export that brings its own value of the same name.
+    found, stars = export_of(toks_of(path) or [], name)
+    if found is not None or not any(JS_UI.get(s) == name for s in stars):
+        return False
+    for spec in stars:
+        hits = [] if spec in JS_UI else resolve_any(os.path.dirname(path), spec)
+        if hits and all(exports_fake(h, name, set()) for h in hits):
+            return True
+    return False
+
+
+def pairs(toks):
+    out, stack = {}, []
+    for k, t in enumerate(toks):
+        if t[0] == "p" and t[1] in "([{":
+            stack.append(k)
+        elif t[0] == "p" and t[1] in ")]}" and stack:
+            out[stack.pop()] = k
+    return out
+
+
+def bound_elsewhere(toks, match):
+    # Names bound by a declaration, a parameter list, a catch clause or a pattern. A name bound twice is not followed.
+    out = {}
+
+    def add(x):
+        out[x] = out.get(x, 0) + 1
+
+    for k, t in enumerate(toks):
+        nx = at(toks, k + 1)
+        if t[0] == "id" and t[1] in VALUE_KW and not member_dot(toks, k):
+            if is_(nx, "id"):
+                add(nx[1])
+            elif nx is not None and k + 1 in match:
+                for x in toks[k + 2 : match[k + 1]]:
+                    if x[0] == "id":
+                        add(x[1])
+        elif t[0] == "id" and is_(nx, "p", "=") and is_(at(toks, k + 2), "p", ">"):
+            add(t[1])
+        elif is_(t, "p", "(") and k in match:
+            after, before = at(toks, match[k] + 1), at(toks, k - 1)
+            arrow = is_(after, "p", "=") and is_(at(toks, match[k] + 2), "p", ">")
+            head = is_(before, "id") and before[1] in ("if", "while", "for", "switch")
+            if (
+                arrow
+                or not head
+                and after is not None
+                and after[:2] in (("p", "{"), ("p", ":"))
+            ):
+                for x in range(k + 1, match[k]):
+                    if toks[x][0] == "id" and not member_dot(toks, x):
+                        add(toks[x][1])
+    return out
+
+
+def key_text(toks, a, b):
+    # The text of a computed key made only of string literals joined by +.
+    out = []
+    for n, t in enumerate(toks[a:b]):
+        if n % 2 == 0 and t[0] == "str":
+            out.append(text_of(t))
+        elif not (n % 2 and is_(t, "p", "+")):
+            return None
+    return "".join(out) if out and (b - a) % 2 else None
+
+
+def object_keys(toks, a, b, match):
+    # Top level keys of the object literal between a and b. None when a spread hides some.
+    keys, k, head = set(), a, True
+    while k < b:
+        t = toks[k]
+        if (
+            head
+            and t[0] in ("id", "str")
+            and not (is_(t, "id", "async") and is_(at(toks, k + 1), "id"))
+        ):
+            keys.add((text_of(t), k))
+            head = False
+        elif head and is_(t, "p", "."):
+            return None
+        elif is_(t, "p", ","):
+            head = True
+        k = match[k] + 1 if k in match else k + 1
+    return keys
+
+
+def depths(toks):
+    # How many brackets each token sits in.
+    out, d = [], 0
+    for t in toks:
+        d -= t[0] == "p" and t[1] in ")]}"
+        out.append(d)
+        d += t[0] == "p" and t[1] in "([{"
+    return out
+
+
+def certain(toks, match, depth, k):
+    # The statement at k runs whenever the file loads: top level, under no condition.
+    p, t = at(toks, k - 1) if k else None, toks[k]
+    if depth[k]:
+        return False
+    if p is None or is_(p, "p", ";") or is_(p, "p", "}"):
+        return True
+    if not t[2] or is_(t, "p", "(") or is_(p, "id", "else") or is_(p, "id", "do"):
+        return False
+    if is_(p, "p", ")"):
+        q = next((a for a, b in match.items() if b == k - 1), 0)
+        return not (is_(at(toks, q - 1), "id") and at(toks, q - 1)[1] in ("if", "while", "for", "with", "await"))
+    return p[0] in ("id", "str", "num") or is_(p, "p", "]")
+
+
+def ui_scan(path):
+    # How a file uses the real object: (members it surely replaces, members it shows, True when it may keep the
+    # original or is not understood).
+    toks = toks_of(path)
+    if not toks:
+        return set(), set(), True
+    dirn, binds, own, given, extra = os.path.dirname(path), {}, set(), set(), set()
+    for spec, kind, imp, loc, rng in parse_imports(toks):
+        if spec in JS_UI:
+            prov = {JS_UI[spec]: "obj"}
+        else:
+            res = resolve_any(dirn, spec)
+            prov = common([provides_of(r) for r in res]) if res else {}
+        v = ("ns", prov) if kind == "ns" else prov.get(imp)
+        if v == "obj" or v and any(x == "obj" for x in v[1].values()):
+            binds[loc] = v
+            given.add(spec)
+            own.update(range(rng[0], rng[1]))
+        elif spec not in JS_UI:
+            extra.add(spec)
+    if not binds:
+        opaque = any(s in JS_UI for s in specs_of(toks)) and any(t[0] == "id" and t[1] in JS_MEMBERS for t in toks)
+        return set(), set(), opaque
+    # A barrel that also hands out another name may hand out the original with it.
+    given -= extra
+    match, depth = pairs(toks), depths(toks)
+    if max(depth) > PROOF_DEPTH:
+        return set(), set(), True
+    again = bound_elsewhere(toks, match)
+    if any(n in again for n in binds):
+        return set(), set(), True
+    # A list of names in export { ... }, or export default UI, reads nothing.
+    for k, t in enumerate(toks):
+        if is_(t, "id", "export") and stmt_start(toks, k):
+            if k + 1 in match:
+                own.update(range(k, match[k + 1] + 1))
+            elif is_(at(toks, k + 1), "id", "default") and (at(toks, k + 3) is None or toks[k + 3][2] or is_(toks[k + 3], "p", ";")):
+                own.add(k + 2)
+
+    def after_cast(e, end):
+        # e, or end when toks[e] starts "as Type" that runs up to end.
+        return end if is_(at(toks, e), "id") and at(toks, e)[1] in ("as", "satisfies") else e
+
+    def obj_end(k):
+        # The index after a path to the object that starts at k: UI, ns.UI, (UI), (UI as any) or UI!.
+        t = at(toks, k)
+        if is_(t, "p", "(") and k in match:
+            e = obj_end(k + 1)
+            return match[k] + 1 if e is not None and after_cast(e, match[k]) == match[k] else None
+        if t is None or t[0] != "id" or t[1] not in binds or member_dot(toks, k):
+            return None
+        v, m = binds[t[1]], k + 1
+        while isinstance(v, tuple) and is_(at(toks, m), "p", ".") and is_(at(toks, m + 1), "id"):
+            v = v[1].get(at(toks, m + 1)[1])
+            m += 2
+        if v != "obj":
+            return None
+        return m + 1 if is_(at(toks, m), "p", "!") and not is_(at(toks, m + 1), "p", "=") else m
+
+    def value_end(e):
+        # The value ends at e, or after an "as Type". An operator on the next line continues it.
+        if is_(at(toks, e), "id", "as"):
+            while at(toks, e) is not None and not toks[e][2] and not is_(toks[e], "p", ";"):
+                e += 1
+        t = at(toks, e)
+        return t is None or is_(t, "p", ";") or is_(t, "p", ",") or t[2] and not (t[0] == "p" and t[1] in "&|?.+-*/%<>=([")
+
+    def is_function(j, names=True):
+        # A function literal, or the name of one this file declares or imports.
+        if is_(at(toks, j), "id", "async") and not at(toks, j + 1)[2]:
+            j += 1
+        t, nx = at(toks, j), at(toks, j + 1)
+        if is_(t, "id", "function"):
+            q = j + 1
+            while at(toks, q) is not None and not is_(toks[q], "p", "("):
+                q += 1
+            q = match.get(q, len(toks)) + 1
+            e = match.get(q, q) + 1
+            return not is_(at(toks, q), "p", "{") or value_end(e) or is_(at(toks, e), "p", "}")
+        if is_(t, "id") and is_(nx, "p", "=") and is_(at(toks, j + 2), "p", ">"):
+            return True
+        if is_(t, "p", "(") and j in match:
+            m = match[j] + 1
+            return is_(at(toks, m), "p", ":") or is_(at(toks, m), "p", "=") and is_(at(toks, m + 1), "p", ">")
+        if not names or t is None or t[0] != "id" or not (value_end(j + 1) or is_(nx, "p", "}")):
+            return False
+        if t[1] in imported:
+            return True
+        for k, w in enumerate(toks):
+            if is_(at(toks, k + 1), "id", t[1]) and again.get(t[1]) == 1 and not depth[k]:
+                if is_(w, "id", "function") or is_(w, "id", "const") and is_write(toks, k + 2) and is_function(k + 3, False):
+                    return True
+        return False
+
+    imported = {loc for spec, _, _, loc, _ in parse_imports(toks) if loc not in binds}
+    # const r = UI. The alias is followed like the object.
+    for _ in range(3):
+        for k, t in enumerate(toks):
+            if t[0] == "id" and t[1] in ("const", "let", "var") and is_(at(toks, k + 1), "id"):
+                j = k + 2
+                if is_(at(toks, j), "p", ":"):
+                    while at(toks, j) is not None and not is_(at(toks, j), "p", "=") and not toks[j][2]:
+                        j += 1
+                name = at(toks, k + 1)[1]
+                e = obj_end(j + 1) if is_(at(toks, j), "p", "=") else None
+                if e is not None and value_end(e) and again.get(name) == 1 and not is_(at(toks, k - 1) if k else None, "id", "export"):
+                    binds[name] = "obj"
+                    own.update(range(k, e))
+    writes, shown, spent = set(), set(), set(own)
+    k = 0
+    while k < len(toks):
+        prev, t = at(toks, k - 1) if k else None, toks[k]
+        if is_(t, "id", "Object") and [x[1] for x in toks[k + 1 : k + 4]] == [".", "assign", "("] and k + 3 in match:
+            e = obj_end(k + 4)
+            if is_(at(toks, e or 0), "id", "as") and is_(at(toks, e + 1), "id"):
+                e += 2
+            if e is not None and is_(at(toks, e), "p", ",") and is_(at(toks, e + 1), "p", "{") and e + 1 in match:
+                keys = object_keys(toks, e + 2, match[e + 1], match)
+                if keys is None:
+                    return set(), set(), True
+                for n, i in keys:
+                    colon = is_(at(toks, i + 1), "p", ":")
+                    if n in JS_MEMBERS and certain(toks, match, depth, k) and (is_(at(toks, i + 1), "p", "(") or is_function(i + 2 if colon else i)):
+                        writes.add(n)
+                spent.update(range(k, e + 1))
+                spent.update(i for _, i in keys)
+                k = e + 1
+                continue
+        in_type = (
+            prev is not None
+            and not t[2]
+            and (is_(prev, "p", ":") or is_(prev, "p", ".") or prev[0] == "id" and prev[1] not in ("else", "await", "return", "void"))
+        )
+        e = None if k in own or in_type else obj_end(k)
+        if e is None:
+            k += 1
+            continue
+        name, m = None, e
+        if is_(at(toks, e), "p", ".") and is_(at(toks, e + 1), "id"):
+            name, m = at(toks, e + 1)[1], e + 2
+        elif is_(at(toks, e), "p", "[") and e in match:
+            name, m = key_text(toks, e + 1, match[e]), match[e] + 1
+        if name is not None and is_write(toks, m):
+            if name in JS_MEMBERS and certain(toks, match, depth, k) and is_function(m + 1):
+                writes.add(name)
+            spent.update(range(k, m + 1))
+            k = m + 1
+            continue
+        if name in JS_MEMBERS and (is_(at(toks, m), "p", "(") or jsx_lt(prev) or is_(prev, "p", "/") and jsx_lt(at(toks, k - 2))):
+            shown.add(name)
+            spent.update(range(k, m))
+        elif name is not None and name not in JS_MEMBERS:
+            # Another member of the object, such as a listener call, says nothing about the paywall.
+            spent.update(range(k, m))
+        k = max(m, k + 1)
+    if writes and (any(t[0] == "id" and t[1] in MOCK_IDS for t in toks) or may_reach_ui(path, set(), given)):
+        return set(), shown, True
+    if writes & shown:
+        # Shown and replaced in one file. Which one runs first is not known.
+        return set(), shown, True
+    # The object read anywhere else, or a replaced member named again, may be the original inside a wrapper.
+    for k, t in enumerate(toks):
+        if k not in spent and t[0] == "id" and t[1] in binds and not member_dot(toks, k):
+            return set(), shown, True
+        if writes and k not in spent and t[0] in ("id", "str") and text_of(t) in writes:
+            return set(), shown, True
+    return writes, shown, False
+
+
+def builds_code(path):
+    # x.constructor.constructor(...) is the Function constructor. It counts when the code it builds names the paywall.
+    toks = toks_of(path) or []
+    dirn, holds = os.path.dirname(path), False
+    for spec, kind, imp, _, _ in parse_imports(toks):
+        prov = (
+            {JS_UI[spec]: "obj"}
+            if spec in JS_UI
+            else common([provides_of(r) for r in resolve_any(dirn, spec)])
+        )
+        holds = holds or bool(prov) and (kind == "ns" or imp in prov)
+    if not holds:
+        return False
+    match, depth = pairs(toks), depths(toks)
+    if max(depth) > PROOF_DEPTH:
+        return False
+
+    def step(k):
+        # The index after ?. or . and the name constructor, or ["constructor"].
+        if is_(at(toks, k), "p", "?") and is_(at(toks, k + 1), "p", "."):
+            k += 1
+            if is_(at(toks, k + 1), "p", "["):
+                k += 1
+        if is_(at(toks, k), "p", ".") and is_(at(toks, k + 1), "id", "constructor"):
+            return k + 2
+        if (
+            is_(at(toks, k), "p", "[")
+            and k in match
+            and key_text(toks, k + 1, match[k]) == "constructor"
+        ):
+            return match[k] + 1
+        return None
+
+    for k in range(1, len(toks)):
+        a = step(k)
+        b = step(a) if a is not None else None
+        if b is not None:
+            if is_(at(toks, b), "p", "?") and is_(at(toks, b + 1), "p", "."):
+                b += 2
+            if is_(at(toks, b), "p", "(") and b in match:
+                text = "".join(text_of(t) or "" for t in toks[b + 1 : match[b]] if t[0] == "str")
+                j = k
+                while j and not toks[j][2] and not (toks[j - 1][0] == "p" and toks[j - 1][1] in ";}"):
+                    j -= 1
+                if re.search("(?i)paywall|revenuecat", text) and not depth[k] and certain(toks, match, depth, j) and not any(
+                    w[0] == "id" and w[1] in ("if", "for", "while", "switch", "with") or w[0] == "p" and (w[1] in "&|" or w[1] == "?" and not is_(toks[x], "p", "."))
+                    for x, w in enumerate(toks[j:k], j + 1)
+                ):
+                    return True
+    return False
+
+
+def static_specs(toks):
+    # Modules a file names in a top level import or export ... from. import(), require() and "import type" are left out.
+    out, depth = [], depths(toks)
+    for k, t in enumerate(toks):
+        if (
+            depth[k]
+            or t[0] != "id"
+            or t[1] not in ("import", "export")
+            or not stmt_start(toks, k)
+            or is_(at(toks, k + 1), "id", "type")
+        ):
+            continue
+        j = k + 1
+        while (
+            at(toks, j) is not None
+            and not is_(toks[j], "str")
+            and not is_(toks[j], "p", ";")
+            and not is_(toks[j], "p", "(")
+        ):
+            if (
+                j > k + 1
+                and toks[j][2]
+                and toks[j][0] == "id"
+                and toks[j][1] in STMT_START
+                and not depth[j]
+            ):
+                break
+            j += 1
+        if is_(at(toks, j), "str") and (j == k + 1 or is_(toks[j - 1], "id", "from")):
+            out.append(text_of(toks[j]))
+    return out
+
+
+def static_loads(f, toks):
+    # Files that f surely loads at start. An import that only brings a type is dropped by the compiler.
+    out, d = set(), os.path.dirname(f)
+    names = {}
+    for spec, kind, imp, _, _ in parse_imports(toks):
+        names.setdefault(spec, []).append(imp if kind != "ns" else None)
+    bare = {text_of(toks[k + 1]) for k, t in enumerate(toks) if is_(t, "id", "import") and is_(at(toks, k + 1), "str")}
+    for spec in static_specs(toks):
+        h = {os.path.realpath(x) for x in resolve_any(d, spec)} if spec else set()
+        if len(h) != 1:
+            continue
+        g = h.pop()
+        if spec in bare or any(n is None or n == "default" or export_of(toks_of(g) or [], n)[0] or export_of(toks_of(g) or [], n)[1] for n in names.get(spec, [])):
+            out.add(g)
+    return out
+
+
+def loaded_together(files, writers, showers):
+    # True when every entry that may load a shower surely loads every writer. An entry is a file no other file loads.
+    listed = {os.path.realpath(f) for f in files if shipped(f)}
+    sure, may, todo, total = {}, {}, list(listed), 0
+    while todo:
+        f = todo.pop()
+        if f in sure:
+            continue
+        total += os.path.getsize(f)
+        toks = toks_of(f)
+        if total > PROOF_LEX_BYTES or toks is None:
+            return False
+        if f not in listed and any(t[0] in ("id", "str") and ("Paywall" in (text_of(t) or "") or "RevenueCatUI" in (text_of(t) or "") or text_of(t) in JS_UI) for t in toks):
+            return False
+        sure[f] = static_loads(f, toks)
+        may[f] = {os.path.realpath(x) for spec in specs_of(toks) if spec for x in resolve_any(os.path.dirname(f), spec) if runtime_file(x)}
+        todo += may[f]
+
+    def closure(f, graph):
+        seen, queue = {f}, [f]
+        while queue:
+            new = graph.get(queue.pop(), set()) - seen
+            seen |= new
+            queue += new
+        return seen
+
+    writers, showers = ({os.path.realpath(x) for x in g} for g in (writers, showers))
+    loaded, found = set().union(*may.values()), False
+    for f in set(may) - loaded:
+        if closure(f, may) & showers:
+            if not writers <= closure(f, sure):
+                return False
+            found = True
+    return found
+
+
+def unread_use():
+    # The scan list leaves files with these endings out. One that names the paywall may keep the original.
+    for base, dirs, names in os.walk(os.environ.get("RC_ROOT") or "/nonexistent"):
+        dirs[:] = [d for d in dirs if d not in ("node_modules", "Pods", ".git")]
+        for n in names:
+            if n.endswith(
+                (".vue", ".svelte", ".astro", ".mjs", ".cjs", ".mts", ".cts")
+            ):
+                data = read_reg(os.path.join(base, n), MAX)
+                if data is None or re.search(
+                    b"RevenueCatUI|Paywall|purchases-ui|purchases-capacitor-ui", data
+                ):
+                    return True
+    return False
+
+
+def paywall_replaced(files):
+    # True when every paywall member the app shows is replaced by a file it loads, and no file read here keeps the original.
+    # Code built at run time that names the paywall counts for all members.
+    named, builders, total, lexed, hint = [], [], 0, 0, False
+    try:
+        for f in files:
+            if not shipped(f):
+                continue
+            total += os.path.getsize(f)
+            data = read_reg(f, MAX)
+            if data is None:
+                return False
+            if total > PROOF_MAX_BYTES:
+                return False
+            uses = (
+                b"Paywall" in data
+                or b"RevenueCatUI" in data
+                or any(p.encode() in data for p in JS_UI)
+            )
+            code = data.count(b"constructor") > 1
+            hint = hint or code or WRITE_HINT.search(data) is not None
+            if (uses or code) and (b"import" in data or b"require" in data):
+                lexed += len(data)
+                if uses:
+                    named.append(f)
+                if code:
+                    builders.append(f)
+        if not hint or lexed > PROOF_LEX_BYTES:
+            return False
+        written, shown, writers, showers, kept = set(), set(), set(), set(), False
+        for f in named:
+            w, s, k = ui_scan(f)
+            written |= w
+            shown |= s
+            kept = kept or k
+            if w:
+                writers.add(f)
+            if s:
+                showers.add(f)
+        built = {f for f in builders if builds_code(f)}
+        if not shown or not built and (kept or not shown <= written):
+            return False
+        return loaded_together(files, built or writers, showers) and not unread_use()
+    except Exception:
+        return False
+
+
 def gate(paths):
     for p in paths:
         toks = toks_of(p) or []
@@ -4706,10 +5477,14 @@ def main():
     if sys.argv[1:2] == ["--gate"]:
         print(gate([x for x in sys.stdin.read().split("\0") if x]))
         return 0
+    replaced = sys.argv[1:2] == ["--replaced"]
     try:
-        with open(sys.argv[1], encoding="utf-8", errors="replace") as fh:
+        with open(sys.argv[2 if replaced else 1], encoding="utf-8", errors="replace") as fh:
             files = [x.rstrip("\n") for x in fh if x.strip()]
     except OSError:
+        return 0
+    if replaced:
+        print(int(paywall_replaced(files)))
         return 0
     dart_files = [x for x in files if x.endswith(".dart")]
     strict = os.environ.get("RC_STRICT") == "1"
@@ -4737,7 +5512,8 @@ def main():
         except Exception:
             hit = False
         if hit:
-            print("1")
+            if strict or not paywall_replaced(files):
+                print("1")
             return 0
     return 0
 
@@ -4761,14 +5537,32 @@ rc_ui_import_seen() {
   command -v python3 >/dev/null 2>&1 || return 1
   [ "$(rc_find_js -name '*.mjs' -o -name '*.mts' | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
 }
+# React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
+rc_js_platform() {
+  if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then echo rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then echo web; fi
+}
+# True when a script file is proven to replace the paywall that the app shows (issue #2510).
+# The two grep passes leave python out when no file that names a paywall has a write of that shape.
+rc_replaced() {
+  command -v python3 >/dev/null 2>&1 || return 1
+  [ -n "$(grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lE 'Paywall|constructor' /dev/null 2>/dev/null | tr '\n' '\0' \
+    | xargs -0 grep -lE '(Paywall|PaywallIfNeeded|ContainerView|[]])[[:space:]]*=([^=>]|$)|[.][[:space:]]*assign|constructor.{1,20}constructor' /dev/null 2>/dev/null)" ] || return 1
+  [ "$(RC_JS_PLATFORM="$(rc_js_platform)" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -c "$RC_INDIRECT_PY" --replaced "$FILELIST" 2>/dev/null)" = 1 ]
+}
 revenuecat_paywall_present() {
   { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1
   impl_has "$RC_PAYWALL_RE" && impl_has '@_exported[[:space:]]+import[[:space:]]+RevenueCatUI([^A-Za-z0-9_]|$)' && return 0
-  local f s cands=""
+  local f s cands="" fake=""
   while IFS= read -r f; do
     s="$(LC_ALL=C awk -v tc=1 "$STRIP_AWK" "$f" 2>/dev/null)" || s="$(cat "$f" 2>/dev/null)"
     if grep -Eq -e "$RC_PAYWALL_RE" <<< "$s"; then
-      grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s" && return 0
+      if grep -Eq -e "$RC_UI_IMPORT_RE" <<< "$s"; then
+        # A native or Dart file is never replaced by a script file.
+        case "$f" in *.[jt]s|*.[jt]sx) ;; *) return 0 ;; esac
+        if [ -z "$fake" ]; then if rc_replaced; then fake=1; else fake=0; fi; fi
+        [ "$fake" = 1 ] || return 0
+        continue
+      fi
     else
       grep -Eq -e "$RC_INDIRECT_RE" <<< "$s" || continue
     fi
@@ -4778,9 +5572,7 @@ revenuecat_paywall_present() {
   done < <(grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lE -e "$RC_PAYWALL_RE" -e "$RC_INDIRECT_RE" /dev/null 2>/dev/null)
   # Without python3 nothing one level away counts, so the finding reports as before.
   [ -n "$cands" ] && command -v python3 >/dev/null 2>&1 || return 1
-  # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
-  local plat=""
-  if [ "${IS_RN:-0}" = 1 ] && [ "${IS_IONIC:-0}" != 1 ]; then plat=rn; elif [ "${IS_IONIC:-0}" = 1 ] && [ "${IS_RN:-0}" != 1 ]; then plat=web; fi
+  local plat; plat="$(rc_js_platform)"
   local strict=0
   impl_has "$RC_UI_IMPORT_RE" || strict=1
   # A newly followed barrel is checked against every file and link outside the root node_modules, Pods, .git and
@@ -4788,7 +5580,7 @@ revenuecat_paywall_present() {
   local root="$DIR" e
   while [ "${root%/}" != "$root" ] && [ -n "${root%/}" ]; do root="${root%/}"; done
   e="$(printf '%s' "$root" | sed 's/[][*?\\]/\\&/g')"; [ "$root" = / ] && e=""
-  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
+  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
     3< <(find "$root" -mindepth 1 \( -type d \( -path "$e/node_modules" -o -name Pods -o -name .git "${OUTPUT_PRUNE[@]}" \) -prune \) \
       -o \( -type f -o -type l \) -print0 2>/dev/null))" = 1 ]
 }
