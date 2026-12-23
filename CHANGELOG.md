@@ -9,6 +9,17 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - Linked the 17 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them. Once they pass, they move to the history and no longer count as unhandled.
 - `UK-DMCCA-SUBSCRIPTIONS-2027`. The UK subscription Regulations are no longer a draft. They were made on 3 December 2026 as SI 2026/1275 and come into force on 1 January 2027, the date already tracked.
 - `docs/APPLE.md` now says that from early 2027 App Store Connect refuses On-Demand Resources from apps that never used them. Apple has not named the day.
+- `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`. A camera, location, photos, contacts or tracking purpose string that is empty, or only in a comment, no longer counts. This covers plist, build settings, xcconfig, YAML and JS config (#2513).
+- `APPLE-PRIVACY-MANIFEST-MISSING`. A manifest that exists only in a test bundle's folder no longer counts as the app's own (#2513).
+- The report names source folders that a symbolic link brings in from outside the project. They are not read, as before, but no longer passed over in silence (#2513).
+
+### Fixed
+
+- A disk that takes no more data ends the scan in `NOT CHECKED`. Before, a cut-off file list could end in `CLEAR` (#2513).
+- A submit command thousands of lines long is judged well inside the hook timeout. Before, 2000 lines took 39 seconds (#2513).
+- `localhost` in editor settings such as `.vscode` or in a root `ci` folder, and in a Flutter SDK copy under `.toolchains` or `.fvm`, no longer fires. Neither do the words "loot box" in an app with no sign of anything to buy, nor an Android permission that is only checked and never requested (#2513).
+
+The guard cases came to light in work by @TaigaShinohara (#2504).
 
 ## 2.6.0 (2026-12-23)
 
