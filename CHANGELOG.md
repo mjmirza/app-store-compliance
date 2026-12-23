@@ -19,6 +19,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- The workflow that closes pull requests from unknown bots runs every hour. GitHub now blocks its old trigger on public repositories by default, so it had not started since 3 December 2026.
 - A disk that takes no more data ends the scan in `NOT CHECKED`. Before, a cut-off file list could end in `CLEAR` (#2513).
 - A submit command thousands of lines long is judged well inside the hook timeout. Before, 2000 lines took 39 seconds (#2513).
 - `localhost` in editor settings such as `.vscode` or in a root `ci` folder, and in a Flutter SDK copy under `.toolchains` or `.fvm`, no longer fires. Neither do the words "loot box" in an app with no sign of anything to buy, nor an Android permission that is only checked and never requested (#2513).
