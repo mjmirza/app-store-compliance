@@ -294,7 +294,8 @@
       "source_url": "https://alison.legislature.state.al.us/files/pdf/SearchableInstruments/2026RS/HB161-enr.pdf",
       "verified_on": "2026-11-26",
       "source_note": "Read on 26 November 2026 from the enrolled bill, HB 161 of the 2026 Regular Session. Section 15 states the act shall become effective on January 1, 2027. Section 14 states that nothing in the act relieves any person from compliance with any other law of this state that requires age verification. The Attorney General request for information at https://www.alabamaag.gov/alabama-app-store-accountability-act/ cites the act as Ala. Acts No. 2026-59 and Ala. Code section 8-19K-1 et seq., says responses are due by January 8, 2027, and says the Office expects that most app store providers will use the commercially available option. The news release at https://www.alabamaag.gov/wp-content/uploads/2026/11/2026.12.19-Attorney-General-Marshall-Seeks-Public-Input-on-Future-Age-Verification-Rules-for-App-Stores.pdf is headed FOR IMMEDIATE RELEASE November 19, 2026. The filename begins 2026.12.19. The release text says November 19, 2026, and says responses may be uploaded by January 8, 2027.",
-      "history": "2026-11-26. Requirement corrected in place. The 1 January 2027 effective date is unchanged, as are the 2 October 2026 and 1 October 2027 account dates in Section 2(a). The previous text cited Section 14 for the effective date and a Future of Privacy Forum comparison, and said the enrolled bill was not read. Section 15 of the enrolled bill sets the effective date."
+      "history": "2026-11-26. Requirement corrected in place. The 1 January 2027 effective date is unchanged, as are the 2 October 2026 and 1 October 2027 account dates in Section 2(a). The previous text cited Section 14 for the effective date and a Future of Privacy Forum comparison, and said the enrolled bill was not read. Section 15 of the enrolled bill sets the effective date.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.2"
     },
     {
       "id": "US-CA-CPRA",
@@ -993,17 +994,18 @@
       "id": "UK-DMCCA-SUBSCRIPTIONS-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime",
-      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. Government announced on 9 August 2026 that the regime commences in January 2027 (exact day not yet published), superseding the earlier spring 2027 estimate. The draft regulations for the regime, The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026, say they come into force on 1 January 2027 but had not been made on 30 November 2026, so the day stays provisional until it is.",
+      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026 (SI 2026/1275) were made on 3 December 2026 and come into force on 1 January 2027. They apply to a subscription contract entered into on or after that day, when section 254 of the Act comes into force (SI 2026/1365).",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
       "enforcement_date": "2027-01-01",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1, references/rules/payments.md",
       "priority": "high",
-      "source_url": "https://www.legislation.gov.uk/ukdsi/2026/9780348287912",
-      "verified_on": "2026-11-30",
-      "source_note": "Read on legislation.gov.uk on 30 November 2026. The page says it is a draft item that has not yet been made as a UK Statutory Instrument, and regulation 1(2) says the Regulations come into force on 1st January 2027. The 9 August 2026 government announcement was not re-read.",
-      "history": "2026-11-30. source_url moved from the 9 August 2026 gov.uk announcement to the draft Regulations, the text that names the day. Date unchanged and still provisional."
+      "source_url": "https://www.legislation.gov.uk/uksi/2026/1275/made",
+      "verified_on": "2026-12-23",
+      "source_note": "Read on legislation.gov.uk on 23 December 2026. SI 2026/1275 was made on 3 December 2026, and regulation 1(2) says the Regulations come into force on 1st January 2027. Regulation 2(2) limits them to contracts entered into on or after section 254 of the Act comes into force. SI 2026/1365, made on 15 December 2026, brings Part 4 Chapter 2, which holds section 254, and Schedules 22 and 23 into force on 1 January 2027 (https://www.legislation.gov.uk/uksi/2026/1365/made). SI 2026/1279, the consequential amendments, was made the same day and has the same start date.",
+      "history": "2026-11-30. source_url moved from the 9 August 2026 gov.uk announcement to the draft Regulations, the text that names the day. Date unchanged and still provisional. 2026-12-23. The draft was made as SI 2026/1275, so source_url moved to it and the day is no longer provisional. Date unchanged.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1"
     },
     {
       "id": "UK-OSA-APP-STORES-REPORT-2027",
@@ -1083,7 +1085,8 @@
       "priority": "medium",
       "source_url": "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:L_202302854",
       "verified_on": "2026-11-14",
-      "source_note": "EUR-Lex serves scripted clients an empty page, so the text was read through the Publications Office CELLAR record for CELEX 32023R2854."
+      "source_note": "EUR-Lex serves scripted clients an empty page, so the text was read through the Publications Office CELLAR record for CELEX 32023R2854.",
+      "absorbed_into": "docs/EU-REGULATORY-2026.md section 5"
     },
     {
       "id": "EU-EIDAS-WALLET-ACCEPTANCE-2027",
@@ -1328,7 +1331,8 @@
       "source_url": "https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260AB1856",
       "verified_on": "2026-12-22",
       "source_note": "Read on 5 December 2026 from the chaptered bill, Assembly Bill No. 1856, Chapter 184, published 11 September 2026 at https://leginfo.legislature.ca.gov/faces/billTextClient.xhtml?bill_id=202520260AB1856. The bill says it was approved by the Governor and filed with the Secretary of State on September 10, 2026. The status page https://leginfo.legislature.ca.gov/faces/billStatusClient.xhtml?bill_id=202520260AB1856, read the same day, says Chaptered by Secretary of State - Chapter 184, Statutes of 2026, on 09/10/26, and Approved by the Governor the same day. The bill amends Civil Code sections 1798.500, 1798.501, 1798.502, 1798.503, and 1798.504. It does not amend section 1798.505. The Legislative Counsel's digest says the Digital Age Assurance Act begins January 1, 2027. The compare view https://leginfo.legislature.ca.gov/faces/billCompareClient.xhtml?bill_id=202520260AB1856&showamends=false was read the same day. The Title 1.81.9 display at https://leginfo.legislature.ca.gov/faces/codes_displayText.xhtml?lawCode=CIV&division=3.&title=1.81.9.&part=4. was also read the same day. It still shows the text added by Stats. 2025, Ch. 675 (AB 1043), including section 1798.500(i) defining user as a child that is the primary user of the device, and section 1798.505 still says the title becomes operative on January 1, 2027. That display does not show the AB 1856 amendments. The requirement is taken from the chaptered bill. The exclusion of a platform that distributes extensions, plug-ins, add-ons, or other software that runs only inside a host application is already in section 1798.500(e)(2) on that display, and the chaptered bill keeps it. The open-source operating-system exclusion, the stand-alone executable exclusion, the deleted user definition, the store duty to request and relay the signal, the no-request prohibition in section 1798.501(e), and the developer good-faith sentence in section 1798.503(c) are in the chaptered bill and are not on that display. Checked again on 22 December 2026 against the chaptered text of both bills in the Legislature's bulk data file https://downloads.leginfo.legislature.ca.gov/pubinfo_2025.zip, dated 30 November 2026. The four age brackets and the July 2027 dates for existing devices and applications were read there.",
-      "history": "2026-12-05. Requirement updated in place to the chaptered text of AB 1856 (Ch. 184, Stats. 2026). The 1 January 2027 operative date is unchanged because section 1798.505 was not amended. The previous requirement said operating systems and app stores collect age at setup and expose an age-bracket signal by API, and that developers request and use the signal."
+      "history": "2026-12-05. Requirement updated in place to the chaptered text of AB 1856 (Ch. 184, Stats. 2026). The 1 January 2027 operative date is unchanged because section 1798.505 was not amended. The previous requirement said operating systems and app stores collect age at setup and expose an age-bracket signal by API, and that developers request and use the signal.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-SB976-ADDICTIVE-FEEDS-2027",
@@ -1342,7 +1346,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "high",
       "source_url": "https://oag.ca.gov/sb976",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-AB56-WARNING-LABEL-2027",
@@ -1356,7 +1361,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "high",
       "source_url": "https://leginfo.legislature.ca.gov/faces/billNavClient.xhtml?bill_id=202520260AB56",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-CPPA-ADMT-2027",
@@ -1370,7 +1376,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.4, references/rules/privacy.md",
       "priority": "high",
       "source_url": "https://cppa.ca.gov/regulations/ccpa_updates.html",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.4"
     },
     {
       "id": "US-CA-SB243-COMPANION-CHATBOT-2027",
@@ -1413,7 +1420,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/guidelines/by-app-type/kids-category-and-families.md",
       "priority": "high",
       "source_url": "https://ago.vermont.gov/vermont-age-appropriate-design-code-rulemaking",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-WA-HB2225-COMPANION-CHATBOT-2027",
@@ -1427,7 +1435,8 @@
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 2.5, references/guidelines/by-app-type/ai-and-generative-apps.md",
       "priority": "high",
       "source_url": "https://app.leg.wa.gov/billsummary?BillNumber=2225&Year=2026",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-11-14",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-CO-HB26-1263-CHATBOT-2027",
@@ -1443,7 +1452,8 @@
       "source_url": "https://leg.colorado.gov/bills/hb26-1263",
       "verified_on": "2026-12-22",
       "source_note": "Read on 22 December 2026, after a first reading on 4 December 2026. The text is Chapter 208, https://leg.colorado.gov/laws/session-laws/HB26-1263/208/download, approved 29 May 2026. The bill page lists the act as effective 12 August 2026 and its summary says the requirements are effective 1 January 2027. The known-minor, disclosure, self-harm, and false-representation duties say on and after 1 January 2027, and the annual report says on and after 1 July 2027. The age-estimation sentences in subsection (2) carry no date. Section number. Chapter 208 prints the duties as section 6-1-1708. The Colorado Revised Statutes 2026, https://olls.info/crs/crs2026-title-06.htm, print them as section 6-1-1710 from 1 January 2027, with a note that the section was harmonized with SB26-189 and relocated, and mark the 6-1-1708 version effective until 1 January 2027. The same edition lists the act as effective 12 August. The definitions are in section 6-1-1701. The conversational artificial intelligence service definition moves from subsection (3.5) to (4.5) on 1 January 2027. Rules. The eDocket for tracking number 2026-00360, https://www.sos.state.co.us/CCR/eDocketDetails.do?trackingNum=2026-00360, lists 4 CCR 904-6 as adopted 19 November 2026, with the Attorney General opinion on 9 December 2026, Colorado Register publication on 25 December 2026, and an effective date of 14 January 2027. The Register issue dated 25 December 2026, already online on 22 December, lists the same effective date. The final rules were read at https://coag.gov/app/uploads/2026/12/AdoptedRules02026-00360.pdf. Rule 2 ends a continuous interaction after 60 consecutive minutes without the user interacting. Rule 10.2(B) covers age-estimation methods. Rule 14.5(A) sets the report date and says it covers the preceding calendar year. Enforcement. HB26-1263 has no penalty clause. It sits in Part 17, which SB26-189, Chapter 131, https://leg.colorado.gov/laws/session-laws/SB26-189/131/download, reenacts from 1 January 2027. Section 6-1-1706(1)(a) gives enforcement to the Attorney General, (2)(a) makes a violation of Part 17 a deceptive trade practice, and (4) creates no new private right of action. Section 6-1-112(1)(a) sets the 20,000 dollar figure, and (1)(c) sets up to 50,000 dollars where the violation is against an elderly person. The 60-day cure notice in section 6-1-1706(3) names a developer or deployer, not an operator. The Attorney General's letter of 11 December 2026, https://coag.gov/app/uploads/2026/12/2026.12.11-ADMT-Chatbot-Cover-Letter_.pdf, holds off enforcement for three months under the Automated Decision-Making Technology Act and does not say the same for this act, so grace_period is none. Litigation. In X.AI LLC v. Weiser, D. Colo. No. 1:26-cv-01515, an order of 27 April 2026 bars the Attorney General from starting enforcement of SB24-205 or legislation from the 2026 session that replaces or amends it. The order does not name HB26-1263. X.AI filed a notice of dismissal without prejudice on 18 December 2026. The entry therefore records no delay. The Department's page, https://coag.gov/ai/, gives a signing date of 1 July 2026. The bill history and Chapter 208 say 29 May 2026, so the 1 July date is not used. Penalty and enforcement were read in sections 6-1-103, 6-1-105(1)(uuuu), 6-1-112(1)(a) and (c), 6-1-113, and 6-1-1706(1)(b), (2)(b) and (4) of the 2026 Colorado Revised Statutes. Section 6-1-1706(2)(b) refers to the exclusive enforcement authority of the Attorney General for Part 17, while sections 6-1-103 and 6-1-112 also name district attorneys, so the entry calls the point unsettled.",
-      "history": "2026-12-04. Added. The tracked date is 1 January 2027, the day the dated operator duties apply. 2026-12-22. Requirement rewritten in place with who is covered, the exclusions, the disclosure timing, the penalty, and the 14 January 2027 effective date of the rules. The tracked date is unchanged. The rules implement the same duties, so they are not a second entry."
+      "history": "2026-12-04. Added. The tracked date is 1 January 2027, the day the dated operator duties apply. 2026-12-22. Requirement rewritten in place with who is covered, the exclusions, the disclosure timing, the penalty, and the 14 January 2027 effective date of the rules. The tracked date is unchanged. The rules implement the same duties, so they are not a second entry.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "US-CO-SB26-051-AGE-SIGNAL-2028",
@@ -1472,7 +1482,8 @@
       "priority": "medium",
       "source_url": "https://okhouse.gov/posts/news-20260323_2",
       "verified_on": "2026-11-14",
-      "source_note": "Oklahoma House press release. The enrolled bill was not read."
+      "source_note": "Oklahoma House press release. The enrolled bill was not read.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 2.5"
     },
     {
       "id": "APPLE-IPHONE-DUO-LAUNCH",
@@ -1517,7 +1528,8 @@
       "priority": "high",
       "source_url": "https://developer.apple.com/news/?id=yxkh08us",
       "verified_on": "2026-12-23",
-      "history": "2026-12-23. Start moved from 16 November 2026, announced on 2 November, to 19 November 2026, as the App Store Connect release notes of that day say. https://developer.apple.com/help/app-store-connect/release-notes/. The 12 January 2027 deadline is unchanged."
+      "history": "2026-12-23. Start moved from 16 November 2026, announced on 2 November, to 19 November 2026, as the App Store Connect release notes of that day say. https://developer.apple.com/help/app-store-connect/release-notes/. The 12 January 2027 deadline is unchanged.",
+      "absorbed_into": "docs/APPLE.md 2026 changes you must act on"
     },
     {
       "id": "APPLE-DEVELOPER-ID-SUBCA-EXPIRY-2027",
@@ -1619,7 +1631,8 @@
       "priority": "high",
       "source_url": "https://portal.komdigi.go.id/kanal-publik/berita-kini/10541",
       "verified_on": "2026-11-15",
-      "source_note": "Kemkomdigi press release of 14 September 2026. The portal serves a bot check to scripted reads, so it was read through a browser-equivalent fetch."
+      "source_note": "Kemkomdigi press release of 14 September 2026. The portal serves a bot check to scripted reads, so it was read through a browser-equivalent fetch.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.11"
     },
     {
       "id": "KR-PIPA-AI-DATA-REUSE-2027",
@@ -1648,7 +1661,8 @@
       "affected_repository_sections": "docs/APPLE.md, data/rejection-patterns.json APPLE-ODR-DEPRECATED-27",
       "priority": "high",
       "source_url": "https://developer.apple.com/help/app-store-connect/release-notes/",
-      "verified_on": "2026-11-15"
+      "verified_on": "2026-11-15",
+      "day_announced": false
     },
     {
       "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS13",
@@ -1707,7 +1721,8 @@
       "affected_repository_sections": "docs/APPLE.md 2026 changes you must act on",
       "priority": "medium",
       "source_url": "https://developer.apple.com/news/?id=4o5ie73a",
-      "verified_on": "2026-11-21"
+      "verified_on": "2026-11-21",
+      "absorbed_into": "docs/APPLE.md 2026 changes you must act on"
     },
     {
       "id": "APPLE-PRICE-EQUALIZATION-2026-12-03",
@@ -1783,7 +1798,8 @@
       "priority": "critical",
       "source_url": "https://developer.android.com/blog/posts/android-developer-verification-2027",
       "verified_on": "2026-11-30",
-      "source_note": "Read on 25 November 2026. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/"
+      "source_note": "Read on 25 November 2026. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/",
+      "day_announced": false
     },
     {
       "id": "GOOGLE-PLAY-ADAPTIVE-TIER3-2027",
@@ -1828,7 +1844,8 @@
       "priority": "high",
       "source_url": "https://support.google.com/googleplay/android-developer/answer/16954621?hl=en",
       "verified_on": "2026-12-04",
-      "source_note": "Read on 4 December 2026. Play Console Help answer 16954621 states the 31 December 2026 rollout for South Korea, Turkey, and South Africa, the new-install and existing-install definitions, and the service-fee table. It sets the Play Billing fee at 5 percent in currently launched markets and says billing-fee details for other regions are forthcoming, so the 5 percent figure is not stated there as a Korea rate. The Korea alternative-billing page was read the same day at https://support.google.com/googleplay/android-developer/answer/11222040?hl=en. The 4 March 2026 Android Developers Blog at https://developer.android.com/blog/posts/a-new-era-for-choice-and-openness put Korea and Japan in a by-31-December tranche. The help page now lists Japan on 30 September 2026. The Korea Media and Communications Commission press release of 28 October 2026 was read at https://www.kmcc.go.kr/download.do?fileSeq=72485 (Korean). It is the primary instrument for the fines (Google 429억 won, Apple 208억 1,000만 won), the Telecommunications Business Act findings (Article 50(1) items 9 and 10, and item 5 for Apple, with Enforcement Decree Article 42(1) and the annexed prohibited-conduct items, and notice 방미통위 고시 제2026-11호), the 26 percent third-party fee, and the corrective orders. It does not name 31 December 2026. Secondary sources, read the same day. The Korea Herald (https://www.koreaherald.com/article/10958185) and Aju Press (https://www.ajupress.com/view/20261203142442777) report Google's 3 December pledge to allow external websites and the revised fees from 31 December. The Herald states that Apple's written decision went out on 23 November 2026, with one month to submit a plan and three months to implement, and that the plan should address fees. Businesskorea (https://www.businesskorea.co.kr/news/articleView.html?idxno=282929) reports the service fee in Korea moving from up to 30 percent to a 10 to 25 percent band, a 10 percent rate on the first 1 million US dollars and on subscriptions, no separate payment-processing fee on the developer's own system or an external web payment, and an additional 5 percent when Play Billing is used. Solution News (https://www.solnews.co.kr/news/articleView.html?idxno=85308) reports the same split, including a 20 percent standard external-payment fee and a 30 percent total on an existing install paid through Google. SBS (https://news.sbs.co.kr/english/article.do?news_id=N1008876963) agrees on the date, the fine, and the external-payment pledge. Its page says the English text was machine-translated. Yonhap (https://en.yna.co.kr/view/AEN20261028010052320) and the Korea Herald of 28 October (https://www.koreaherald.com/article/10918101) report the same fines and orders. Yonhap states one month to submit a plan after receiving the order and three months to implement, and that Apple must drop the separate-app requirement. No primary page was found that names a calendar day for Apple."
+      "source_note": "Read on 4 December 2026. Play Console Help answer 16954621 states the 31 December 2026 rollout for South Korea, Turkey, and South Africa, the new-install and existing-install definitions, and the service-fee table. It sets the Play Billing fee at 5 percent in currently launched markets and says billing-fee details for other regions are forthcoming, so the 5 percent figure is not stated there as a Korea rate. The Korea alternative-billing page was read the same day at https://support.google.com/googleplay/android-developer/answer/11222040?hl=en. The 4 March 2026 Android Developers Blog at https://developer.android.com/blog/posts/a-new-era-for-choice-and-openness put Korea and Japan in a by-31-December tranche. The help page now lists Japan on 30 September 2026. The Korea Media and Communications Commission press release of 28 October 2026 was read at https://www.kmcc.go.kr/download.do?fileSeq=72485 (Korean). It is the primary instrument for the fines (Google 429억 won, Apple 208억 1,000만 won), the Telecommunications Business Act findings (Article 50(1) items 9 and 10, and item 5 for Apple, with Enforcement Decree Article 42(1) and the annexed prohibited-conduct items, and notice 방미통위 고시 제2026-11호), the 26 percent third-party fee, and the corrective orders. It does not name 31 December 2026. Secondary sources, read the same day. The Korea Herald (https://www.koreaherald.com/article/10958185) and Aju Press (https://www.ajupress.com/view/20261203142442777) report Google's 3 December pledge to allow external websites and the revised fees from 31 December. The Herald states that Apple's written decision went out on 23 November 2026, with one month to submit a plan and three months to implement, and that the plan should address fees. Businesskorea (https://www.businesskorea.co.kr/news/articleView.html?idxno=282929) reports the service fee in Korea moving from up to 30 percent to a 10 to 25 percent band, a 10 percent rate on the first 1 million US dollars and on subscriptions, no separate payment-processing fee on the developer's own system or an external web payment, and an additional 5 percent when Play Billing is used. Solution News (https://www.solnews.co.kr/news/articleView.html?idxno=85308) reports the same split, including a 20 percent standard external-payment fee and a 30 percent total on an existing install paid through Google. SBS (https://news.sbs.co.kr/english/article.do?news_id=N1008876963) agrees on the date, the fine, and the external-payment pledge. Its page says the English text was machine-translated. Yonhap (https://en.yna.co.kr/view/AEN20261028010052320) and the Korea Herald of 28 October (https://www.koreaherald.com/article/10918101) report the same fines and orders. Yonhap states one month to submit a plan after receiving the order and three months to implement, and that Apple must drop the separate-app requirement. No primary page was found that names a calendar day for Apple.",
+      "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.5, docs/GOOGLE-PLAY.md 2026 policy rounds"
     }
   ]
 }

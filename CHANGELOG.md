@@ -4,6 +4,23 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Changed
+
+- Linked 15 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them, and added the duties of the Vermont, Washington and Oklahoma laws to `docs/GLOBAL-REGULATORY-2026.md`. Once they pass, they move to the history and no longer count as unhandled. Two more, Apple's On-Demand Resources block and Google's global developer verification, have no announced day. They carry `day_announced: false`, stay listed as open, and `validate.py` warns about them for 90 days before it fails.
+- `UK-DMCCA-SUBSCRIPTIONS-2027`. The UK subscription Regulations are no longer a draft. They were made on 3 December 2026 as SI 2026/1275 and come into force on 1 January 2027, the date already tracked. SI 2026/1365 starts the subscription chapter of the Act on the same day.
+- `docs/APPLE.md` now says that from early 2027 App Store Connect refuses On-Demand Resources from apps that never used them. Apple has not named the day.
+- `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`. A camera, location, photos, contacts or tracking purpose string that is empty no longer counts in plist, build settings, xcconfig, YAML or JS config. Neither does one that is only in an XML comment, or on a line that starts with `//` in xcconfig or JS config or with `#` in YAML (#2513).
+- `APPLE-PRIVACY-MANIFEST-MISSING`. A manifest that exists only in a test bundle's folder no longer counts as the app's own (#2513).
+- The report names source folders that a symbolic link brings in from outside the project. They are not read, as before, but no longer passed over in silence (#2513).
+
+### Fixed
+
+- A disk that takes no more data ends the scan in `NOT CHECKED`. Before, a cut-off file list could end in `CLEAR` (#2513).
+- A submit command thousands of lines long is judged well inside the hook timeout. Before, 2000 lines took 39 seconds (#2513).
+- `localhost` in editor settings such as `.vscode` or in a root `ci` folder, and in a Flutter SDK copy under `.toolchains` or `.fvm`, no longer fires. Neither do the words "loot box" in an app with no sign of anything to buy, nor an Android permission that is only checked and never requested (#2513).
+
+The guard cases came to light in work by @TaigaShinohara (#2504).
+
 ## 2.6.0 (2026-12-23)
 
 A minor release. One reviewed false positive can be waived for one rule in one file until a date. The guard installs into Google Antigravity. Three deadlines are new, among them Apple's iOS 15 minimum from April 2027. Capacitor projects are scanned as one app after `cap sync`, and several checks stop firing on code that is fine.
