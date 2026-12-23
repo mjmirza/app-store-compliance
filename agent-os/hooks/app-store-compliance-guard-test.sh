@@ -13153,6 +13153,104 @@ rm -f "$D/apps/two/capacitor.config.json"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 grep -q "^App\. $D/apps/two/ios/App/App$" <<<"$OUT" && ok "2505-5 a config with no Capacitor app above it still marks an app" || bad "2505-5 a config with no Capacitor app above it still marks an app (rc=$RC)"
 rm -rf "$D"
+# ===== Silent passes and false alarms found in the December fork review =====
+gg_ios() {  # prints a small iOS app with a manifest and no purpose strings
+  local d; d="$(mktemp -d)"; mkdir -p "$d/App" "$d/App.xcodeproj"; printf 'X=1;\n' > "$d/App.xcodeproj/project.pbxproj"
+  printf '%s' "$PLIST_EMPTY" > "$d/App/Info.plist"; printf '%s' "$PLIST_EMPTY" > "$d/App/PrivacyInfo.xcprivacy"; echo "$d"
+}
+gg_and() {
+  local d; d="$(mktemp -d)"; mkdir -p "$d/app/src/main/java"; printf 'android { defaultConfig { targetSdkVersion 36 } }\n' > "$d/app/build.gradle"
+  printf '<manifest><application/></manifest>' > "$d/app/src/main/AndroidManifest.xml"; echo "$d"
+}
+gg_t() {  # $1 name, $2 fires or silent, $3 finding ID. Scans $D
+  local o r=silent; o="$(bash "$GUARD" "$D" 2>&1)"; grep -q -- "$3" <<<"$o" && r=fires
+  grep -q '^Scan time' <<<"$o" && [ "$r" = "$2" ] && ok "gg $1" || bad "gg $1 (want $2, is $r)"
+}
+# A full disk is never CLEAR, and a critical that was found still blocks.
+D="$(gg_ios)"; printf 'let u = "http://localhost:3000"\n' > "$D/App/A.swift"
+OUT="$( (ulimit -f 0; trap '' XFSZ; bash "$GUARD" "$D") 2>&1)"; RC=$?
+grep -q '^NOT CHECKED' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "gg a disk that takes no data is NOT CHECKED, never CLEAR" || bad "gg a disk that takes no data is NOT CHECKED, never CLEAR (rc=$RC)"
+rm -rf "$D"
+D="$(gg_ios)"; i=0; while [ "$i" -lt 60 ]; do printf 'let a%s = "x"\n' "$i" > "$D/App/F$i.swift"; i=$((i+1)); done
+OUT="$( (ulimit -f 1; trap '' XFSZ; bash "$GUARD" "$D") 2>&1)"; RC=$?
+grep -q '^NOT CHECKED' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "gg a file list that was cut short is NOT CHECKED" || bad "gg a file list that was cut short is NOT CHECKED (rc=$RC)"
+rm -rf "$D"
+# Privacy manifest. A test bundle's own copy is not the app's.
+D="$(gg_ios)"; printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; gg_t "the app's own privacy manifest counts" silent APPLE-PRIVACY-MANIFEST-MISSING
+mkdir -p "$D/AppTests"; mv "$D/App/PrivacyInfo.xcprivacy" "$D/AppTests/"; gg_t "a privacy manifest only in the tests folder does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
+rm -rf "$D"
+# Purpose strings. A comment or an empty value does not count, in each format one can live in.
+CAM='let s = AVCaptureDevice.default(for: .video)\n'
+gg_plist() { printf '<plist version="1.0"><dict>\n%b\n</dict></plist>' "$1" > "$D/App/Info.plist"; }
+D="$(gg_ios)"; printf "import AVFoundation\n$CAM" > "$D/App/A.swift"
+for c in 'silent|a real plist value|<key>NSCameraUsageDescription</key>\n<string>Scan receipts</string>' \
+  'silent|a build setting reference|<key>NSCameraUsageDescription</key><string>$(CAMERA_TEXT)</string>' \
+  'silent|a real value after a comment|<!-- NSCameraUsageDescription -->\n<key>NSCameraUsageDescription</key><string>Scan</string>' \
+  'silent|a comment inside a real entry|<key>NSCameraUsageDescription</key><!-- shown once --><string>Scan</string>' \
+  'fires|a key only in a comment|<!-- <key>NSCameraUsageDescription</key>\n<string>Scan</string> -->' \
+  'fires|an empty value|<key>NSCameraUsageDescription</key>\n<string></string>' \
+  'fires|a blank value|<key>NSCameraUsageDescription</key><string>  </string>' \
+  'fires|a self-closing value|<key>NSCameraUsageDescription</key><string/>'; do
+  gg_plist "${c#*|*|}"; w="${c%%|*}"; n="${c#*|}"; gg_t "purpose string, ${n%%|*}" "$w" MISSING-USAGE-DESCRIPTION
+done
+printf '%s' "$PLIST_EMPTY" > "$D/App/Info.plist"
+gg_cfg() { printf '%b' "$4" > "$D/$3"; gg_t "purpose string, $1" "$2" MISSING-USAGE-DESCRIPTION; rm -f "$D/$3"; }
+gg_cfg "an empty build setting" fires App.xcodeproj/project.pbxproj 'INFOPLIST_KEY_NSCameraUsageDescription = "";\n'
+gg_cfg "a build setting" silent App.xcodeproj/project.pbxproj 'INFOPLIST_KEY_NSCameraUsageDescription = "";\nINFOPLIST_KEY_NSCameraUsageDescription = "Scan";\n'
+printf 'X=1;\n' > "$D/App.xcodeproj/project.pbxproj"
+gg_cfg "an empty xcconfig value" fires A.xcconfig 'INFOPLIST_KEY_NSCameraUsageDescription =\n'
+gg_cfg "a commented xcconfig line" fires A.xcconfig '// INFOPLIST_KEY_NSCameraUsageDescription = Scan\n'
+gg_cfg "an xcconfig value" silent A.xcconfig 'INFOPLIST_KEY_NSCameraUsageDescription = Scan receipts\n'
+gg_cfg "a commented YAML line" fires project.yml '  # NSCameraUsageDescription: Scan\n'
+gg_cfg "an empty YAML value" fires project.yml '  NSCameraUsageDescription: ""\n'
+gg_cfg "a YAML value" silent project.yml '  NSCameraUsageDescription: Scan receipts\n'
+mkdir -p "$D/A B"; gg_cfg "a path with a space" silent "A B/Info.plist" '<plist><dict><key>NSCameraUsageDescription</key><string>Scan</string></dict></plist>'
+rm -rf "$D"
+# Source behind a link out of the project is read, and nothing else a link can point at.
+D="$(gg_ios)"; X="$(mktemp -d)"; mkdir "$X/Shared"; printf 'let u = "http://localhost:3000"\n' > "$X/Shared/A.swift"
+gg_t "control, no link" silent STAGING-BACKEND
+ln -s "$X/Shared" "$D/App/Shared"; gg_t "source behind a linked folder is read" fires STAGING-BACKEND; rm "$D/App/Shared"
+ln -s "$X/Shared/A.swift" "$D/App/B.swift"; gg_t "a linked source file is read" fires STAGING-BACKEND; rm "$D/App/B.swift"
+for n in vendor node_modules AppTests .cache; do ln -s "$X/Shared" "$D/$n"; gg_t "a folder linked as $n stays unread" silent STAGING-BACKEND; rm "$D/$n"; done
+mkdir -p "$X/node_modules/p"; cp "$X/Shared/A.swift" "$X/node_modules/p/"; ln -s "$X/node_modules/p" "$D/App/p"; gg_t "a link into a package cache stays unread" silent STAGING-BACKEND; rm "$D/App/p"
+printf 'let x = UserDefaults.standard\n' > "$X/Shared/A.swift"; rm "$D/App/PrivacyInfo.xcprivacy"; ln -s "$X/Shared" "$D/App/Shared"
+gg_t "linked source without a manifest" fires APPLE-PRIVACY-MANIFEST-MISSING
+printf '%s' "$PLIST_EMPTY" > "$X/Shared/PrivacyInfo.xcprivacy"; gg_t "a manifest in the linked folder counts" silent APPLE-PRIVACY-MANIFEST-MISSING
+rm -rf "$D" "$X"
+# Editor and CI folders and SDK copies never ship. The same line in app code still fires.
+for p in .vscode/launch.json .idea/run.json ci/run.js .devcontainer/devcontainer.json .toolchains/flutter/lib/a.swift .fvm/flutter_sdk/a.swift; do
+  D="$(gg_ios)"; mkdir -p "$D/${p%/*}"; printf '{"u": "http://localhost:3000"}\n' > "$D/$p"; gg_t "localhost in $p" silent STAGING-BACKEND
+  mkdir -p "$D/App/Net"; printf 'let u = "http://localhost:3000"\n' > "$D/App/Net/A.swift"; gg_t "localhost in $p and in app code" fires STAGING-BACKEND; rm -rf "$D"
+done
+D="$(gg_ios)"; mkdir -p "$D/App/ci"; printf 'let u = "http://localhost:3000"\n' > "$D/App/ci/A.swift"; gg_t "a ci folder inside the app source is still read" fires STAGING-BACKEND; rm -rf "$D"
+# Loot boxes need something to pay for.
+D="$(gg_and)"; printf 'val t = "loot box"\n' > "$D/app/src/main/java/A.kt"; gg_t "the words loot box in an app that sells nothing" silent BOTH-LOOTBOX-ODDS
+for c in 'val b = BillingClient.newBuilder(c)' 'fun spendGems() {}' 'val price = 3' 'fun openCheckout() {}'; do
+  printf '%s\n' "$c" > "$D/app/src/main/java/B.kt"; gg_t "a loot box beside $c" fires BOTH-LOOTBOX-ODDS
+done
+rm -rf "$D"
+# A permission that is only checked asks the user nothing.
+D="$(gg_and)"; CHK='fun f() = ContextCompat.checkSelfPermission(this, CAMERA)'
+printf '%s\n' "$CHK" > "$D/app/src/main/java/A.kt"; gg_t "a permission that is only checked" silent ANDROID-RUNTIME-PERMISSIONS
+for c in 'ActivityCompat.requestPermissions(a, p, 1)' 'registerForActivityResult(ActivityResultContracts.RequestPermission()) {}' 'val s = rememberPermissionState(CAMERA)' 'PermissionsAndroid.request(x)'; do
+  printf '%s\n%s\n' "$CHK" "$c" > "$D/app/src/main/java/A.kt"; gg_t "a permission checked and asked for with ${c%%(*}" fires ANDROID-RUNTIME-PERMISSIONS
+done
+rm -rf "$D"
+# A very long command is judged well inside the hook timeout, and is still blocked.
+gg_long() {  # $1 name, $2 last line, $3 wanted rc, $4 line prefix
+  local t0 rc; t0=$SECONDS
+  python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"\n".join(sys.argv[2]+str(i) for i in range(6000))+"\n"+sys.argv[1]}}))' "$2" "$4" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" >/dev/null 2>&1; rc=$?
+  [ "$rc" -eq "$3" ] && [ $((SECONDS-t0)) -lt 60 ] && ok "gg 6000 lines, $1" || bad "gg 6000 lines, $1 (rc=$rc, $((SECONDS-t0))s)"
+}
+D="$(mk_ios_bad)"; printf '{"scripts":{"ship":"fastlane deliver"}}' > "$D/package.json"
+gg_long "an Apple submit" "fastlane deliver" 2 "echo line"
+gg_long "a submit behind npm run" "npm run ship" 2 "echo line"
+gg_long "an Android submit after unknown commands keeps the Apple checks" "./gradlew bundleRelease" 2 "tool"
+gg_long "an Android submit after harmless lines keeps the Apple checks past the limit" "./gradlew bundleRelease" 2 "echo line"
+gg_long "no submit at all" "ls" 0 "echo line"
+printf '%s' '{"tool_name":"Bash","tool_input":{"command":"cd .\necho a\necho a\nflutter build apk"}}' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" >"$D/o" 2>&1
+grep -q 'Command targets Android only' "$D/o" && ok "gg a short Android build still skips the Apple checks" || bad "gg a short Android build still skips the Apple checks"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

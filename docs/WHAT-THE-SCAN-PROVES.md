@@ -101,7 +101,7 @@ Run by hand, the report ends with a verdict, and the exit code matches it. A `Ne
 |---|---|---|
 | 0 | `CLEAR.` | No critical risk in what the scan can see. Not an approval |
 | 2 | `BLOCKED.` | A critical risk in the code, or a manual check recorded as failed |
-| 1 | `NOT CHECKED.` | No iOS or Android project was found, so nothing was proven. Treat it as a failure in CI, never as a pass |
+| 1 | `NOT CHECKED.` | No iOS or Android project was found, or the disk took no more data, so nothing was proven. Treat it as a failure in CI, never as a pass |
 
 `APP_STORE_GUARD_OK=1` turns a block into exit 0 with the line `APP_STORE_GUARD_OK set.`, and the run is logged. Use it only for a finding you have checked by hand.
 
@@ -159,6 +159,7 @@ In Fastlane, the same command in a `before_all` block with `sh(...)` stops the l
 Read the scripts before you trust them, whatever the star count. Here is what to look for.
 
 - The guard is one Bash file, [agent-os/hooks/app-store-compliance-guard.sh](../agent-os/hooks/app-store-compliance-guard.sh). It reads your project and writes only its own temporary files, which it deletes on exit. It never edits, moves, or deletes a file in your app.
+- Source behind a symbolic link that leaves the project is read one level deep. A link to a package cache or to a folder with more than 5000 source files is not read, and the report names the large one.
 - The guard makes no network call. It runs `python3` only for local helpers in this repo (the deadline list, the readiness file, a manifest parser). When `node` is installed it also runs `npm root -g` to find `@babel/parser`, and loads that parser, or the one `BABEL_PARSER_DIR` names, to read JS and TS strings. It never loads a parser from inside the scanned project, or from a linked app folder outside it, unless `APP_STORE_GUARD_TRUST_PROJECT_BABEL=1` is set.
 - The monitors in `scripts/monitor*.py` do fetch Apple and Google pages, and only when you run them.
 - `scripts/install.sh` writes to your AI tool's config folder and backs up any settings file it changes. Run `bash scripts/install.sh --dry-run` first to see every write.
