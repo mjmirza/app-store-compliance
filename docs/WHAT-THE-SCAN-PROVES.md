@@ -159,7 +159,7 @@ In Fastlane, the same command in a `before_all` block with `sh(...)` stops the l
 Read the scripts before you trust them, whatever the star count. Here is what to look for.
 
 - The guard is one Bash file, [agent-os/hooks/app-store-compliance-guard.sh](../agent-os/hooks/app-store-compliance-guard.sh). It reads your project and writes only its own temporary files, which it deletes on exit. It never edits, moves, or deletes a file in your app.
-- Source in a folder that a symbolic link brings in from outside the project is not read. The report names such folders on a `Linked source.` line, so you can scan each one on its own.
+- Source in a folder that a symbolic link brings in from outside the project is not read. The report names such folders on a `Linked source.` line, so you can check them by hand, or scan them inside a copy of the project.
 - The guard makes no network call. It runs `python3` only for local helpers in this repo (the deadline list, the readiness file, a manifest parser). When `node` is installed it also runs `npm root -g` to find `@babel/parser`, and loads that parser, or the one `BABEL_PARSER_DIR` names, to read JS and TS strings. It never loads a parser from inside the scanned project, or from a linked app folder outside it, unless `APP_STORE_GUARD_TRUST_PROJECT_BABEL=1` is set.
 - The monitors in `scripts/monitor*.py` do fetch Apple and Google pages, and only when you run them.
 - `scripts/install.sh` writes to your AI tool's config folder and backs up any settings file it changes. Run `bash scripts/install.sh --dry-run` first to see every write.

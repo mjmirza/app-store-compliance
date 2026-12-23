@@ -13181,6 +13181,9 @@ mkdir -p "$D/DrivingTests"; mv "$D/App/PrivacyInfo.xcprivacy" "$D/DrivingTests/"
 gg_t "a tests folder with a manifest and no source does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
 printf '@main struct A: App {}\n' > "$D/DrivingTests/Main.swift"; mkdir -p "$D/DrivingTests/UnitTests"; printf 'import XCTest\n' > "$D/DrivingTests/UnitTests/T.swift"
 gg_t "an app folder that is only named like tests keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
+printf 'let t = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil\n' > "$D/DrivingTests/Env.swift"; gg_t "an app that checks for a test run keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
+i=0; while [ "$i" -lt 1500 ]; do printf 'let a = 1\n' > "$D/DrivingTests/Generated_source_file_with_a_long_name_$i.swift"; i=$((i+1)); done
+gg_t "a large app folder named like tests keeps its manifest" silent APPLE-PRIVACY-MANIFEST-MISSING
 for i in 'Quick' 'XCTest' 'Testing'; do
   printf 'import %s\n' "$i" > "$D/DrivingTests/T.swift"; gg_t "a manifest in a test bundle that uses $i does not count" fires APPLE-PRIVACY-MANIFEST-MISSING
 done
@@ -13226,6 +13229,10 @@ D="$(gg_ios)"; X="$(mktemp -d)"; mkdir "$X/Shared" "$X/Empty"
 printf 'let u = "http://localhost:3000"\nlet d = AVCaptureDevice.default(for: .video)\n' > "$X/Shared/A.swift"
 gg_t "no link, no note" silent '^Linked source'
 ln -s "$X/Shared" "$D/App/Shared"; gg_t "a linked source folder is named in the report" fires '^Linked source.*App/Shared'
+mkdir -p "$X/Big" "$X/core/src/main/java/com/acme/core"; printf 'class X\n' > "$X/core/src/main/java/com/acme/core/X.kt"
+i=0; while [ "$i" -lt 1500 ]; do : > "$X/Big/Generated_source_file_with_a_long_name_$i.swift"; i=$((i+1)); done
+ln -s "$X/Big" "$D/Big"; gg_t "a large linked source folder is named" fires '^Linked source.*Big'
+ln -s "$X/core" "$D/core"; gg_t "a linked Android module with deep packages is named" fires '^Linked source.*core'; rm "$D/Big" "$D/core"
 gg_t "a linked source folder adds no backend finding" silent STAGING-BACKEND
 gg_t "a linked source folder adds no camera finding" silent MISSING-USAGE-DESCRIPTION
 printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; mv "$D/App/PrivacyInfo.xcprivacy" "$X/Shared/"

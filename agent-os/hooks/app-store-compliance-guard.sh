@@ -1796,9 +1796,10 @@ own_privacy_manifest() {
     case "$rest" in *Tests/*) ;; *) return 0 ;; esac
     # DrivingTests can be an app. It is one when it holds source of its own and none of that is test code.
     t="$DIR${rest%Tests/*}Tests"
-    find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | grep . >/dev/null || continue
-    find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
-      | xargs -0 grep -lE 'XCTest|import (Testing|Quick|Nimble)' /dev/null 2>/dev/null | grep . >/dev/null || return 0
+    # The output is tested, not the pipe, because a reader that stops early fails the pipe.
+    [ -n "$(find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | head -n 1)" ] || continue
+    [ -n "$(find "$t" -mindepth 1 -type d -name '*Tests' -prune -o -type f \( -name '*.swift' -o -name '*.m' \) -print 2>/dev/null | tr '\n' '\0' \
+      | xargs -0 grep -lE 'import +(XCTest|Testing|Quick|Nimble)|<XCTest/' /dev/null 2>/dev/null)" ] || return 0
   done <<MANIFESTS
 $(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
@@ -4862,15 +4863,15 @@ linked_note() {
     case "$t/" in "$ROOT_REAL"/*|*/node_modules/*|*/.pub-cache/*) continue ;; esac
     case "$ROOT_REAL/" in "${t%/}"/*) continue ;; esac
     linked_app_dir "$l" && continue
-    find -H "$l" -maxdepth 4 -type f \( -name '*.swift' -o -name '*.m' -o -name '*.kt' -o -name '*.java' -o -name '*.dart' \
-      -o -name '*.[jt]s' -o -name '*.[jt]sx' -o -name '*.cs' \) -print 2>/dev/null | head -n 1 | grep . >/dev/null || continue
+    [ -n "$(find -H "$l" -mindepth 1 -maxdepth 12 \( -type d \( "${SRC_PRUNE[@]}" \) -prune \) -o -type f \( -name '*.swift' -o -name '*.m' -o -name '*.kt' -o -name '*.java' -o -name '*.dart' \
+      -o -name '*.[jt]s' -o -name '*.[jt]sx' -o -name '*.cs' \) -print 2>/dev/null | head -n 1)" ] || continue
     n=$((n+1)); names="$names${names:+, }${l#"${DIR%/}"/}"
     [ "$n" -lt 5 ] || { names="$names and maybe more"; break; }
   done <<LINKS
 $(find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name Pods -o -name build -o -name DerivedData -o -name vendor -o -name Carthage \
   -o -name '*Tests' -o -name ephemeral -o -name '.?*' "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -type l -print 2>/dev/null)
 LINKS
-  [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Scan each one on its own."
+  [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Check them by hand, or scan them inside a copy of the project."
 }
 scan_tree() {
   set_output_prune   # every pass, including the pooled one, prunes relative to its own root
