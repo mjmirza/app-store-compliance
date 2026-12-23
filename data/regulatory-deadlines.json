@@ -1,5 +1,5 @@
 {
-  "version": "2.5.7",
+  "version": "2.6.0",
   "updated": "2026-12-12",
   "description": "Database of global regional, national, and platform regulatory deadlines compiled from App Store Compliance Playbook records.",
   "deadlines": [
@@ -494,6 +494,21 @@
       "priority": "critical",
       "source_url": "https://developer.apple.com/news/?id=k1mtkt1k",
       "verified_on": "2026-11-30"
+    },
+    {
+      "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS15",
+      "jurisdiction": "Apple App Store (Global)",
+      "law": "Apple App Store Submission Requirements",
+      "requirement": "Starting April 2027 iOS and iPadOS apps uploaded to App Store Connect must be built with the iOS and iPadOS 27 SDK or later, and target iOS 15 or later. Apple has published the month only, no exact day, so this entry is tracked as 1 April 2027 and must be re-checked when Apple names the date. Until then the floor in force is iOS 13 (APPLE-MIN-DEPLOYMENT-TARGET-IOS13). The guard does not check for iOS 13 or 14 as a target, so read IPHONEOS_DEPLOYMENT_TARGET for each shipped configuration by hand. Source https://developer.apple.com/app-store/submitting/",
+      "effective_date": "2027-04-01",
+      "grace_period": "none",
+      "mandatory_date": "2027-04-01",
+      "enforcement_date": "2027-04-01",
+      "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 1.6, docs/APPLE.md 2026 changes, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific",
+      "priority": "critical",
+      "source_url": "https://developer.apple.com/app-store/submitting/",
+      "verified_on": "2026-12-23",
+      "source_note": "Read on the Submitting page on 23 December 2026. It names April 2027 and no day. The Upcoming Requirements page still lists only the iOS 13 floor, since 9 September 2026."
     },
     {
       "id": "APPLE-IPHONE-DUO-SCREENSHOTS-REQ",
