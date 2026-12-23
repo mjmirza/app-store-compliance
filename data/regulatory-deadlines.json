@@ -1,5 +1,5 @@
 {
-  "version": "2.5.7",
+  "version": "2.6.0",
   "updated": "2026-12-12",
   "description": "Database of global regional, national, and platform regulatory deadlines compiled from App Store Compliance Playbook records.",
   "deadlines": [
@@ -496,6 +496,21 @@
       "verified_on": "2026-11-30"
     },
     {
+      "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS15",
+      "jurisdiction": "Apple App Store (Global)",
+      "law": "Apple App Store Submission Requirements",
+      "requirement": "Starting April 2027 iOS and iPadOS apps uploaded to App Store Connect must be built with the iOS and iPadOS 27 SDK or later, and target iOS 15 or later. Apple has published the month only, no exact day, so this entry is tracked as 1 April 2027 and must be re-checked when Apple names the date. Until then the floor in force is iOS 13 (APPLE-MIN-DEPLOYMENT-TARGET-IOS13). The guard does not check for iOS 13 or 14 as a target, so read IPHONEOS_DEPLOYMENT_TARGET for each shipped configuration by hand. Source https://developer.apple.com/app-store/submitting/",
+      "effective_date": "2027-04-01",
+      "grace_period": "none",
+      "mandatory_date": "2027-04-01",
+      "enforcement_date": "2027-04-01",
+      "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 1.6, docs/APPLE.md 2026 changes, docs/PRE-SUBMISSION-CHECKLIST.md Apple specific",
+      "priority": "critical",
+      "source_url": "https://developer.apple.com/app-store/submitting/",
+      "verified_on": "2026-12-23",
+      "source_note": "Read on the Submitting page on 23 December 2026. It names April 2027 and no day. The Upcoming Requirements page still lists only the iOS 13 floor, since 9 September 2026."
+    },
+    {
       "id": "APPLE-IPHONE-DUO-SCREENSHOTS-REQ",
       "jurisdiction": "Apple App Store (Global)",
       "law": "Apple App Store Submission Requirements",
@@ -758,17 +773,17 @@
     {
       "id": "GOOGLE-TECH-QUALITY-FEB-2027",
       "jurisdiction": "Google Play (Global)",
-      "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 17492799)",
-      "requirement": "Google states From February 2027 (exact day not published) app uploads with more than 10 MB of DEX code, and games with more than 50 MB, must reach a minimum of 25 percent optimization, obfuscation and shrinking with a tool such as R8. Apps and games must also stay within the 90th-percentile memory bad-behavior thresholds, including bitmap memory held in app states other than the foreground (above 200 MB in user-perceived services and background, above 400 MB in cached). Failure affects visibility and publishing capabilities.",
+      "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 18852573, formerly 17492799)",
+      "requirement": "From 15 February 2027 apps with more than 10 MB of DEX code, and games with more than 50 MB, must reach a minimum of 25 percent in each of optimization, obfuscation and shrinking with a tool such as R8. Apps and games must also stay within the 90th-percentile memory bad-behavior thresholds, including bitmap memory held in app states other than the foreground (above 200 MB in user-perceived services and background, above 400 MB in cached). Failure affects visibility and publishing capabilities.",
       "effective_date": "2026-08-26",
-      "grace_period": "until February 2027",
-      "mandatory_date": "2027-02-01",
-      "enforcement_date": "2027-02-01",
+      "grace_period": "until 15 February 2027",
+      "mandatory_date": "2027-02-15",
+      "enforcement_date": "2027-02-15",
       "affected_repository_sections": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/performance.md",
       "priority": "high",
-      "source_url": "https://support.google.com/googleplay/android-developer/answer/17492799?hl=en",
-      "verified_on": "2026-11-30",
-      "history": "2026-11-30. Requirement corrected in place. The previous text said apps must not hold bitmaps in memory in non-visible states. Help answer 17492799 sets bitmap memory thresholds per app state, and the 25 percent optimization applies above 10 MB of DEX code for apps and 50 MB for games."
+      "source_url": "https://support.google.com/googleplay/android-developer/answer/18852573?hl=en",
+      "verified_on": "2026-12-23",
+      "history": "2026-12-23. Date moved from 1 February 2027, a placeholder for an unpublished day, to 15 February 2027. Help answers 18852573 and 17492799 both name the day. 2026-11-30. Requirement corrected in place. The previous text said apps must not hold bitmaps in memory in non-visible states. Help answer 17492799 sets bitmap memory thresholds per app state, and the 25 percent optimization applies above 10 MB of DEX code for apps and 50 MB for games."
     },
     {
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",
@@ -1008,16 +1023,18 @@
     {
       "id": "UK-UNDER16-SOCIAL-MEDIA-2027",
       "jurisdiction": "United Kingdom (UK)",
-      "law": "Under-16 social media ban and functionality restrictions, secondary legislation under the Children's Wellbeing and Schools Act (announced 15 June 2026)",
-      "requirement": "Regulations are to be laid before the end of 2026 and implemented in spring 2027 (exact day not yet published, tracked here as 1 March 2027). User-to-user social platforms must block under-16 accounts. For 16 and 17 year olds livestreaming and stranger contact are off by default, notifications are off from midnight to 6am, autoplay and personalised feeds are off by default. AI romantic companion chatbots must enforce a minimum age of 18.",
-      "effective_date": "2027-03-01",
+      "law": "Online Safety (Restriction on Access to Services by Children Under 16) Regulations 2027, draft laid in Parliament on 8 December 2026 under section 214A of the Online Safety Act 2023",
+      "requirement": "From 26 May 2027 a restricted service uses highly effective age assurance so that children under 16 cannot use an account, and takes all reasonable steps against circumvention. A user-to-user service likely to be accessed by children is restricted when a main function is to let users encounter user-generated content and it has an infinite feed, or has engagement metrics, a recommendation algorithm or time-limited content together with a significant function of interacting with that content. A service whose primary function is exempt, such as messaging or gaming, is out. A provider with on average over one million monthly active UK users assesses its scope and notifies Ofcom in writing by 29 April 2027. Ofcom publishes the first list by 7 May 2027. The Regulations are a draft that Parliament must approve, and the government intends to make them in March 2027. Limits for 16 and 17 year olds and a minimum age of 18 for AI romantic companion chatbots were announced on 15 June 2026 and are not in this instrument.",
+      "effective_date": "2027-05-26",
       "grace_period": "none",
-      "mandatory_date": "2027-03-01",
-      "enforcement_date": "2027-03-01",
+      "mandatory_date": "2027-05-26",
+      "enforcement_date": "2027-05-26",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.1, references/guidelines/by-app-type/social-and-user-generated-content.md",
       "priority": "critical",
       "source_url": "https://www.gov.uk/government/collections/growing-up-in-the-online-world",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-23",
+      "source_note": "The collection page says the draft Regulations were laid on 8 December 2026. The dates, scope and exemptions were read in the explanatory memorandum, sections 5 and 11, https://www.gov.uk/government/publications/raising-the-age-of-access-to-social-media-explanatory-memorandum.",
+      "history": "2026-12-23. Date moved from 1 March 2027, a placeholder for spring 2027, to 26 May 2027, when the main duties start under the draft Regulations."
     },
     {
       "id": "EU-AI-ACT-MARKING-RETROFIT-2026",
@@ -1271,15 +1288,16 @@
       "id": "BR-ANPD-ECA-ENFORCEMENT-2027",
       "jurisdiction": "Brazil",
       "law": "ANPD Digital ECA roadmap, Etapa II and III",
-      "requirement": "ANPD publishes guidance and normative parameters on age-assurance mechanisms from August 2026 with adaptation through November 2026, and starts active enforcement of the Digital ECA age-assurance obligations from January 2027.",
+      "requirement": "ANPD starts enforcement actions on the Digital ECA age-assurance obligations on 18 March 2027. Its schedule dates the final guidance December 2026 and the adaptation period December 2026 to March 2027.",
       "effective_date": "2026-08-01",
       "grace_period": "none",
-      "mandatory_date": "2027-01-01",
-      "enforcement_date": "2027-01-01",
+      "mandatory_date": "2027-03-18",
+      "enforcement_date": "2027-03-18",
       "affected_repository_sections": "docs/GLOBAL-REGULATORY-2026.md section 3.3, references/rules/privacy.md",
       "priority": "high",
       "source_url": "https://www.gov.br/anpd/pt-br/assuntos/eca-digital",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-23",
+      "history": "2026-12-23. Date moved from 1 January 2027 to 18 March 2027. The ANPD page, modified on 18 December 2026, now dates stage III from 18 March 2027."
     },
     {
       "id": "US-TAKE-IT-DOWN-ACT-2026",
@@ -1490,15 +1508,16 @@
       "id": "APPLE-AGE-RATING-LOCATION-DATING-2027",
       "jurisdiction": "Apple App Store (Global)",
       "law": "Apple age rating content descriptors, Shared Location and Dating and Relationships (Apple Developer news yxkh08us)",
-      "requirement": "From 16 November 2026 the App Store Connect age rating questionnaire asks whether the app includes Shared Location (sharing real-world location with another person or group) and Dating and Relationships (features that enable dating or relationship connections between real people). Every app must complete both declarations by 12 January 2027, and any update or questionnaire change before then must answer them. Dating and Relationships sets a minimum age rating of 18+.",
-      "effective_date": "2026-11-16",
+      "requirement": "From 19 November 2026 the App Store Connect age rating questionnaire asks whether the app includes Shared Location (sharing real-world location with another person or group) and Dating and Relationships (features that enable dating or relationship connections between real people). Every app must complete both declarations by 12 January 2027, and any update or questionnaire change before then must answer them. Dating and Relationships sets a minimum age rating of 18+.",
+      "effective_date": "2026-11-19",
       "grace_period": "none",
       "mandatory_date": "2027-01-12",
       "enforcement_date": "2027-01-12",
       "affected_repository_sections": "docs/APPLE.md 2026 changes you must act on",
       "priority": "high",
       "source_url": "https://developer.apple.com/news/?id=yxkh08us",
-      "verified_on": "2026-11-14"
+      "verified_on": "2026-12-23",
+      "history": "2026-12-23. Start moved from 16 November 2026, announced on 2 November, to 19 November 2026, as the App Store Connect release notes of that day say. https://developer.apple.com/help/app-store-connect/release-notes/. The 12 January 2027 deadline is unchanged."
     },
     {
       "id": "APPLE-DEVELOPER-ID-SUBCA-EXPIRY-2027",
