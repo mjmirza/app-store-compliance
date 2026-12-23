@@ -404,7 +404,7 @@ grep -rqn 'READ_CONTACTS' --include='*.kt' --include='*.java' --include='*.xml' 
 - Platform. google
 - Guideline or policy. Location Permissions policy for apps targeting API 37 (Play Console Help answer 16909972)
 - Severity. high
-- What triggers it. Apps targeting API 37 or later must implement the Android location button using the onlyForLocationButton permission flag in the manifest when location is only needed at a user-triggered moment. A blanket ACCESS_FINE_LOCATION request for a tap-to-locate feature is a policy violation from 27 January 2027.
+- What triggers it. Apps targeting API 37 or later must implement the Android location button using the onlyForLocationButton permission flag in the manifest when location is only needed at a user-triggered moment. A blanket ACCESS_FINE_LOCATION request for a tap-to-locate feature is a policy violation from 27 January 2027. An app that needs ACCESS_FINE_LOCATION beyond the location button must complete a Play Console declaration. Google's location page says this applies to all apps, its preview page lists it under API 37. Google says 60-day self extensions will be available in Play Console.
 - How to fix it. Scope one-shot location use to the location button with the onlyForLocationButton flag and keep the broad permission only for continuous features that justify it.
 - Detection signals. ACCESS_FINE_LOCATION, ACCESS_COARSE_LOCATION, targetSdk 37
 - Present means handled. onlyForLocationButton
@@ -419,9 +419,9 @@ grep -rqn 'ACCESS_FINE_LOCATION\|ACCESS_COARSE_LOCATION' --include='*.kt' --incl
 
 - Title. Foreground service used for geofencing
 - Platform. google
-- Guideline or policy. Foreground service requirements for apps targeting API 37 (Play Console Help answer 16965181)
+- Guideline or policy. Foreground service requirements (Play Console Help answer 16965181)
 - Severity. high
-- What triggers it. Geofencing is removed as an approved foreground service use case for apps targeting API 37. An app declaring FOREGROUND_SERVICE_LOCATION whose only location use is geofencing is rejected from 27 January 2027.
+- What triggers it. Geofencing stops being an approved foreground service use case on 27 January 2027. Google states no API level limit. An app declaring FOREGROUND_SERVICE_LOCATION whose only location use is geofencing may be rejected from that date.
 - How to fix it. Move to the Geofence API (GeofencingClient) and drop FOREGROUND_SERVICE_LOCATION if geofencing was its only use.
 - Detection signals. FOREGROUND_SERVICE_LOCATION, geofence, Geofence
 - Present means handled. GeofencingClient, addGeofences
@@ -453,10 +453,10 @@ grep -rqn 'NsdManager\|MulticastSocket\|_tcp\.local\|mDNS' {A} . && ! grep -rqn 
 
 - Title. Release build not optimized, shrunk, or obfuscated
 - Platform. google
-- Guideline or policy. Play Console technical quality requirements, DEX optimization (Play Console Help answer 17492799)
+- Guideline or policy. Play Console technical quality requirements, DEX optimization (Play Console Help answer 18852573)
 - Severity. high
-- What triggers it. From February 2027 apps must be optimized with a minimum of 25 percent coverage across optimization, shrinking, and obfuscation using a tool such as R8. A release build with minifyEnabled false, or with no minifyEnabled at all, falls below the bar and loses visibility and publishing capabilities.
-- How to fix it. Enable R8 in the release build type (isMinifyEnabled = true, isShrinkResources = true), fix keep rules, and verify the Play Console optimization report before February 2027.
+- What triggers it. From 15 February 2027 apps with more than 10 MB of DEX code, and games with more than 50 MB, must be optimized with a minimum of 25 percent coverage across optimization, shrinking, and obfuscation using a tool such as R8. Google evaluates only the metrics available for the build. Above those sizes, a release build with minifyEnabled false, or with no minifyEnabled at all, is likely to fall below the bar and may lose visibility and publishing capabilities.
+- How to fix it. Enable R8 in the release build type (isMinifyEnabled = true, isShrinkResources = true), fix keep rules, and verify the Play Console optimization report before 15 February 2027.
 - Detection signals. minifyEnabled false, isMinifyEnabled = false
 - Present means handled. minifyEnabled true, isMinifyEnabled = true
 
