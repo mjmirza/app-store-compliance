@@ -13,8 +13,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `APPLE-PRIVACY-MANIFEST-MISSING`. A manifest that exists only in a test bundle's folder no longer counts as the app's own (#2513).
 - The report names source folders that a symbolic link brings in from outside the project. They are not read, as before, but no longer passed over in silence (#2513).
 
-- Read the sources of 22 tracked deadlines again on 23 December 2026. No start date of a law moved. Corrected the Ofcom app store report, which was published on 29 October 2026, the first day New York's Attorney General may sue under the SAFE for Kids Act (24 July 2027), and Utah's old 6 May 2026 date in one table and one rule. Completed the duties for Washington, Oklahoma, Vermont, California SB 976 and AB 56, Alabama and Australia, and named the court cases still pending.
-- `GOOGLE-FGS-GEOFENCE-REMOVED`. The rule text now says that geofencing stops being an approved foreground service use for every app, not only for apps that target API 37. The guard already reported it that way.
+- Read the sources of the deadlines behind 23 open issues again on 23 December 2026. No start date of a law moved, and each entry now says more exactly who is covered. Corrected the Ofcom app store report, which was published on 29 October 2026, the first day New York's Attorney General may sue under the SAFE for Kids Act (24 July 2027), and Utah's old 6 May 2026 date in one table and one rule. Completed the duties for Washington, Oklahoma, Vermont, California SB 976 and AB 56, Alabama and Australia, and named the court cases still pending.
+- `GOOGLE-FGS-GEOFENCE-REMOVED`. The rule text now says that geofencing stops being an approved foreground service use on 27 January 2027 and that Google states no API level limit. The guard already reported it that way.
 - `ANDROID-R8-OPTIMIZATION-MISSING`. The rule text names 15 February 2027, the size limits and the current Help answer.
 
 ### Fixed

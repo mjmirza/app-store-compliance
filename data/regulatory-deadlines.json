@@ -763,8 +763,8 @@
     {
       "id": "GOOGLE-CONTACTS-LOCATION-FGS-API37",
       "jurisdiction": "Google Play (Global)",
-      "law": "Contacts Permissions and Location Permissions policy changes for apps targeting Android 17, API level 37, and the Foreground Service policy change for all apps (Play Console Help answers 16909972 and 16965181)",
-      "requirement": "Apps targeting API 37 or later may request READ_CONTACTS only when the Android Contact Picker is insufficient for core functionality (declaration required), and must use the Android location button with the onlyForLocationButton manifest flag for one-time, user-initiated precise location. Using ACCESS_FINE_LOCATION otherwise needs a Play Console declaration. No app may use a foreground service for geofencing any more (use the Geofence API). Pre-review checks flag contacts and location issues in Play Console from 27 October 2026.",
+      "law": "Contacts Permissions and Location Permissions policy changes for apps targeting Android 17, API level 37, and the Foreground Service policy change with no API level limit (Play Console Help answers 16909972 and 16965181)",
+      "requirement": "Apps targeting API 37 or later may request READ_CONTACTS only when the Android Contact Picker is insufficient for core functionality (declaration required), and must use the Android location button with the onlyForLocationButton manifest flag for one-time, user-initiated precise location. An app that needs ACCESS_FINE_LOCATION beyond the location button must complete a Play Console declaration. Google's location page says this applies to all apps, its preview page lists it under API 37. Google says 60-day self extensions will be available in Play Console. From 27 January 2027 geofencing is no longer an approved foreground service use case, and Google states no API level limit (use the Geofence API). Pre-review checks flag contacts and location issues in Play Console from 27 October 2026.",
       "effective_date": "2026-10-27",
       "grace_period": "until 27 January 2027",
       "mandatory_date": "2027-01-27",
@@ -774,13 +774,13 @@
       "source_url": "https://support.google.com/googleplay/android-developer/answer/16909972?hl=en",
       "verified_on": "2026-12-23",
       "absorbed_into": "docs/GOOGLE-PLAY.md 2026 policy rounds, references/rules/android.md",
-      "history": "2026-12-23. Requirement corrected in place. Geofencing stops being an approved foreground service use case for every app, not only for API 37 targets."
+      "history": "2026-12-23. Requirement corrected in place. Geofencing stops being an approved foreground service use case with no API level limit stated, not only for API 37 targets."
     },
     {
       "id": "GOOGLE-TECH-QUALITY-FEB-2027",
       "jurisdiction": "Google Play (Global)",
       "law": "Play Console technical quality requirements. memory, bitmap, and DEX optimization thresholds (Play Console Help answer 18852573, formerly 17492799)",
-      "requirement": "From 15 February 2027 apps with more than 10 MB of DEX code, and games with more than 50 MB, must reach a minimum of 25 percent in each of optimization, obfuscation and shrinking with a tool such as R8. Apps and games must also stay within the 90th-percentile memory bad-behavior thresholds, including bitmap memory held in app states other than the foreground (above 200 MB in user-perceived services and background, above 400 MB in cached). Failure may affect visibility and publishing capabilities.",
+      "requirement": "From 15 February 2027 apps with more than 10 MB of DEX code, and games with more than 50 MB, must reach a minimum of 25 percent in each of optimization, obfuscation and shrinking with a tool such as R8. Apps and games must also stay within the 90th-percentile memory bad-behavior thresholds, including bitmap memory held in app states other than the foreground (above 200 MB in user-perceived services and background, above 400 MB in cached). Google evaluates only the metrics available for the build. Failure may affect visibility and publishing capabilities.",
       "effective_date": "2026-08-26",
       "grace_period": "until 15 February 2027",
       "mandatory_date": "2027-02-15",
@@ -796,7 +796,7 @@
       "id": "GOOGLE-RESTORE-CREDENTIALS-APR-2027",
       "jurisdiction": "Google Play (Global)",
       "law": "Play Console technical quality requirements. Zero-Tap Sign-In restoration (Play Console Help answer 17492799)",
-      "requirement": "Google states From April 2027 (exact day not published) any app supporting user sign-in, optional or mandatory, must restore the user's sign-in state when they move to a new Android device using the Restore Credentials API. Games are currently out of scope. A Block Store integration in production by 30 September 2026 counts as compliant. Permanently private and enterprise device management apps are out of scope, some regulated apps may be exempt, and only mobile and tablet are covered.",
+      "requirement": "Google states From April 2027 (exact day not published) any app supporting user sign-in, optional or mandatory, must restore the user's sign-in state when they move to a new Android device and choose to restore their data using the Restore Credentials API. Games are currently out of scope. A Block Store integration in production by 30 September 2026 that successfully restores the sign-in state counts as compliant. Permanently private and enterprise device management apps are out of scope, some regulated apps may be exempt, and only mobile and tablet are covered.",
       "effective_date": "2026-08-26",
       "grace_period": "until April 2027",
       "mandatory_date": "2027-04-01",
@@ -1022,7 +1022,7 @@
       "id": "UK-OSA-APP-STORES-REPORT-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Online Safety Act 2023, Ofcom statutory report on the use of app stores by children",
-      "requirement": "Ofcom published its report on the use of app stores by children on 29 October 2026. It finds that app stores could do more with highly effective age assurance, and leaves it to the government whether to regulate app stores. App stores are not regulated services under the Act today. No direct developer duty.",
+      "requirement": "Ofcom published its report on the use of app stores by children on 29 October 2026. It finds that app stores could do more with highly effective age assurance, says age assurance alone would not result in better protections for children online, and leaves it to the government whether to regulate app stores. App stores are not regulated services under the Act today. No direct developer duty.",
       "effective_date": "2026-10-29",
       "grace_period": "none",
       "mandatory_date": "2026-10-29",
@@ -1033,7 +1033,7 @@
       "verified_on": "2026-12-23",
       "source_note": "Ofcom serves a browser challenge to scripted reads. Read on 23 December 2026 in a Wayback capture of the Ofcom page from 20 November 2026.",
       "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1",
-      "history": "2026-12-23. The report was due by 31 January 2027. Ofcom published it on 29 October 2026, so the dates now follow the publication."
+      "history": "2026-12-23. This entry tracked the report as 31 January 2027, a placeholder for Ofcom's January 2027 estimate. Section 161 required it within three years of 10 January 2024. Ofcom published it on 29 October 2026, so the dates now follow the publication."
     },
     {
       "id": "UK-UNDER16-SOCIAL-MEDIA-2027",
@@ -1225,7 +1225,7 @@
       "id": "AU-ADS-CODE-AGE-ASSURANCE-2026",
       "jurisdiction": "Australia",
       "law": "App Distribution Services Online Safety Code (Class 1C and Class 2 Material), Schedule 7 of the Consolidated Industry Codes, registered 9 September 2025",
-      "requirement": "App stores apply appropriate age assurance and access controls before permitting the download or purchase of adult apps, six months after the Code commenced (Schedule 7, measure 1(b)). Age assurance is not required where it is not technically feasible or reasonably practicable, or where a risk assessment finds the risk to Australian children is low (measure 1(c)). The Head Terms working-towards grace period ends and the initial risk assessment is due the same day.",
+      "requirement": "App stores apply appropriate age assurance and access controls before permitting the download or purchase of adult apps, six months after the Code commenced (Schedule 7, measure 1(b)). Neither measure is required where it is not technically feasible or reasonably practicable, or where a risk assessment finds a low risk that Australian children will download or buy adult apps (measure 1(c)). The store must then take appropriate alternative action (measure 1(f)). The Head Terms protection for a provider with reasonable grounds that shows eSafety it is working towards compliance ends the same day (7.1(b)). A provider relying on the low-risk exception must have done its initial risk assessment by then (5.2(a)).",
       "effective_date": "2026-03-09",
       "grace_period": "none",
       "mandatory_date": "2026-09-09",
