@@ -6,10 +6,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Changed
 
-- Linked the 17 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them. Once they pass, they move to the history and no longer count as unhandled.
-- `UK-DMCCA-SUBSCRIPTIONS-2027`. The UK subscription Regulations are no longer a draft. They were made on 3 December 2026 as SI 2026/1275 and come into force on 1 January 2027, the date already tracked.
+- Linked 15 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them, and added the duties of the Vermont, Washington and Oklahoma laws to `docs/GLOBAL-REGULATORY-2026.md`. Once they pass, they move to the history and no longer count as unhandled. Two more, Apple's On-Demand Resources block and Google's global developer verification, have no announced day. They carry `day_announced: false`, stay listed as open, and `validate.py` warns about them for 90 days before it fails.
+- `UK-DMCCA-SUBSCRIPTIONS-2027`. The UK subscription Regulations are no longer a draft. They were made on 3 December 2026 as SI 2026/1275 and come into force on 1 January 2027, the date already tracked. SI 2026/1365 starts the subscription chapter of the Act on the same day.
 - `docs/APPLE.md` now says that from early 2027 App Store Connect refuses On-Demand Resources from apps that never used them. Apple has not named the day.
-- `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`. A camera, location, photos, contacts or tracking purpose string that is empty, or only in a comment, no longer counts. This covers plist, build settings, xcconfig, YAML and JS config (#2513).
+- `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`. A camera, location, photos, contacts or tracking purpose string that is empty no longer counts in plist, build settings, xcconfig, YAML or JS config. Neither does one that is only in an XML comment, or on a line that is all comment in xcconfig, YAML or JS config (#2513).
 - `APPLE-PRIVACY-MANIFEST-MISSING`. A manifest that exists only in a test bundle's folder no longer counts as the app's own (#2513).
 - The report names source folders that a symbolic link brings in from outside the project. They are not read, as before, but no longer passed over in silence (#2513).
 

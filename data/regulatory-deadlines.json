@@ -994,7 +994,7 @@
       "id": "UK-DMCCA-SUBSCRIPTIONS-2027",
       "jurisdiction": "United Kingdom (UK)",
       "law": "Digital Markets, Competition and Consumers Act 2024, Part 4 Chapter 2 subscription contracts regime",
-      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026 (SI 2026/1275) were made on 3 December 2026 and come into force on 1 January 2027. They apply to a subscription contract entered into on or after section 254 of the Act comes into force.",
+      "requirement": "Auto-renewing subscription apps sold to UK consumers need pre-contract information, renewal reminders, two cooling-off periods, an easy cancellation path, and the new refund rules. The Consumer Subscription Contracts (Cancellation and Information) Regulations 2026 (SI 2026/1275) were made on 3 December 2026 and come into force on 1 January 2027. They apply to a subscription contract entered into on or after that day, when section 254 of the Act comes into force (SI 2026/1365).",
       "effective_date": "2027-01-01",
       "grace_period": "none",
       "mandatory_date": "2027-01-01",
@@ -1003,7 +1003,7 @@
       "priority": "high",
       "source_url": "https://www.legislation.gov.uk/uksi/2026/1275/made",
       "verified_on": "2026-12-23",
-      "source_note": "Read on legislation.gov.uk on 23 December 2026. SI 2026/1275 was made on 3 December 2026, and regulation 1(2) says the Regulations come into force on 1st January 2027. Regulation 2(2) limits them to contracts entered into on or after section 254 of the Act comes into force. The commencement instrument for section 254 was not read. SI 2026/1279, the consequential amendments, was made the same day and has the same start date.",
+      "source_note": "Read on legislation.gov.uk on 23 December 2026. SI 2026/1275 was made on 3 December 2026, and regulation 1(2) says the Regulations come into force on 1st January 2027. Regulation 2(2) limits them to contracts entered into on or after section 254 of the Act comes into force. SI 2026/1365, made on 15 December 2026, brings Part 4 Chapter 2, which holds section 254, and Schedules 22 and 23 into force on 1 January 2027 (https://www.legislation.gov.uk/uksi/2026/1365/made). SI 2026/1279, the consequential amendments, was made the same day and has the same start date.",
       "history": "2026-11-30. source_url moved from the 9 August 2026 gov.uk announcement to the draft Regulations, the text that names the day. Date unchanged and still provisional. 2026-12-23. The draft was made as SI 2026/1275, so source_url moved to it and the day is no longer provisional. Date unchanged.",
       "absorbed_into": "docs/GLOBAL-REGULATORY-2026.md section 3.1"
     },
@@ -1653,7 +1653,7 @@
       "id": "APPLE-ODR-UPLOAD-BLOCK-2027",
       "jurisdiction": "Apple App Store (Global)",
       "law": "App Store Connect release notes, 12 November 2026",
-      "requirement": "Starting in early 2027, App Store Connect will no longer accept uploads containing On-Demand Resources from new apps or apps that have never used this feature. Migrating to Background Assets is recommended. Apple has published no exact day, so 1 January 2027 is the earliest possible date, kept only as a reminder to migrate early. It is not Apple's enforcement date. The entry must be replaced when Apple names the day. Apps that already use On-Demand Resources are not named in the block.",
+      "requirement": "Starting in early 2027, App Store Connect will no longer accept uploads containing On-Demand Resources from new apps or apps that have never used this feature. Migrating to Background Assets is recommended. Apple has published no exact day, so 1 January 2027 is the earliest possible date, kept only as a reminder to migrate early. It is not Apple's enforcement date. From that day the deadline checker lists it as passed, which is the intended prompt to confirm the real date, and the entry must be replaced when Apple names one. Apps that already use On-Demand Resources are not named in the block.",
       "effective_date": "2026-11-12",
       "grace_period": "until early 2027",
       "mandatory_date": "2027-01-01",
@@ -1662,7 +1662,7 @@
       "priority": "high",
       "source_url": "https://developer.apple.com/help/app-store-connect/release-notes/",
       "verified_on": "2026-11-15",
-      "absorbed_into": "APPLE-ODR-DEPRECATED-27, docs/APPLE.md 2026 changes you must act on"
+      "day_announced": false
     },
     {
       "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS13",
@@ -1799,7 +1799,7 @@
       "source_url": "https://developer.android.com/blog/posts/android-developer-verification-2027",
       "verified_on": "2026-11-30",
       "source_note": "Read on 25 November 2026. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/",
-      "absorbed_into": "docs/PLATFORM-MECHANICS-2026.md section 2.1, docs/GOOGLE-PLAY.md 2026 policy rounds"
+      "day_announced": false
     },
     {
       "id": "GOOGLE-PLAY-ADAPTIVE-TIER3-2027",

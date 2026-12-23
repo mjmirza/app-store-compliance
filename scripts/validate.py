@@ -17,6 +17,8 @@ DEADLINES = os.environ.get(
 )
 # a passed deadline with no absorbed_into is a warning for this many days, then an error
 PASSED_GRACE_DAYS = 7
+# day_announced false marks a reminder date, because the source names only a month or a season. It gets longer.
+UNANNOUNCED_GRACE_DAYS = 90
 # a source read longer ago than this is flagged for a re-read (#661)
 SOURCE_STALE_DAYS = 180
 
@@ -129,7 +131,11 @@ def validate_deadline_dates(d, did, today):
             f"deadline '{did}' passed {days} day(s) ago on {mand} with no absorbed_into. "
             "Name the doc section that now carries the rule."
         )
-        if days > PASSED_GRACE_DAYS:
+        grace = PASSED_GRACE_DAYS
+        if d.get("day_announced") is False:
+            grace = UNANNOUNCED_GRACE_DAYS
+            msg += " The day was never announced, so read the source again and set the real date."
+        if days > grace:
             errors.append(msg)
         else:
             warnings.append(msg)
