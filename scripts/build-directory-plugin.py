@@ -103,6 +103,7 @@ INDEX_KEYS = (
     "law",
     "effective_date",
     "mandatory_date",
+    "day_announced",
     "enforcement_date",
     "priority",
     "source_url",
