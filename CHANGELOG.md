@@ -4,6 +4,12 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Changed
+
+- Linked the 17 deadlines dated 31 December 2026 to 12 January 2027 to the sections that cover them. Once they pass, they move to the history and no longer count as unhandled.
+- `UK-DMCCA-SUBSCRIPTIONS-2027`. The UK subscription Regulations are no longer a draft. They were made on 3 December 2026 as SI 2026/1275 and come into force on 1 January 2027, the date already tracked.
+- `docs/APPLE.md` now says that from early 2027 App Store Connect refuses On-Demand Resources from apps that never used them. Apple has not named the day.
+
 ## 2.6.0 (2026-12-23)
 
 A minor release. One reviewed false positive can be waived for one rule in one file until a date. The guard installs into Google Antigravity. Three deadlines are new, among them Apple's iOS 15 minimum from April 2027. Capacitor projects are scanned as one app after `cap sync`, and several checks stop firing on code that is fine.
