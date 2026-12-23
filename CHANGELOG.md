@@ -23,6 +23,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - A disk that takes no more data ends the scan in `NOT CHECKED`. Before, a cut-off file list could end in `CLEAR` (#2513).
 - A submit command thousands of lines long is judged well inside the hook timeout. Before, 2000 lines took 39 seconds (#2513).
 - `localhost` in editor settings such as `.vscode` or in a root `ci` folder, and in a Flutter SDK copy under `.toolchains` or `.fvm`, no longer fires. Neither do the words "loot box" in an app with no sign of anything to buy, nor an Android permission that is only checked and never requested (#2513).
+- `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` no longer clears on a RevenueCat paywall that the app provably replaces with a fake. The replacement has to be unconditional, cover every paywall member the app shows, and load wherever the paywall can load. Any doubt clears the finding as before (#2510).
 
 The guard cases came to light in work by @TaigaShinohara (#2504).
 
