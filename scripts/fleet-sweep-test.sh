@@ -170,6 +170,11 @@ python3 -c "import json;print(json.dumps({'apps':[{'name':'selfwaived','path':'$
 FLEET_SWEEP_GUARD="$HERE/../agent-os/hooks/app-store-compliance-guard.sh" python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
 [ "$rc" = 2 ] && has "BLOCKED" && has "APPLE-2.1-STAGING-BACKEND" && ok || bad "a waiver file inside the app never clears the fleet verdict (rc=$rc)"
 
+# An app name outside the Windows code page must not stop the sweep.
+python3 -c 'import json,sys; print(json.dumps({"apps":[{"name":chr(0x65E5)+chr(0x672C),"path":sys.argv[1],"readiness":{"a":True}}]}))' "$T/clean" > "$T/fleet.json"
+PYTHONUTF8=0 PYTHONIOENCODING=cp1252 python3 "$SWEEP" "$T/fleet.json" --no-register > "$T/out.txt" 2>&1; rc=$?
+[ "$rc" = 0 ] && python3 -c 'import sys; t=open(sys.argv[1],encoding="utf-8").read(); sys.exit(chr(0x65E5)+chr(0x672C) not in t)' "$T/out.txt" && ok || bad "an app name outside the code page is printed (rc=$rc)"
+
 python3 "$HERE/test-fleet-attestations.py" && ok || bad "attestation evidence uses typed fields"
 
 echo "fleet-sweep-test. $pass passed, $fail failed"

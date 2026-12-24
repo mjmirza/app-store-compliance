@@ -4,6 +4,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 RR="$HERE/ruling-register.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# Windows programs do not know /tmp, so the folder gets its C:/ name there, which bash reads too.
+command -v cygpath >/dev/null 2>&1 && T="$(cygpath -m "$T")"
 pass=0; fail=0
 ok() { pass=$((pass+1)); }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }
@@ -14,7 +16,7 @@ import copy, datetime as dt, importlib.util, json, sys
 here = sys.argv[1]
 spec = importlib.util.spec_from_file_location("rr", f"{here}/ruling-register.py")
 rr = importlib.util.module_from_spec(spec); spec.loader.exec_module(rr)
-real = json.load(open(f"{here}/../data/ruling-register.json"))
+real = json.load(open(f"{here}/../data/ruling-register.json", encoding="utf-8"))
 pids = rr.pattern_ids()
 results = []
 def check(name, cond):
@@ -105,10 +107,10 @@ printf '{"register_version":"1.0.0","requirements":[{"id":"bad"}]}' > "$T/bad.js
 python3 "$RR" --register "$T/bad.json" validate >/dev/null 2>&1; [ $? = 1 ] && ok || bad "an invalid register exits 1"
 python3 "$RR" due --regions AU --features gaming >/dev/null 2>&1; [ $? = 1 ] && ok || bad "unknown feature exits 1"
 python3 "$RR" due --regions AU --stores apple --features social --json > "$T/due.json" && python3 -c "
-import json,sys; rows=json.load(open('$T/due.json')); ids={r['id'] for r in rows}
+import json,sys; rows=json.load(open('$T/due.json', encoding='utf-8')); ids={r['id'] for r in rows}
 assert 'RR-AU-SOCIAL-MIN-AGE' in ids and 'RR-PLAY-LENDING-IN' not in ids" && ok || bad "due returns the matching rules as JSON"
 python3 "$RR" export --out-dir "$T/exp" >/dev/null && python3 -c "
-import json,glob; f=glob.glob('$T/exp/ruling-register-v*.json'); d=json.load(open(f[0]))
+import json,glob; f=glob.glob('$T/exp/ruling-register-v*.json'); d=json.load(open(f[0], encoding='utf-8'))
 assert d['source_commit'] and d['exported_on'] and len(d['requirements'])>=14" && ok || bad "export is versioned and commit-stamped"
 
 # Fleet Sweep picks up the register.

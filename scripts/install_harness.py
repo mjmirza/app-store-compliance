@@ -251,7 +251,7 @@ def ps_cmd(tool, guard):
     """The Windows handler Copilot runs in PowerShell. It pipes the payload to bash and keeps the guard's exit code."""
     target = "./.github/hooks/" + GUARD_NAME if tool == "copilot-repo" else guard
     if tool != "copilot-repo" and shutil.which("cygpath"):
-        r = subprocess.run(["cygpath", "-m", guard], capture_output=True, text=True)
+        r = subprocess.run(["cygpath", "-m", guard], capture_output=True, encoding="utf-8")
         target = r.stdout.strip() or guard
     return "$input | & bash '" + target.replace("'", "''") + "'; exit $LASTEXITCODE"
 
@@ -301,6 +301,11 @@ def write_atomic(path, text, newline=None):
             path + ".bak-" + time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()),
         )
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(real) or folder, prefix=".asc-")
+    if newline is None:  # the file keeps the line endings it has, on every system
+        newline = "\n"
+        if os.path.exists(real):
+            with open(real, "rb") as f:
+                newline = "\r\n" if b"\r\n" in f.read() else "\n"
     with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
         f.write(text)
     if os.path.exists(real):
@@ -1599,7 +1604,7 @@ def run_hook(cmd_line, payload, cwd, tool=None, stdout_only=False):
     argv = [cmd_line] if tool == "auggie" else [bash_executable(hook_cwd=cwd), "-c", cmd_line]
     try:
         r = subprocess.run(
-            argv, input=json.dumps(payload), capture_output=True, text=True,
+            argv, input=json.dumps(payload), capture_output=True, encoding="utf-8", errors="replace",
             cwd=cwd, env=env, timeout=180,
         )
     except OSError as e:
@@ -1634,7 +1639,8 @@ def run_plugin(plugin, command, cwd):
     r = subprocess.run(
         ["node", "--input-type=module", "-e", js, "file://" + plugin, command, cwd],
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=180,
     )
     return r.returncode
@@ -1863,7 +1869,7 @@ def prove_ps(line, tool, app, run_dir):
     r = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-Command", line],
         input=json.dumps(payload_for(tool, "copilot", SUBMIT, app)),
-        capture_output=True, text=True, cwd=run_dir, timeout=180,
+        capture_output=True, encoding="utf-8", errors="replace", cwd=run_dir, timeout=180,
     )
     if r.returncode == 2:
         ok("the Windows powershell handler blocks a submit command")
@@ -1978,4 +1984,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows code page cannot print every app name
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main(sys.argv[1:]))

@@ -20,6 +20,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - On Windows with `jq` installed, the guard could not read the project folder from a tool's payload, because `jq` ends its lines with CRLF there. It scanned the folder the hook started in, so a bad app could pass. In Google Antigravity the hook never finished. Claude Code was not affected where it sets `CLAUDE_PROJECT_DIR`.
 - On Windows, Fleet Sweep and `scripts/release-audit.py` start Git Bash the way the installer does. A bare `bash` could start the WSL launcher, and then no app was checked.
 - `scripts/metadata-audit.py` prints UTF-8 on every system, so findings that quote Arabic, Chinese or Japanese text are readable on Windows.
+- Fleet Sweep and `scripts/release-audit.py` no longer stop with an error on Windows when an app name or folder has letters outside the system code page, such as Japanese.
+- The installer keeps the line endings of the settings files it edits. On Windows it rewrote them all as CRLF.
 - A Windows checkout keeps LF line endings (`.gitattributes`), so the generated files match byte for byte.
 - The installer and script tests now also run on Windows for every pull request, and the guard suite runs there once a week.
 

@@ -557,6 +557,9 @@ grep -q "Regulatory Compliance Deadline Status" <<<"$OUT" && ok "the codex guard
 fresh; run --tool codex >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1 | posix_path)"
 grep -qF "Guard. $H/.codex/hooks/app-store-compliance-guard.sh" <<<"$OUT" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
+# A folder name outside the Windows code page must not stop the report.
+OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" PYTHONUTF8=0 PYTHONIOENCODING=cp1252 python3 -c 'import os,shutil,subprocess,sys; d=os.path.join(sys.argv[3],chr(0x65E5)+chr(0x672C)); shutil.copytree(sys.argv[2],d); sys.exit(subprocess.call([sys.executable,sys.argv[1],d]))' "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" "$H" 2>&1)"
+! grep -q 'UnicodeEncodeError' <<<"$OUT" && grep -q '^Summary: ' <<<"$OUT" && ok "release-audit reports a folder name outside the code page" || bad "release-audit reports a folder name outside the code page"
 run --tool gemini >/dev/null; run --tool codex uninstall >/dev/null
 OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1 | posix_path)"
 grep -qF "Guard. $H/.gemini/hooks/app-store-compliance-guard.sh" <<<"$OUT" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
@@ -685,6 +688,16 @@ python3 -I -c 'import sys; p=sys.argv[1]; d=open(p).read(); open(p,"w").write("/
 run --tool opencode uninstall >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$plug" ] && ok "opencode uninstall removes its own plugin after a directive was added above the header" || bad "opencode uninstall removes its own plugin after a directive was added above the header (rc=$RC)"
 
+# 8g2 a JSON config keeps its line endings, LF or CRLF, through install and uninstall
+endings() { python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); cr,lf=b.count(bytes([13])),b.count(bytes([10])); print("lf" if cr==0 else "crlf" if cr==lf else "mixed")' "$1"; }
+for nl in lf crlf; do
+  fresh; mkdir -p "$(dirname "$(cfg gemini)")"
+  python3 -c 'import json,sys; t=json.dumps({"theme":"dark","list":[1,2]},indent=2)+chr(10); open(sys.argv[1],"w",newline=chr(10) if sys.argv[2]=="lf" else chr(13)+chr(10)).write(t)' "$(cfg gemini)" "$nl"
+  run --tool gemini >/dev/null; A="$(endings "$(cfg gemini)") $(count gemini)"
+  run --tool gemini uninstall >/dev/null; A="$A $(endings "$(cfg gemini)")"
+  [ "$A" = "$nl 1 $nl" ] && ok "gemini settings keep their $nl line endings" || bad "gemini settings keep their $nl line endings ($A)"
+done
+
 # 8h a CRLF Kimi config reinstalls without a rewrite
 fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "k2"\r\n' > "$H/.kimi-code/config.toml"
 run --tool kimi >/dev/null; N1="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"; OUT="$(run --tool kimi)"; N2="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"
@@ -694,8 +707,9 @@ fresh; mkdir -p "$H/.config/opencode"
 NONODE="$WORK/nonode$RANDOM"; mkdir -p "$NONODE"; for b in bash sh python3 grep sed awk cat cp mv rm mkdir chmod dirname basename tr head tail find date ls env printf mktemp uname cmp wc sort; do p="$(type -P "$b")"; [ -n "$p" ] || continue
   # A Windows program does not start through a link outside its own folder, so it gets a small wrapper there.
   if [ "$WINDOWS" -eq 1 ]; then printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$p" > "$NONODE/$b"; chmod +x "$NONODE/$b"; else ln -s "$p" "$NONODE/$b"; fi; done
-OUT="$(env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR PATH="$NONODE" HOME="$H" bash "$INSTALL" --tool opencode 2>&1)"
-grep -q 'not fully verified' <<<"$OUT" && ! grep -q '^Install verified' <<<"$OUT" && ok "opencode without node says not fully verified" || bad "opencode without node says not fully verified"
+NONODE_PATH="$NONODE"; [ "$WINDOWS" -eq 1 ] && NONODE_PATH="$(cygpath -u "$NONODE")"  # the colon in C:/ would split PATH
+OUT="$(env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR PATH="$NONODE_PATH" HOME="$H" bash "$INSTALL" --tool opencode 2>&1)"
+grep -q 'not fully verified' <<<"$OUT" && ! grep -q '^Install verified' <<<"$OUT" && ok "opencode without node says not fully verified" || { bad "opencode without node says not fully verified"; echo "$OUT" | tail -5; }
 # 8g a non-Claude doctor says when the checkout is newer than the install
 fresh; mkdir -p "$H/.codex"; run --tool codex >/dev/null; printf '1.0.0' > "$H/.agents/skills/app-store-compliance/VERSION"
 OUT="$(run --tool codex doctor)"

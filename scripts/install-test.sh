@@ -312,6 +312,16 @@ json.dump(d, open(p,"w"))' "$C/settings.json"
   done
 fi
 
+# settings.json keeps its line endings, LF or CRLF, through install and uninstall
+endings() { python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); cr,lf=b.count(bytes([13])),b.count(bytes([10])); print("lf" if cr==0 else "crlf" if cr==lf else "mixed")' "$1"; }
+for nl in lf crlf; do
+  fresh
+  python3 -c 'import json,sys; t=json.dumps({"model":"opus","list":[1,2]},indent=2)+chr(10); open(sys.argv[1],"w",newline=chr(10) if sys.argv[2]=="lf" else chr(13)+chr(10)).write(t)' "$C/settings.json" "$nl"
+  run >/dev/null; A="$(endings "$C/settings.json") $(hooks)"
+  run uninstall >/dev/null; A="$A $(endings "$C/settings.json")"
+  [ "$A" = "$nl 1 $nl" ] && ok "settings.json keeps its $nl line endings" || bad "settings.json keeps its $nl line endings ($A)"
+done
+
 echo ""
 echo "install-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

@@ -248,7 +248,9 @@ os.makedirs(folder, exist_ok=True)
 if exists:
     shutil.copy2(real, path + ".bak-" + time.strftime("%Y%m%d-%H%M%S") + "-" + str(os.getpid()))
 fd, tmp = tempfile.mkstemp(dir=folder, prefix=".settings-")
-with os.fdopen(fd, "w", encoding="utf-8") as f:
+# The file keeps the line endings it has, on every system.
+crlf = exists and b"\r\n" in open(real, "rb").read()
+with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n" if crlf else "\n") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
     f.write("\n")
 if exists:

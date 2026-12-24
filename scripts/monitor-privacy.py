@@ -904,7 +904,7 @@ def main():
         print("Data. sample announcements built into this script, not live news.")
         if args.mock and args.mock != "inline" and os.path.exists(args.mock):
             try:
-                with open(args.mock, "r") as f:
+                with open(args.mock, "r", encoding="utf-8") as f:
                     announcements.extend(json.load(f))
             except Exception as e:
                 print(
