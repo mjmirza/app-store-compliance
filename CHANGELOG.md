@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+## 2.6.1 (2026-12-24)
+
+A patch release. Deadline duties and dates are corrected after every source was read again, the Philippines is covered, a RevenueCat paywall proven to be a fake no longer clears the subscription terms finding, and several silent passes and false alarms are closed.
+
 ### Added
 
 - Philippines, section 3.12 of `docs/GLOBAL-REGULATORY-2026.md`, by @princewagan (#2518). Tax registration and its suspended badge, VAT for foreign developers, privacy registration and its seal, the new privacy impact assessment rule, seller details, and Google Play's loan app disclosure. One date is tracked, `PH-NPC-PIA-2027` (11 April 2027, per Baker McKenzie).
@@ -16,7 +20,6 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `APPLE-5.1.1-MISSING-USAGE-DESCRIPTION`. A camera, location, photos, contacts or tracking purpose string that is empty no longer counts in plist, build settings, xcconfig, YAML or JS config. Neither does one that is only in an XML comment, or on a line that starts with `//` in xcconfig or JS config or with `#` in YAML (#2513).
 - `APPLE-PRIVACY-MANIFEST-MISSING`. A manifest that exists only in a test bundle's folder no longer counts as the app's own (#2513).
 - The report names source folders that a symbolic link brings in from outside the project. They are not read, as before, but no longer passed over in silence (#2513).
-
 - Read the sources of the deadlines behind 23 open issues again on 23 December 2026. No start date of a law moved, and each entry now says more exactly who is covered. Corrected the Ofcom app store report, which was published on 29 October 2026, the first day New York's Attorney General may sue under the SAFE for Kids Act (24 July 2027), and Utah's old 6 May 2026 date in one table and one rule. Completed the duties for Washington, Oklahoma, Vermont, California SB 976 and AB 56, Alabama and Australia, and named the court cases still pending.
 - `GOOGLE-FGS-GEOFENCE-REMOVED`. The rule text now says that geofencing stops being an approved foreground service use on 27 January 2027 and that Google states no API level limit. The guard already reported it that way.
 - `ANDROID-R8-OPTIMIZATION-MISSING`. The rule text names 15 February 2027, the size limits and the current Help answer.
@@ -28,6 +31,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - A submit command thousands of lines long is judged well inside the hook timeout. Before, 2000 lines took 39 seconds (#2513).
 - `localhost` in editor settings such as `.vscode` or in a root `ci` folder, and in a Flutter SDK copy under `.toolchains` or `.fvm`, no longer fires. Neither do the words "loot box" in an app with no sign of anything to buy, nor an Android permission that is only checked and never requested (#2513).
 - `APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS` no longer clears on a RevenueCat paywall that the app provably replaces with a fake. The replacement has to be unconditional, cover every paywall member the app shows, and load wherever the paywall can load. Any doubt clears the finding as before (#2510).
+- The citation verifier's own tests run against a local server. Before, an answer from Apple's or Google's site could fail CI for a change that had nothing to do with it. `CITATION_LIVE=1` runs the checks against the live sites.
 
 The guard cases came to light in work by @TaigaShinohara (#2504).
 
