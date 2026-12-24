@@ -351,7 +351,7 @@ What to expect, measured on 24 December 2026.
 | `monitor-regulatory.py` | About 95 lines | No |
 | `monitor-android.py`, `monitor-ai-policy.py` | About 205 and 95 lines | Only with `--output-docs <path>` or `--pr-output <path>` |
 | `monitor-privacy.py`, `monitor-security.py` | About 27 lines each | Only with `--output-docs <path>` or `--pr-output <path>` |
-| `release-audit.py` | About two minutes. It checks the playbook itself first, then your app. Pass `--metadata <dir>` with your pulled listing. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed or the listing was not audited | `RELEASE-READINESS-REPORT.md` in your app folder |
+| `release-audit.py` | 30 minutes or more from a checkout, because it runs the guard's own test suite before it checks your app. Pass `--metadata <dir>` with your pulled listing. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed or the listing was not audited | `RELEASE-READINESS-REPORT.md` in your app folder |
 | `generate-timeline.py` | The open deadlines, then one completion line | Rewrites `docs/REGULATORY-TIMELINE.md` in the playbook folder |
 | `deadline-checker.py` | Several lines for each deadline in the window, about 360 in late December 2026. Add `--brief` for one line per open deadline | No |
 
@@ -390,7 +390,7 @@ python3 scripts/deadline-checker.py
 | The guard does not fire in Codex | Run `/hooks` in Codex and approve the app-store-compliance hook. Codex runs no new or changed hook until you approve it. Then run `install.sh --tool codex doctor` |
 | The guard does not fire in Gemini CLI | Restart Gemini CLI. Check that `tools.enableHooks` is true in `~/.gemini/settings.json`. Then run `install.sh --tool gemini doctor` |
 | The install for any tool other than Claude Code says python3 is needed | Install python3, then run the same command again |
-| `verify-citations.py` seems stuck | It checks about 1,700 links over the network, one after another, and prints at the end. That can take more than 15 minutes |
+| `verify-citations.py` seems stuck | It checks almost 1,800 links over the network, one after another, and prints at the end. That can take more than 15 minutes |
 | A demo or example app inside your app is scanned with it | A nested Xcode or Android project in a folder named exactly demo, example, sample, or playground (or the plural) stays part of the root's scan. Any other nested app (an `.xcodeproj` or an Android application module) with its own Info.plist or AndroidManifest.xml, that no root build file names, is scanned as its own app when the root has its own project for that platform. A native host that embeds the framework stays with the root, and a split app keeps every framework check the pooled tree showed. To scan a nested app alone, point the guard at its folder |
 | One `[CRITICAL]` finding is a false positive you have checked | For 21 of the critical rules you can waive it. Copy `templates/compliance-waivers.example.txt` to `compliance-waivers.txt` in the folder you scan and add one line for that rule and that file, with an end date at most 180 days away and a reason. Every other finding still blocks. A submit hook reads the file only when `APP_STORE_GUARD_WAIVERS=1` is set in its environment ([the rules it works for](docs/WHAT-THE-SCAN-PROVES.md)) |
 | Your Capacitor app is scanned after `cap sync` | It is read as one app. The config copy inside the native folder no longer counts as a second app |

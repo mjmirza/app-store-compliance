@@ -168,7 +168,7 @@ Official Citations: Utah SB 142 (2025), Texas SB 2420 (2025), Louisiana HB 977 (
 ### 5.1 Regulatory Overview and Background
 Article 4 of the EU AI Act (Regulation (EU) 2024/1689) establishes a mandatory requirement for AI literacy. It mandates that any provider or deployer of AI systems (including mobile application developers utilizing third-party generative AI APIs) must take measures to support the development of AI literacy of their staff and other persons dealing with the operation and use of AI systems on their behalf. Regulation (EU) 2026/1744 replaced the earlier wording, to ensure a sufficient level, on 27 July 2026. The current text does not require any specific level of literacy to be guaranteed.
 
-This requirement applies to all organizations, with no headcount carve-out, meaning small development teams and solo creators are equally bound. The level of literacy required scales with the technical complexity and impact of the AI integration. Pragmatic compliance for a software engineering team requires maintaining a written policy, team induction records, a refresh schedule, and an active training log.
+This requirement applies to all organizations, with no headcount carve-out, meaning small development teams and solo creators are equally bound. The measures take into account the staff's knowledge and training, the context of use, and the people affected. A written policy, team induction records, a refresh schedule, and a training log are pragmatic evidence of the measures, not a stated legal mandate.
 
 Official Citation: Regulation (EU) 2024/1689, Article 4, as replaced by Regulation (EU) 2026/1744, Article 1(5).
 

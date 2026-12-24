@@ -9,7 +9,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `KR-PLAY-OUTSIDE-PAYMENT-2026` and `GOOGLE-PLAY-BILLING`. Google now names the way to offer your own billing or a web link in South Korea from 31 December 2026, the billing choice program (Play Console Help answer 17161464). The checklist, `docs/GOOGLE-PLAY.md` and section 3.5 of `docs/GLOBAL-REGULATORY-2026.md` give its steps instead of asking you to find out which program applies. The date and the fee table are unchanged.
 - `docs/REGULATORY-GAP-REPORT-2026.md` section 5 uses the wording of EU AI Act Article 4 in force since 27 July 2026.
 - `docs/questions.md` lists six new answers, on the Philippines, the iOS 15 minimum, Colorado's chatbot law, Google Play payments in South Korea, waivers, and RevenueCat paywalls, and follows the corrected titles.
-- `README.md` states the current output length of `deadline-checker.py` and how many links `verify-citations.py` checks and how long that takes, and lists the readiness file template.
+- `README.md` states the current output length of `deadline-checker.py`, how long `release-audit.py` takes from a checkout, and how many links `verify-citations.py` checks and how long that takes, and lists the readiness file template.
 
 ## 2.6.1 (2026-12-24)
 
