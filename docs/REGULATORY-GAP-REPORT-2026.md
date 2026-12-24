@@ -166,16 +166,16 @@ Official Citations: Utah SB 142 (2025), Texas SB 2420 (2025), Louisiana HB 977 (
 ## 5. EU AI Act Article 4 (AI Literacy)
 
 ### 5.1 Regulatory Overview and Background
-Article 4 of the EU AI Act (Regulation (EU) 2024/1689) establishes a mandatory requirement for AI literacy. It mandates that any provider or deployer of AI systems (including mobile application developers utilizing third-party generative AI APIs) must take measures to ensure a sufficient level of AI literacy among their staff and other persons dealing with the operation of AI systems.
+Article 4 of the EU AI Act (Regulation (EU) 2024/1689) establishes a mandatory requirement for AI literacy. It mandates that any provider or deployer of AI systems (including mobile application developers utilizing third-party generative AI APIs) must take measures to support the development of AI literacy of their staff and other persons dealing with the operation and use of AI systems on their behalf. Regulation (EU) 2026/1744 replaced the earlier wording, to ensure a sufficient level, on 27 July 2026. The current text does not require any specific level of literacy to be guaranteed.
 
 This requirement applies to all organizations, with no headcount carve-out, meaning small development teams and solo creators are equally bound. The level of literacy required scales with the technical complexity and impact of the AI integration. Pragmatic compliance for a software engineering team requires maintaining a written policy, team induction records, a refresh schedule, and an active training log.
 
-Official Citation: Regulation (EU) 2024/1689, Article 4.
+Official Citation: Regulation (EU) 2024/1689, Article 4, as replaced by Regulation (EU) 2026/1744, Article 1(5).
 
 ### 5.2 Comprehensive Gap Analysis Across the Eight Compliance Categories
 
 - **Missing Policy:**
-  The playbook carries no template AI literacy policy, and nothing that helps a small team judge what counts as a sufficient level under Article 4.
+  The playbook carries no template AI literacy policy, and nothing that helps a small team judge which measures fit under Article 4.
 - **Missing Documentation:**
   The repository lacks developer-facing documentation or checklists explaining the team's obligations under Article 4 or how to stay updated on emerging AI safety and risk evaluation standards.
 - **Missing Code:**
