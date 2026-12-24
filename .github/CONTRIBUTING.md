@@ -77,7 +77,9 @@ python3 scripts/check-docs.py
 1. Add the human facing entry to the matching doc in `docs/`.
 2. Add a machine readable entry to `data/rejection-patterns.json` with an id, platform, guideline, severity, a concrete detection signal, and the fix.
 3. If the pattern is automatable, add a check to `agent-os/hooks/app-store-compliance-guard.sh` and a case to `agent-os/hooks/app-store-compliance-guard-test.sh`.
-4. Run the test suite and confirm it passes.
+4. Run `python3 scripts/pattern-dates.py --stamp`. It writes the `added` and `last_changed` day for every new or edited entry and rebuilds `docs/PATTERN-CHANGES.md`. CI fails when an entry changed and its date did not. In a fork, run `git fetch origin` first, or name the ref to compare with, such as `--base upstream/main`.
+5. Run `python3 scripts/generate-references.py`, then `python3 scripts/build-directory-plugin.py`.
+6. Run the test suite and confirm it passes.
 
 ```
 bash agent-os/hooks/app-store-compliance-guard-test.sh
