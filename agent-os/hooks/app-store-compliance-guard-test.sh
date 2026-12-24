@@ -5259,6 +5259,22 @@ OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$EMPTY" | env -u CLAUD
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON" || bad "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
+# CX11b2 jq on Windows ends its lines with CRLF. The guard still scans the folder in the payload, and never loops.
+if command -v jq >/dev/null 2>&1; then
+  CRJQ="$(mktemp -d)"; ELSEWHERE="$(mktemp -d)"
+  { echo '#!/usr/bin/env bash'; echo 'set -o pipefail'; echo "\"$(command -v jq)\" \"\$@\" | awk '{ printf \"%s%c%c\", \$0, 13, 10 }'"; } > "$CRJQ/jq"; chmod +x "$CRJQ/jq"
+  [ "$(echo '{"a":1}' | "$CRJQ/jq" -r .a | od -An -tx1 | tr -d ' ')" = "310d0a" ] && ok "cx11b-5 the stand-in jq writes CRLF" || bad "cx11b-5 the stand-in jq writes CRLF"
+  crlf_run() { ( cd "$ELSEWHERE" && cx_payload "$1" "$2" "$3" | env -u CLAUDE_PROJECT_DIR PATH="$CRJQ:$PATH" perl -e 'alarm 90; exec @ARGV' bash "$GUARD" 2>"$ERRF" ); }
+  for shape in gemini copilot cursor; do
+    crlf_run "$shape" "$FL deliver" "$D" >/dev/null; RC=$?
+    [ "$RC" -eq 2 ] && ok "cx11b-6 a CRLF jq still blocks a bad app ($shape)" || bad "cx11b-6 a CRLF jq still blocks a bad app ($shape, rc=$RC)"
+  done
+  OUTJ="$(crlf_run antigravity "$FL deliver" "$D")"; RC=$?
+  [ "$RC" -eq 0 ] && grep -q '^{"decision":"deny",' <<<"$OUTJ" && ok "cx11b-7 a CRLF jq still denies a bad app in Antigravity" || bad "cx11b-7 a CRLF jq still denies a bad app in Antigravity (rc=$RC out=${OUTJ:0:60})"
+  OUTJ="$(crlf_run antigravity "$FL deliver" "$CLEAN")"; RC=$?
+  [ "$RC" -eq 0 ] && [ "$OUTJ" = '{"decision":"allow"}' ] && grep -q 'CLEAR' "$ERRF" && ok "cx11b-8 a CRLF jq still allows a clean app in Antigravity" || bad "cx11b-8 a CRLF jq still allows a clean app in Antigravity (rc=$RC out=${OUTJ:0:60})"
+  rm -rf "$CRJQ" "$ELSEWHERE"
+fi
 # CX11c every Antigravity deny exits 0 with one JSON object as the only stdout, whatever parser reads the payload.
 agy_case() {  # $1 label, $2 want (deny, allow, silent or exit2), $3 payload, then env assignments
   local label="$1" want="$2" body="$3" out rc got; shift 3

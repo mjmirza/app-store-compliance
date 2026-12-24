@@ -840,4 +840,7 @@ def main():
 
 
 if __name__ == "__main__":
+    # A listing can hold any script, and a piped stdout on Windows is not UTF-8.
+    for _stream in (sys.stdout, sys.stderr):
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

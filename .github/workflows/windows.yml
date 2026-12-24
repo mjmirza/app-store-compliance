@@ -15,39 +15,45 @@ concurrency:
 
 jobs:
   windows:
-    name: ${{ matrix.name }}
+    name: Windows, ${{ matrix.name }}
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Installer
+          - name: installer
             run: bash scripts/install-test.sh
-          - name: Installer for other tools
+          - name: installer for other tools
             run: bash scripts/install-harness-test.sh
-          - name: Data, docs and Python tests
+          - name: data and docs
             run: |
               python3 scripts/validate.py
               python3 scripts/deadline-checker.py > /dev/null
               python3 scripts/check-docs.py
+              python3 scripts/ruling-register.py validate
+          - name: Python tests
+            run: |
               python3 scripts/test-validate.py
               python3 scripts/test-generate-timeline.py
               python3 scripts/test-deadline-checker.py
               python3 scripts/test-directory-plugin.py
               python3 scripts/test-eval-scorecard.py
-              python3 scripts/ruling-register.py validate
-          - name: Audit scripts
+              python3 scripts/eval-scorecard.py
+          - name: Fleet Sweep
+            run: bash scripts/fleet-sweep-test.sh
+          - name: store listing
+            run: bash scripts/metadata-audit-test.sh
+          - name: accessibility and privacy manifest
             run: |
-              bash scripts/metadata-audit-test.sh
               bash scripts/accessibility-audit-test.sh
               bash scripts/validate-privacy-manifest-test.sh
+          - name: monitors
+            run: bash scripts/run-monitor-tests.sh
+          - name: deadlines, docs and register
+            run: |
               bash scripts/deadline-checker-test.sh
               bash scripts/check-docs-test.sh
-          - name: Fleet Sweep and monitors
-            run: |
-              bash scripts/fleet-sweep-test.sh
-              bash scripts/run-monitor-tests.sh
               bash scripts/ruling-register-test.sh
     defaults:
       run:
@@ -59,13 +65,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Show the shells and Python in use
-        run: |
-          bash --version | head -1
-          command -v bash python3 python
-          python3 --version
-          git config core.autocrlf || true
-          file scripts/install.sh
+      - name: Base branch for the directory test
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/main:refs/remotes/origin/main"
 
-      - name: ${{ matrix.name }}
+      - name: Test
         run: ${{ matrix.run }}

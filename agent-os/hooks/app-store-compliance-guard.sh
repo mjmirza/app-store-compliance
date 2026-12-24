@@ -146,7 +146,7 @@ json_unescape() {
 # The working folder another harness reports in the payload (Codex, Gemini CLI, Cursor, Copilot CLI send cwd).
 payload_cwd() {
   if tool_ok jq -n true; then
-    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null
+    printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null | LC_ALL=C tr -d '\r'   # jq on Windows ends lines with CRLF
     return 0
   fi
   if tool_ok python3 -c pass; then
@@ -164,7 +164,7 @@ if isinstance(d, dict):
         if isinstance(v, str) and v:
             c = v
             break
-sys.stdout.write(c or "")' 2>/dev/null
+sys.stdout.buffer.write((c or "").encode("utf-8", "replace"))' 2>/dev/null
   fi
 }
 
@@ -183,7 +183,7 @@ antigravity_read() {
           and (["tool_name","toolName","tool_info","hook_event_name","tool_input","toolInput","toolArgs","agent_action_name","command"] | map(select(. as $k | $d | has($k))) | length) == 0
         then "+" + ([.cwd, (.workspacePaths | if type == "array" then .[] else empty end)] | map(select(type == "string" and . != "" and (contains("\n") | not)) + "\n") | add // "") + "\n"
           + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
-        else "-" end else "-" end' 2>/dev/null)" || out=""
+        else "-" end else "-" end' 2>/dev/null | LC_ALL=C tr -d '\r')" || out=""
   fi
   if [ -z "$out" ] && tool_ok python3 -c pass; then
     out="$(printf '%s' "$STDIN_JSON" | python3 -c '
@@ -234,7 +234,8 @@ sys.stdout.buffer.write(res.encode("utf-8", "replace"))' 2>/dev/null)" || out=""
   out="${out#+}"; out="${out%.}"
   IS_ANTIGRAVITY=1; AGY_CWD=""
   # The first real folder wins, so a real cwd always does and a cwd that is not a folder falls back to the workspace.
-  while v="${out%%"$nl"*}"; out="${out#*"$nl"}"; [ -n "$v" ]; do
+  while case "$out" in *"$nl"*) ;; *) false ;; esac; do   # no line left ends the loop, whatever the parser printed
+    v="${out%%"$nl"*}"; out="${out#*"$nl"}"; [ -n "$v" ] || break
     [ -z "$AGY_CWD" ] && [ -d "$v" ] && AGY_CWD="$v"
   done
   CMD="$out"
