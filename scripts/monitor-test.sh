@@ -39,7 +39,7 @@ printf "import SwiftUI\nlet swiftVersion = 6.0\nTask { @MainActor in print(\"asy
 
 # Run monitor pointing to the temp directory simulating Swift requirements
 OUT_SCAN="$($MONITOR --project "$T" --simulate "Swift requirements" 2>&1)"
-grep -q "Sources/App.swift" <<<"$OUT_SCAN" && ok "repo scanner correctly identifies affected source file" || bad "repo scanner affected file"
+grep -qE "Sources[/\\]App.swift" <<<"$OUT_SCAN" && ok "repo scanner correctly identifies affected source file" || bad "repo scanner affected file"
 
 # Clean up
 rm -rf "$T"

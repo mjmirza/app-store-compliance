@@ -4,6 +4,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SWEEP="$HERE/fleet-sweep.py"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+# Windows programs do not know /tmp, so the folder gets its C:/ name there, which bash reads too.
+command -v cygpath >/dev/null 2>&1 && T="$(cygpath -m "$T")"
 pass=0; fail=0
 ok() { pass=$((pass+1)); }
 bad() { fail=$((fail+1)); echo "FAIL $1"; }

@@ -15,6 +15,14 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `docs/questions.md` lists six new answers, on the Philippines, the iOS 15 minimum, Colorado's chatbot law, Google Play payments in South Korea, waivers, and RevenueCat paywalls, and follows the corrected titles.
 - `README.md` states the current output length of `deadline-checker.py`, how long `release-audit.py` takes from a checkout, and how many links `verify-citations.py` checks and how long that takes, and lists the readiness file template.
 
+### Fixed
+
+- On Windows with `jq` installed, the guard could not read the project folder from a tool's payload, because `jq` ends its lines with CRLF there. It scanned the folder the hook started in, so a bad app could pass. In Google Antigravity the hook never finished. Claude Code was not affected where it sets `CLAUDE_PROJECT_DIR`.
+- On Windows, Fleet Sweep and `scripts/release-audit.py` start Git Bash the way the installer does. A bare `bash` could start the WSL launcher, and then no app was checked.
+- `scripts/metadata-audit.py` prints UTF-8 on every system, so findings that quote Arabic, Chinese or Japanese text are readable on Windows.
+- A Windows checkout keeps LF line endings (`.gitattributes`), so the generated files match byte for byte.
+- The installer and script tests now also run on Windows for every pull request, and the guard suite runs there once a week.
+
 ## 2.6.1 (2026-12-24)
 
 A patch release. Deadline duties and dates are corrected after every source was read again, the Philippines is covered, a RevenueCat paywall proven to be a fake no longer clears the subscription terms finding, and several silent passes and false alarms are closed.

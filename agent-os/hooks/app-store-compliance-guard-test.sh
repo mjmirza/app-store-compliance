@@ -5265,7 +5265,7 @@ if command -v jq >/dev/null 2>&1; then
   { echo '#!/usr/bin/env bash'; echo 'set -o pipefail'; echo "\"$(command -v jq)\" \"\$@\" | awk '{ printf \"%s%c%c\", \$0, 13, 10 }'"; } > "$CRJQ/jq"; chmod +x "$CRJQ/jq"
   [ "$(echo '{"a":1}' | "$CRJQ/jq" -r .a | od -An -tx1 | tr -d ' ')" = "310d0a" ] && ok "cx11b-5 the stand-in jq writes CRLF" || bad "cx11b-5 the stand-in jq writes CRLF"
   crlf_run() { ( cd "$ELSEWHERE" && cx_payload "$1" "$2" "$3" | env -u CLAUDE_PROJECT_DIR PATH="$CRJQ:$PATH" perl -e 'alarm 90; exec @ARGV' bash "$GUARD" 2>"$ERRF" ); }
-  for shape in gemini copilot cursor; do
+  for shape in bash copilot-str cursor; do
     crlf_run "$shape" "$FL deliver" "$D" >/dev/null; RC=$?
     [ "$RC" -eq 2 ] && ok "cx11b-6 a CRLF jq still blocks a bad app ($shape)" || bad "cx11b-6 a CRLF jq still blocks a bad app ($shape, rc=$RC)"
   done

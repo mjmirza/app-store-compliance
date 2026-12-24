@@ -35,6 +35,8 @@ jobs:
           - name: Python tests
             run: |
               python3 scripts/test-validate.py
+              python3 scripts/test-pattern-dates.py
+              python3 scripts/pattern-dates.py --check
               python3 scripts/test-generate-timeline.py
               python3 scripts/test-deadline-checker.py
               python3 scripts/test-directory-plugin.py

@@ -35,7 +35,8 @@ OUT="$(run)"; RC=$?
 # A bare CR is invalid to bash, so it must still be reported. Only CRLF is folded.
 printf 'case x in\nx) true ;;\nesac\r' > "$T/scripts/install.sh"
 OUT="$(run)"; RC=$?
-[ "$RC" -eq 1 ] && grep -q "install.sh does not parse" <<<"$OUT" && ok "a bare CR in install.sh is still reported" || bad "a bare CR in install.sh is still reported (rc=$RC)"
+if bash -n < "$T/scripts/install.sh" 2>/dev/null; then echo "SKIP  this bash accepts a bare CR, as Git Bash does"
+else [ "$RC" -eq 1 ] && grep -q "install.sh does not parse" <<<"$OUT" && ok "a bare CR in install.sh is still reported" || bad "a bare CR in install.sh is still reported (rc=$RC)"; fi
 
 # A non-UTF-8 byte in a comment is valid bash, and bash must receive it as bytes.
 printf '#!/usr/bin/env bash\n# caf\351\necho ok\n' > "$T/scripts/install.sh"

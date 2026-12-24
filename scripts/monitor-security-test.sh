@@ -14,6 +14,8 @@ bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 MOCK_JSON="/tmp/test_security_announcements.json"
 OUT_DOCS="/tmp/test_security_migration.md"
 OUT_PR="/tmp/test_security_pr.md"
+# Windows programs do not know /tmp, so the folder gets its C:/ name there, which bash reads too.
+command -v cygpath >/dev/null 2>&1 && OUT_PR="$(cygpath -m "$OUT_PR")"
 
 # Cleanup files first
 cleanup() {
