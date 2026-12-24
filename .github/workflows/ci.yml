@@ -87,6 +87,11 @@ jobs:
           python3 scripts/test-directory-plugin.py
           python3 scripts/build-directory-plugin.py --check
 
+      - name: Every edited rejection pattern carries a new date
+        run: |
+          python3 scripts/test-pattern-dates.py
+          python3 scripts/pattern-dates.py --check --base "origin/${GITHUB_BASE_REF:-main}"
+
       - name: References are in sync with the taxonomy
         run: |
           python3 scripts/generate-references.py

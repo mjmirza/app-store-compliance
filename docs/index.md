@@ -30,6 +30,7 @@ description: How to avoid common App Store and Google Play rejections. Rejection
 - [EU rules for apps in 2026](EU-REGULATORY-2026.md). EU AI Act, Digital Services Act trader status, European Accessibility Act, DMA.
 - [USA and worldwide rules](GLOBAL-REGULATORY-2026.md). COPPA, state app store accountability acts, UK, Australia, Brazil and more.
 - [Regulatory timeline](REGULATORY-TIMELINE.md) and [ruling register](RULING-REGISTER.md).
+- [Rule changes by date](PATTERN-CHANGES.md).
 - [Platform mechanics](PLATFORM-MECHANICS-2026.md). Notarization, Android developer verification, target API level, Play Billing.
 
 ## Privacy, security and payments

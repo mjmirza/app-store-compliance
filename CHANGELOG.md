@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- Every rejection pattern now carries `added` and `last_changed`, and `docs/PATTERN-CHANGES.md` lists all of them, newest first. Missing days were taken from the git history of the pattern file. `scripts/pattern-dates.py --stamp` keeps them current, and CI fails when an entry changes and its date does not.
+
 ### Changed
 
 - `KR-PLAY-OUTSIDE-PAYMENT-2026` and `GOOGLE-PLAY-BILLING`. Google now names the way to offer your own billing or a web link in South Korea from 31 December 2026, the billing choice program (Play Console Help answer 17161464). The checklist, `docs/GOOGLE-PLAY.md` and section 3.5 of `docs/GLOBAL-REGULATORY-2026.md` give its steps instead of asking you to find out which program applies. The date and the fee table are unchanged.

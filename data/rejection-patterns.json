@@ -20,7 +20,9 @@
         "textSize",
         "dp"
       ],
-      "fix": "Always define text sizes in sp (scale-independent pixels) rather than dp to allow the system font scaling to work correctly."
+      "fix": "Always define text sizes in sp (scale-independent pixels) rather than dp to allow the system font scaling to work correctly.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-ACCESSIBILITY-HIGHCONTRAST",
@@ -34,7 +36,9 @@
         "textColor",
         "Color(0xFF"
       ],
-      "fix": "Reference semantic colors or color resources so the app automatically respects high contrast themes."
+      "fix": "Reference semantic colors or color resources so the app automatically respects high contrast themes.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-ACCESSIBILITY-SCANNER",
@@ -49,7 +53,9 @@
         "48dp",
         "48.dp"
       ],
-      "fix": "Ensure all interactive elements have a minimum touch target area of 48dp x 48dp by using padding, minWidth, and minHeight."
+      "fix": "Ensure all interactive elements have a minimum touch target area of 48dp x 48dp by using padding, minWidth, and minHeight.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-ACCESSIBILITY-TALKBACK",
@@ -62,7 +68,9 @@
         "contentDescription",
         "importantForAccessibility"
       ],
-      "fix": "Provide meaningful contentDescription values for all informative images and interactive views, and ensure importantForAccessibility is set correctly."
+      "fix": "Provide meaningful contentDescription values for all informative images and interactive views, and ensure importantForAccessibility is set correctly.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-ACCOUNT-DELETION-URL",
@@ -81,7 +89,9 @@
         "delete_account",
         "account deletion"
       ],
-      "fix": "Provide in app account deletion and set a public data deletion URL in the Play Console listing."
+      "fix": "Provide in app account deletion and set a public data deletion URL in the Play Console listing.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "ANDROID-ADVERTISING-ID",
@@ -101,7 +111,9 @@
         "advertisingIdConsent",
         "delete AD_ID"
       ],
-      "fix": "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy."
+      "fix": "Declare the AD_ID permission in AndroidManifest.xml and handle user opt-out or deletion requests in full compliance with Google Play policy.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-DYNAMIC-CODE-LOADING",
@@ -116,7 +128,9 @@
         "loadDex",
         "createPackageContext"
       ],
-      "fix": "Ship all code in the package. Server side changes must be data, not executable code."
+      "fix": "Ship all code in the package. Server side changes must be data, not executable code.",
+      "added": "2026-06-06",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "ANDROID-HEALTH-PERMISSIONS",
@@ -136,7 +150,9 @@
         "healthPrivacyPolicy",
         "Health Connect"
       ],
-      "fix": "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy."
+      "fix": "Declare Health Connect permissions, complete the console Health Connect form, and maintain a dedicated health privacy policy.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-INSECURE-BACKUP",
@@ -153,7 +169,9 @@
         "fullBackupContent",
         "allowBackup=\"false\""
       ],
-      "fix": "Disable backups with allowBackup=\"false\", or configure dataExtractionRules / fullBackupContent to exclude sensitive credentials and SQLite databases."
+      "fix": "Disable backups with allowBackup=\"false\", or configure dataExtractionRules / fullBackupContent to exclude sensitive credentials and SQLite databases.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "ANDROID-OVERLAY-TAPJACKING",
@@ -166,7 +184,9 @@
         "SYSTEM_ALERT_WINDOW",
         "TYPE_APPLICATION_OVERLAY"
       ],
-      "fix": "Remove overlay abuse. The overlay plus accessibility combination is a strong malware signal Google enforces against."
+      "fix": "Remove overlay abuse. The overlay plus accessibility combination is a strong malware signal Google enforces against.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "ANDROID-QUERY-ALL-PACKAGES",
@@ -178,7 +198,9 @@
       "signals": [
         "QUERY_ALL_PACKAGES"
       ],
-      "fix": "Declare specific packages with a queries element, or qualify for a permitted use case."
+      "fix": "Declare specific packages with a queries element, or qualify for a permitted use case.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "ANDROID-RUNTIME-PERMISSIONS",
@@ -197,7 +219,9 @@
         "showPermissionRationale",
         "explainPermission"
       ],
-      "fix": "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully."
+      "fix": "Check permissions dynamically at runtime, show a clear rationale if denied, and handle denials gracefully.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION",
@@ -216,7 +240,9 @@
         "PhotoPicker",
         "photo_picker"
       ],
-      "fix": "Use the Android photo picker for one-off selection. Keep broad access only for a core gallery-style feature and complete the Photo and Video Permissions declaration in Play Console. Reference https://support.google.com/googleplay/android-developer/answer/14115180"
+      "fix": "Use the Android photo picker for one-off selection. Keep broad access only for a core gallery-style feature and complete the Photo and Video Permissions declaration in Play Console. Reference https://support.google.com/googleplay/android-developer/answer/14115180",
+      "added": "2026-09-13",
+      "last_changed": "2026-09-13"
     },
     {
       "id": "ANDROID-USER-DATA-DISCLOSURE",
@@ -247,7 +273,9 @@
         "showDisclosure",
         "requestConsent"
       ],
-      "fix": "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent."
+      "fix": "Provide a prominent in-app disclosure before collecting sensitive personal data, and obtain explicit user consent.",
+      "added": "2026-07-26",
+      "last_changed": "2026-09-13"
     },
     {
       "id": "APPLE-1.2-UGC-24H-ACTION",
@@ -270,7 +298,9 @@
         "EULA",
         "moderation"
       ],
-      "fix": "Add a zero tolerance EULA, content filtering, in app reporting, user blocking, published contact information, and a process that acts on reports and Apple notices in a timely way. Remediate every violation Apple identifies, because failing to remediate after notice may breach the Developer Code of Conduct. Source. real Apple Safety 1.2 rejection email, and https://developer.apple.com/news/?id=92th7e5i."
+      "fix": "Add a zero tolerance EULA, content filtering, in app reporting, user blocking, published contact information, and a process that acts on reports and Apple notices in a timely way. Remediate every violation Apple identifies, because failing to remediate after notice may breach the Developer Code of Conduct. Source. real Apple Safety 1.2 rejection email, and https://developer.apple.com/news/?id=92th7e5i.",
+      "added": "2026-06-06",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "APPLE-2.1-CLOUD-NOT-IN-PRODUCTION",
@@ -285,7 +315,9 @@
         "NSUbiquitousKeyValueStore",
         "iCloud"
       ],
-      "fix": "Deploy the CloudKit schema and containers to production before submitting. Source. lukylab checklist."
+      "fix": "Deploy the CloudKit schema and containers to production before submitting. Source. lukylab checklist.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.1-DEBUG-FEATURES",
@@ -302,7 +334,9 @@
         "bypass auth",
         "DEBUG_BYPASS"
       ],
-      "fix": "Hide debug and test features behind a debug only compile flag so they never ship in production. Source. lukylab checklist."
+      "fix": "Hide debug and test features behind a debug only compile flag so they never ship in production. Source. lukylab checklist.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.1-MISSING-DEMO-ACCOUNT",
@@ -318,7 +352,9 @@
         "OAuth",
         "Firebase Auth"
       ],
-      "fix": "Add a working demo account and a live test path to the Notes for Review field before submission."
+      "fix": "Add a working demo account and a live test path to the Notes for Review field before submission.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.1-PLACEHOLDER-CONTENT",
@@ -335,7 +371,9 @@
         "dummy",
         "example.com"
       ],
-      "fix": "Replace all placeholder text and assets with real content before submission."
+      "fix": "Replace all placeholder text and assets with real content before submission.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.1-REVIEW-NOTES-INCOMPLETE",
@@ -345,7 +383,9 @@
       "severity": "high",
       "detection": "New submission review notes omit one of the six sections. Screen recording on a physical device, app purpose, access instructions and test credentials, external services list, regional differences, and regulated industry documentation.",
       "signals": [],
-      "fix": "Fill all six review notes sections using templates/REVIEW-NOTES-TEMPLATE.md. Source. truongduy2611 review_notes rules."
+      "fix": "Fill all six review notes sections using templates/REVIEW-NOTES-TEMPLATE.md. Source. truongduy2611 review_notes rules.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.1-STAGING-BACKEND",
@@ -362,7 +402,9 @@
         "ngrok",
         "http://"
       ],
-      "fix": "Point the release build at the live production backend and confirm it stays up during review."
+      "fix": "Point the release build at the live production backend and confirm it stays up during review.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.3-AGE-RATING-2026",
@@ -372,7 +414,9 @@
       "severity": "high",
       "detection": "Manual check. The updated age rating questions (13 plus, 16 plus, 18 plus) must be answered by 31 January 2026 to submit updates.",
       "signals": [],
-      "fix": "Answer the updated age rating questionnaire in App Store Connect for every app."
+      "fix": "Answer the updated age rating questionnaire in App Store Connect for every app.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.3-CROSS-PLATFORM-REFERENCE",
@@ -386,7 +430,9 @@
         "available on Android",
         "download on the Play Store"
       ],
-      "fix": "Remove references to other platforms and marketplaces from the app and metadata."
+      "fix": "Remove references to other platforms and marketplaces from the app and metadata.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.3-FUTURE-FUNCTIONALITY",
@@ -403,7 +449,9 @@
         "in a future update",
         "stay tuned"
       ],
-      "fix": "Describe only what the build does today. Remove coming soon and future feature promises from the listing."
+      "fix": "Describe only what the build does today. Remove coming soon and future feature promises from the listing.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.3-NEGATIVE-APPLE-SENTIMENT",
@@ -418,7 +466,9 @@
         "broken on iOS",
         "fix for ios bug"
       ],
-      "fix": "Remove negative references to Apple and iOS bugs from the listing copy."
+      "fix": "Remove negative references to Apple and iOS bugs from the listing copy.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.3.4-DEVICE-FRAMES-PREVIEW",
@@ -428,7 +478,9 @@
       "severity": "medium",
       "detection": "Manual metadata check. The app preview video wraps the app in a device frame instead of showing the app full screen.",
       "signals": [],
-      "fix": "Capture the preview video full screen from the device, without a device frame overlay."
+      "fix": "Capture the preview video full screen from the device, without a device frame overlay.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.4.5-UNUSED-ENTITLEMENTS",
@@ -441,7 +493,9 @@
         "com.apple.security.temporary-exception",
         ".entitlements"
       ],
-      "fix": "Remove any entitlement the app does not actively use. Cross check each entitlement against real code usage. Source. truongduy2611 unused_entitlements rule."
+      "fix": "Remove any entitlement the app does not actively use. Cross check each entitlement against real code usage. Source. truongduy2611 unused_entitlements rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-2.5.1-PRIVATE-API",
@@ -455,7 +509,9 @@
         "UIWebView",
         "performSelector hidden"
       ],
-      "fix": "Use only documented public APIs and current frameworks."
+      "fix": "Use only documented public APIs and current frameworks.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-3.1.1-EXTERNAL-PAYMENT",
@@ -477,7 +533,9 @@
         "Product.purchase",
         "in app purchase"
       ],
-      "fix": "Route all digital goods through StoreKit in app purchase unless the app is a documented exempt category."
+      "fix": "Route all digital goods through StoreKit in app purchase unless the app is a documented exempt category.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-3.1.2-MISLEADING-PRICING",
@@ -487,7 +545,9 @@
       "severity": "high",
       "detection": "Manual paywall check. An annual subscription shows a small per month figure large and the actual billed total small.",
       "signals": [],
-      "fix": "Show the actual amount the user will be charged at least as prominently as any per month figure. Source. truongduy2611 misleading_pricing rule."
+      "fix": "Show the actual amount the user will be charged at least as prominently as any per month figure. Source. truongduy2611 misleading_pricing rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS",
@@ -521,7 +581,8 @@
         "an identifier named for the terms, such as termsURL or Config.eulaURL, passed to a UI, link or URL call"
       ],
       "fix": "Link the Terms of Use, your own or Apple's standard EULA at https://www.apple.com/legal/internet-services/itunes/dev/stdeula/, and the Privacy Policy from inside the app, for example on the subscription screen.",
-      "added": "2026-11-25"
+      "added": "2026-11-25",
+      "last_changed": "2026-11-25"
     },
     {
       "id": "APPLE-4.0-SIWA-UX",
@@ -538,7 +599,9 @@
         "ASAuthorizationAppleIDButton",
         "privaterelay.appleid.com"
       ],
-      "fix": "Use the name and email from the Apple credential, do not re ask, use the standard SIWA button, keep SIWA at least as prominent as other logins, and accept private relay emails. Source. truongduy2611 sign_in_with_apple rule."
+      "fix": "Use the name and email from the Apple credential, do not re ask, use the standard SIWA button, keep SIWA at least as prominent as other logins, and accept private relay emails. Source. truongduy2611 sign_in_with_apple rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-4.2-WEB-WRAPPER",
@@ -553,7 +616,9 @@
         "Capacitor",
         "Cordova"
       ],
-      "fix": "Add native capability, offline value, device integration, or content the web version lacks."
+      "fix": "Add native capability, offline value, device integration, or content the web version lacks.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-4.8-SOCIAL-LOGIN-ONLY",
@@ -575,7 +640,9 @@
         "AppleAuthentication.signInAsync(",
         "appleAuth.performRequest( with appleAuth.Operation.LOGIN"
       ],
-      "fix": "Add Sign in with Apple or an equal login that limits data to name and email and allows a private email."
+      "fix": "Add Sign in with Apple or an equal login that limits data to name and email and allows a private email.",
+      "added": "2026-06-06",
+      "last_changed": "2026-11-30"
     },
     {
       "id": "APPLE-5.1.1-MISSING-PRIVACY-POLICY",
@@ -589,7 +656,9 @@
         "privacy-policy",
         "PrivacyPolicyURL"
       ],
-      "fix": "Publish a privacy policy, link it in App Store Connect, and reach it from inside the app."
+      "fix": "Publish a privacy policy, link it in App Store Connect, and reach it from inside the app.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION",
@@ -605,7 +674,9 @@
         "CNContactStore",
         "HKHealthStore"
       ],
-      "fix": "Add the matching usage description key with a specific reason for every sensitive framework used."
+      "fix": "Add the matching usage description key with a specific reason for every sensitive framework used.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.1-NO-ACCOUNT-DELETION",
@@ -624,7 +695,9 @@
         "delete_account",
         "account deletion"
       ],
-      "fix": "Add an in app account deletion flow for any app that supports account creation."
+      "fix": "Add an in app account deletion flow for any app that supports account creation.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.1-UNNECESSARY-DATA",
@@ -641,7 +714,9 @@
         "birthdate",
         "address"
       ],
-      "fix": "Make non essential personal fields optional. Require only data directly relevant to the core feature. Source. truongduy2611 unnecessary_data rule."
+      "fix": "Make non essential personal fields optional. Require only data directly relevant to the core feature. Source. truongduy2611 unnecessary_data rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.1-VAGUE-PURPOSE-STRING",
@@ -657,7 +732,9 @@
         "NSMicrophoneUsageDescription",
         "NSContactsUsageDescription"
       ],
-      "fix": "Write a specific purpose string naming the real feature that uses each permission."
+      "fix": "Write a specific purpose string naming the real feature that uses each permission.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.2-AI-NO-CONSENT-MODAL",
@@ -677,7 +754,9 @@
         "consent",
         "data sharing modal"
       ],
-      "fix": "Show a consent modal naming the AI provider and data types before any personal data leaves the app."
+      "fix": "Show a consent modal naming the AI provider and data types before any personal data leaves the app.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.1.2-MISSING-ATT",
@@ -698,7 +777,9 @@
         "ATTrackingManager",
         "NSUserTrackingUsageDescription"
       ],
-      "fix": "Call the ATT prompt before any cross app tracking and add the tracking usage description."
+      "fix": "Call the ATT prompt before any cross app tracking and add the tracking usage description.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-5.2.5-APPLE-DEVICE-IMAGE",
@@ -708,7 +789,9 @@
       "severity": "high",
       "detection": "Manual metadata check. The app icon or screenshots show an Apple device, the Apple logo, or imply Apple endorsement.",
       "signals": [],
-      "fix": "Remove Apple device images and Apple marks from the icon and screenshots. Source. truongduy2611 apple_trademark rule."
+      "fix": "Remove Apple device images and Apple marks from the icon and screenshots. Source. truongduy2611 apple_trademark rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-ACCESSIBILITY-COLORCONTRAST",
@@ -721,7 +804,9 @@
         "isDarkerSystemColorsEnabled",
         "darkerSystemColors"
       ],
-      "fix": "Use dynamic or system colors that automatically adapt, or monitor isDarkerSystemColorsEnabled to adjust contrast dynamically."
+      "fix": "Use dynamic or system colors that automatically adapt, or monitor isDarkerSystemColorsEnabled to adjust contrast dynamically.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCESSIBILITY-DYNAMICTYPE",
@@ -735,7 +820,9 @@
         "preferredFont",
         "adjustsFontForContentSizeCategory"
       ],
-      "fix": "Use preferredFont(forTextStyle:) in UIKit and system/relative font styles in SwiftUI, ensuring adjustsFontForContentSizeCategory is enabled."
+      "fix": "Use preferredFont(forTextStyle:) in UIKit and system/relative font styles in SwiftUI, ensuring adjustsFontForContentSizeCategory is enabled.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCESSIBILITY-HAPTICS",
@@ -750,7 +837,9 @@
         "UISelectionFeedbackGenerator",
         "CHHapticEngine"
       ],
-      "fix": "Add haptic feedback to buttons, toggles, and swipe actions using UIImpactFeedbackGenerator or selection feedback."
+      "fix": "Add haptic feedback to buttons, toggles, and swipe actions using UIImpactFeedbackGenerator or selection feedback.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCESSIBILITY-KEYBOARD",
@@ -765,7 +854,9 @@
         "FocusState",
         "focusable"
       ],
-      "fix": "Support physical keyboard navigation by utilizing keyCommands in UIKit or focusable() and @FocusState in SwiftUI."
+      "fix": "Support physical keyboard navigation by utilizing keyCommands in UIKit or focusable() and @FocusState in SwiftUI.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCESSIBILITY-REDUCEMOTION",
@@ -778,7 +869,9 @@
         "isReduceMotionEnabled",
         "accessibilityReduceMotion"
       ],
-      "fix": "Check the Reduce Motion system status and disable or simplify non-essential animations when requested by the user."
+      "fix": "Check the Reduce Motion system status and disable or simplify non-essential animations when requested by the user.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCESSIBILITY-VOICEOVER",
@@ -793,7 +886,9 @@
         "accessibilityIdentifier",
         "isAccessibilityElement"
       ],
-      "fix": "Ensure all interactive components and decorative or informative images have correct accessibility labels, hints, and traits assigned."
+      "fix": "Ensure all interactive components and decorative or informative images have correct accessibility labels, hints, and traits assigned.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-ACCOUNT-DELETION-WEAK",
@@ -807,7 +902,9 @@
         "deactivate",
         "contact us to delete"
       ],
-      "fix": "Provide genuine in app deletion of the account and its data, not a deactivate or an external form."
+      "fix": "Provide genuine in app deletion of the account and its data, not a deactivate or an external form.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-EXPORT-COMPLIANCE-MISSING",
@@ -820,7 +917,9 @@
       "counterSignals": [
         "ITSAppUsesNonExemptEncryption"
       ],
-      "fix": "Set ITSAppUsesNonExemptEncryption in Info.plist. The exempt answer applies to a standard HTTPS only app."
+      "fix": "Set ITSAppUsesNonExemptEncryption in Info.plist. The exempt answer applies to a standard HTTPS only app.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "APPLE-GAMBLING-BRAZIL-LICENSE",
@@ -835,7 +934,9 @@
         "Secretariat of Prizes and Bets",
         "SPA license"
       ],
-      "fix": "Select 'Yes' to the gambling question in the age rating questionnaire (which automatically sets the Brazil age rating to A18), provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in the App Review Information field, and submit a new app version for verification. A new app version must be submitted to start licence verification, editing App Review Information alone does not (Apple Developer news x4eyetnp, 8 May 2026)."
+      "fix": "Select 'Yes' to the gambling question in the age rating questionnaire (which automatically sets the Brazil age rating to A18), provide a valid fixed-odds betting license from the Secretariat of Prizes and Bets (SPA) in the App Review Information field, and submit a new app version for verification. A new app version must be submitted to start licence verification, editing App Review Information alone does not (Apple Developer news x4eyetnp, 8 May 2026).",
+      "added": "2026-07-26",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-PRIVACY-MANIFEST-MISSING",
@@ -856,7 +957,9 @@
         "PrivacyInfo.xcprivacy",
         "NSPrivacyAccessedAPITypes"
       ],
-      "fix": "Add a PrivacyInfo.xcprivacy with NSPrivacyAccessedAPITypes and approved reason codes, list NSPrivacyTrackingDomains, and confirm every third party SDK ships its signed manifest."
+      "fix": "Add a PrivacyInfo.xcprivacy with NSPrivacyAccessedAPITypes and approved reason codes, list NSPrivacyTrackingDomains, and confirm every third party SDK ships its signed manifest.",
+      "added": "2026-06-06",
+      "last_changed": "2026-08-29"
     },
     {
       "id": "APPLE-PRIVACY-NUTRITION-LABELS",
@@ -877,7 +980,9 @@
         "privacyNutritionLabels",
         "privacy-nutrition-labels"
       ],
-      "fix": "Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes and complete corresponding Nutrition Labels in App Store Connect."
+      "fix": "Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes and complete corresponding Nutrition Labels in App Store Connect.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "APPLE-RESTORE-PURCHASES-MISSING",
@@ -897,7 +1002,9 @@
         "AppStore.sync",
         "Restore Purchases"
       ],
-      "fix": "Add a visible Restore Purchases control. It is required for non consumables and non renewing subscriptions."
+      "fix": "Add a visible Restore Purchases control. It is required for non consumables and non renewing subscriptions.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-AI-GENERATED-CONTENT",
@@ -920,7 +1027,9 @@
         "block user",
         "content filter"
       ],
-      "fix": "Add moderation, reporting, blocking, an accurate age rating, and abuse safeguards. Prevent NSFW, deepfake, face swap, and undress generation."
+      "fix": "Add moderation, reporting, blocking, an accurate age rating, and abuse safeguards. Prevent NSFW, deepfake, face swap, and undress generation.",
+      "added": "2026-06-06",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "BOTH-E-EVIDENCE-COMPLIANCE-MISSING",
@@ -937,7 +1046,9 @@
         "law enforcement request",
         "legal representative"
       ],
-      "fix": "Designate an establishment or appoint a legal representative in the EU, notify contact details by August 18, 2026, and establish internal protocols to deliver user data securely within 8 hours in emergency situations."
+      "fix": "Designate an establishment or appoint a legal representative in the EU, notify contact details by August 18, 2026, and establish internal protocols to deliver user data securely within 8 hours in emergency situations.",
+      "added": "2026-08-02",
+      "last_changed": "2026-08-02"
     },
     {
       "id": "BOTH-FINGERPRINTING",
@@ -952,7 +1063,9 @@
         "canvas fingerprint",
         "identifierForVendor cross app"
       ],
-      "fix": "Do not fingerprint. Use the platform advertising identifier with consent where tracking is genuinely needed."
+      "fix": "Do not fingerprint. Use the platform advertising identifier with consent where tracking is genuinely needed.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-GPSR-COMPLIANCE-MISSING",
@@ -976,7 +1089,9 @@
         "productSafety",
         "responsiblePerson"
       ],
-      "fix": "Provide prominent manufacturer contact details (email and postal address) and any applicable product safety warnings directly on the product listing or online interface for any consumer goods distributed in the EU."
+      "fix": "Provide prominent manufacturer contact details (email and postal address) and any applicable product safety warnings directly on the product listing or online interface for any consumer goods distributed in the EU.",
+      "added": "2026-08-04",
+      "last_changed": "2026-08-04"
     },
     {
       "id": "BOTH-LOOTBOX-ODDS",
@@ -992,7 +1107,9 @@
         "random reward",
         "mystery box"
       ],
-      "fix": "Disclose the odds for every random reward before the user purchases."
+      "fix": "Disclose the odds for every random reward before the user purchases.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-METADATA-DECORATION",
@@ -1002,7 +1119,9 @@
       "severity": "medium",
       "detection": "App name over the limit (Apple 30, Google 30), emoji in the title, all caps, or ranking and price claims such as number one, best, top, or free in the title or icon.",
       "signals": [],
-      "fix": "Keep each metadata field within its limit and remove emoji, all caps, and ranking or price claims from the title and icon."
+      "fix": "Keep each metadata field within its limit and remove emoji, all caps, and ranking or price claims from the title and icon.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-SDK-SUPPLY-CHAIN",
@@ -1012,7 +1131,9 @@
       "severity": "high",
       "detection": "A bundled SDK requests permissions, tracks users, or behaves in ways the app does not declare. The developer is responsible for SDK behavior.",
       "signals": [],
-      "fix": "Vet every SDK, keep them current, and remove any that collect or share data the app does not declare."
+      "fix": "Vet every SDK, keep them current, and remove any that collect or share data the app does not declare.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-SECURE-STORAGE",
@@ -1025,7 +1146,9 @@
         "UserDefaults.standard.set",
         "getSharedPreferences"
       ],
-      "fix": "Store all sensitive data and access tokens in iOS Keychain or Android EncryptedSharedPreferences."
+      "fix": "Store all sensitive data and access tokens in iOS Keychain or Android EncryptedSharedPreferences.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "BOTH-SUBSCRIPTION-HARD-CANCEL",
@@ -1043,7 +1166,9 @@
         "cancel in person",
         "visit a store to cancel"
       ],
-      "fix": "Provide a self-service cancellation path (in-app button or account-settings web page) that is at least as easy as sign-up. Never require a phone call, a mailed letter, or an in-person visit to cancel a subscription billed outside the app stores' own billing."
+      "fix": "Provide a self-service cancellation path (in-app button or account-settings web page) that is at least as easy as sign-up. Never require a phone call, a mailed letter, or an in-person visit to cancel a subscription billed outside the app stores' own billing.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "BOTH-UNREACHABLE-METADATA-URL",
@@ -1053,7 +1178,9 @@
       "severity": "high",
       "detection": "A support URL, marketing URL, or privacy policy URL in the listing does not load. Mirrors the fastlane precheck unreachable_urls rule.",
       "signals": [],
-      "fix": "Confirm every listing URL is public and loads during the entire review window."
+      "fix": "Confirm every listing URL is public and loads during the entire review window.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "BOTH-UNSAFE-DEEPLINK",
@@ -1071,7 +1198,9 @@
         "applinks: in the associated domains entitlement that the Release build of the iOS app target owning the scheme Info.plist signs with",
         "assetlinks.json"
       ],
-      "fix": "Use Universal Links (iOS) and App Links (Android) for secure domain-validated link routing, and sanitize all deep link parameters."
+      "fix": "Use Universal Links (iOS) and App Links (Android) for secure domain-validated link routing, and sanitize all deep link parameters.",
+      "added": "2026-07-26",
+      "last_changed": "2026-11-28"
     },
     {
       "id": "BOTH-WITHDRAWAL-BUTTON-MISSING",
@@ -1088,7 +1217,9 @@
         "revoke contract",
         "cancel subscription"
       ],
-      "fix": "Add a prominent, dedicated, and easily accessible withdrawal button or function on the user interface, allowing consumers to withdraw from contracts/subscriptions without undue friction."
+      "fix": "Add a prominent, dedicated, and easily accessible withdrawal button or function on the user interface, allowing consumers to withdraw from contracts/subscriptions without undue friction.",
+      "added": "2026-08-02",
+      "last_changed": "2026-08-02"
     },
     {
       "id": "CHINA-AI-REFERENCES",
@@ -1098,7 +1229,9 @@
       "severity": "high",
       "detection": "Manual storefront check. References to ChatGPT, Gemini, OpenAI, or similar external AI services in an app distributed on the China storefront can trigger a regional rejection.",
       "signals": [],
-      "fix": "Remove or localize external AI service references for the China storefront. Source. truongduy2611 china_storefront rule."
+      "fix": "Remove or localize external AI service references for the China storefront. Source. truongduy2611 china_storefront rule.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "FLUTTER-PRIVACY-MANIFEST-MISSING",
@@ -1114,7 +1247,9 @@
         "image_picker",
         "firebase_"
       ],
-      "fix": "Add an app-level PrivacyInfo.xcprivacy and confirm each Flutter plugin ships its own (Flutter 3.19+ plugins mostly do). A missing plugin-level manifest is invisible to Apple unless the app manifest also declares that plugin reason code."
+      "fix": "Add an app-level PrivacyInfo.xcprivacy and confirm each Flutter plugin ships its own (Flutter 3.19+ plugins mostly do). A missing plugin-level manifest is invisible to Apple unless the app manifest also declares that plugin reason code.",
+      "added": "2026-08-05",
+      "last_changed": "2026-08-05"
     },
     {
       "id": "GOOGLE-12-TESTER-RULE",
@@ -1124,7 +1259,9 @@
       "severity": "high",
       "detection": "Manual check. New personal developer accounts need at least 12 testers for 14 consecutive days of closed testing before production.",
       "signals": [],
-      "fix": "Run the closed test with at least 12 testers over 14 consecutive days, or use an organization account where appropriate."
+      "fix": "Run the closed test with at least 12 testers over 14 consecutive days, or use an organization account where appropriate.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-DATASAFETY-MISMATCH",
@@ -1140,7 +1277,9 @@
         "appsflyer",
         "adjust"
       ],
-      "fix": "Audit every SDK and runtime data flow and declare every collection, sharing, and security practice accurately in the Data Safety form."
+      "fix": "Audit every SDK and runtime data flow and declare every collection, sharing, and security practice accurately in the Data Safety form.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-FAMILIES-AD-SDK",
@@ -1154,7 +1293,9 @@
         "Designed for Families",
         "kids"
       ],
-      "fix": "Use only Families certified ad SDKs and remove behavioral advertising to minors."
+      "fix": "Use only Families certified ad SDKs and remove behavioral advertising to minors.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-MISLEADING-LISTING",
@@ -1164,7 +1305,9 @@
       "severity": "high",
       "detection": "Manual check. The store listing, screenshots, and description must match the app's actual functionality.",
       "signals": [],
-      "fix": "Make the listing match the build exactly, with screenshots of real in app screens."
+      "fix": "Make the listing match the build exactly, with screenshots of real in app screens.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-MISSING-PRIVACY-POLICY",
@@ -1177,7 +1320,9 @@
         "privacyPolicy",
         "privacy-policy"
       ],
-      "fix": "Publish a privacy policy and set its URL in the Play Console store listing."
+      "fix": "Publish a privacy policy and set its URL in the Play Console store listing.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-PERM-ACCESSIBILITY-MISUSE",
@@ -1190,7 +1335,9 @@
         "BIND_ACCESSIBILITY_SERVICE",
         "AccessibilityService"
       ],
-      "fix": "Use accessibility APIs only for genuine accessibility features and declare the use, or remove the service."
+      "fix": "Use accessibility APIs only for genuine accessibility features and declare the use, or remove the service.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-PERM-ALL-FILES",
@@ -1202,7 +1349,9 @@
       "signals": [
         "MANAGE_EXTERNAL_STORAGE"
       ],
-      "fix": "Use scoped storage. Request all files access only for a qualifying use case with the required declaration."
+      "fix": "Use scoped storage. Request all files access only for a qualifying use case with the required declaration.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-PERM-BACKGROUND-LOCATION",
@@ -1214,7 +1363,9 @@
       "signals": [
         "ACCESS_BACKGROUND_LOCATION"
       ],
-      "fix": "Use foreground location where possible, or justify background use with a core feature and a prominent disclosure and the permission declaration."
+      "fix": "Use foreground location where possible, or justify background use with a core feature and a prominent disclosure and the permission declaration.",
+      "added": "2026-06-06",
+      "last_changed": "2026-06-06"
     },
     {
       "id": "GOOGLE-PERM-SMS-CALLLOG",
@@ -1230,7 +1381,9 @@
         "READ_CALL_LOG",
         "WRITE_CALL_LOG"
       ],
-      "fix": "Use the permissions declaration form for an approved core use case, or drop the permission. From 27 January 2027, phone-call account verification is not a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API."
+      "fix": "Use the permissions declaration form for an approved core use case, or drop the permission. From 27 January 2027, phone-call account verification is not a permitted use case for READ_CALL_LOG (Play Console Help answers 10208820 and 18100766). Use the Digital Credentials API, either directly or through a verification provider built upon it, the SMS Retriever API, or the SMS User Consent API.",
+      "added": "2026-06-06",
+      "last_changed": "2026-11-24"
     },
     {
       "id": "GOOGLE-PLAY-AGE-SIGNALS-MISUSE",
@@ -1244,7 +1397,9 @@
         "AgeSignalsManager",
         "AgeSignalsRequest"
       ],
-      "fix": "Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics."
+      "fix": "Ensure that information from the Play Age Signals API is solely used to provide age-appropriate content and experiences in compliance with laws. Do not use the API or its returned signals for advertising, marketing, user profiling, or analytics.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "GOOGLE-PLAY-BILLING",
@@ -1264,7 +1419,9 @@
         "Play Billing",
         "com.android.billingclient"
       ],
-      "fix": "Use Play Billing for in app digital goods, with regional alternatives only where Google permits. In South Korea, from 31 December 2026 the published Play fee schedule (Play Console Help answer 16954621) prices an external web link as well as in-app billing. To offer your own billing or a web link there, enroll in the billing choice program (answer 17161464, read on 24 December 2026), keep Google Play Billing as a choice, integrate the billing choice APIs, and report every authorized transaction within 24 hours. See docs/GLOBAL-REGULATORY-2026.md section 3.5."
+      "fix": "Use Play Billing for in app digital goods, with regional alternatives only where Google permits. In South Korea, from 31 December 2026 the published Play fee schedule (Play Console Help answer 16954621) prices an external web link as well as in-app billing. To offer your own billing or a web link there, enroll in the billing choice program (answer 17161464, read on 24 December 2026), keep Google Play Billing as a choice, integrate the billing choice APIs, and report every authorized transaction within 24 hours. See docs/GLOBAL-REGULATORY-2026.md section 3.5.",
+      "added": "2026-06-06",
+      "last_changed": "2026-12-24"
     },
     {
       "id": "GOOGLE-TARGET-API",
@@ -1277,7 +1434,9 @@
         "targetSdkVersion",
         "targetSdk"
       ],
-      "fix": "Build against the current required Android target API level. From 31 August 2026 that is API 36 or higher. Submissions below the threshold are rejected automatically."
+      "fix": "Build against the current required Android target API level. From 31 August 2026 that is API 36 or higher. Submissions below the threshold are rejected automatically.",
+      "added": "2026-06-06",
+      "last_changed": "2026-11-30"
     },
     {
       "id": "GOOGLE-PLAY-BILLING-V8-REQUIRED",
@@ -1291,7 +1450,9 @@
         "com.android.billingclient:billing-ktx:7",
         "com.android.billingclient:billing:6"
       ],
-      "fix": "Upgrade to com.android.billingclient:billing 8.x, or request the Play Console extension before 1 November 2026. Reference https://developer.android.com/google/play/billing/deprecation-faq"
+      "fix": "Upgrade to com.android.billingclient:billing 8.x, or request the Play Console extension before 1 November 2026. Reference https://developer.android.com/google/play/billing/deprecation-faq",
+      "added": "2026-09-13",
+      "last_changed": "2026-09-13"
     },
     {
       "id": "IONIC-4.2-THIN-WRAPPER",
@@ -1306,7 +1467,9 @@
         "Capacitor",
         "Cordova"
       ],
-      "fix": "Apple 4.2 Minimum Functionality is the single most common Ionic rejection. Add native Capacitor/Cordova plugins for status bar, splash transition, push, and haptics, or ship as an installable PWA to skip App Review."
+      "fix": "Apple 4.2 Minimum Functionality is the single most common Ionic rejection. Add native Capacitor/Cordova plugins for status bar, splash transition, push, and haptics, or ship as an installable PWA to skip App Review.",
+      "added": "2026-08-05",
+      "last_changed": "2026-08-05"
     },
     {
       "id": "IONIC-PRIVACY-MANIFEST-MISSING",
@@ -1320,7 +1483,9 @@
         "@capacitor/",
         "Capacitor."
       ],
-      "fix": "Capacitor plugin manifest support is less standardized than Flutter's. Verify each plugin wrapping a native SDK (camera, geolocation, ads) ships PrivacyInfo.xcprivacy, and add the app-level one."
+      "fix": "Capacitor plugin manifest support is less standardized than Flutter's. Verify each plugin wrapping a native SDK (camera, geolocation, ads) ships PrivacyInfo.xcprivacy, and add the app-level one.",
+      "added": "2026-08-05",
+      "last_changed": "2026-08-05"
     },
     {
       "id": "IONIC-UIWEBVIEW-DEPRECATED",
@@ -1333,7 +1498,9 @@
       "signals": [
         "UIWebView"
       ],
-      "fix": "Apple auto-rejects (ITMS-90809) any binary statically linking UIWebView. Update every plugin to a WKWebView-based version."
+      "fix": "Apple auto-rejects (ITMS-90809) any binary statically linking UIWebView. Update every plugin to a WKWebView-based version.",
+      "added": "2026-08-05",
+      "last_changed": "2026-08-05"
     },
     {
       "id": "RN-OTA-UNDECLARED",
@@ -1349,7 +1516,9 @@
         "expo-updates",
         "Stallion"
       ],
-      "fix": "Name the OTA mechanism in App Review notes and restrict it to bug fixes that do not change purpose, UI, or features beyond what was reviewed (Apple 3.3.2, 2.5.2). An undisclosed update path that adds features after approval is the bait-and-switch Apple names under 2.5.19 since 16 October 2026."
+      "fix": "Name the OTA mechanism in App Review notes and restrict it to bug fixes that do not change purpose, UI, or features beyond what was reviewed (Apple 3.3.2, 2.5.2). An undisclosed update path that adds features after approval is the bait-and-switch Apple names under 2.5.19 since 16 October 2026.",
+      "added": "2026-08-05",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "RN-PRIVACY-MANIFEST-MISSING",
@@ -1364,7 +1533,9 @@
         "AsyncStorage",
         "expo-file-system"
       ],
-      "fix": "Add an app-level PrivacyInfo.xcprivacy. Native modules bundled transitively via JS deps each need their own manifest aggregated in the final IPA."
+      "fix": "Add an app-level PrivacyInfo.xcprivacy. Native modules bundled transitively via JS deps each need their own manifest aggregated in the final IPA.",
+      "added": "2026-08-05",
+      "last_changed": "2026-08-05"
     },
     {
       "id": "WEB-COOKIE-CONSENT",
@@ -1386,7 +1557,9 @@
         "acceptCookies",
         "cookiePreferences"
       ],
-      "fix": "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent."
+      "fix": "Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "WEB-GDPR-COMPLIANCE",
@@ -1409,7 +1582,9 @@
         "deletePersonalData",
         "exportData"
       ],
-      "fix": "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion."
+      "fix": "Integrate standard GDPR compliance gates including explicit opt-in for data processing and a mechanism for data deletion.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "WEB-INDEXEDDB",
@@ -1428,7 +1603,9 @@
         "deleteDatabase",
         "consentIndexedDB"
       ],
-      "fix": "Use encrypted IndexedDB wrappers for structured sensitive records, check user consent, and clear databases upon logout."
+      "fix": "Use encrypted IndexedDB wrappers for structured sensitive records, check user consent, and clear databases upon logout.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "WEB-LOCAL-STORAGE",
@@ -1447,7 +1624,9 @@
         "consentLocalStorage",
         "clearLocalStorage"
       ],
-      "fix": "Avoid storing plain sensitive personal info in localStorage, encrypt any stored tokens, and respect storage preferences."
+      "fix": "Avoid storing plain sensitive personal info in localStorage, encrypt any stored tokens, and respect storage preferences.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "WEB-SESSION-STORAGE",
@@ -1464,7 +1643,9 @@
         "encryptedSession",
         "clearSessionStorage"
       ],
-      "fix": "Limit and secure the data written to sessionStorage, apply encryption, and ensure data is deleted at session end."
+      "fix": "Limit and secure the data written to sessionStorage, apply encryption, and ensure data is deleted at session end.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "WEB-TRACKING-TECHNOLOGIES",
@@ -1487,7 +1668,9 @@
         "optOutTracking",
         "trackingPreferences"
       ],
-      "fix": "Load third-party tracking scripts and pixels conditionally only after receiving explicit user cookie consent."
+      "fix": "Load third-party tracking scripts and pixels conditionally only after receiving explicit user cookie consent.",
+      "added": "2026-07-26",
+      "last_changed": "2026-07-26"
     },
     {
       "id": "BOTH-US-ASAA-AGE-SIGNALS-MISSING",
@@ -1509,7 +1692,9 @@
         "rescindConsent",
         "deleteAgeVerificationData"
       ],
-      "fix": "Integrate the store age signal APIs, confirm verifiable parental consent for minor accounts before use, re-request consent on significant changes, and delete raw age verification data after verification."
+      "fix": "Integrate the store age signal APIs, confirm verifiable parental consent for minor accounts before use, re-request consent on significant changes, and delete raw age verification data after verification.",
+      "added": "2026-08-29",
+      "last_changed": "2026-12-23"
     },
     {
       "id": "GOOGLE-PAYMENTS-DONATION-LINK",
@@ -1533,7 +1718,9 @@
         "com.android.billingclient",
         "501(c)(3)"
       ],
-      "fix": "Either remove the donation entry point from the Play build (a build flavor is enough), route it through Play billing as a one-time product, or, if the recipient is a tax-exempt charity, keep proof of that status in the review notes. Do not argue the case in the appeal, Google has already stated 501(c)(6) does not qualify."
+      "fix": "Either remove the donation entry point from the Play build (a build flavor is enough), route it through Play billing as a one-time product, or, if the recipient is a tax-exempt charity, keep proof of that status in the review notes. Do not argue the case in the appeal, Google has already stated 501(c)(6) does not qualify.",
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-PLAY-CHARGEBACK-LIABILITY",
@@ -1554,7 +1741,9 @@
         "reviewrefund",
         "pendingRefundReviewNotification"
       ],
-      "fix": "Subscribe to real-time developer notifications, handle PendingRefundReviewNotification, and call the Review Refund API within 24 hours with the refund preference and purchase-usage evidence so Google Play can contest illegitimate chargebacks. Reconcile chargeback fees in your revenue model."
+      "fix": "Subscribe to real-time developer notifications, handle PendingRefundReviewNotification, and call the Review Refund API within 24 hours with the refund preference and purchase-usage evidence so Google Play can contest illegitimate chargebacks. Reconcile chargeback fees in your revenue model.",
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-2.3.6-SOCIAL-MEDIA-DECLARATION",
@@ -1579,7 +1768,8 @@
         "DeclaredAgeRange"
       ],
       "fix": "Answer the social media capability question in App Store Connect (or set socialMedia and socialMediaAgeRestricted through the App Store Connect API age-rating declaration), accept the 13+ minimum, and adopt the Declared Age Range API if you need under-13 users.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-4.0-SIWA-RELAY-DOMAIN",
@@ -1595,7 +1785,8 @@
         "private.icloud.com"
       ],
       "fix": "Accept both privaterelay.appleid.com and private.icloud.com everywhere email addresses are validated, allowlisted, or matched, server and client.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-5.1.1-RESCIND-CONSENT-UNHANDLED",
@@ -1613,7 +1804,8 @@
         "rescindConsent"
       ],
       "fix": "Subscribe to App Store Server Notifications, handle RESCIND_CONSENT by revoking the minor's session and deleting consent-scoped data, and build against the iOS 26.2 SDK with Xcode 26.2 (17C52) or later, which Apple requires for all age assurance technologies.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-3.1.1-EXTERNAL-LINK-REGION-GATING",
@@ -1634,7 +1826,8 @@
         "countryCode"
       ],
       "fix": "Gate the external link UI on the current storefront (StoreKit Storefront.current, countryCode) and show it only where you hold the entitlement or the US carve-out applies. Outside the US keep the entitlement path and the disclosure sheet.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "APPLE-4.5.3-LIVE-ACTIVITY-SPAM",
@@ -1650,7 +1843,8 @@
       ],
       "counterSignals": [],
       "fix": "Keep every Live Activity tied to a real, user-initiated, time-bound activity. No promotions, no engagement bait, no unrelated content in the Dynamic Island or Lock Screen presentation.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-ODR-DEPRECATED-27",
@@ -1669,7 +1863,8 @@
         "BAManagedDownloader"
       ],
       "fix": "Migrate tagged resources to the Background Assets framework before the iOS 27 family becomes the submission floor.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "APPLE-IMAGEPLAYGROUND-IMAGECREATOR-DISCONTINUED",
@@ -1683,7 +1878,8 @@
         "ImageCreator."
       ],
       "fix": "Before the public release of iOS 27, iPadOS 27, macOS 27, and visionOS 27, stop calling ImageCreator. Present the Image Playground sheet with ImagePlaygroundViewController or imagePlaygroundSheet, or integrate another image generation service.",
-      "added": "2026-11-26"
+      "added": "2026-11-26",
+      "last_changed": "2026-11-26"
     },
     {
       "id": "APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED",
@@ -1701,7 +1897,8 @@
         "ageRatingDeclarations/"
       ],
       "fix": "Switch to the current age-rating declaration read and update endpoints, and set socialMedia and socialMediaAgeRestricted where the app has social features. Re-run the pipeline against a TestFlight build before the next release.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-MACOS-ROSETTA-SUNSET",
@@ -1719,7 +1916,8 @@
         "arm64"
       ],
       "fix": "Ship a universal or arm64 binary, replace x86_64-only dependencies, and test on Apple silicon without Rosetta installed.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-13"
     },
     {
       "id": "GOOGLE-ORG-REGISTRATION-REQUIRED",
@@ -1739,7 +1937,8 @@
       ],
       "counterSignals": [],
       "fix": "Convert or create an organization developer account, obtain a D-U-N-S number, keep the account details identical to the Dun and Bradstreet profile, and transfer the app through the official Transfer ownership workflow before 30 September 2026.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-PLAY-APP-REGISTRATION-MISSING",
@@ -1753,7 +1952,8 @@
       ],
       "counterSignals": [],
       "fix": "Open Play Console, complete developer verification, register every distributed package name, and re-check after adding a new applicationId or product flavor.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-CONTACTS-PICKER-REQUIRED",
@@ -1773,7 +1973,8 @@
         "ContactPicker"
       ],
       "fix": "Replace READ_CONTACTS with the Contact Picker for one-off selection. Keep the permission only for a genuine core use (a dialer, a contacts manager) and file the declaration.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-LOCATION-BUTTON-SCOPE",
@@ -1791,7 +1992,8 @@
         "onlyForLocationButton"
       ],
       "fix": "Scope one-shot location use to the location button with the onlyForLocationButton flag and keep the broad permission only for continuous features that justify it.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-12-23"
     },
     {
       "id": "GOOGLE-FGS-GEOFENCE-REMOVED",
@@ -1810,7 +2012,8 @@
         "addGeofences"
       ],
       "fix": "Move to the Geofence API (GeofencingClient) and drop FOREGROUND_SERVICE_LOCATION if geofencing was its only use.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-12-23"
     },
     {
       "id": "ANDROID-LOCAL-NETWORK-PERMISSION",
@@ -1830,7 +2033,8 @@
         "ACCESS_LOCAL_NETWORK"
       ],
       "fix": "Declare android.permission.ACCESS_LOCAL_NETWORK, request it at runtime before any LAN discovery or connection, and degrade gracefully when denied.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "ANDROID-R8-OPTIMIZATION-MISSING",
@@ -1848,7 +2052,8 @@
         "isMinifyEnabled = true"
       ],
       "fix": "Enable R8 in the release build type (isMinifyEnabled = true, isShrinkResources = true), fix keep rules, and verify the Play Console optimization report before 15 February 2027.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-12-23"
     },
     {
       "id": "ANDROID-RESTORE-CREDENTIALS-REQUIRED",
@@ -1868,7 +2073,8 @@
         "createRestoreCredential"
       ],
       "fix": "Create a restore credential on successful sign-in through Credential Manager, restore it on first launch after device transfer, and clear it on sign-out.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-GENAI-NCII-CONTROLS",
@@ -1892,7 +2098,8 @@
         "contentFilter"
       ],
       "fix": "Add input and output moderation for intimate and deepfake content, keep a written test record of safety prompts and edge cases, and provide a full-access test account in the Play Console review notes.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-ANON-CHAT-MINOR-BLOCK",
@@ -1914,7 +2121,8 @@
         "csae"
       ],
       "fix": "Enable the Play Console minor-blocking tools, set the age rating and target audience to exclude children, publish CSAE standards, add in-app reporting, and designate a child-safety contact.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "GOOGLE-UNRATED-APP-BANNED",
@@ -1928,7 +2136,8 @@
       ],
       "counterSignals": [],
       "fix": "Complete the content rating questionnaire for every app and re-answer it when features change (chat, UGC, gambling, AI generation).",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-ENROLLMENT-VERIFICATION-PENDING",
@@ -1944,7 +2153,8 @@
       ],
       "counterSignals": [],
       "fix": "Enroll and complete identity verification at least six weeks before the planned first submission, keep the government ID upload ready, accept every ADPLA update and attachment as it lands (Attachment 12 Brazil by 6 July 2026, Attachment 14 EU before 1 October 2026), and start an individual-to-organization migration a quarter ahead. Track the support case number and escalate through Developer Support phone, not only email.",
-      "added": "2026-09-05"
+      "added": "2026-09-05",
+      "last_changed": "2026-09-05"
     },
     {
       "id": "APPLE-2.3.14-CREATIVE-ASSET-CONTENT",
@@ -1953,7 +2163,9 @@
       "title": "Creative asset with pricing, unverifiable claims, or misleading references",
       "severity": "medium",
       "detection": "A creative asset (the App Store product page header or search result artwork, new in guideline 2.3.14 on 16 October 2026) shows specific or discounted pricing, an unverifiable product claim, a reference to another app meant to mislead, content not suitable for all audiences, or art unrelated to the app's content, functionality, or brand. Checked by hand, creative assets live in App Store Connect, not in the project.",
-      "fix": "Keep creative assets about the app or its brand, appropriate for all audiences, with no prices, discounts, ranking or unverifiable claims, and no references to other apps. Follow Apple's asset guidelines. Source. https://developer.apple.com/news/?id=92th7e5i"
+      "fix": "Keep creative assets about the app or its brand, appropriate for all audiences, with no prices, discounts, ranking or unverifiable claims, and no references to other apps. Follow Apple's asset guidelines. Source. https://developer.apple.com/news/?id=92th7e5i",
+      "added": "2026-10-17",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "APPLE-2.5.19-HIDDEN-OR-DORMANT-FEATURE",
@@ -1962,7 +2174,9 @@
       "title": "Hidden, dormant, or undocumented feature, or bait-and-switch after review",
       "severity": "critical",
       "detection": "The binary carries functionality App Review cannot see or that the user is not told about, such as a server flag that turns on a different app after approval, a secret gesture or menu, or code obfuscated to hide a feature. Guideline 2.5.19, added 16 October 2026, moves this policy out of 2.3.1 and names bait-and-switch (misrepresenting functionality during review, then adding features after approval). Checked by hand, a remote flag alone is not a violation.",
-      "fix": "Ship every feature visible to review, describe each one in Notes for Review, keep remote configuration to tuning and staged rollout of reviewed features, and never obfuscate code to hide functionality. A violation is grounds for removal from the App Store and termination of the developer account. Sources. https://developer.apple.com/news/?id=92th7e5i, https://developer.apple.com/news/?id=vvzx6cul"
+      "fix": "Ship every feature visible to review, describe each one in Notes for Review, keep remote configuration to tuning and staged rollout of reviewed features, and never obfuscate code to hide functionality. A violation is grounds for removal from the App Store and termination of the developer account. Sources. https://developer.apple.com/news/?id=92th7e5i, https://developer.apple.com/news/?id=vvzx6cul",
+      "added": "2026-10-17",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "APPLE-5-TRAFFICKING-CHILD-EXPLOITATION",
@@ -1971,7 +2185,9 @@
       "title": "App that facilitates human trafficking or the exploitation of children",
       "severity": "critical",
       "detection": "Since 16 October 2026 the Legal section states that apps found to facilitate human trafficking or the exploitation of children are reported to the authorities, removed from the App Store, and blocked from alternative distribution. The risk sits with marketplaces, classifieds, escort or companion listings, anonymous contact, and any surface where adults reach minors. Checked by hand.",
-      "fix": "Moderate listings and messaging for trafficking and child exploitation signals, verify ages where adults can reach minors, report CSAM to NCMEC as US law requires, and keep the reporting path from guideline 1.2. Sources. https://developer.apple.com/news/?id=92th7e5i, https://developer.apple.com/news/?id=vvzx6cul"
+      "fix": "Moderate listings and messaging for trafficking and child exploitation signals, verify ages where adults can reach minors, report CSAM to NCMEC as US law requires, and keep the reporting path from guideline 1.2. Sources. https://developer.apple.com/news/?id=92th7e5i, https://developer.apple.com/news/?id=vvzx6cul",
+      "added": "2026-10-17",
+      "last_changed": "2026-10-17"
     },
     {
       "id": "APPLE-MIN-DEPLOYMENT-TARGET-IOS13",
@@ -1989,7 +2205,8 @@
         "IPHONEOS_DEPLOYMENT_TARGET = 1[4-9]"
       ],
       "fix": "Raise the deployment target to iOS 13.0 or later in the project, the app target and the Podfile.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "APPLE-2.5.5-IPV4-ONLY-NETWORKING",
@@ -2009,7 +2226,8 @@
         "URLSession"
       ],
       "fix": "Use getaddrinfo, Network.framework or URLSession, avoid hardcoded IPv4 literals, and test on a NAT64 network created with Mac Internet Sharing.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "APPLE-5.1.3-HEALTH-DATA-ICLOUD",
@@ -2026,7 +2244,8 @@
       ],
       "counterSignals": [],
       "fix": "Keep HealthKit and other health data on device or in a backend you control, and exclude it from any CloudKit or iCloud key-value sync.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "ANDROID-DEBUGGABLE-RELEASE",
@@ -2040,7 +2259,8 @@
       ],
       "counterSignals": [],
       "fix": "Remove android:debuggable from the manifest and let the release build type keep it false.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "ANDROID-FGS-SPECIAL-USE-UNDECLARED",
@@ -2056,7 +2276,8 @@
         "PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
       ],
       "fix": "Add the subtype property inside the service and complete the Play Console declaration, or move to a specific service type.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "ANDROID-64BIT-ABI-MISSING",
@@ -2073,7 +2294,8 @@
         "arm64-v8a"
       ],
       "fix": "Add arm64-v8a, and x86_64 when x86 ships, to abiFilters.",
-      "added": "2026-11-15"
+      "added": "2026-11-15",
+      "last_changed": "2026-11-15"
     },
     {
       "id": "APPLE-5.1.1-PRE-PROMPT-ALLOW-BUTTON",
@@ -2082,7 +2304,9 @@
       "title": "Possible pre-permission screen with a button titled Allow",
       "severity": "medium",
       "detection": "Automated. The guard flags a button titled Allow or Allow plus a noun (SwiftUI Button with a string title, UIKit or Objective-C setTitle, or a React Native Button title) in an Apple source file that also requests a permission. It ignores comments in the common forms and Android-only files. A comment marker inside a Swift multiline raw string or a JavaScript regex literal can hide a button, and a comment inside a template literal interpolation can still be read. A button and a request in one file is evidence, not proof, so the finding is reported as possible. A permission requested from another file, and a SwiftUI button whose label is a separate Text view, are not seen. Manual. A Close or Cancel action on the pre-alert screen, an incentive, or an image of the system alert. Apple's Human Interface Guidelines say a custom screen that takes advantage of quick taps to influence the choice leads to rejection.",
-      "fix": "Give the pre-alert screen one button titled Continue or Next that opens the system alert, with no incentive and no image of the alert. Do not offer Close or Cancel there, unless the screen also collects legally required consent, which Apple allows. Where possible, offer a way to use the app without the permission (5.1.1(iv)). A Settings toggle or a plain label that says Allow is fine. Sources. https://developer.apple.com/design/human-interface-guidelines/privacy, https://developer.apple.com/app-store/review/guidelines/#5.1.1"
+      "fix": "Give the pre-alert screen one button titled Continue or Next that opens the system alert, with no incentive and no image of the alert. Do not offer Close or Cancel there, unless the screen also collects legally required consent, which Apple allows. Where possible, offer a way to use the app without the permission (5.1.1(iv)). A Settings toggle or a plain label that says Allow is fine. Sources. https://developer.apple.com/design/human-interface-guidelines/privacy, https://developer.apple.com/app-store/review/guidelines/#5.1.1",
+      "added": "2026-11-22",
+      "last_changed": "2026-11-22"
     },
     {
       "id": "GOOGLE-ADAPTIVE-TIER3-ORIENTATION-LOCK",
@@ -2113,7 +2337,8 @@
         "android:screenOrientation=\"behind\""
       ],
       "fix": "Remove the orientation lock and the resizeableActivity opt-out, keep state across configuration changes, and test on the 1:1 and 4:3 foldable emulators.",
-      "added": "2026-11-25"
+      "added": "2026-11-25",
+      "last_changed": "2026-11-30"
     },
     {
       "id": "GOOGLE-AGENTIC-DIGITAL-PURCHASE",
@@ -2127,7 +2352,8 @@
         "agentic"
       ],
       "fix": "Route the purchase through Google Play's billing system, or through an alternative billing system inside the app (section 8) or an outside-the-app flow (section 9) that the app is enrolled in. Do not complete a digital purchase on a web checkout the user was not led to under those programs. Physical goods and services stay outside Play Billing under section 3. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.",
-      "added": "2026-11-26"
+      "added": "2026-11-26",
+      "last_changed": "2026-11-26"
     }
   ]
 }

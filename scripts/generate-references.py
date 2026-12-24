@@ -147,6 +147,7 @@ def write_rules():
             lines.append(f"- Platform. {esc(p.get('platform'))}")
             lines.append(f"- Guideline or policy. {esc(p.get('guideline'))}")
             lines.append(f"- Severity. {esc(p.get('severity'))}")
+            lines.append(f"- Dates. Added {p['added']}, last changed {p['last_changed']}")
             lines.append(f"- What triggers it. {esc(p.get('detection'))}")
             lines.append(f"- How to fix it. {esc(p.get('fix'))}")
             sig = p.get("signals") or []
