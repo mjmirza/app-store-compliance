@@ -79,7 +79,12 @@ CREDENTIAL_RE = re.compile(
     r"os\.environ|process\.env|getenv\s*\(|ENV\[|\$\{?[A-Z0-9_]*(?:API_KEY|TOKEN|SECRET|PASSWORD)\b"
 )
 # Docs about the guard scripts, which this build does not ship. Links to them point at GitHub.
-SKIP_DOCS = {"docs/FAQ.md", "docs/WHAT-THE-SCAN-PROVES.md", "docs/index.md"}
+SKIP_DOCS = {
+    "docs/FAQ.md",
+    "docs/PATTERN-CHANGES.md",
+    "docs/WHAT-THE-SCAN-PROVES.md",
+    "docs/index.md",
+}
 LINK_RE = re.compile(r"(\]\()([^)\s]+)((?:\s+\"[^\"]*\")?\))")
 DESCRIPTION = (
     "Pre-submission App Store and Google Play compliance audit: reads the bundled "

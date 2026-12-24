@@ -8,6 +8,7 @@
 - Platform. apple
 - Guideline or policy. Export compliance
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. ITSAppUsesNonExemptEncryption is not set in Info.plist, so each submission stalls in Missing Compliance and never reaches review.
 - How to fix it. Set ITSAppUsesNonExemptEncryption in Info.plist. The exempt answer applies to a standard HTTPS only app.
 - Present means handled. ITSAppUsesNonExemptEncryption

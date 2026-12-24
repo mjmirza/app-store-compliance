@@ -8,6 +8,7 @@
 - Platform. apple
 - Guideline or policy. 5.1.1(i)
 - Severity. critical
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. No privacy policy URL in App Store Connect metadata and no in app privacy link reference in the codebase.
 - How to fix it. Publish a privacy policy, link it in App Store Connect, and reach it from inside the app.
 - Detection signals. privacyPolicy, privacy-policy, PrivacyPolicyURL
@@ -24,6 +25,7 @@ grep -rn 'privacyPolicy\|privacy-policy\|PrivacyPolicy' --include='*.swift' . ||
 - Platform. apple
 - Guideline or policy. 5.1.1(ii)
 - Severity. critical
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. A sensitive framework or API is referenced in code but the matching NSxUsageDescription key is absent from Info.plist.
 - How to fix it. Add the matching usage description key with a specific reason for every sensitive framework used.
 - Detection signals. AVCaptureDevice, CLLocationManager, PHPhotoLibrary, CNContactStore, HKHealthStore
@@ -40,6 +42,7 @@ for k in NSCameraUsageDescription NSLocationWhenInUseUsageDescription NSPhotoLib
 - Platform. apple
 - Guideline or policy. 5.1.1(v)
 - Severity. critical
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. Account creation or sign up code present but no delete account flow found.
 - How to fix it. Add an in app account deletion flow for any app that supports account creation.
 - Detection signals. signUp, createAccount, register
@@ -57,6 +60,7 @@ grep -rn 'createAccount\|signUp\|register' --include='*.swift' . && ! grep -rn '
 - Platform. apple
 - Guideline or policy. Privacy Manifest
 - Severity. critical
+- Dates. Added 2026-06-06, last changed 2026-08-29
 - What triggers it. Required reason API usage or a commonly used third party SDK is present but no PrivacyInfo.xcprivacy is bundled, or an SDK lacks its signed manifest. Enforced by Apple at upload since 2024.
 - How to fix it. Add a PrivacyInfo.xcprivacy with NSPrivacyAccessedAPITypes and approved reason codes, list NSPrivacyTrackingDomains, and confirm every third party SDK ships its signed manifest.
 - Detection signals. NSFileManager, UserDefaults, systemUptime, ProcessInfo, Firebase, Alamofire
@@ -74,6 +78,7 @@ find . -name 'PrivacyInfo.xcprivacy' | grep -q . || echo 'MISSING PrivacyInfo.xc
 - Platform. apple
 - Guideline or policy. 5.1.1
 - Severity. critical
+- Dates. Added 2026-08-05, last changed 2026-08-05
 - What triggers it. pubspec.yaml present, a plugin known to touch required-reason APIs (permission_handler, image_picker, geolocator, device_info_plus, package_info_plus, shared_preferences, sqflite, firebase_*) is a dependency, and no PrivacyInfo.xcprivacy exists anywhere in the project.
 - How to fix it. Add an app-level PrivacyInfo.xcprivacy and confirm each Flutter plugin ships its own (Flutter 3.19+ plugins mostly do). A missing plugin-level manifest is invisible to Apple unless the app manifest also declares that plugin reason code.
 - Detection signals. pubspec.yaml, permission_handler, image_picker, firebase_
@@ -90,6 +95,7 @@ grep -q 'permission_handler\|image_picker\|geolocator\|firebase_' pubspec.yaml 2
 - Platform. google
 - Guideline or policy. User Data
 - Severity. critical
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. No privacy policy URL set in the Play Console store listing while the app collects user data.
 - How to fix it. Publish a privacy policy and set its URL in the Play Console store listing.
 - Detection signals. privacyPolicy, privacy-policy
@@ -106,6 +112,7 @@ grep -rn 'privacyPolicy\|privacy-policy' . || echo 'set a privacy policy URL in 
 - Platform. apple
 - Guideline or policy. 5.1.1
 - Severity. critical
+- Dates. Added 2026-08-05, last changed 2026-08-05
 - What triggers it. package.json depends on react-native or expo, native modules with required-reason API usage are present (Firebase, AsyncStorage, expo-file-system), and no PrivacyInfo.xcprivacy exists.
 - How to fix it. Add an app-level PrivacyInfo.xcprivacy. Native modules bundled transitively via JS deps each need their own manifest aggregated in the final IPA.
 - Detection signals. @react-native-firebase, AsyncStorage, expo-file-system
@@ -122,6 +129,7 @@ grep -qE '"react-native"|"expo"' package.json 2>/dev/null && grep -rn 'Firebase\
 - Platform. web
 - Guideline or policy. ePrivacy Directive
 - Severity. critical
+- Dates. Added 2026-07-26, last changed 2026-07-26
 - What triggers it. Writing to document.cookie or cookieStore without checking if the user accepted cookies via a cookie consent banner.
 - How to fix it. Implement a compliant Cookie Consent banner that blocks non-essential cookies until the user gives explicit consent.
 - Detection signals. document.cookie, setCookie, cookieStore, js-cookie, cookieConsent
@@ -139,6 +147,7 @@ grep -rn 'document.cookie\|setCookie\|cookieStore\|js-cookie\|cookieConsent' --i
 - Platform. google
 - Guideline or policy. User Data
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. Account creation present but no in app delete path and no web data deletion URL.
 - How to fix it. Provide in app account deletion and set a public data deletion URL in the Play Console listing.
 - Detection signals. signUp, createAccount, register
@@ -156,6 +165,7 @@ grep -rn 'createAccount\|signUp\|register' --include='*.kt' --include='*.java' .
 - Platform. apple
 - Guideline or policy. 5.1.1
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. A registration or onboarding form requires phone number, gender, marital status, date of birth, or home address when it is not essential to the core feature. Relevance is contextual.
 - How to fix it. Make non essential personal fields optional. Require only data directly relevant to the core feature. Source. truongduy2611 unnecessary_data rule.
 - Detection signals. phone, gender, marital, date of birth, birthdate, address
@@ -172,6 +182,7 @@ grep -rni 'phone\|gender\|marital\|date.of.birth\|birthdate\|address' --include=
 - Platform. apple
 - Guideline or policy. 5.1.1(ii)
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. An NSxUsageDescription key in Info.plist is empty or carries a generic value such as needs access or required.
 - How to fix it. Write a specific purpose string naming the real feature that uses each permission.
 - Detection signals. NSCameraUsageDescription, NSLocationWhenInUseUsageDescription, NSPhotoLibraryUsageDescription, NSMicrophoneUsageDescription, NSContactsUsageDescription
@@ -188,6 +199,7 @@ for k in NSCameraUsageDescription NSLocationWhenInUseUsageDescription NSPhotoLib
 - Platform. apple
 - Guideline or policy. 5.1.2(i)
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. A third party AI or LLM SDK is present and personal data may be sent without a consent modal naming the provider.
 - How to fix it. Show a consent modal naming the AI provider and data types before any personal data leaves the app.
 - Detection signals. OpenAI, anthropic, gemini, completion, chat/completions
@@ -205,6 +217,7 @@ grep -rni 'api.openai.com\|anthropic\|generativelanguage\|chat/completions' . &&
 - Platform. apple
 - Guideline or policy. 5.1.2(i)
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. A tracking or advertising SDK is present but ATTrackingManager request is not called and NSUserTrackingUsageDescription is absent.
 - How to fix it. Call the ATT prompt before any cross app tracking and add the tracking usage description.
 - Detection signals. AppsFlyer, Adjust, Branch, FacebookSDK, IDFA, ASIdentifierManager
@@ -222,6 +235,7 @@ grep -rn 'AppsFlyer\|Adjust\|FBSDK\|advertisingIdentifier\|ASIdentifierManager' 
 - Platform. apple
 - Guideline or policy. 5.1.1(v)
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. The only account removal path is a mailto link, a web form the user must leave the app to reach, or a deactivate that does not delete.
 - How to fix it. Provide genuine in app deletion of the account and its data, not a deactivate or an external form.
 - Detection signals. mailto:, deactivate, contact us to delete
@@ -238,6 +252,7 @@ grep -rl --null 'deleteAccount\|delete account' --include='*.swift' . | xargs -0
 - Platform. apple
 - Guideline or policy. 5.1.1
 - Severity. high
+- Dates. Added 2026-07-26, last changed 2026-07-26
 - What triggers it. Collecting sensitive user data (e.g. email, phone, name, coordinates) but missing the privacyNutritionLabels declaration or proper nutrition disclosure references.
 - How to fix it. Update the app privacy manifest (PrivacyInfo.xcprivacy) with NSPrivacyCollectedDataTypes and complete corresponding Nutrition Labels in App Store Connect.
 - Detection signals. email, phoneNumber, userName, location, coordinates
@@ -255,6 +270,7 @@ grep -rn 'email\|phoneNumber\|userName\|location\|coordinates' --include='*.swif
 - Platform. both
 - Guideline or policy. Apple 5.1.2, Google Device and Network Abuse
 - Severity. high
+- Dates. Added 2026-06-06, last changed 2026-06-06
 - What triggers it. Building a persistent device fingerprint from hardware or settings to identify users. Apple bans this regardless of ATT consent.
 - How to fix it. Do not fingerprint. Use the platform advertising identifier with consent where tracking is genuinely needed.
 - Detection signals. fingerprint, deviceFingerprint, canvas fingerprint, identifierForVendor cross app
@@ -271,6 +287,7 @@ grep -rni 'fingerprint\|deviceFingerprint\|canvas fingerprint' .
 - Platform. apple
 - Guideline or policy. 5.1.1
 - Severity. high
+- Dates. Added 2026-08-05, last changed 2026-08-05
 - What triggers it. Capacitor/Cordova plugins are present and no PrivacyInfo.xcprivacy exists anywhere in the project.
 - How to fix it. Capacitor plugin manifest support is less standardized than Flutter's. Verify each plugin wrapping a native SDK (camera, geolocation, ads) ships PrivacyInfo.xcprivacy, and add the app-level one.
 - Detection signals. @capacitor/, Capacitor.
@@ -287,6 +304,7 @@ grep -rq '@capacitor/\|Capacitor\.' --include='*.ts' . 2>/dev/null && ! find . -
 - Platform. apple
 - Guideline or policy. 5.1.1 and the age assurance framework (developer.apple.com/support/age-assurance)
 - Severity. high
+- Dates. Added 2026-09-05, last changed 2026-09-05
 - What triggers it. The app reads Declared Age Range but never handles the RESCIND_CONSENT App Store Server Notification. When a parent withdraws consent Apple prevents the app from launching, and any server-side minor data or entitlement keyed to the withdrawn consent stays live.
 - How to fix it. Subscribe to App Store Server Notifications, handle RESCIND_CONSENT by revoking the minor's session and deleting consent-scoped data, and build against the iOS 26.2 SDK with Xcode 26.2 (17C52) or later, which Apple requires for all age assurance technologies.
 - Detection signals. DeclaredAgeRange, AgeRangeService
@@ -304,5 +322,6 @@ grep -rqn 'DeclaredAgeRange\|AgeRangeService' . && ! grep -rqn 'RESCIND_CONSENT\
 - Platform. apple
 - Guideline or policy. 5.1.1(iv)
 - Severity. medium
+- Dates. Added 2026-11-22, last changed 2026-11-22
 - What triggers it. Automated. The guard flags a button titled Allow or Allow plus a noun (SwiftUI Button with a string title, UIKit or Objective-C setTitle, or a React Native Button title) in an Apple source file that also requests a permission. It ignores comments in the common forms and Android-only files. A comment marker inside a Swift multiline raw string or a JavaScript regex literal can hide a button, and a comment inside a template literal interpolation can still be read. A button and a request in one file is evidence, not proof, so the finding is reported as possible. A permission requested from another file, and a SwiftUI button whose label is a separate Text view, are not seen. Manual. A Close or Cancel action on the pre-alert screen, an incentive, or an image of the system alert. Apple's Human Interface Guidelines say a custom screen that takes advantage of quick taps to influence the choice leads to rejection.
 - How to fix it. Give the pre-alert screen one button titled Continue or Next that opens the system alert, with no incentive and no image of the alert. Do not offer Close or Cancel there, unless the screen also collects legally required consent, which Apple allows. Where possible, offer a way to use the app without the permission (5.1.1(iv)). A Settings toggle or a plain label that says Allow is fine. Sources. https://developer.apple.com/design/human-interface-guidelines/privacy, https://developer.apple.com/app-store/review/guidelines/#5.1.1

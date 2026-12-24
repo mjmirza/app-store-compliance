@@ -30,6 +30,8 @@ REQUIRED_PATTERN = [
     "severity",
     "detection",
     "fix",
+    "added",
+    "last_changed",
 ]
 SEVERITIES = {"critical", "high", "medium", "low"}
 PLATFORMS = {"apple", "google", "both", "web"}
@@ -112,6 +114,20 @@ def validate_provenance(d, did, today):
         )
 
 
+def validate_pattern_dates(p, pid, today):
+    """added and last_changed are real days, in order, and not in the future."""
+    days = {}
+    for field in ("added", "last_changed"):
+        if p.get(field):
+            days[field] = parse_day(p[field])
+            if days[field] is None:
+                errors.append(f"{pid} has invalid {field} '{p[field]}', must be YYYY-MM-DD")
+            elif days[field] > today:
+                errors.append(f"{pid} has {field} {p[field]}, which is in the future")
+    if days.get("added") and days.get("last_changed") and days["last_changed"] < days["added"]:
+        errors.append(f"{pid} last_changed is before added")
+
+
 def validate_deadline_dates(d, did, today):
     """Date order, and an owner for a deadline that has passed (#660)."""
     eff, mand, enf = (
@@ -170,6 +186,7 @@ def main():
                 errors.append(f"{pid} has invalid severity {p.get('severity')}")
             if p.get("platform") not in PLATFORMS:
                 errors.append(f"{pid} has invalid platform {p.get('platform')}")
+            validate_pattern_dates(p, pid, datetime.datetime.now(datetime.timezone.utc).date())
 
     # 2. Validate recipes
     if os.path.exists(RECIPES):
