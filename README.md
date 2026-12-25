@@ -165,7 +165,7 @@ Each command ends with one line that tells you whether it worked. Add `--tool <n
 | `install.sh uninstall` | Removes the guard, the command and the hook entry, and keeps your other hooks |
 | `install.sh --version` | Prints the version of this checkout. `doctor` prints the installed one |
 
-To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one.
+To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one. On Windows a project with many hundreds of source files scans slowly when one of them is saved as UTF-16, and in Claude Code a hook that runs out of time does not block the submit. Save that file as UTF-8, or raise `timeout` on the hook entry.
 
 To check the playbook's own sources are real, not merely reachable, run `python3 scripts/verify-citations.py --files docs/ data/` from the checkout. It can take more than 15 minutes and needs network access.
 

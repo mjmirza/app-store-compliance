@@ -6448,9 +6448,12 @@ for i in $(seq 3 40); do printf 'let v%s = 1 // plain\n' "$i" > "$D/App/F$i.swif
 printf 'let a = 1\nlet u = "http://localhost:3000"\n' > "$D/App/F33.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-2 one bad file among 40 is named with its line" || bad "rb-2 one bad file among 40 is named with its line (rc=$RC)"
-printf '#!/usr/bin/env bash\ncase "$*" in *"grep -alE"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(type -P xargs)" > "$RBSHIM/xargs"; chmod +x "$RBSHIM/xargs"
+printf '#!/usr/bin/env bash\ncase "$*" in *"grep -alE"*) : > "%s/hit"; exit 1 ;; esac\nexec "%s" "$@"\n' "$RBSHIM" "$(type -P xargs)" > "$RBSHIM/xargs"; chmod +x "$RBSHIM/xargs"
 OUT="$(PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
-[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-3 a search that fails means every file is read" || bad "rb-3 a search that fails means every file is read (rc=$RC)"
+[ -e "$RBSHIM/hit" ] && [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-3 a search that fails means every file is read" || bad "rb-3 a search that fails means every file is read (rc=$RC)"
+rm -f "$RBSHIM/xargs"; printf '#!/usr/bin/env bash\nexit 1\n' > "$RBSHIM/cat"; chmod +x "$RBSHIM/cat"
+OUT="$(PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-5 a cat that fails means every file is read" || bad "rb-5 a cat that fails means every file is read (rc=$RC)"
 if [ "$(printf 'a\0b\n' | awk 1 | wc -c | tr -d '[:space:]')" = 4 ]; then  # some awks cut a line at a NUL byte
   printf 'let u = "http://local\0host:3000"\n' > "$D/App/F33.swift"
   OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?

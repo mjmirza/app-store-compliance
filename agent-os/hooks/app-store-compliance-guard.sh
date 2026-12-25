@@ -17,7 +17,7 @@ FILELIST=""
 REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
 ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
-cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" "$FILELIST.siwa" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" "$FILELIST.siwa" "$FILELIST.cand" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -2509,9 +2509,9 @@ release_string_has() {
   [ -s "$FILELIST" ] || return 1
   local f m src js=0 r devsrc in_n out_n files
   js_strings "$1" && js=1
-  files="$(release_candidates "$1" "$js")" || files="$(cat "${SHIPLIST:-$FILELIST}")"
+  files="$FILELIST.cand"
+  { release_candidates "$1" "$js" > "$files"; } 2>/dev/null || files="${SHIPLIST:-$FILELIST}"
   while IFS= read -r f; do
-    [ -n "$f" ] || continue
     # A JS or TS file Babel read is decided by its strings alone. One it could not parse takes the path below.
     if [ "$js" -eq 1 ] && [[ "$f" =~ $JS_STR_EXT_RE ]]; then
       if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE" || js_dev_only "$f"; then r=3; else r=2; fi
@@ -2590,7 +2590,7 @@ release_string_has() {
     # and pipefail reports a miss though grep matched (timing-dependent, seen on the CI runner).
     # Plain grep drains its input. Only the captured output is read, never the exit status.
     if [ -n "$m" ]; then RELEASE_HIT="${f#"${DIR%/}"/}:${m%%:*}"; return 0; fi
-  done < <(printf '%s\n' "$files")
+  done < "$files"
   return 1
 }
 
