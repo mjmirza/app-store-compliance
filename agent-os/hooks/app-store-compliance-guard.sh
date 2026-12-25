@@ -2485,13 +2485,33 @@ END {
 }
 BEGIN { sq = sprintf("%c", 39) }'
 strip_dev_regions() { LC_ALL=C awk "$DEV_AWK"; }
+# Prints the shipped files release_string_has has to read, in list order. That loop starts several programs per file, which
+# took minutes on Windows, so one search leaves out the files whose raw text has no match. The cleaning there never joins
+# two parts of a line, so $1 must match plain text with no space, quote or anchor. $2 is 1 when Babel read the JS files.
+# Fails when any step fails, and the caller then reads every file.
+release_candidates() {
+  local list="${SHIPLIST:-$FILELIST}" rows=/dev/null nul
+  [ "$2" -eq 1 ] && rows="$FILELIST.js"
+  # The loop drops NUL bytes, which can join two parts of a word, so a source file that holds one means reading them all.
+  nul="$({ grep -E "$SRC_EXT_RE" "$list" || [ $? -eq 1 ]; } | tr '\n' '\0' | xargs -0 cat -- 2>/dev/null | LC_ALL=C tr -dc '\0' | wc -c)" || return 1
+  [ "$nul" -eq 0 ] || return 1
+  # grep exits 1 when a batch has no match and 2 when it could not read a file. Only the second is a failure.
+  tr '\n' '\0' < "$list" | LC_ALL=C xargs -0 bash -c 'grep -alE -e "$0" -- "$@"; [ $? -le 1 ]' "$1" 2>/dev/null | ASCG_JS="$JS_STR_EXT_RE" awk '
+    p == 1 { hit[$0]; next }
+    # A row is file, first match, first double-quoted match. A file Babel could not parse has "?" and is searched as text.
+    p == 2 { n = split($0, a, "\t"); if (n == 3) { if (a[2] == "-" && a[3] == "-") none[a[1]]; else hit[a[1]] } next }
+    ($0 in none) && $0 ~ ENVIRON["ASCG_JS"] { next }
+    ($0 in hit) || index($0, "\t")' p=1 - p=2 "$rows" p=3 "$list" 2>/dev/null
+}
 # RELEASE_HIT is set to the file and line of the string that matched, for the finding to name (issue #2397).
 release_string_has() {
   RELEASE_HIT=""
   [ -s "$FILELIST" ] || return 1
-  local f m src js=0 r devsrc in_n out_n
+  local f m src js=0 r devsrc in_n out_n files
   js_strings "$1" && js=1
+  files="$(release_candidates "$1" "$js")" || files="$(cat "${SHIPLIST:-$FILELIST}")"
   while IFS= read -r f; do
+    [ -n "$f" ] || continue
     # A JS or TS file Babel read is decided by its strings alone. One it could not parse takes the path below.
     if [ "$js" -eq 1 ] && [[ "$f" =~ $JS_STR_EXT_RE ]]; then
       if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE" || js_dev_only "$f"; then r=3; else r=2; fi
@@ -2570,7 +2590,7 @@ release_string_has() {
     # and pipefail reports a miss though grep matched (timing-dependent, seen on the CI runner).
     # Plain grep drains its input. Only the captured output is read, never the exit status.
     if [ -n "$m" ]; then RELEASE_HIT="${f#"${DIR%/}"/}:${m%%:*}"; return 0; fi
-  done < "${SHIPLIST:-$FILELIST}"
+  done < <(printf '%s\n' "$files")
   return 1
 }
 

@@ -6438,6 +6438,25 @@ printf 'export const signIn = () => GoogleSignIn.signIn()\n' > "$D/src/signIn.ts
 OUT="$(PATH="$ONEBY:$PATH" bash "$GUARD" "$D" 2>&1)"
 rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-2c no Apple call in any batch is still flagged" || bad "siwa-2c no Apple call in any batch is still flagged"
 rm -rf "$D" "$ONEBY"
+# rb. The backend check reads only the files whose raw text can hold a match, so a large project does not start programs for every file.
+D="$(mktemp -d)"; mkdir -p "$D/App"; printf '<plist/>' > "$D/App/Info.plist"
+RBSHIM="$(mktemp -d)"; printf '#!/usr/bin/env bash\necho x >> "%s/log"\nexec "%s" "$@"\n' "$RBSHIM" "$(type -P awk)" > "$RBSHIM/awk"; chmod +x "$RBSHIM/awk"
+rb_starts() { : > "$RBSHIM/log"; PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" >/dev/null 2>&1; wc -l < "$RBSHIM/log" | tr -d '[:space:]'; }
+for i in 1 2; do printf 'let v%s = 1 // plain\n' "$i" > "$D/App/F$i.swift"; done; RBFEW="$(rb_starts)"
+for i in $(seq 3 40); do printf 'let v%s = 1 // plain\n' "$i" > "$D/App/F$i.swift"; done; RBMANY="$(rb_starts)"
+[ "$RBFEW" -gt 0 ] && [ "$RBFEW" = "$RBMANY" ] && ok "rb-1 40 Swift files start awk as often as 2" || bad "rb-1 40 Swift files start awk as often as 2 ($RBFEW and $RBMANY)"
+printf 'let a = 1\nlet u = "http://localhost:3000"\n' > "$D/App/F33.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-2 one bad file among 40 is named with its line" || bad "rb-2 one bad file among 40 is named with its line (rc=$RC)"
+printf '#!/usr/bin/env bash\ncase "$*" in *"grep -alE"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(type -P xargs)" > "$RBSHIM/xargs"; chmod +x "$RBSHIM/xargs"
+OUT="$(PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-3 a search that fails means every file is read" || bad "rb-3 a search that fails means every file is read (rc=$RC)"
+if [ "$(printf 'a\0b\n' | awk 1 | wc -c | tr -d '[:space:]')" = 4 ]; then  # some awks cut a line at a NUL byte
+  printf 'let u = "http://local\0host:3000"\n' > "$D/App/F33.swift"
+  OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+  [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-4 a host split by a NUL byte still blocks" || bad "rb-4 a host split by a NUL byte still blocks (rc=$RC)"
+else printf 'SKIP  rb-4 this awk cuts a line at a NUL byte\n'; fi
+rm -rf "$D" "$RBSHIM"
 # The package alone is not a login. Installed but unused, or used only in an Android file, is still flagged.
 D="$(mk_rn_social ',"expo-apple-authentication":"7.2.0"' 'export const signIn = () => GoogleSignIn.signIn()')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
