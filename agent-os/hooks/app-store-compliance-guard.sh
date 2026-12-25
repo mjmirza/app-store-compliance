@@ -2825,7 +2825,8 @@ win_starters() {
   py="$(type -P python3)"; nd="$(type -P node)"
   [ -n "$py" ] && { "$py" -c 'import sys; sys.exit(sys.platform != "win32")' </dev/null >/dev/null 2>&1 || py=""; }
   [ -n "$nd" ] && { "$nd" -e 'process.exit(process.platform === "win32" ? 0 : 1)' </dev/null >/dev/null 2>&1 || nd=""; }
-  [ -n "$py$nd" ] && [ -n "$ASCG_DIR" ] || return 0
+  [ -n "$py$nd" ] || return 0
+  [ -n "$ASCG_DIR" ] || { SCAN_ERROR="no private folder could be made in $ASCG_TRIED"; return 0; }
   d="$ASCG_DIR/bin"
   mkdir "$d" 2>/dev/null || { SCAN_ERROR="the folder $d could not be made"; return 0; }
   ASC_W_BIN="$(cd "$d" && builtin pwd -W)"; ASC_W_TMP="$(cd /tmp && builtin pwd -W)"; ASC_W_ROOT="$(cd / && builtin pwd -W)"

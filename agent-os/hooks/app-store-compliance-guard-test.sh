@@ -5279,20 +5279,25 @@ printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.e
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
 # Cygwin brings its own Python, so its checks run as they do on Linux.
-D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
-printf 'android { defaultConfig { targetSdkVersion(34) } }\n' > "$D/app/build.gradle.kts"
-OUT="$(OSTYPE=cygwin bash "$GUARD" "$D" 2>&1)"; RC=$?
+WAPP="$(mktemp -d)"; mkdir -p "$WAPP/app/src/main"; printf '<manifest/>' > "$WAPP/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(34) } }\n' > "$WAPP/app/build.gradle.kts"
+OUT="$(OSTYPE=cygwin bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'GOOGLE-TARGET-API' <<<"$OUT" && ok "win-1 Cygwin still blocks a target API that only Python reads" || bad "win-1 Cygwin still blocks a target API that only Python reads (rc=$RC)"
 if [ -n "$ON_WIN" ]; then
   # Stand-ins that look like Windows programs but run nothing else.
   for tool in python3 node; do
     DEAD="$(mktemp -d)"; printf '#!/bin/bash\ncase "$*" in *win32*) exit 0 ;; esac\nexit 1\n' > "$DEAD/$tool"; chmod +x "$DEAD/$tool"
-    OUT="$(PATH="$DEAD:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
+    OUT="$(PATH="$DEAD:$PATH" bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
     grep -q 'reason=scan error' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-2 a $tool that cannot be started is a scan error, never CLEAR" || bad "win-2 a $tool that cannot be started is a scan error, never CLEAR (rc=$RC)"
     rm -rf "$DEAD"
   done
+  NODIR="$(mktemp -d)"; printf '#!/bin/bash\nexit 1\n' > "$NODIR/mkdir"
+  printf '#!/bin/bash\ncase "$*" in *-d*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(type -P mktemp)" > "$NODIR/mktemp"; chmod +x "$NODIR/mkdir" "$NODIR/mktemp"
+  OUT="$(PATH="$NODIR:$PATH" bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
+  grep -q 'no private folder could be made' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-3 no private temp folder is a scan error, never CLEAR" || bad "win-3 no private temp folder is a scan error, never CLEAR (rc=$RC)"
+  rm -rf "$NODIR"
 fi
-rm -rf "$D"
+rm -rf "$WAPP"
 # CX11b2 jq on Windows ends its lines with CRLF. The guard still scans the folder in the payload, and never loops.
 if command -v jq >/dev/null 2>&1; then
   CRJQ="$(mktemp -d)"; ELSEWHERE="$(mktemp -d)"
