@@ -15,7 +15,7 @@ SUITE = Path(__file__).resolve().parent.parent / "agent-os/hooks/app-store-compl
 FUNC = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\) *[{(]")
 ASSIGN = re.compile(r"^(?:export )?[A-Za-z_][A-Za-z0-9_]*=")
 # A setting that builds an app or runs the guard belongs to one group of checks and is not shared.
-WORK = re.compile(r"\$\((?:mk_|run|bash|env|cd|printf|PATH=)|GUARD\"|^(?:OUT|RC|D)=|[$][{]?D\b|[$]!|\b(?:rm|mv|kill)\b|ok \"")
+WORK = re.compile(r"\$\((?:mk_|run|bash|env|cd|printf|PATH=)|GUARD\"|^(?:OUT|RC|D)=|[$][{]?D\b|[$]!|(?:^|[;&|(])\s*(?:rm|mv|kill)\b|ok \"")
 
 
 def parses(lines):
@@ -63,20 +63,24 @@ def main():
     start = next(i for i, p in enumerate(pieces) if any('ok "' in x for x in p) and not FUNC.match(p[0]))
     case = re.compile(r"\s*\w+_case ")
     weight = [0 if FUNC.match(p[0]) else sum(x.count('ok "') + bool(case.match(x)) for x in p) for p in pieces]
-    # A part may only begin at a comment, where the suite starts a new group of checks.
-    total, seen, part, owner = sum(weight[start:end]), 0, 1, []
+    checks = [p[0].split("(")[0] for p in pieces if FUNC.match(p[0]) and any('ok "' in x for x in p)]
+    runs_check = re.compile(r"\b(?:" + "|".join(checks) + r")\b")
+    # A part may only begin at a comment that follows the removal of the app folder, so no group of checks is cut in two.
+    total, seen, part, owner, removed = sum(weight[start:end]), 0, 1, [], False
     for i, piece in enumerate(pieces):
         if start <= i < end:
-            if part < n and seen >= total * part / n and piece[0].startswith("#"):
+            if part < n and seen >= total * part / n and piece[0].startswith("#") and removed:
                 part += 1
             seen += weight[i]
+            if piece[0].strip() and not piece[0].startswith("#"):
+                removed = piece[0].startswith('rm -rf "$D"')
         owner.append(part)
     if part != n:
         sys.exit(f"the suite splits into {part} parts, not {n}")
     for k in range(1, n + 1):
         out = []
         for i, piece in enumerate(pieces):
-            shared = FUNC.match(piece[0]) or (ASSIGN.match(piece[0]) and not WORK.search("".join(piece)))
+            shared = FUNC.match(piece[0]) or (ASSIGN.match(piece[0]) and not WORK.search("".join(piece)) and not runs_check.search("".join(piece)))
             if i < start or i >= end or owner[i] == k:
                 out += piece
             elif shared:  # it may name a folder that only another part makes

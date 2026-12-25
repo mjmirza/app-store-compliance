@@ -12,12 +12,13 @@ permissions:
 
 jobs:
   guard:
-    name: guard, part ${{ matrix.part }} of 16
-    runs-on: windows-latest
+    name: guard, part ${{ matrix.part }} of 16, ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        os: [windows-latest, ubuntu-latest]
         part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     defaults:
       run:
