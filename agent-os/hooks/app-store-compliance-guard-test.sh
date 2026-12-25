@@ -5288,7 +5288,7 @@ if [ -n "$ON_WIN" ]; then
   for tool in python3 node; do
     DEAD="$(mktemp -d)"; printf '#!/bin/bash\ncase "$*" in *win32*) exit 0 ;; esac\nexit 1\n' > "$DEAD/$tool"; chmod +x "$DEAD/$tool"
     OUT="$(PATH="$DEAD:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
-    grep -q 'NOT CHECKED' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-2 a $tool that cannot be started is NOT CHECKED, never CLEAR" || bad "win-2 a $tool that cannot be started is NOT CHECKED, never CLEAR (rc=$RC)"
+    grep -q 'reason=scan error' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-2 a $tool that cannot be started is a scan error, never CLEAR" || bad "win-2 a $tool that cannot be started is a scan error, never CLEAR (rc=$RC)"
     rm -rf "$DEAD"
   done
 fi
