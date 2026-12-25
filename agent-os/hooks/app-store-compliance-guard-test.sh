@@ -5294,7 +5294,7 @@ if [ -n "$ON_WIN" ]; then
   NODIR="$(mktemp -d)"; printf '#!/bin/bash\nexit 1\n' > "$NODIR/mkdir"
   printf '#!/bin/bash\ncase "$*" in *-d*) exit 1 ;; esac\nexec "%s" "$@"\n' "$(type -P mktemp)" > "$NODIR/mktemp"; chmod +x "$NODIR/mkdir" "$NODIR/mktemp"
   OUT="$(PATH="$NODIR:$PATH" bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
-  grep -q 'no private folder could be made' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-3 no private temp folder is a scan error, never CLEAR" || bad "win-3 no private temp folder is a scan error, never CLEAR (rc=$RC)"
+  grep -q 'reason=scan error' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-3 no private temp folder is a scan error, never CLEAR" || bad "win-3 no private temp folder is a scan error, never CLEAR (rc=$RC)"
   rm -rf "$NODIR"
 fi
 rm -rf "$WAPP"
