@@ -10,6 +10,22 @@ GUARD="$HERE/app-store-compliance-guard.sh"
 PASS=0; FAIL=0
 ok()   { PASS=$((PASS+1)); printf 'PASS  %s\n' "$1"; }
 bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
+# Windows only. real symbolic links, UTF-8 in the suite's own Python, and a small script in place of a linked program,
+# because a Windows program does not start from a folder that lacks its DLL files.
+guard_python() { python3 "$@"; }  # runs a program taken out of the guard
+case "${OSTYPE:-}" in msys*|cygwin*)
+  export MSYS=winsymlinks:nativestrict PYTHONUTF8=1
+  ln() {
+    local src="${*: -2:1}" dst="${*: -1}"
+    case "$src" in /usr/bin/*|/bin/*|/mingw64/*|*.exe|*/python3|*/node|*/jq|*/npm) ;; *) command ln "$@"; return ;; esac
+    [ -d "$dst" ] && dst="$dst/${src##*/}"
+    rm -f "$dst"; printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$src" > "$dst"; chmod +x "$dst"
+  }
+  WIN_TEST_BIN="$(DIR=/tmp; eval "$(sed -n '/^win_starters() {/,/^case "[$]{OSTYPE/p' "$HERE/app-store-compliance-guard.sh" | sed '$d')"; win_starters; printf '%s' "$WIN_BIN")"
+  guard_python() {
+    ASC_W_BIN="$(cd "$WIN_TEST_BIN" && pwd -W)" ASC_W_TMP="$(cd /tmp && pwd -W)" ASC_W_ROOT="$(cd / && pwd -W | sed 's,/$,,')" PATH="$WIN_TEST_BIN:$PATH" python3 "$@"
+  } ;;
+esac
 # A privacy manifest is a plist. The validator rejects anything it cannot parse, so fixtures carry a real one.
 PLIST_EMPTY='<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>'
 
@@ -743,7 +759,7 @@ fl_case() {  # name expected-verdict file content [file content ...]
   local name="$1" want="$2" D got; shift 2; D="$(mktemp -d)"; mkdir -p "$D/App"
   while [ "$#" -ge 2 ]; do mkdir -p "$(dirname "$D/$1")"; printf '%b' "$2" > "$D/$1"; shift 2; done
   find "$D" -type f > "$D.list"
-  got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1 | sed "s|$D/||" | tr '\t' ' ')"
+  got="$(guard_python -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1 | sed "s|$D/||" | tr '\t' ' ')"
   [ "$got" = "$want" ] && ok "$name" || bad "$name (got: $got)"
   rm -rf "$D" "$D.list"
 }
@@ -1124,7 +1140,7 @@ open(d + "/App/B.swift", "w").write("let deleteButton = Button(" + chr(34) + "De
 ' "$D"
 find "$D" -type f > "$D.list"
 t0="$(python3 -c 'import time; print(time.time())')"
-got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+got="$(guard_python -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
 t1="$(python3 -c 'import time; print(time.time())')"
 [ "$got" = CLEAN ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 4 else 1)" && ok "rs-18 a file of 6000 declarations is followed in under 4 seconds" || bad "rs-18 a file of 6000 declarations is followed in under 4 seconds (got: $got)"
 rm -rf "$D" "$D.list"
@@ -1193,7 +1209,7 @@ open(d + "/App/account.ts", "w").write("export function deleteAccount() { api.de
 open(d + "/App/App.tsx", "w").write("export default function App() {\n" + "if (__DEV__)\n" * 1000 + "deleteAccount();\nreturn null;\n}\n")
 ' "$D"
 find "$D" -type f > "$D.list"
-got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+got="$(guard_python -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
 [ "$got" = UNSURE ] && ok "rs-29 a thousand nested dev conditions give a verdict, not a crash" || bad "rs-29 a thousand nested dev conditions give a verdict, not a crash (got: $got)"
 rm -rf "$D" "$D.list"
 fl_case "rs-30 a user id set only under #if DEBUG is not the Release id" "UNSURE" \
@@ -1604,7 +1620,7 @@ for i in range(20):
 ' "$D"
 find "$D" -type f > "$D.list"
 t0="$(now)"
-got="$(python3 -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
+got="$(guard_python -c "$(sed -n "/<<'DELPY'/,/^DELPY/p" "$HERE/app-store-compliance-guard.sh" | sed '1d;$d')" "$D.list" 2>&1 | head -1)"
 t1="$(now)"
 [ "$got" = UNSURE ] && python3 -c "import sys; sys.exit(0 if ($t1 - $t0) < 3 else 1)" && ok "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds" || bad "rr-18 a 20 view dead cluster of degree 7 is unsure in under 3 seconds (got: $got)"
 rm -rf "$D" "$D.list"
