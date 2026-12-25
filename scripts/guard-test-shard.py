@@ -13,7 +13,9 @@ from pathlib import Path
 
 SUITE = Path(__file__).resolve().parent.parent / "agent-os/hooks/app-store-compliance-guard-test.sh"
 FUNC = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\(\) *[{(]")
-ASSIGN = re.compile(r"^(?:export )?([A-Za-z_][A-Za-z0-9_]*)=")
+ASSIGN = re.compile(r"^(?:export )?[A-Za-z_][A-Za-z0-9_]*=")
+# A setting that builds an app or runs the guard belongs to one group of checks and is not shared.
+WORK = re.compile(r"\$\((?:mk_|run|bash|env|cd|printf|PATH=)|GUARD\"|^(?:OUT|RC|D)=|[$][{]?D\b|[$]!|\b(?:rm|mv|kill)\b|ok \"")
 
 
 def parses(lines):
@@ -59,7 +61,6 @@ def main():
     pieces = statements(SUITE.read_text(encoding="utf-8").splitlines(keepends=True))
     end = next(i for i, p in enumerate(pieces) if p[0].startswith('echo "app-store-compliance-guard-test:'))
     start = next(i for i, p in enumerate(pieces) if any('ok "' in x for x in p) and not FUNC.match(p[0]))
-    names = [m[1] for p in pieces if (m := ASSIGN.match(p[0]))]
     case = re.compile(r"\s*\w+_case ")
     weight = [0 if FUNC.match(p[0]) else sum(x.count('ok "') + bool(case.match(x)) for x in p) for p in pieces]
     # A part may only begin at a comment, where the suite starts a new group of checks.
@@ -75,10 +76,11 @@ def main():
     for k in range(1, n + 1):
         out = []
         for i, piece in enumerate(pieces):
-            m = ASSIGN.match(piece[0])
-            shared = FUNC.match(piece[0]) or (m and names.count(m[1]) == 1)
-            if i < start or i >= end or owner[i] == k or shared:
+            shared = FUNC.match(piece[0]) or (ASSIGN.match(piece[0]) and not WORK.search("".join(piece)))
+            if i < start or i >= end or owner[i] == k:
                 out += piece
+            elif shared:  # it may name a folder that only another part makes
+                out += ["set +u\n", *piece, "set -u\n"]
         if not parses(out):
             sys.exit(f"part {k} does not parse")
         (folder / f"guard-test-part-{k}.sh").write_bytes("".join(out).encode("utf-8"))
