@@ -14,10 +14,10 @@ log_err() { if type hlog_error >/dev/null 2>&1; then hlog_error "app-store-compl
 
 CRIT=0; HIGH=0; MED=0; ANY_IOS=0; ANY_AND=0; ANY_NATIVE=0; ANY_RN=0; ANY_WEB=0; ANY_NEEDS_NATIVE=0; NATIVE_HINT=""; UNCHECKED=""; EXPO_READ=0
 FILELIST=""
-REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""; WIN_BIN=""
+REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
 ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
-cleanup() { [ -n "$WIN_BIN" ] && ascg_rmtree "$WIN_BIN"; if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -456,6 +456,7 @@ CMD_TARGET_ANDROID_ONLY=0
 # Each distinct segment below costs a few processes. Past this many the Apple checks simply stay on, so a very long
 # command cannot run into the hook timeout, which would let the submit through unchecked.
 SEG_MAX=300
+case "${OSTYPE:-}" in msys*|cygwin*) SEG_MAX=60 ;; esac   # a process start is far slower on Windows
 # An Android token must be the gradle task, the platform flag or the build verb itself, never a word inside another argument.
 W_END='([[:space:]]|$)'
 AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/])gradlew?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
@@ -545,131 +546,10 @@ fi
 [ -z "$DIR" ] && DIR="$PWD"
 [ -d "$DIR" ] || { log_err "project dir not found. $DIR"; cursor_reply 0; exit 0; }
 
-# ----- Windows only -----
-# Git Bash hands work to a Windows Python and a Windows Node. Windows caps a command line near 32000 characters, neither
-# program knows a /c/ or /tmp path, and Python prints CRLF in the system code page. Two small starters first on PATH run
-# each program from a file, with the paths and the output it gets on every other system.
-win_starters() {
-  local d py nd
-  DIR="$(cd "$DIR" 2>/dev/null && builtin pwd)" || return 0
-  py="$(type -P python3)"; nd="$(type -P node)"
-  [ -n "$py$nd" ] || return 0
-  d="$(umask 077; mktemp -d "${TMPDIR:-/tmp}/ascg.XXXXXXXX" 2>/dev/null)" || return 0
-  WIN_BIN="$d"
-  ASC_W_BIN="$(cd "$d" && builtin pwd -W)"; ASC_W_TMP="$(cd /tmp && builtin pwd -W)"; ASC_W_ROOT="$(cd / && builtin pwd -W)"
-  ASC_W_ROOT="${ASC_W_ROOT%/}"; ASC_W_TMP="${ASC_W_TMP%/}"
-  export ASC_W_BIN ASC_W_TMP ASC_W_ROOT
-  cat > "$d/head_py" <<'WINPY'
-def _asc_win():
-    import builtins, io, os, posixpath, re, subprocess, sys
-    for s in (sys.stdout, sys.stderr):
-        s.reconfigure(newline=chr(10))
-    env, back = os.environ, chr(92)
-    tmp, root = env["ASC_W_TMP"], env["ASC_W_ROOT"]
-    spots = [(tmp, "/tmp"), (os.path.realpath(tmp).replace(back, "/"), "/tmp"), (root, "")]
-    real_open, os_open, readlink, getcwd, run = open, os.open, os.readlink, os.getcwd, subprocess.run
-
-    def win(p):
-        if isinstance(p, bytes):
-            return os.fsencode(win(os.fsdecode(p)))
-        if not isinstance(p, str) or p[:1] != "/" or p[:2] == "//":
-            return p
-        if p == "/dev/null":
-            return "nul"
-        if p == "/tmp" or p[:5] == "/tmp/":
-            return tmp + p[4:]
-        if re.match("/[A-Za-z](/|$)", p):
-            return p[1] + ":" + (p[2:] or "/")
-        return root + p
-
-    def posix(p):
-        p = p.replace(back, "/")
-        p = p[4:] if p[:4] == "//?/" else p
-        for w, x in spots:
-            if (p + "/").lower().startswith(w.lower() + "/"):
-                return x + p[len(w):] or "/"
-        return "/" + p[0].lower() + p[2:] if re.match("[A-Za-z]:", p) else p
-
-    def first(fn):
-        return lambda *a, **k: fn(*((win(a[0]),) + a[1:] if a else a), **k)
-
-    def node(cmd, *a, **k):
-        if isinstance(cmd, list) and cmd[0] == "node":
-            cmd = [root + "/usr/bin/bash.exe", env["ASC_W_BIN"] + "/node"] + cmd[1:]
-        return run(cmd, *a, **k)
-
-    for name in ("stat", "lstat", "listdir", "scandir", "access"):
-        setattr(os, name, first(getattr(os, name)))
-    os.open = lambda p, flags, *a, **k: os_open(win(p), flags | os.O_BINARY, *a, **k)
-    os.readlink = lambda p: posix(readlink(win(p)))
-    os.getcwd = lambda: posix(getcwd())
-    builtins.open = io.open = first(real_open)
-    subprocess.run = node
-    os.sep, os.path = "/", posixpath
-    sys.modules["os.path"] = posixpath
-    for key in env:
-        if key.startswith(("RC_", "DL_", "ASC_DEL")) and re.match("[A-Za-z]:/", env[key]):
-            env[key] = posix(env[key])
-
-
-_asc_win()
-del _asc_win
-WINPY
-  cat > "$d/head_js" <<'WINJS'
-process.argv.splice(1, 1);
-(function (require) {
-WINJS
-  cat > "$d/tail_js" <<'WINJS'
-
-})((() => {
-  const real = require, fs = real("fs"), path = real("path"), env = process.env;
-  const tmp = env.ASC_W_TMP, root = env.ASC_W_ROOT, long = fs.realpathSync.native(tmp).split(path.sep).join("/");
-  const win = (p) => typeof p !== "string" || p[0] !== "/" || p[1] === "/" ? p : p === "/tmp" || p.startsWith("/tmp/") ? tmp + p.slice(4)
-    : /^[/][A-Za-z]([/]|$)/.test(p) ? p[1] + ":" + (p.slice(2) || "/") : root + p;
-  const posix = (p) => {
-    p = p.split(path.sep).join("/");
-    for (const [w, x] of [[tmp, "/tmp"], [long, "/tmp"], [root, ""]]) if ((p + "/").toLowerCase().startsWith(w.toLowerCase() + "/")) return x + p.slice(w.length) || "/";
-    return /^[A-Za-z]:/.test(p) ? "/" + p[0].toLowerCase() + p.slice(2) : p;
-  };
-  const files = Object.assign({}, fs);
-  for (const k of ["readFileSync", "statSync", "lstatSync", "existsSync", "readdirSync"]) files[k] = (p, ...a) => fs[k](win(p), ...a);
-  files.realpathSync = (p) => posix(fs.realpathSync(win(p)));
-  const load = (n) => n === "fs" ? files : n === "path" ? path.posix : real(win(n));
-  load.resolve = (n, o) => posix(real.resolve(win(n), o && o.paths ? { paths: o.paths.map(win) } : o));
-  return load;
-})());
-WINJS
-  if [ -n "$py" ]; then
-    { printf '#!%s\nreal=%q\n' "$BASH" "$py"; cat <<'WINSH'
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*'
-opt=(-X utf8); [ "${1:-}" = -I ] && { opt+=(-I); shift; }
-case "${1:-}" in
-  -c) code="$2"; shift 2 ;;
-  -) code="$(cat)"; shift ;;
-  *) unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL MSYS2_ENV_CONV_EXCL
-     set -o pipefail; "$real" "${opt[@]}" "$@" | tr -d '\r'; exit ;;
+# Windows only. A C: path becomes the /c/ spelling that every check compares, and a trailing slash stays.
+case "${OSTYPE:-}" in msys*|cygwin*)
+  _d="$(cd "$DIR" 2>/dev/null && builtin pwd)" && case "$DIR" in */) DIR="${_d%/}/" ;; *) DIR="$_d" ;; esac ;;
 esac
-[ "$code" = pass ] && exec "$real" -c pass
-f="p$$.$RANDOM"
-{ cat "${0%/*}/head_py"; printf '%s\n' "$code"; } > "${0%/*}/$f" || exit 1
-exec "$real" "${opt[@]}" "$ASC_W_BIN/$f" "$@"
-WINSH
-    } > "$d/python3"
-  fi
-  if [ -n "$nd" ]; then
-    { printf '#!%s\nreal=%q\n' "$BASH" "$nd"; cat <<'WINSH'
-[ "${1:-}" = -e ] || exec "$real" "$@"
-export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*'
-f="n$$.$RANDOM.cjs"
-{ cat "${0%/*}/head_js"; printf '%s\n' "$2"; cat "${0%/*}/tail_js"; } > "${0%/*}/$f" || exit 1
-shift 2; exec "$real" "$ASC_W_BIN/$f" "$@"
-WINSH
-    } > "$d/node"
-  fi
-  chmod 700 "$d"/python3 "$d"/node 2>/dev/null
-  PATH="$d:$PATH"; hash -r
-}
-case "${OSTYPE:-}" in msys*|cygwin*) win_starters ;; esac
 
 [ -L "${DIR%/}" ] && DIR="$(cd "$DIR" 2>/dev/null && pwd -P)"   # find never descends a symlinked start point (issue #612)
 
@@ -2246,6 +2126,7 @@ ${ALL_APP_ROOTS:-}"
   if [ -z "$p" ] && command -v npm >/dev/null 2>&1; then
     # npm turns on Node's compile cache, which would leave node-compile-cache in $TMPDIR after the scan.
     g="$(cd / && NODE_DISABLE_COMPILE_CACHE=1 npm root -g --logs-max=0 2>/dev/null)"
+    case "$g" in [A-Za-z]:*) g="$(cygpath -u "$g" 2>/dev/null)" ;; esac   # npm on Windows prints a C: path
     [ -n "$g" ] && [ -d "$g/@babel/parser" ] && p="$(cd / && node -e "$JS_PARSER_JS" trusted "$g/@babel/parser" "$r" "$d" 2>/dev/null)"
   fi
   printf '%s' "$p"
@@ -2932,6 +2813,137 @@ if [ -z "$FILELIST" ] || ! : > "$FILELIST" 2>/dev/null; then
   echo "$NOTE"; exit 1
 fi
 SCAN_ERROR=""
+
+# ----- Windows only -----
+# Git Bash hands work to a Windows Python and a Windows Node. Windows caps a command line near 32000 characters, neither
+# program knows a /c/ or /tmp path, and Python prints CRLF in the system code page. Two small starters first on PATH run
+# each program from a file, with the paths and the output it gets on every other system.
+win_starters() {
+  local d py nd
+  py="$(type -P python3)"; nd="$(type -P node)"
+  [ -n "$py$nd" ] || return 0
+  [ -n "$ASCG_DIR" ] && d="$ASCG_DIR/bin" && mkdir "$d" 2>/dev/null || return 0
+  ASC_W_BIN="$(cd "$d" && builtin pwd -W)"; ASC_W_TMP="$(cd /tmp && builtin pwd -W)"; ASC_W_ROOT="$(cd / && builtin pwd -W)"
+  ASC_W_ROOT="${ASC_W_ROOT%/}"; ASC_W_TMP="${ASC_W_TMP%/}"
+  export ASC_W_BIN ASC_W_TMP ASC_W_ROOT
+  cat > "$d/head_py" <<'WINPY'
+def _asc_win():
+    import builtins, io, os, posixpath, re, subprocess, sys
+    for s in (sys.stdout, sys.stderr):
+        s.reconfigure(newline=chr(10))
+    env, back = os.environ, chr(92)
+    tmp, root = env["ASC_W_TMP"], env["ASC_W_ROOT"]
+    spots = [(tmp, "/tmp"), (os.path.realpath(tmp).replace(back, "/"), "/tmp"), (root, "")]
+    real_open, os_open, readlink, getcwd, run = open, os.open, os.readlink, os.getcwd, subprocess.run
+
+    def win(p):
+        if isinstance(p, bytes):
+            return os.fsencode(win(os.fsdecode(p)))
+        if not isinstance(p, str) or p[:1] != "/" or p[:2] == "//":
+            return p
+        if p == "/dev/null":
+            return "nul"
+        if p == "/tmp" or p[:5] == "/tmp/":
+            return tmp + p[4:]
+        if re.match("/[A-Za-z](/|$)", p):
+            return p[1] + ":" + (p[2:] or "/")
+        return root + p
+
+    def posix(p):
+        p = p.replace(back, "/")
+        p = p[4:] if p[:4] == "//?/" else p
+        for w, x in spots:
+            if (p + "/").lower().startswith(w.lower() + "/"):
+                return x + p[len(w):] or "/"
+        return "/" + p[0].lower() + p[2:] if re.match("[A-Za-z]:", p) else p
+
+    def first(fn):
+        return lambda *a, **k: fn(*((win(a[0]),) + a[1:] if a else a), **k)
+
+    def node(cmd, *a, **k):
+        if isinstance(cmd, list) and cmd[0] == "node":
+            cmd = [root + "/usr/bin/bash.exe", env["ASC_W_BIN"] + "/node"] + cmd[1:]
+        return run(cmd, *a, **k)
+
+    for name in ("stat", "lstat", "listdir", "scandir", "access"):
+        setattr(os, name, first(getattr(os, name)))
+    os.open = lambda p, flags, *a, **k: os_open(win(p), flags | os.O_BINARY, *a, **k)
+    os.readlink = lambda p: posix(readlink(win(p)))
+    if env.get("ASC_W_FD3"):
+        fd = os_open(env["ASC_W_FD3"], os.O_RDONLY | os.O_BINARY)
+        if fd != 3:
+            os.dup2(fd, 3)
+            os.close(fd)
+    os.getcwd = lambda: posix(getcwd())
+    builtins.open = io.open = first(real_open)
+    subprocess.run = node
+    os.sep, os.path = "/", posixpath
+    sys.modules["os.path"] = posixpath
+    for key in env:
+        if key.startswith(("RC_", "DL_", "ASC_DEL")) and re.match("[A-Za-z]:/", env[key]):
+            env[key] = posix(env[key])
+
+
+_asc_win()
+del _asc_win
+WINPY
+  cat > "$d/head_js" <<'WINJS'
+process.argv.splice(1, 1);
+(function (require) {
+WINJS
+  cat > "$d/tail_js" <<'WINJS'
+
+})((() => {
+  const real = require, fs = real("fs"), path = real("path"), env = process.env;
+  const tmp = env.ASC_W_TMP, root = env.ASC_W_ROOT, long = fs.realpathSync.native(tmp).split(path.sep).join("/");
+  const win = (p) => typeof p !== "string" || p[0] !== "/" || p[1] === "/" ? p : p === "/tmp" || p.startsWith("/tmp/") ? tmp + p.slice(4)
+    : /^[/][A-Za-z]([/]|$)/.test(p) ? p[1] + ":" + (p.slice(2) || "/") : root + p;
+  const posix = (p) => {
+    p = p.split(path.sep).join("/");
+    for (const [w, x] of [[tmp, "/tmp"], [long, "/tmp"], [root, ""]]) if ((p + "/").toLowerCase().startsWith(w.toLowerCase() + "/")) return x + p.slice(w.length) || "/";
+    return /^[A-Za-z]:/.test(p) ? "/" + p[0].toLowerCase() + p.slice(2) : p;
+  };
+  const files = Object.assign({}, fs);
+  for (const k of ["readFileSync", "statSync", "lstatSync", "existsSync", "readdirSync"]) files[k] = (p, ...a) => fs[k](win(p), ...a);
+  files.realpathSync = (p) => posix(fs.realpathSync(win(p)));
+  const load = (n) => n === "fs" ? files : n === "path" ? path.posix : real(win(n));
+  load.resolve = (n, o) => posix(real.resolve(win(n), o && o.paths ? { paths: o.paths.map(win) } : o));
+  return load;
+})());
+WINJS
+  if [ -n "$py" ]; then
+    { printf '#!%s\nreal=%q\n' "$BASH" "$py"; cat <<'WINSH'
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*'
+opt=(-X utf8); [ "${1:-}" = -I ] && { opt+=(-I); shift; }
+case "${1:-}" in
+  -c) code="$2"; shift 2 ;;
+  -) code="$(cat)"; shift ;;
+  *) unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL MSYS2_ENV_CONV_EXCL
+     set -o pipefail; "$real" "${opt[@]}" "$@" | tr -d '\r'; exit ;;
+esac
+[ "$code" = pass ] && exec "$real" -c pass
+f="p$$.$RANDOM"
+{ cat "${0%/*}/head_py"; printf '%s\n' "$code"; } > "${0%/*}/$f" || exit 1
+# A Windows program is handed only channels 0 to 2, so the file list on channel 3 goes through a file.
+[ -n "${RC_STRICT:-}" ] && { cat <&3 > "${0%/*}/$f.3"; } 2>/dev/null && export ASC_W_FD3="$ASC_W_BIN/$f.3"
+exec "$real" "${opt[@]}" "$ASC_W_BIN/$f" "$@"
+WINSH
+    } > "$d/python3"
+  fi
+  if [ -n "$nd" ]; then
+    { printf '#!%s\nreal=%q\n' "$BASH" "$nd"; cat <<'WINSH'
+[ "${1:-}" = -e ] || exec "$real" "$@"
+export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' MSYS2_ENV_CONV_EXCL='*'
+f="n$$.$RANDOM.cjs"
+{ cat "${0%/*}/head_js"; printf '%s\n' "$2"; cat "${0%/*}/tail_js"; } > "${0%/*}/$f" || exit 1
+shift 2; exec "$real" "$ASC_W_BIN/$f" "$@"
+WINSH
+    } > "$d/node"
+  fi
+  chmod 700 "$d"/python3 "$d"/node 2>/dev/null
+  PATH="$d:$PATH"; hash -r
+}
+case "${OSTYPE:-}" in msys*|cygwin*) win_starters ;; esac
 
 # Terms of Use evidence for an auto-renewable subscription (Schedule 2 section 3.8(b)).
 # Files are read whole, so a literal or JSX text that spans lines counts. Comments never count.

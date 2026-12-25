@@ -13,15 +13,18 @@ bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 # Windows only. real symbolic links, UTF-8 in the suite's own Python, and a small script in place of a linked program,
 # because a Windows program does not start from a folder that lacks its DLL files.
 guard_python() { python3 "$@"; }  # runs a program taken out of the guard
+ON_WIN=""; PRIVATE_MODE=drwx------; NPM_LIB=lib/; READ_MAX=60
 case "${OSTYPE:-}" in msys*|cygwin*)
   export MSYS=winsymlinks:nativestrict PYTHONUTF8=1
+  # Git Bash shows every folder as 755 whatever chmod is asked for, and npm has no lib folder there.
+  ON_WIN=1; PRIVATE_MODE=drwxr-xr-x; NPM_LIB=""; READ_MAX=110
   ln() {
     local src="${*: -2:1}" dst="${*: -1}"
     case "$src" in /usr/bin/*|/bin/*|/mingw64/*|*.exe|*/python3|*/node|*/jq|*/npm) ;; *) command ln "$@"; return ;; esac
     [ -d "$dst" ] && dst="$dst/${src##*/}"
     rm -f "$dst"; printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$src" > "$dst"; chmod +x "$dst"
   }
-  WIN_TEST_BIN="$(DIR=/tmp; eval "$(sed -n '/^win_starters() {/,/^case "[$]{OSTYPE/p' "$HERE/app-store-compliance-guard.sh" | sed '$d')"; win_starters; printf '%s' "$WIN_BIN")"
+  WIN_TEST_BIN="$(ASCG_DIR="$(mktemp -d)"; eval "$(sed -n '/^win_starters() {/,/^case "[$]{OSTYPE/p' "$HERE/app-store-compliance-guard.sh" | sed '$d')"; win_starters; printf '%s' "$ASCG_DIR/bin")"
   guard_python() {
     ASC_W_BIN="$(cd "$WIN_TEST_BIN" && pwd -W)" ASC_W_TMP="$(cd /tmp && pwd -W)" ASC_W_ROOT="$(cd / && pwd -W | sed 's,/$,,')" PATH="$WIN_TEST_BIN:$PATH" python3 "$@"
   } ;;
@@ -4385,7 +4388,7 @@ rm -f "$D/real.txt"; wv_file "a dangling link" "is a symbolic link"
 rm -f "$D/compliance-waivers.txt"; mkdir "$D/compliance-waivers.txt"; wv_file "a folder" "is not a regular file"
 rmdir "$D/compliance-waivers.txt"; mkfifo "$D/compliance-waivers.txt"; wv_file "a pipe" "is not a regular file"
 rm -f "$D/compliance-waivers.txt"; wv_line "$WV_ID" App/Net.swift > "$D/compliance-waivers.txt"
-if [ "$(id -u)" -ne 0 ]; then chmod 000 "$D/compliance-waivers.txt"; wv_file "an unreadable file" "cannot be read"; chmod 644 "$D/compliance-waivers.txt"; fi
+if [ "$(id -u)" -ne 0 ] && [ -z "$ON_WIN" ]; then chmod 000 "$D/compliance-waivers.txt"; wv_file "an unreadable file" "cannot be read"; chmod 644 "$D/compliance-waivers.txt"; fi
 # What the report prints for a waived file, and for a line that did nothing.
 { printf 'let a = 1\n'; awk 'BEGIN { for (i = 0; i < 23; i++) print "let u = \"https://staging.acme.io\"" }'; } > "$D/App/Net.swift"; wv_scan env
 grep -qE '^      lines\. 2, 3, 4, .*, 21 and 3 more$' <<<"$OUT" && ok "2503-57 the report lists the first 20 lines a waiver covers and counts the rest" || bad "2503-57 the report lists the first 20 lines a waiver covers and counts the rest"
@@ -4966,7 +4969,7 @@ OUT="$(PATH="$BIN2471" ASCG_TMP="$TD" ASCG_SYSTMP="" FNF="$FNF2471" VD="$VD" "$B
   RANDOM=11; for i in 1 2 3 4 5; do /bin/ln -s "$VD" "$ASCG_TMP/ascg.$RANDOM$RANDOM.$$.d"; done
   RANDOM=11; ascg_mkdir >/dev/null; echo "$ASCG_DIR"' 2>/dev/null)"
 P2471P="$OUT"; M2471="$(ls -ld "$P2471P" 2>/dev/null | cut -c1-10)"
-[ "$(ls -A "$VD")" = marker ] && [ "$(cat "$VD/marker")" = precious ] && [ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && [ "$M2471" = drwx------ ] && ok "2471-9 planted links at the fallback names are never opened and the new folder is private" || bad "2471-9 planted links at the fallback names are never opened and the new folder is private (out=$OUT mode=$M2471 victim=$(ls -A "$VD" | tr '\n' ' '))"
+[ "$(ls -A "$VD")" = marker ] && [ "$(cat "$VD/marker")" = precious ] && [ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && [ "$M2471" = "$PRIVATE_MODE" ] && ok "2471-9 planted links at the fallback names are never opened and the new folder is private" || bad "2471-9 planted links at the fallback names are never opened and the new folder is private (out=$OUT mode=$M2471 victim=$(ls -A "$VD" | tr '\n' ' '))"
 [ -n "$OUT" ] && [ -d "$P2471P" ] && [ ! -L "$P2471P" ] && rm -rf "$P2471P"
 # A planted link to a FIFO would block a plain open. The fallback never opens it.
 FF2471="$(mktemp -d)"; mkfifo "$FF2471/ff"
@@ -5013,7 +5016,7 @@ D="$(mk_ios_bad)"; TD="$(mktemp -d)"; TD="$(cd "$TD" && pwd -P)"; SN="$(mktemp -
 ERR="$(printf '%s' "$J2471" | TMPDIR="$TD" CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 : > "$SN/stop"; wait "$W2471" 2>/dev/null
 NTOP="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '{print $3}' | sort -u | grep -c '')"
-NBAD="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk '$2 != "drwx------"' | grep -c '')"
+NBAD="$(grep '^TOP ' "$SN/snap" 2>/dev/null | awk -v m="$PRIVATE_MODE" '$2 != m' | grep -c '')"
 [ "$RC" -eq 2 ] && [ "$NTOP" -eq 1 ] && [ "$NBAD" -eq 0 ] && grep -qx 'IN list' "$SN/snap" && grep -qx 'IN list.ship' "$SN/snap" && [ -z "$(ls -A "$TD")" ] && ok "2471-12 every buffer sits in one mode 700 folder that is gone after exit" || bad "2471-12 every buffer sits in one mode 700 folder that is gone after exit (rc=$RC top=$NTOP notprivate=$NBAD left=$(ls -A "$TD" | tr '\n' ' '))"
 rm -rf "$D" "$TD" "$SN"
 # A TMPDIR path of about 1008 bytes. macOS has no room for the buffers there and moves on, Linux uses it. Either way the hook blocks and nothing is left.
@@ -5325,7 +5328,8 @@ agy_case "cx11c-11 an enforced readiness file denies on exit 0" deny "{$RUNC,\"c
 # The trap is set just before the guard opens fd 3, so the first find that sees fd 3 holds the scan for the signal.
 SLOWB="$(mktemp -d)"; RFIND="$(command -v find)"
 printf '#!/bin/bash\nif [ ! -e "%s/started" ] && { : >&3; } 2>/dev/null; then touch "%s/started"; sleep 2; fi\nexec "%s" "$@"\n' "$SLOWB" "$SLOWB" "$RFIND" > "$SLOWB/find"; chmod +x "$SLOWB/find"
-for sig in TERM INT; do
+SIGS="TERM INT"; [ -z "$ON_WIN" ] || { SIGS=""; printf 'SKIP  cx11c-12 a Windows program cannot send TERM or INT\n'; }
+for sig in $SIGS; do
   for shape in antigravity claude; do
     rm -f "$SLOWB/started"
     if [ "$shape" = antigravity ]; then printf '{%s,"cwd":"%s"}' "$RUNC" "$D" > "$SLOWB/in"; else cx_payload bash "$FL deliver" "$D" > "$SLOWB/in"; fi
@@ -5421,7 +5425,8 @@ find() {
   command find "$@"
 }
 ENVF
-for shape in cursor antigravity; do
+SHAPES="cursor antigravity"; [ -z "$ON_WIN" ] || { SHAPES=""; printf 'SKIP  cx11f a Windows program cannot start a process group\n'; }
+for shape in $SHAPES; do
   rm -f "$SLOWB/child"; cx_payload "$shape" "$FL deliver" "$D" > "$SLOWB/in"
   SLOWB="$SLOWB" python3 - "$GUARD" "$SLOWB" <<'PY' > "$SLOWB/res" 2>&1
 import json, os, subprocess, sys
@@ -8719,8 +8724,10 @@ cap_strict 'const m = await import(\047./iap\047);\012wrap(m);\012' src/lazy.js
 gs_check "subt-420 a dynamic import of a strict barrel passed on whole is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
 # A data file, since the source scan already keeps the finding for an unreadable source file.
 cap_strict 'data\012' src/locked.dat
+if [ -z "$ON_WIN" ]; then  # chmod takes no read right away on Windows
 chmod 000 "$D/src/locked.dat"
 gs_check "subt-421 an unreadable data file beside a strict barrel is flagged" "$D" 'APPLE-3.1.2-SUBSCRIPTION-TERMS-LINKS' 1
+fi
 # The paywall file list is filtered by one grep pass. A name with spaces still reaches the barrel check.
 D="$(subt_cap "export const policy2 = 1;")"
 mkdir -p "$D/src/my mods"
@@ -9073,24 +9080,26 @@ if [ -n "$TO" ]; then OUT="$("$TO" 45 bash "$GUARD" "$D" 2>&1)"; RC=$?; else rr_
 rr_has 'MANUAL-DEMO-ACCOUNT-FAILED' && [ "$RC" -eq 2 ] && [ $((SECONDS - T0)) -lt 45 ] && ok "rd-38 200000 repeated keys still block quickly" || bad "rd-38 200000 repeated keys still block quickly (rc=$RC, $((SECONDS - T0))s)"
 rm -f "$D/.app-review-readiness.json"
 printf '{"checked_on":"%s","checks":{"demo_account":"fail"}}' "$TODAY" > "$D/.app-review-readiness.json"
+if [ -z "$ON_WIN" ]; then  # a Windows program has no FIFO files
 PYSHIM="$(mktemp -d)"; REAL_PY="$(command -v python3)"
 printf '#!/bin/sh\nif [ "$1" = "-" ] && [ "${2:-}" = "%s" ]; then mv "$2" "$2.saved"; mkfifo "$2"; fi\nexec "%s" "$@"\n' "$D/.app-review-readiness.json" "$REAL_PY" > "$PYSHIM/python3"; chmod +x "$PYSHIM/python3"
 TO="$(command -v timeout || command -v gtimeout || true)"
 if [ -n "$TO" ]; then OUT="$(PATH="$PYSHIM:$PATH" "$TO" 30 bash "$GUARD" "$D" 2>&1)"; RC=$?; else OUT="$(PATH="$PYSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?; fi
 rr_has 'MANUAL-READINESS-UNREADABLE' && [ "$RC" -eq 2 ] && ok "rd-39 a readiness file swapped for a FIFO before the read blocks, never hangs" || bad "rd-39 a readiness file swapped for a FIFO before the read blocks, never hangs (rc=$RC)"
 rm -rf "$PYSHIM" "$D/.app-review-readiness.json" "$D/.app-review-readiness.json.saved"
+fi
 python3 -c 'import sys; open(sys.argv[1], "wb").write(b"{\"checks\":{\"demo_account\":\"fail\"},\"pad\":\"" + b"x" * (9 * 1024 * 1024) + b"\"}")' "$D/.app-review-readiness.json"
 rr_run "$D"
 rr_has 'larger than 8 MiB' && [ "$RC" -eq 2 ] && ok "rd-40 a readiness file over 8 MiB blocks without being parsed" || bad "rd-40 a readiness file over 8 MiB blocks without being parsed (rc=$RC)"
 printf '{"checked_on":"%s","checks":{"demo_account":"fail"}}' "$TODAY" > "$D/.app-review-readiness.json"
-STALL="$(mktemp -d)"
+STALL="$(mktemp -d)"; [ -z "$ON_WIN" ] || STALL="$(cygpath -m "$STALL")"
 printf 'import os, time\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(60)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$STALL/sitecustomize.py"
 TO="$(command -v timeout || command -v gtimeout || true)"; T0=$SECONDS
 if [ -n "$TO" ]; then OUT="$(PYTHONPATH="$STALL" "$TO" 40 bash "$GUARD" "$D" 2>&1)"; RC=$?; else OUT="$(PYTHONPATH="$STALL" bash "$GUARD" "$D" 2>&1)"; RC=$?; fi
 rr_has 'could not be read within 10 seconds' && [ "$RC" -eq 2 ] && [ $((SECONDS - T0)) -lt 40 ] && ok "rd-41 a stalled read ends in a block within its deadline" || bad "rd-41 a stalled read ends in a block within its deadline (rc=$RC, $((SECONDS - T0))s)"
 rm -rf "$STALL" "$D/.app-review-readiness.json"
 printf '{"checked_on":"%s","checks":{"demo_account":"fail"}}' "$TODAY" > "$D/.app-review-readiness.json"
-STALL="$(mktemp -d)"
+STALL="$(mktemp -d)"; [ -z "$ON_WIN" ] || STALL="$(cygpath -m "$STALL")"
 printf 'import os, signal, time\ndel signal.SIGALRM\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(60)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$STALL/sitecustomize.py"
 TO="$(command -v timeout || command -v gtimeout || true)"; T0=$SECONDS
 if [ -n "$TO" ]; then OUT="$(PYTHONPATH="$STALL" "$TO" 40 bash "$GUARD" "$D" 2>&1)"; RC=$?; else OUT="$(PYTHONPATH="$STALL" bash "$GUARD" "$D" 2>&1)"; RC=$?; fi
@@ -9618,8 +9627,8 @@ module.exports = p;"
     rm -rf "$d"
   }
   # #2423 review. A backslash in a file name, and the dev-only configs, stories and test setup files.
-  js_case "js-55 a double-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' 'export const a = "http://localhost:3000";'
-  js_case "js-56 a single-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' "export const a = 'http://localhost:3000';"
+  [ -n "$ON_WIN" ] || js_case "js-55 a double-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' 'export const a = "http://localhost:3000";'
+  [ -n "$ON_WIN" ] || js_case "js-56 a single-quoted host in a file whose name has a backslash fires" 'src/a\\b.js:1' 'a\b.js' "export const a = 'http://localhost:3000';"
   js_at "js-57 a double-quoted host in next.config.js env fires, as on main" next.config.js:1 next.config.js "module.exports = { env: { API: \"http://localhost:3000\" } };"
   js_at "js-58 a double-quoted host in next.config.js still fires, as on main" next.config.js:1 next.config.js 'module.exports = { env: { API: "http://localhost:3000" } };'
   js_at "js-59 a single-quoted host in vue.config.js stays silent" 0 vue.config.js "module.exports = { devServer: { proxy: 'http://localhost:8080' } };"
@@ -10029,7 +10038,7 @@ RegExp('http://localhost:3000');"
   js_case "js-123b a double-quoted Reactotron host fires, as on main" src/ReactotronConfig.js:1 ReactotronConfig.js 'Reactotron.configure({ host: "localhost" }).connect();'
   js_case "js-124 a double-quoted Reactotron localhost host fires, as on main" src/ReactotronConfig.js:1 ReactotronConfig.js 'Reactotron.configure({ host: "localhost" }).connect();'
   # The global parser lookup leaves no node-compile-cache behind (npm turns the cache on).
-  CC_PFX="$(mktemp -d)"; mkdir -p "$CC_PFX/lib/node_modules/@babel"; ln -s "$BABEL_PARSER_DIR" "$CC_PFX/lib/node_modules/@babel/parser"
+  CC_PFX="$(mktemp -d)"; mkdir -p "$CC_PFX/${NPM_LIB}node_modules/@babel"; ln -s "$BABEL_PARSER_DIR" "$CC_PFX/${NPM_LIB}node_modules/@babel/parser"
   CC_TMP="$(mktemp -d)"; D="$(mk_js api.ts "export const api = 'https://staging.acme.io';")"
   OUT="$(BABEL_PARSER_DIR="" TMPDIR="$CC_TMP" npm_config_prefix="$CC_PFX" bash "$GUARD" "$D" 2>&1)"
   sh_at 'src/api.ts:1' && [ ! -e "$CC_TMP/node-compile-cache" ] && ok "js-107 the global parser lookup leaves no node-compile-cache in TMPDIR" || bad "js-107 the global parser lookup leaves no node-compile-cache in TMPDIR"
@@ -10043,7 +10052,7 @@ RegExp('http://localhost:3000');"
   rm -rf "$D"
   # A file the parser returns no row for takes the double-quoted grep, never a hit with no line.
   FN="$(mktemp -d)"; REALNODE="$(command -v node)"
-  printf '#!/bin/bash\ncase "$2" in *firstHits*) "%s" "$@" | grep -v /drop.js; exit "${PIPESTATUS[0]}" ;; esac\nexec "%s" "$@"\n' "$REALNODE" "$REALNODE" > "$FN/node"; chmod +x "$FN/node"
+  printf '#!/bin/bash\ncode="$2"; [ -f "$1" ] && code="$(cat "$1")"\ncase "$code" in *firstHits*) "%s" "$@" | grep -v /drop.js; exit "${PIPESTATUS[0]}" ;; esac\nexec "%s" "$@"\n' "$REALNODE" "$REALNODE" > "$FN/node"; chmod +x "$FN/node"
   D="$(mk_js drop.js "export const a = 'http://localhost:3000';")"
   OUT="$(PATH="$FN:$PATH" bash "$GUARD" "$D" 2>&1)"; ! rr_has 'APPLE-2.1-STAGING-BACKEND' && R1=1 || R1=0
   printf 'export const a = "http://localhost:3000";\n' > "$D/src/drop.js"
@@ -13451,7 +13460,7 @@ T0=$SECONDS; gs_clear "rcf-110 20000 nested groups stay silent" "$D" "$RCT"
 rc_app; mkdir "$D/src/big"; i=0; while [ "$i" -lt 400 ]; do cp "$D/src/paywall.ts" "$D/src/big/f$i.ts"; i=$((i+1)); done
 awk 'BEGIN { for (i=0; i<700; i++) print "export const row" i " = { id: " i ", title: \"Paywall row\" };" }' > "$D/rows"; for i in $(seq 0 399); do sed 's/.\/iap/..\/iap/' "$D/src/big/f$i.ts" | cat - "$D/rows" > "$D/t"; mv "$D/t" "$D/src/big/f$i.ts"; done; rm "$D/rows"
 T0=$SECONDS; gs_clear "rcf-60 400 files that name the paywall stay silent" "$D" "$RCT"
-[ $((SECONDS-T0)) -lt 60 ] && ok "gs rcf-61 400 files are read in time" || bad "gs rcf-61 400 files are read in time ($((SECONDS-T0))s)"
+[ $((SECONDS-T0)) -lt "$READ_MAX" ] && ok "gs rcf-61 400 files are read in time" || bad "gs rcf-61 400 files are read in time ($((SECONDS-T0))s)"
 # ===== Silent passes and false alarms found in the December fork review =====
 gg_ios() {  # prints a small iOS app with a manifest and no purpose strings
   local d; d="$(mktemp -d)"; mkdir -p "$d/App" "$d/App.xcodeproj"; printf 'X=1;\n' > "$d/App.xcodeproj/project.pbxproj"
@@ -13465,6 +13474,7 @@ gg_t() {  # $1 name, $2 fires or silent, $3 finding ID. Scans $D
   local o r=silent; o="$(bash "$GUARD" "$D" 2>&1)"; grep -q -- "$3" <<<"$o" && r=fires
   grep -q '^Scan time' <<<"$o" && [ "$r" = "$2" ] && ok "gg $1" || bad "gg $1 (want $2, is $r)"
 }
+if [ -z "$ON_WIN" ]; then  # Git Bash has no file size limit to act out a full disk
 # A full disk is never CLEAR, and a critical that was found still blocks.
 D="$(gg_ios)"; printf 'let u = "http://localhost:3000"\n' > "$D/App/A.swift"
 OUT="$( (ulimit -f 0; trap '' XFSZ; bash "$GUARD" "$D") 2>&1)"; RC=$?
@@ -13473,6 +13483,7 @@ rm -rf "$D"
 D="$(gg_ios)"; i=0; while [ "$i" -lt 60 ]; do printf 'let a%s = "x"\n' "$i" > "$D/App/F$i.swift"; i=$((i+1)); done
 OUT="$( (ulimit -f 1; trap '' XFSZ; bash "$GUARD" "$D") 2>&1)"; RC=$?
 grep -q '^NOT CHECKED' <<<"$OUT" && ! grep -q '^CLEAR' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "gg a file list that was cut short is NOT CHECKED" || bad "gg a file list that was cut short is NOT CHECKED (rc=$RC)"
+fi
 rm -rf "$D"
 # Privacy manifest. A test bundle's own copy is not the app's.
 D="$(gg_ios)"; printf 'let x = UserDefaults.standard\n' > "$D/App/A.swift"; gg_t "the app's own privacy manifest counts" silent APPLE-PRIVACY-MANIFEST-MISSING
