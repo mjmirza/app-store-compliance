@@ -9100,20 +9100,20 @@ rr_has 'could not be read within 10 seconds' && [ "$RC" -eq 2 ] && [ $((SECONDS 
 rm -rf "$STALL" "$D/.app-review-readiness.json"
 printf '{"checked_on":"%s","checks":{"demo_account":"fail"}}' "$TODAY" > "$D/.app-review-readiness.json"
 STALL="$(mktemp -d)"; [ -z "$ON_WIN" ] || STALL="$(cygpath -m "$STALL")"
-printf 'import os, signal, time\ndel signal.SIGALRM\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(60)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$STALL/sitecustomize.py"
+printf 'import os, signal, time\nsignal.__dict__.pop("SIGALRM", None)\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(60)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$STALL/sitecustomize.py"
 TO="$(command -v timeout || command -v gtimeout || true)"; T0=$SECONDS
 if [ -n "$TO" ]; then OUT="$(PYTHONPATH="$STALL" "$TO" 40 bash "$GUARD" "$D" 2>&1)"; RC=$?; else OUT="$(PYTHONPATH="$STALL" bash "$GUARD" "$D" 2>&1)"; RC=$?; fi
 rr_has 'could not be read within 10 seconds' && [ "$RC" -eq 2 ] && [ $((SECONDS - T0)) -lt 40 ] && ok "rd-42 without SIGALRM a stalled read still blocks within its deadline" || bad "rd-42 without SIGALRM a stalled read still blocks within its deadline (rc=$RC, $((SECONDS - T0))s)"
 rm -rf "$STALL" "$D/.app-review-readiness.json"
 printf '{"checked_on":"%s","checks":{%s}}' "$TODAY" "$ALLPASS" > "$D/.app-review-readiness.json"
-SLOWEXIT="$(mktemp -d)"
-printf 'import atexit, signal, time\ndel signal.SIGALRM\natexit.register(time.sleep, 12)\n' > "$SLOWEXIT/sitecustomize.py"
+SLOWEXIT="$(mktemp -d)"; [ -z "$ON_WIN" ] || SLOWEXIT="$(cygpath -m "$SLOWEXIT")"
+printf 'import atexit, signal, time\nsignal.__dict__.pop("SIGALRM", None)\natexit.register(time.sleep, 12)\n' > "$SLOWEXIT/sitecustomize.py"
 OUT="$(PYTHONPATH="$SLOWEXIT" bash "$GUARD" "$D" 2>&1)"; RC=$?
 rr_has '7 of 7 attested' && ! rr_has 'within 10 seconds' && [ "$RC" -eq 0 ] && ok "rd-43 a slow exit after a clean read never reports a false timeout" || bad "rd-43 a slow exit after a clean read never reports a false timeout (rc=$RC)"
 rm -rf "$SLOWEXIT" "$D/.app-review-readiness.json"
 printf '{"checked_on":"%s","checks":{"demo_account":"fail"}}' "$TODAY" > "$D/.app-review-readiness.json"
-WD="$(mktemp -d)"
-printf 'import os, signal, time\ndel signal.SIGALRM\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(12)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$WD/sitecustomize.py"
+WD="$(mktemp -d)"; [ -z "$ON_WIN" ] || WD="$(cygpath -m "$WD")"
+printf 'import os, signal, time\nsignal.__dict__.pop("SIGALRM", None)\n_o = os.open\ndef _slow(p, *a, **k):\n    if str(p).endswith(".app-review-readiness.json"):\n        time.sleep(12)\n    return _o(p, *a, **k)\nos.open = _slow\n' > "$WD/sitecustomize.py"
 python3 -c 'import sys
 src = open(sys.argv[1], encoding="utf-8").read()
 start = src.index("<<'"'"'PYR'"'"'\n") + len("<<'"'"'PYR'"'"'\n")
