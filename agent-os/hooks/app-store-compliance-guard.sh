@@ -17,7 +17,7 @@ FILELIST=""
 REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
 ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
-cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" "$FILELIST.siwa" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -2820,9 +2820,14 @@ SCAN_ERROR=""
 # each program from a file, with the paths and the output it gets on every other system.
 win_starters() {
   local d py nd
+  builtin pwd -W >/dev/null 2>&1 || return 0   # Cygwin has no -W and brings its own Python
+  # Only a real Windows program needs a starter. Any other one already knows these paths.
   py="$(type -P python3)"; nd="$(type -P node)"
-  [ -n "$py$nd" ] || return 0
-  [ -n "$ASCG_DIR" ] && d="$ASCG_DIR/bin" && mkdir "$d" 2>/dev/null || return 0
+  [ -n "$py" ] && { "$py" -c 'import sys; sys.exit(sys.platform != "win32")' </dev/null >/dev/null 2>&1 || py=""; }
+  [ -n "$nd" ] && { "$nd" -e 'process.exit(process.platform === "win32" ? 0 : 1)' </dev/null >/dev/null 2>&1 || nd=""; }
+  [ -n "$py$nd" ] && [ -n "$ASCG_DIR" ] || return 0
+  d="$ASCG_DIR/bin"
+  mkdir "$d" 2>/dev/null || { SCAN_ERROR="the folder $d could not be made"; return 0; }
   ASC_W_BIN="$(cd "$d" && builtin pwd -W)"; ASC_W_TMP="$(cd /tmp && builtin pwd -W)"; ASC_W_ROOT="$(cd / && builtin pwd -W)"
   ASC_W_ROOT="${ASC_W_ROOT%/}"; ASC_W_TMP="${ASC_W_TMP%/}"
   export ASC_W_BIN ASC_W_TMP ASC_W_ROOT
@@ -2942,6 +2947,9 @@ WINSH
   fi
   chmod 700 "$d"/python3 "$d"/node 2>/dev/null
   PATH="$d:$PATH"; hash -r
+  # A starter that does not run would leave its checks silent, so the scan says it could not run.
+  [ -z "$py" ] || [ "$(python3 -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
+  [ -z "$nd" ] || [ "$(node -e 'process.stdout.write("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Node could not be started from $d"
 }
 case "${OSTYPE:-}" in msys*|cygwin*) win_starters ;; esac
 
@@ -6162,10 +6170,11 @@ for path in sys.argv[1:]:
     except OSError:
         continue
     if EXPO.search(code) or INVERTASE.search(code):
-        sys.exit(0)
-sys.exit(1)
+        print(1)
+        break
 SIWAPY
-  )" 2>/dev/null
+  )" > "$FILELIST.siwa" 2>/dev/null
+    [ -s "$FILELIST.siwa" ]   # test the output, not the exit code, since xargs may run several batches
   }
   # @react-native-google-signin exports GoogleSignin (lower-case i). Only a call found by the parser counts. A file it
   # cannot read, or a scan with no parser, adds no lower-case trigger and gives the main answer (#2378).

@@ -5278,6 +5278,21 @@ OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$EMPTY" | env -u CLAUD
 printf '%s' "$OUTJ" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d.get("decision")=="allow" else 1)' && [ "$RC" -eq 0 ] && grep -q 'NOT CHECKED' "$ERRF" && ok "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON" || bad "cx11b-3 a NOT CHECKED Antigravity submit still prints valid JSON (rc=$RC out=${OUTJ:0:60})"
 OUTJ="$( cd /tmp && cx_payload antigravity "$FL deliver" "$CLEAN" | env CLAUDE_PROJECT_DIR="$CLEAN" PATH="$CX_NOTOOLS" bash "$GUARD" 2>"$ERRF" )"; RC=$?
 [ "$OUTJ" = '{"decision":"allow"}' ] && [ "$RC" -eq 0 ] && ok "cx11b-4 the no-tools tier also answers Antigravity with JSON" || bad "cx11b-4 the no-tools tier also answers Antigravity with JSON (rc=$RC out=${OUTJ:0:60})"
+# Cygwin brings its own Python, so its checks run as they do on Linux.
+D="$(mktemp -d)"; mkdir -p "$D/app/src/main"; printf '<manifest/>' > "$D/app/src/main/AndroidManifest.xml"
+printf 'android { defaultConfig { targetSdkVersion(34) } }\n' > "$D/app/build.gradle.kts"
+OUT="$(OSTYPE=cygwin bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'GOOGLE-TARGET-API' <<<"$OUT" && ok "win-1 Cygwin still blocks a target API that only Python reads" || bad "win-1 Cygwin still blocks a target API that only Python reads (rc=$RC)"
+if [ -n "$ON_WIN" ]; then
+  # Stand-ins that look like Windows programs but run nothing else.
+  for tool in python3 node; do
+    DEAD="$(mktemp -d)"; printf '#!/bin/bash\ncase "$*" in *win32*) exit 0 ;; esac\nexit 1\n' > "$DEAD/$tool"; chmod +x "$DEAD/$tool"
+    OUT="$(PATH="$DEAD:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
+    grep -q 'NOT CHECKED' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-2 a $tool that cannot be started is NOT CHECKED, never CLEAR" || bad "win-2 a $tool that cannot be started is NOT CHECKED, never CLEAR (rc=$RC)"
+    rm -rf "$DEAD"
+  done
+fi
+rm -rf "$D"
 # CX11b2 jq on Windows ends its lines with CRLF. The guard still scans the folder in the payload, and never loops.
 if command -v jq >/dev/null 2>&1; then
   CRJQ="$(mktemp -d)"; ELSEWHERE="$(mktemp -d)"
@@ -6408,6 +6423,16 @@ D="$(mk_rn_social '' 'export const signIn = () => GoogleSignIn.signIn()')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
 rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-3 social login with no Sign in with Apple at all is still flagged" || bad "siwa-3 social login with no Sign in with Apple at all is still flagged"
 rm -rf "$D"
+# A long file list reaches the check in several batches, and one batch with no Apple call proves nothing.
+D="$(mk_rn_social ',"expo-apple-authentication":"7.2.0"' 'const c = await AppleAuthentication.signInAsync({ requestedScopes: [] })')"
+for i in 1 2 3; do printf 'export const v = %s\n' "$i" > "$D/src/z$i.ts"; done
+ONEBY="$(mktemp -d)"; printf '#!/bin/bash\n[ "$1" = -0 ] && shift\nexec "%s" -0 -n 1 "$@"\n' "$(type -P xargs)" > "$ONEBY/xargs"; chmod +x "$ONEBY/xargs"
+OUT="$(PATH="$ONEBY:$PATH" bash "$GUARD" "$D" 2>&1)"
+rr_has 'Coverage. complete ios=1' && ! rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-2b an Apple call counts when the files come in several batches" || bad "siwa-2b an Apple call counts when the files come in several batches"
+printf 'export const signIn = () => GoogleSignIn.signIn()\n' > "$D/src/signIn.ts"
+OUT="$(PATH="$ONEBY:$PATH" bash "$GUARD" "$D" 2>&1)"
+rr_has 'APPLE-4.8-SOCIAL-LOGIN-ONLY' && ok "siwa-2c no Apple call in any batch is still flagged" || bad "siwa-2c no Apple call in any batch is still flagged"
+rm -rf "$D" "$ONEBY"
 # The package alone is not a login. Installed but unused, or used only in an Android file, is still flagged.
 D="$(mk_rn_social ',"expo-apple-authentication":"7.2.0"' 'export const signIn = () => GoogleSignIn.signIn()')"
 OUT="$(bash "$GUARD" "$D" 2>&1)"
