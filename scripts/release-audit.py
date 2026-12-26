@@ -13,6 +13,9 @@ import re
 import shlex
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+from install_harness import bash_executable  # noqa: E402  a bare "bash" can start WSL on Windows
+
 GUARD_NAME = "app-store-compliance-guard.sh"
 BLOCKING = ("critical", "high")
 LISTING_HINT = "Store listing not audited. Pull it with scripts/pull-metadata.sh, then pass --metadata <dir>."
@@ -204,7 +207,10 @@ def run_command(args, cwd=ROOT, extra_env=None):
     try:
         if CHILD_ENV is None:
             CHILD_ENV = child_env()
-        res = subprocess.run(args, cwd=cwd, capture_output=True, text=True, env={**CHILD_ENV, **(extra_env or {})})
+        res = subprocess.run(
+            args, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env={**CHILD_ENV, **(extra_env or {})},
+        )
         return res.returncode, res.stdout, res.stderr
     except Exception as e:
         return -1, "", str(e)
@@ -459,7 +465,7 @@ def main():
 
     guard_test = os.path.join(ROOT, "agent-os", "hooks", "app-store-compliance-guard-test.sh")
     if os.path.isfile(guard_test):
-        guard_test_code, guard_test_out, guard_test_err = run_command(["bash", guard_test])
+        guard_test_code, guard_test_out, guard_test_err = run_command([bash_executable(), guard_test])
         if guard_test_code != 0:
             print("  ERROR: compliance guard tests failed")
             print(guard_test_out)
@@ -469,7 +475,7 @@ def main():
         print("  The guard's own tests ship only with the repository, skipped in this installed copy.")
 
     meta_test_code, meta_test_out, meta_test_err = run_command(
-        ["bash", "scripts/metadata-audit-test.sh"]
+        [bash_executable(), "scripts/metadata-audit-test.sh"]
     )
     if meta_test_code != 0:
         print("  ERROR: metadata audit tests failed")
@@ -485,7 +491,7 @@ def main():
 
     # Run the compliance guard
     # The report lists every finding, so a waiver file inside the app is ignored, as in Fleet Sweep.
-    guard_code, guard_out, guard_err = run_command(["bash", guard_path, target_dir], extra_env={"APP_STORE_GUARD_NO_WAIVERS": "1"})
+    guard_code, guard_out, guard_err = run_command([bash_executable(), guard_path, target_dir], extra_env={"APP_STORE_GUARD_NO_WAIVERS": "1"})
 
     # Run metadata-audit.py
     # The pulled listing from --metadata when given, otherwise the app folder itself
@@ -701,4 +707,6 @@ def compile_report(target_dir, findings, problems, patterns_dict, affected_files
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows code page cannot print every app name
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

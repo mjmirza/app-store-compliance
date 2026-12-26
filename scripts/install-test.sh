@@ -12,7 +12,18 @@ INSTALL="$PWD/scripts/install.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 fresh() { C="$WORK/c$RANDOM$RANDOM"; mkdir -p "$C"; }
-run()   { CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" "$@" 2>&1; }
+# Linux unless a case names a system, so the same cases hold on a Windows machine. native() lets the installer look.
+run()   { ASC_UNAME="${ASC_UNAME:-Linux}" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" "$@" 2>&1; }
+native() { env -u ASC_UNAME CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" "$@" 2>&1; }
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
+only_tools() {  # $1 a folder that becomes the whole PATH, then the tools it holds
+  local d="$1" b p; shift
+  for b in "$@"; do
+    p="$(type -P "$b")"; [ -n "$p" ] || continue
+    # A Windows program does not start through a link outside its own folder, so it gets a small wrapper there.
+    if [ "$WINDOWS" -eq 1 ]; then printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$p" > "$d/$b"; chmod +x "$d/$b"; else ln -s "$p" "$d/$b"; fi
+  done
+}
 hooks() { python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(sum("app-store-compliance-guard.sh" in h.get("command","") for e in d.get("hooks",{}).get("PreToolUse",[]) for h in e.get("hooks",[])))' "$C/settings.json"; }
 
 # 1 a fresh install lands every part and proves itself
@@ -75,7 +86,7 @@ run doctor >/dev/null; RC=$?
 # 9 with no python3 and no jq the files still install and the settings block is printed
 fresh
 SHIM="$(mktemp -d)"
-for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
+only_tools "$SHIM" bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint
 OUT="$(PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" 2>&1)"; RC=$?
 [ -x "$C/hooks/app-store-compliance-guard.sh" ] && [ ! -f "$C/settings.json" ] && grep -q '"PreToolUse"' <<<"$OUT" && [ "$RC" -eq 1 ] && ok "without python3 or jq the block is printed for a manual paste" || bad "without python3 or jq the block is printed for a manual paste (rc=$RC)"
 rm -rf "$SHIM"
@@ -150,7 +161,7 @@ chmod 0644 "$C/settings.json"
 if command -v jq >/dev/null 2>&1; then
   fresh
   SHIM="$(mktemp -d)"
-  for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint file od comm tee sleep expr touch jq; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
+  only_tools "$SHIM" bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint file od comm tee sleep expr touch jq
   printf '{"model":"opus","hooks":{"Stop":[]}}' > "$C/settings.json"
   OUT="$(PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" 2>&1)"; RC=$?
   PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" >/dev/null 2>&1
@@ -200,7 +211,8 @@ run uninstall >/dev/null
 # 22 only the exact command counts. A longer file name, or the path run without bash, is somebody else's hook.
 for OTHER in "bash $WORK/x/hooks/app-store-compliance-guard.sh.backdoor" "$WORK/x/hooks/app-store-compliance-guard.sh"; do
   C="$WORK/x"; rm -rf "$C"; mkdir -p "$C"
-  python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":sys.argv[1]}]}]}}, sys.stdout)' "$OTHER" > "$C/settings.json"
+  # Git Bash rewrites a bare /tmp argument to a Windows path, which would change the command under test.
+  MSYS_NO_PATHCONV=1 python3 -c 'import json,sys; json.dump({"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":sys.argv[1]}]}]}}, sys.stdout)' "$OTHER" > "$C/settings.json"
   run >/dev/null; RC=$?
   [ "$RC" -eq 0 ] && [ "$(hooks)" = "2" ] && ok "a look-alike command is not taken for this guard (${OTHER##*/})" || bad "a look-alike command is not taken for this guard (${OTHER##*/}) (rc=$RC entries=$(hooks))"
   run uninstall >/dev/null
@@ -208,12 +220,17 @@ for OTHER in "bash $WORK/x/hooks/app-store-compliance-guard.sh.backdoor" "$WORK/
 done
 
 # 23 a config folder with an apostrophe in its name installs once, verifies, and uninstalls.
+# Git Bash rewrites that quoted path on its way to python3, so there the installer must say that it is not verified.
 C="$WORK/O'Reilly cfg"; mkdir -p "$C"
 OUT="$(run)"; RC=$?
 run >/dev/null
-[ "$RC" -eq 0 ] && [ "$(hooks)" = "1" ] && ok "a folder with an apostrophe installs once and verifies" || bad "a folder with an apostrophe installs once and verifies (rc=$RC entries=$(hooks))"
+if [ "$WINDOWS" -eq 1 ] && [ "$RC" -ne 0 ]; then
+  ! grep -q "^Install verified" <<<"$OUT" && ok "a folder with an apostrophe is reported as not verified on Windows" || bad "a folder with an apostrophe is reported as not verified on Windows"
+else
+[ "$RC" -eq 0 ] && [ "$(hooks)" = "1" ] && ok "a folder with an apostrophe installs once and verifies" || { bad "a folder with an apostrophe installs once and verifies (rc=$RC entries=$(hooks))"; tail -8 <<<"$OUT"; }
 run doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ok "doctor passes for a folder with an apostrophe" || bad "doctor passes for a folder with an apostrophe (rc=$RC)"
+fi
 run uninstall >/dev/null
 [ "$(hooks)" = "0" ] && ok "uninstall removes the hook for a folder with an apostrophe" || bad "uninstall removes the hook for a folder with an apostrophe (entries=$(hooks))"
 
@@ -230,6 +247,9 @@ fresh
 OUT="$(ASC_UNAME=MINGW64_NT-10.0 run)"; RC=$?
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); m=[e["matcher"] for e in d["hooks"]["PreToolUse"]]; sys.exit(0 if m==["Bash|PowerShell"] else 1)' "$C/settings.json" && [ "$RC" -eq 0 ] && ok "Git Bash registers Bash|PowerShell" || bad "Git Bash registers Bash|PowerShell (rc=$RC)"
 grep -q "blocks a submit command run through PowerShell" <<<"$OUT" && ok "doctor proves the PowerShell path on Windows" || bad "doctor proves the PowerShell path on Windows"
+# the installer finds the system by itself too
+fresh; native >/dev/null; WANT="Bash"; [ "$WINDOWS" -eq 1 ] && WANT="Bash|PowerShell"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); m=[e["matcher"] for e in d["hooks"]["PreToolUse"]]; sys.exit(0 if m==[sys.argv[2]] else 1)' "$C/settings.json" "$WANT" && ok "this system gets the matcher $WANT" || bad "this system gets the matcher $WANT"
 fresh; run >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); m=[e["matcher"] for e in d["hooks"]["PreToolUse"]]; sys.exit(0 if m==["Bash"] else 1)' "$C/settings.json" && ok "macOS and Linux keep the Bash matcher" || bad "macOS and Linux keep the Bash matcher"
 
@@ -245,7 +265,7 @@ ASC_UNAME=MINGW64_NT-10.0 run doctor >/dev/null; RC=$?
 if command -v jq >/dev/null 2>&1; then
   fresh; run >/dev/null
   SHIM="$(mktemp -d)"
-  for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint file od comm tee sleep expr touch jq; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$SHIM/$b"; done
+  only_tools "$SHIM" bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env plutil xmllint file od comm tee sleep expr touch jq
   OUT="$(ASC_UNAME=MINGW64_NT-10.0 PATH="$SHIM" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" 2>&1)"; RC=$?
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); m=[e["matcher"] for e in d["hooks"]["PreToolUse"]]; sys.exit(0 if m==["Bash|PowerShell"] else 1)' "$C/settings.json" && [ "$(hooks)" = "1" ] && [ "$RC" -eq 0 ] \
     && ok "with jq only a Windows reinstall upgrades the matcher once" || bad "with jq only a Windows reinstall upgrades the matcher once (rc=$RC entries=$(hooks))"
@@ -266,7 +286,7 @@ run >/dev/null; noasync && [ "$(hooks)" = "1" ] && ok "install repairs an async 
 if command -v jq >/dev/null 2>&1; then
   fresh; run >/dev/null; mkasync
   JQS="$(mktemp -d)"
-  for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env jq plutil xmllint; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$JQS/$b"; done
+  only_tools "$JQS" bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env jq plutil xmllint
   PATH="$JQS" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" doctor >/dev/null 2>&1; RC=$?
   [ "$RC" -eq 1 ] && ok "jq-only doctor fails on an async guard hook" || bad "jq-only doctor fails on an async guard hook (rc=$RC)"
   PATH="$JQS" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" >/dev/null 2>&1
@@ -284,13 +304,23 @@ for e in d["hooks"]["PreToolUse"]:
         if "guard.sh" in h["command"]: '"$fix"'
 json.dump(d, open(p,"w"))' "$C/settings.json"
     JQS="$(mktemp -d)"
-    for b in bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env jq plutil xmllint; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$JQS/$b"; done
+    only_tools "$JQS" bash cp rm mkdir chmod cat grep sed awk find xargs tr head tail mktemp printf wc sort uniq cut dirname basename date cmp mv ls env jq plutil xmllint
     PATH="$JQS" CLAUDE_CONFIG_DIR="$C" bash "$INSTALL" >/dev/null 2>&1
     python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); hs=[h for e in d["hooks"]["PreToolUse"] for h in e["hooks"] if "guard.sh" in h["command"]]; sys.exit(0 if len(hs)==1 and hs[0].get("type","command")=="command" and hs[0].get("timeout",600)>=120 else 1)' "$C/settings.json" \
       && ok "jq-only install repairs an owned hook ($fix)" || bad "jq-only install repairs an owned hook ($fix)"
     rm -rf "$JQS"
   done
 fi
+
+# settings.json keeps its line endings, LF or CRLF, through install and uninstall
+endings() { python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); cr,lf=b.count(bytes([13])),b.count(bytes([10])); print("lf" if cr==0 else "crlf" if cr==lf else "mixed")' "$1"; }
+for nl in lf crlf; do
+  fresh
+  python3 -c 'import json,sys; t=json.dumps({"model":"opus","list":[1,2]},indent=2)+chr(10); open(sys.argv[1],"w",newline=chr(10) if sys.argv[2]=="lf" else chr(13)+chr(10)).write(t)' "$C/settings.json" "$nl"
+  run >/dev/null; A="$(endings "$C/settings.json") $(hooks)"
+  run uninstall >/dev/null; A="$A $(endings "$C/settings.json")"
+  [ "$A" = "$nl 1 $nl" ] && ok "settings.json keeps its $nl line endings" || bad "settings.json keeps its $nl line endings ($A)"
+done
 
 echo ""
 echo "install-test: $PASS passed, $FAIL failed"

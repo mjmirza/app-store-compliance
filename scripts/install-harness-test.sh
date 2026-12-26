@@ -11,6 +11,10 @@ bad() { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 INSTALL="$PWD/scripts/install.sh"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) WINDOWS=1 ;; *) WINDOWS=0 ;; esac
+# Windows programs do not know /tmp, so the folder gets its C:/ name there, which bash reads too.
+command -v cygpath >/dev/null 2>&1 && WORK="$(cygpath -m "$WORK")"
+posix_path() { tr "\134" "/"; }  # one spelling for a path that Python printed with backslashes
 fresh() { H="$WORK/h$RANDOM$RANDOM"; mkdir -p "$H"; }
 run()   { env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR HOME="$H" bash "$INSTALL" "$@" 2>&1; }
 cfg() {
@@ -64,7 +68,13 @@ print(n)
 PY
 }
 
-for t in codex gemini antigravity opencode cursor copilot grok qwen kimi kiro droid auggie windsurf; do
+TOOLS="codex gemini antigravity opencode cursor copilot grok qwen kimi kiro droid auggie windsurf"
+if [ "$WINDOWS" -eq 1 ]; then
+  # Auggie never starts a .sh hook by itself on Windows (docs.augmentcode.com/cli/hooks), so the installer must say so.
+  TOOLS="${TOOLS/ auggie/}"; fresh; OUT="$(run --tool auggie)"; RC=$?
+  [ "$RC" -eq 1 ] && ! grep -q "^Install verified" <<<"$OUT" && ok "auggie is reported as not working on Windows" || bad "auggie is reported as not working on Windows (rc=$RC)"
+fi
+for t in $TOOLS; do
   # 1 a fresh install verifies itself end to end
   fresh
   OUT="$(run --tool "$t")"; RC=$?
@@ -113,6 +123,7 @@ run --tool copilot doctor >/dev/null; RC=$?
 run --tool copilot >/dev/null
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); g=d["hooks"]["PreToolUse"][0]; sys.exit(0 if g["matcher"]=="launch-process" and g["hooks"][0]["timeout"]==120000 else 1)' "$H/.augment/settings.json" \
   && ok "auggie uses launch-process and a millisecond timeout" || bad "auggie uses launch-process and a millisecond timeout"
+if [ "$WINDOWS" -eq 0 ]; then
 python3 -c 'import json,os,sys; c=json.load(open(sys.argv[1]))["hooks"]["PreToolUse"][0]["hooks"][0]["command"]; sys.exit(0 if c==sys.argv[2] and os.access(c,os.X_OK) and open(c).readline().startswith("#!") else 1)' "$H/.augment/settings.json" "$H/.augment/hooks/app-store-compliance-guard.sh" \
   && ok "auggie registers the executable guard script path, as its docs require" || bad "auggie registers the executable guard script path, as its docs require"
 python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); h=d["hooks"]["PreToolUse"][0]["hooks"][0]; h["command"]="bash "+h["command"]; json.dump(d,open(p,"w"))' "$H/.augment/settings.json"
@@ -120,6 +131,7 @@ run --tool auggie doctor >/dev/null; RC=$?
 [ "$RC" -eq 1 ] && ok "auggie doctor fails on a shell command string" || bad "auggie doctor fails on a shell command string (rc=$RC)"
 run --tool auggie >/dev/null; run --tool auggie doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && [ "$(count auggie)" = "1" ] && ok "auggie install replaces the shell string with the script path once" || bad "auggie install replaces the shell string with the script path once (rc=$RC entries=$(count auggie))"
+fi
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=d["hooks"]["pre_run_command"][0]; sys.exit(0 if e["show_output"] is True else 1)' "$H/.codeium/windsurf/hooks.json" \
   && ok "windsurf shows the guard output to the user" || bad "windsurf shows the guard output to the user"
 
@@ -245,11 +257,11 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if "lint
   && ok "antigravity uninstall removes only its named hook and keeps other named hooks" || bad "antigravity uninstall removes only its named hook and keeps other named hooks"
 # A foreign entry with a shape the installer does not know keeps every byte through install, repair and uninstall
 fresh; mkdir -p "$H/.gemini/config"; ODD="$WORK/agy-odd.json"
-python3 -c 'import json,pathlib,sys; pathlib.Path(sys.argv[1]).write_text(json.dumps({"odd":{"PreToolUse":[1,{"matcher":"caf"+chr(233),"hooks":"x"}]}},indent=2,ensure_ascii=False)+chr(10),encoding="utf-8")' "$ODD"; cp "$ODD" "$(cfg antigravity)"
+python3 -c 'import json,pathlib,sys; pathlib.Path(sys.argv[1]).write_bytes((json.dumps({"odd":{"PreToolUse":[1,{"matcher":"caf"+chr(233),"hooks":"x"}]}},indent=2,ensure_ascii=False)+chr(10)).encode("utf-8"))' "$ODD"; cp "$ODD" "$(cfg antigravity)"
 odd_kept() { python3 -c 'import pathlib,sys; odd,now=(pathlib.Path(p).read_bytes() for p in sys.argv[1:3]); sys.exit(0 if now.startswith(odd[:-3]) else 1)' "$ODD" "$(cfg antigravity)"; }
 OUT="$(run --tool antigravity 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && ! grep -q Traceback <<<"$OUT" && [ "$(count antigravity)" = "1" ] && odd_kept && ok "antigravity install keeps a foreign entry it does not understand byte for byte" || bad "antigravity install keeps a foreign entry it does not understand byte for byte (rc=$RC)"
-python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text(encoding="utf-8")); d["app-store-compliance"]["enabled"]=False; p.write_text(json.dumps(d,indent=2,ensure_ascii=False)+chr(10),encoding="utf-8")' "$(cfg antigravity)"
+python3 -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text(encoding="utf-8")); d["app-store-compliance"]["enabled"]=False; p.write_bytes((json.dumps(d,indent=2,ensure_ascii=False)+chr(10)).encode("utf-8"))' "$(cfg antigravity)"
 OUT="$(run --tool antigravity 2>&1)"; RC=$?
 [ "$RC" -eq 0 ] && [ "$(count antigravity)" = "1" ] && odd_kept && ok "antigravity repair keeps the foreign entry byte for byte" || bad "antigravity repair keeps the foreign entry byte for byte (rc=$RC)"
 run --tool antigravity uninstall >/dev/null; RC=$?
@@ -543,10 +555,13 @@ grep -q "Regulatory Compliance Deadline Status" <<<"$OUT" && ok "the codex guard
 
 # 6b release-audit.py run from the shared skill finds the guard installed under the tool's own folder
 fresh; run --tool codex >/dev/null
-OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
+OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1 | posix_path)"
 grep -qF "Guard. $H/.codex/hooks/app-store-compliance-guard.sh" <<<"$OUT" && ok "release-audit in the shared skill finds the codex guard" || { bad "release-audit in the shared skill finds the codex guard"; echo "$OUT" | grep -i guard | head -3; }
+# A folder name outside the Windows code page must not stop the report.
+OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" PYTHONUTF8=0 PYTHONIOENCODING=cp1252 python3 -c 'import os,shutil,subprocess,sys; d=os.path.join(sys.argv[3],chr(0x65E5)+chr(0x672C)); shutil.copytree(sys.argv[2],d); sys.exit(subprocess.call([sys.executable,sys.argv[1],d]))' "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" "$H" 2>&1)"
+! grep -q 'UnicodeEncodeError' <<<"$OUT" && grep -q '^Summary: ' <<<"$OUT" && ok "release-audit reports a folder name outside the code page" || bad "release-audit reports a folder name outside the code page"
 run --tool gemini >/dev/null; run --tool codex uninstall >/dev/null
-OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1)"
+OUT="$(env -u APP_STORE_GUARD_PATH HOME="$H" python3 "$H/.agents/skills/app-store-compliance/scripts/release-audit.py" "$APP" 2>&1 | posix_path)"
 grep -qF "Guard. $H/.gemini/hooks/app-store-compliance-guard.sh" <<<"$OUT" && ok "after codex is removed release-audit uses the gemini guard" || bad "after codex is removed release-audit uses the gemini guard"
 rm -rf "$APP"
 
@@ -589,7 +604,7 @@ grep -q "^Found. qwen$" <<<"$OUT" && ok "--tool all finds qwen through \$QWEN_HO
 fresh; CA="$WORK/codexa$RANDOM"; CB="$WORK/codexb$RANDOM"; mkdir -p "$CA" "$CB"
 crun() { local c="$1"; shift; env -u QWEN_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR CODEX_HOME="$c" HOME="$H" bash "$INSTALL" "$@" 2>&1; }
 crun "$CA" --tool codex >/dev/null; crun "$CB" --tool codex >/dev/null; crun "$CB" --tool codex uninstall >/dev/null
-[ -f "$H/.agents/skills/app-store-compliance/SKILL.md" ] && grep -qF "$CA/hooks/app-store-compliance-guard.sh" "$H/.agents/skills/app-store-compliance/.guards" \
+[ -f "$H/.agents/skills/app-store-compliance/SKILL.md" ] && posix_path < "$H/.agents/skills/app-store-compliance/.guards" | grep -F "$CA/hooks/app-store-compliance-guard.sh" >/dev/null \
   && ok "uninstalling one codex folder keeps the shared skill for the other" || bad "uninstalling one codex folder keeps the shared skill for the other"
 crun "$CA" --tool codex doctor >/dev/null; RC=$?
 [ "$RC" -eq 0 ] && ok "the remaining codex folder still passes doctor" || bad "the remaining codex folder still passes doctor (rc=$RC)"
@@ -609,7 +624,7 @@ fresh; mkdir -p "$H/.config/opencode"; run --tool opencode >/dev/null
 rm -f "$(gdir opencode)/app-store-compliance-guard.sh"
 if command -v node >/dev/null 2>&1; then
   RES="$(node --input-type=module -e '
-const m = await import(process.argv[1]);
+const m = await import("file://" + process.argv[1]);
 const p = await m.AppStoreCompliance({ directory: process.argv[2] });
 const run = async (c) => { try { await p["tool.execute.before"]({ tool: "bash" }, { args: { command: c } }); return "allowed" } catch (e) { return "thrown" } };
 console.log((await run("fast" + "lane deliver")) + " " + (await run("f\\ast" + "lane deliver")) + " " + (await run("ea" + "s\tsubmit")) + " " + (await run("ls -la")));
@@ -621,8 +636,8 @@ fresh; mkdir -p "$H/.config/opencode"; run --tool opencode >/dev/null
 printf '#!/usr/bin/env bash\necho x >> "%s/count"\nexit 0\n' "$H" > "$(gdir opencode)/app-store-compliance-guard.sh"
 if command -v node >/dev/null 2>&1; then
   node --input-type=module -e '
-const a = await (await import(process.argv[1])).AppStoreCompliance({ directory: process.argv[3] });
-const b = await (await import(process.argv[2])).AppStoreCompliance({ directory: process.argv[3] });
+const a = await (await import("file://" + process.argv[1])).AppStoreCompliance({ directory: process.argv[3] });
+const b = await (await import("file://" + process.argv[2])).AppStoreCompliance({ directory: process.argv[3] });
 const out = { args: { command: "ls" } };
 await a["tool.execute.before"]({ tool: "bash" }, out); await b["tool.execute.before"]({ tool: "bash" }, out);
 ' "$(cfg opencode)" "$H/.config/opencode/plugin/app-store-compliance.js" "$H" 2>/dev/null
@@ -673,15 +688,28 @@ python3 -I -c 'import sys; p=sys.argv[1]; d=open(p).read(); open(p,"w").write("/
 run --tool opencode uninstall >/dev/null 2>&1; RC=$?
 [ "$RC" -eq 0 ] && [ ! -e "$plug" ] && ok "opencode uninstall removes its own plugin after a directive was added above the header" || bad "opencode uninstall removes its own plugin after a directive was added above the header (rc=$RC)"
 
+# 8g2 a JSON config keeps its line endings, LF or CRLF, through install and uninstall
+endings() { python3 -c 'import sys; b=open(sys.argv[1],"rb").read(); cr,lf=b.count(bytes([13])),b.count(bytes([10])); print("lf" if cr==0 else "crlf" if cr==lf else "mixed")' "$1"; }
+for nl in lf crlf; do
+  fresh; mkdir -p "$(dirname "$(cfg gemini)")"
+  python3 -c 'import json,sys; t=json.dumps({"theme":"dark","list":[1,2]},indent=2)+chr(10); open(sys.argv[1],"w",newline=chr(10) if sys.argv[2]=="lf" else chr(13)+chr(10)).write(t)' "$(cfg gemini)" "$nl"
+  run --tool gemini >/dev/null; A="$(endings "$(cfg gemini)") $(count gemini)"
+  run --tool gemini uninstall >/dev/null; A="$A $(endings "$(cfg gemini)")"
+  [ "$A" = "$nl 1 $nl" ] && ok "gemini settings keep their $nl line endings" || bad "gemini settings keep their $nl line endings ($A)"
+done
+
 # 8h a CRLF Kimi config reinstalls without a rewrite
 fresh; mkdir -p "$H/.kimi-code"; printf 'default_model = "k2"\r\n' > "$H/.kimi-code/config.toml"
 run --tool kimi >/dev/null; N1="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"; OUT="$(run --tool kimi)"; N2="$(find "$H/.kimi-code" -maxdepth 1 -name '*bak*' | wc -l | tr -d ' ')"
 [ "$N1" = "$N2" ] && grep -q 'already registered' <<<"$OUT" && ok "kimi a second run on a CRLF config changes nothing" || bad "kimi a second run on a CRLF config changes nothing ($N1 $N2)"
 # 8i without node the OpenCode install never says verified
 fresh; mkdir -p "$H/.config/opencode"
-NONODE="$WORK/nonode$RANDOM"; mkdir -p "$NONODE"; for b in bash sh python3 grep sed awk cat cp mv rm mkdir chmod dirname basename tr head tail find date ls env printf mktemp uname cmp wc sort; do p="$(command -v "$b" 2>/dev/null)"; [ -n "$p" ] && ln -s "$p" "$NONODE/$b"; done
-OUT="$(env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR PATH="$NONODE" HOME="$H" bash "$INSTALL" --tool opencode 2>&1)"
-grep -q 'not fully verified' <<<"$OUT" && ! grep -q '^Install verified' <<<"$OUT" && ok "opencode without node says not fully verified" || bad "opencode without node says not fully verified"
+NONODE="$WORK/nonode$RANDOM"; mkdir -p "$NONODE"; for b in bash sh python3 grep sed awk cat cp mv rm mkdir chmod dirname basename tr head tail find date ls env printf mktemp uname cmp wc sort; do p="$(type -P "$b")"; [ -n "$p" ] || continue
+  # A Windows program does not start through a link outside its own folder, so it gets a small wrapper there.
+  if [ "$WINDOWS" -eq 1 ]; then printf '#!/usr/bin/bash\nexec "%s" "$@"\n' "$p" > "$NONODE/$b"; chmod +x "$NONODE/$b"; else ln -s "$p" "$NONODE/$b"; fi; done
+NONODE_PATH="$NONODE"; [ "$WINDOWS" -eq 1 ] && NONODE_PATH="$(cygpath -u "$NONODE")"  # the colon in C:/ would split PATH
+OUT="$(env -u QWEN_HOME -u KIMI_CODE_HOME -u COPILOT_HOME -u CODEX_HOME -u XDG_CONFIG_HOME -u CLAUDE_CONFIG_DIR -u CLAUDE_PROJECT_DIR PATH="$NONODE_PATH" HOME="$H" bash "$INSTALL" --tool opencode 2>&1)"
+grep -q 'not fully verified' <<<"$OUT" && ! grep -q '^Install verified' <<<"$OUT" && ok "opencode without node says not fully verified" || { bad "opencode without node says not fully verified"; echo "$OUT" | tail -5; }
 # 8g a non-Claude doctor says when the checkout is newer than the install
 fresh; mkdir -p "$H/.codex"; run --tool codex >/dev/null; printf '1.0.0' > "$H/.agents/skills/app-store-compliance/VERSION"
 OUT="$(run --tool codex doctor)"
@@ -743,6 +771,7 @@ assert got == "bash", got
 assert ih.bash_executable(name="posix") == "bash"
 PY
 
+if [ "$WINDOWS" -eq 1 ]; then echo "SKIP  these cases act out Windows on another system with bash scripts as programs"; else
 # 12 run_hook runs the resolved bash and reads a WSL init failure as 126 only on Windows and only on exit 1 (#2445)
 STUB="$WORK/bashstub$RANDOM"; mkdir -p "$STUB"
 printf '#!/bin/bash\necho "stub-bash $2"\n' > "$STUB/bash"
@@ -838,6 +867,7 @@ console.log(out.join(" "));
     && ok "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails" \
     || bad "opencode runs Git Bash only past the WSL launcher and refuses a submit only when the launcher fails (got $RES)"
 else ok "opencode Git Bash check skipped, node not installed"; fi
+fi
 
 # 14 a project bash.exe in the current folder is passed over on Windows unless it is Git Bash (#2457)
 python3 - <<'PY' && ok "bash_executable passes over a project bash.exe in the current folder" || bad "bash_executable passes over a project bash.exe in the current folder"
@@ -920,6 +950,7 @@ assert norm(got) == norm(GIT), got
 assert ih.bash_executable(name="posix", cwds=["/repo"]) == "bash"
 PY
 
+if [ "$WINDOWS" -eq 1 ]; then echo "SKIP  these cases act out Windows on another system with bash scripts as programs"; else
 # 14b off Windows a deleted process folder never stops the hook runner (#2457)
 # main passes this too. It pins that the Windows only folder lookup never runs off Windows.
 python3 - <<'PY' && ok "run_hook runs from a deleted process folder off Windows" || bad "run_hook runs from a deleted process folder off Windows"
@@ -1035,11 +1066,12 @@ console.log(out.join(" "));
     && ok "opencode passes over a project bash.exe and reads the wider WSL failures" \
     || bad "opencode passes over a project bash.exe and reads the wider WSL failures (got $RES16)"
 else ok "opencode project bash check skipped, node not installed"; fi
+fi
 
 # 16b the plugin keeps a UNC root and a drive when it normalizes a folder (#2457)
 if command -v node >/dev/null 2>&1; then
   P16B="$WORK/plug16b$RANDOM.mjs"
-  python3 -c 'import sys; sys.path.insert(0, "scripts"); import install_harness as ih; open(sys.argv[1], "w").write(ih.plugin_source("/g.sh"))' "$P16B"
+  python3 -c 'import sys; sys.path.insert(0, "scripts"); import install_harness as ih; open(sys.argv[1], "w", newline="").write(ih.plugin_source("/g.sh"))' "$P16B"
   RES16B="$(P16B="$P16B" node -e '
 const src = require("fs").readFileSync(process.env.P16B, "utf8");
 const block = src.match(/const normFolder = [\s\S]*?\n};\n/)[0];

@@ -1,0 +1,2 @@
+# Shell scripts need LF on every system, and the generated files are compared byte for byte.
+* text=auto eol=lf

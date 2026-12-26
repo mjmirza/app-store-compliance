@@ -1,0 +1,74 @@
+name: Windows
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    name: Windows, ${{ matrix.name }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: installer
+            run: bash scripts/install-test.sh
+          - name: installer for other tools
+            run: bash scripts/install-harness-test.sh
+          - name: data and docs
+            run: |
+              python3 scripts/validate.py
+              python3 scripts/deadline-checker.py > /dev/null
+              python3 scripts/check-docs.py
+              python3 scripts/ruling-register.py validate
+          - name: Python tests
+            run: |
+              python3 scripts/test-validate.py
+              python3 scripts/test-pattern-dates.py
+              python3 scripts/pattern-dates.py --check
+              python3 scripts/test-generate-timeline.py
+              python3 scripts/test-deadline-checker.py
+              python3 scripts/test-directory-plugin.py
+              python3 scripts/test-eval-scorecard.py
+              python3 scripts/eval-scorecard.py
+          - name: Fleet Sweep
+            run: bash scripts/fleet-sweep-test.sh
+          - name: store listing
+            run: bash scripts/metadata-audit-test.sh
+          - name: accessibility and privacy manifest
+            run: |
+              bash scripts/accessibility-audit-test.sh
+              bash scripts/validate-privacy-manifest-test.sh
+          - name: monitors
+            run: bash scripts/run-monitor-tests.sh
+          - name: deadlines, docs and register
+            run: |
+              bash scripts/deadline-checker-test.sh
+              bash scripts/check-docs-test.sh
+              bash scripts/ruling-register-test.sh
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Base branch for the directory test
+        run: git fetch --no-tags --depth=1 origin "+refs/heads/main:refs/remotes/origin/main"
+
+      - name: Test
+        run: ${{ matrix.run }}

@@ -15,6 +15,20 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `docs/questions.md` lists six new answers, on the Philippines, the iOS 15 minimum, Colorado's chatbot law, Google Play payments in South Korea, waivers, and RevenueCat paywalls, and follows the corrected titles.
 - `README.md` states the current output length of `deadline-checker.py`, how long `release-audit.py` takes from a checkout, and how many links `verify-citations.py` checks and how long that takes, and lists the readiness file template.
 
+### Fixed
+
+- On Windows with `jq` installed, the guard could not read the project folder from a tool's payload, because `jq` ends its lines with CRLF there. It scanned the folder the hook started in, so a bad app could pass. In Google Antigravity the hook never finished. Claude Code was not affected where it sets `CLAUDE_PROJECT_DIR`.
+- On Windows, the guard's larger built-in programs never started, because Windows limits the length of a command line. The account deletion, Google sign-in, JavaScript and TypeScript, and RevenueCat paywall checks could miss a problem or report one that was not there. They now run from files and give the same answer as on macOS and Linux. The guard also finds a globally installed `@babel/parser` there, and a helper for Python or Node that does not run counts as a scan error, never as CLEAR.
+- On Windows, a very long submit command is judged well inside the hook timeout.
+- The check for a localhost or staging address started several programs for every source file. On Windows a project with 1,000 Swift files took more than two minutes, longer than the hook timeout the installer sets. One search now picks the files worth reading, so the same project takes about 12 seconds and gets the same result. A source file saved as UTF-16 still means every file is read.
+- On Windows, Fleet Sweep and `scripts/release-audit.py` start Git Bash the way the installer does. A bare `bash` could start the WSL launcher, and then no app was checked.
+- `scripts/metadata-audit.py` prints UTF-8 on every system, so findings that quote Arabic, Chinese or Japanese text are readable on Windows.
+- Fleet Sweep and `scripts/release-audit.py` no longer stop with an error on Windows when an app name or folder has letters outside the system code page, such as Japanese.
+- When Python is installed, the installer keeps the line endings of the settings files it edits. On Windows it rewrote them all as CRLF.
+- In a project with a very long list of JavaScript or TypeScript files, the guard could report Sign in with Apple as missing although the app calls it. This was most likely on Windows.
+- A Windows checkout keeps LF line endings (`.gitattributes`), so the generated files match byte for byte.
+- The installer and script tests now also run on Windows for every pull request, and the full guard suite runs there once a week and for every change to the guard.
+
 ## 2.6.1 (2026-12-24)
 
 A patch release. Deadline duties and dates are corrected after every source was read again, the Philippines is covered, a RevenueCat paywall proven to be a fake no longer clears the subscription terms finding, and several silent passes and false alarms are closed.

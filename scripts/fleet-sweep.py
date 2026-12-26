@@ -40,14 +40,16 @@ class InputError(Exception):
     pass
 
 
-def load_register_module():
-    spec = importlib.util.spec_from_file_location("ruling_register", REPO / "scripts" / "ruling-register.py")
+def load_script(name, filename):
+    spec = importlib.util.spec_from_file_location(name, REPO / "scripts" / filename)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
 
 
-RR = load_register_module()
+RR = load_script("ruling_register", "ruling-register.py")
+# On Windows a bare "bash" can start the WSL launcher, so the installer's lookup picks Git Bash.
+bash_executable = load_script("install_harness", "install_harness.py").bash_executable
 
 
 def expand(path):
@@ -62,9 +64,11 @@ def run_guard(guard, app_path, timeout):
     """Returns (exit_code, stdout). exit_code None means the guard did not finish."""
     try:
         done = subprocess.run(
-            ["bash", str(guard), str(app_path)],
+            [bash_executable(), Path(guard).as_posix(), Path(app_path).as_posix()],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
             # The reviewed ledger is the only waiver Fleet Sweep honours, never a file inside the app.
             env={**os.environ, "APP_STORE_GUARD_OK": "0", "APP_STORE_GUARD_NO_WAIVERS": "1"},
@@ -570,4 +574,6 @@ def main():
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # a Windows code page cannot print every app name
+        _stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.exit(main())

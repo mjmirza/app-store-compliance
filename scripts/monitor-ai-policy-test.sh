@@ -162,9 +162,9 @@ cat > "$HT/feed.rss" <<'XML'
 <link>https://mock.invalid/html</link><pubDate>Mon, 01 Sep 2026 10:00:00 PDT</pubDate></item></channel></rss>
 XML
 python3 - "$HT/feed.rss" "$(dirname "$0")/monitor-ai-policy.py" <<'PY' && ok "feed items are matched on visible text, not HTML" || bad "feed items are matched on visible text, not HTML"
-import importlib.util, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("m", sys.argv[2]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-items = m.parse_rss_feed("file://" + sys.argv[1])
+items = m.parse_rss_feed(pathlib.Path(sys.argv[1]).as_uri())
 assert items[0]["title"] == "Tax & price updates", items
 assert items[0]["description"] == "Read the notes on pricing.", items
 assert not m.analyze_announcements(items, ["llm"]), "matched a word that only appears in a link"
@@ -177,9 +177,9 @@ MOD="$(dirname "$0")/monitor-ai-policy.py"
 feed_case() {
   # $1 label, $2 feed file, $3 python assertions over the parsed items
   python3 - "$2" "$MOD" "$3" <<'PY' && ok "$1" || bad "$1"
-import importlib.util, sys
+import importlib.util, pathlib, sys
 spec = importlib.util.spec_from_file_location("m", sys.argv[2]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
-items = m.parse_rss_feed("file://" + sys.argv[1])
+items = m.parse_rss_feed(pathlib.Path(sys.argv[1]).as_uri())
 exec(sys.argv[3])
 PY
 }
@@ -207,7 +207,7 @@ cat > "$I1000/feeds/rel-base.atom" <<'XML'
 <link rel="alternate" href="policy"/><summary>AI update</summary></entry></feed>
 XML
 feed_case "#1000 a relative xml:base resolves against the feed's own URL" "$I1000/feeds/rel-base.atom" \
-  'assert items[0]["link"] == "file://" + sys.argv[1].rsplit("/feeds/", 1)[0] + "/news/policy", items'
+  'assert items[0]["link"] == pathlib.Path(sys.argv[1]).as_uri().rsplit("/feeds/", 1)[0] + "/news/policy", items'
 cat > "$I1000/encoded.rss" <<'XML'
 <rss xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Platform news</title>
 <description>Short teaser.</description>
