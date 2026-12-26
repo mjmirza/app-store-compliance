@@ -4,6 +4,10 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+## 2.6.2 (2026-12-26)
+
+A patch release. The guard gives the same answers on Windows as on macOS and Linux and scans large projects there much faster, every rejection pattern shows when it was added and last changed, and the South Korea entries name Google's billing choice program.
+
 ### Added
 
 - Every rejection pattern now carries `added` and `last_changed`, and `docs/PATTERN-CHANGES.md` lists all of them, newest first. Missing days were taken from the git history of the pattern file. `scripts/pattern-dates.py --stamp` keeps them current, and CI fails when an entry changes and its date does not.
