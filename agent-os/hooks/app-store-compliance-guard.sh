@@ -66,6 +66,19 @@ cursor_reply() {  # $1 exit code about to be returned. Prints the permission or 
   fi
 }
 
+# Windows only. Many Python installs there bring python or py and no python3, and a Microsoft Store placeholder named python3
+# runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
+case "${OSTYPE:-}" in msys*|cygwin*)
+  if ! python3 -c pass </dev/null >/dev/null 2>&1; then
+    for ASCG_PY in python py; do
+      ASCG_PY="$(type -P "$ASCG_PY")" && [ -n "$ASCG_PY" ] || { ASCG_PY=""; continue; }
+      PYTHON_MANAGER_AUTOMATIC_INSTALL=false env -u PYLAUNCHER_ALLOW_INSTALL "$ASCG_PY" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && break
+      ASCG_PY=""
+    done
+    [ -z "${ASCG_PY:-}" ] || python3() { "$ASCG_PY" "$@"; }
+  fi ;;
+esac
+
 # Read .tool_input.command as JSON (issue #610). The best installed parser decides. jq, else python3,
 # else a backslash-aware regex. A payload the chosen parser rejects yields no command, so the guard stays silent.
 tool_ok() { command -v "$1" >/dev/null 2>&1 && "$@" >/dev/null 2>&1; }   # present AND able to run
@@ -289,7 +302,7 @@ END { for (k=1; k<=NR; k++) print (open ? raw[k] : msk[k]) }
 INERT
   # Match raw with quotes and letter escapes stripped. Only a single simple line led by an inert text command
   # (echo, grep, cat) has quoted spans blanked, and a heredoc body is blanked unless an interpreter consumes it.
-  CMD_MATCH="$( { printf '%s\n' "$CMD" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$CMD"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
+  cmd_text() { { printf '%s\n' "$1" | awk "$INERT_AWK" 2>/dev/null || printf '%s' "$1"; } | awk 'BEGIN { sq=sprintf("%c", 39); dq="\""; bt=sprintf("%c", 96); hd=0 }
     { l=$0
       if (hd) { t=l; sub(/^\t+/, "", t); if (t == hd_end) { hd=0 } else if (!hd_keep) { l="" } ; print l; next }
       if (match(l, /<<-?[ \t]*[\047"]?[A-Za-z_][A-Za-z0-9_]*[\047"]?/) && substr(l, RSTART+2, 1) != "<") {
@@ -299,10 +312,58 @@ INERT
       while (f ~ /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", f)
       split(f, w, /[ \t]+/); c=w[1]
       simple = (index(l, "$(") == 0 && index(l, bt) == 0 && l !~ /[|;&<>]/)
-      if (simple && c ~ /^(echo|printf|grep|egrep|fgrep|cat|head|tail|wc|sort|uniq|tee)$/) {
+      if (simple && (c ~ /^(echo|printf|grep|egrep|fgrep|cat|head|tail|wc|sort|uniq|tee)$/ || tolower(c) ~ /^(write-host|write-output|select-string|get-content)$/)) {
         gsub(sq "[^" sq "]*" sq, sq sq, l); gsub(dq "[^" dq "]*" dq, dq dq, l); sub(/(^|[ \t])#.*$/, "", l) }
       else { gsub(sq, "", l); gsub(dq, "", l) }
-      print l }' 2>/dev/null | sed -E 's/\\([A-Za-z0-9])/\1/g')"
+      print l }' 2>/dev/null | sed -E 's/\\([A-Za-z0-9])/\1/g'; }
+  CMD_MATCH="$(cmd_text "$CMD")"
+  # The same command in its plain spelling is read as well, so this can only add a match. On Windows a tool is often a .cmd,
+  # .bat or .exe file, a tool may be started by its path, and PowerShell continues a line with a backtick.
+  IFS= read -r -d '' PLAIN_AWK <<'PLAIN'
+BEGIN {
+  sq = sprintf("%c", 39); dq = "\""; bs = sprintf("%c", 92)
+  n = split("fastlane eas eas-cli npx npm pnpm yarn bun bunx turbo nx lerna make expo cap react-native ionic cordova flutter dotnet tauri helm-asc asc", a, " ")
+  for (i = 1; i <= n; i++) tool[a[i]]
+  n = split("exec sudo time env call /c", a, " ")
+  for (i = 1; i <= n; i++) opens[a[i]]
+}
+# One word, as its tool name when it is one. first says that a command starts here. Only there is a bare path dropped, so a
+# folder named fastlane stays a folder.
+function plain(w, first,   b, q, k, ext) {
+  q = substr(w, 1, 1); b = w
+  if ((q == sq || q == dq) && length(w) > 1 && substr(w, length(w)) == q) b = substr(w, 2, length(w) - 2); else q = ""
+  k = b; while (match(k, /[\/\\]/)) k = substr(k, RSTART + 1)
+  ext = (tolower(k) ~ /[.](bat|cmd|exe|ps1)$/)
+  if (ext) { k = tolower(k); sub(/[.][a-z0-9]+$/, "", k) }
+  if ((k in tool) && (ext || (first && k != b))) return k
+  if (q != "" && index(b, " ")) return q line(b) q
+  return w
+}
+function line(s,   o, w, c, i, n, q, first) {
+  o = ""; w = ""; q = ""; first = 1; n = length(s)
+  for (i = 1; i <= n + 1; i++) {
+    c = (i > n) ? " " : substr(s, i, 1)
+    if (q != "" && i <= n) { w = w c; if (c == q) q = ""; continue }
+    if (c == sq || c == dq) { q = c; w = w c; continue }
+    if (c !~ /[ \t;&|(){}]/) { w = w c; continue }
+    if (w != "") {
+      o = o plain(w, first)
+      if (w !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && !(tolower(w) in opens)) first = 0
+      w = ""
+    }
+    if (c != " " && c != "\t") first = 1
+    if (i <= n) o = o c
+  }
+  return o
+}
+{ held = held $0
+  if (held ~ /[ \t]`$/) { held = substr(held, 1, length(held) - 1); next }
+  print line(held); held = "" }
+END { if (held != "") print line(held) }
+PLAIN
+  CMD_PLAIN="$(printf '%s\n' "$CMD" | LC_ALL=C awk "$PLAIN_AWK" 2>/dev/null)"
+  [ -z "$CMD_PLAIN" ] || [ "$CMD_PLAIN" = "$CMD" ] || CMD_MATCH="$CMD_MATCH
+$(cmd_text "$CMD_PLAIN")"
   # Only act on submission style commands. Otherwise stay silent.
   # Installing a package named like a submit tool (npm install bundletool) is not a submit.
   CMD_MATCH="$(printf '%s' "$CMD_MATCH" | sed -E 's/(npm|pnpm|yarn|bun|brew|pip3?|gem|cargo)[[:space:]]+(install|add|i|uninstall|remove)([[:space:]][^;&|$`]*)?//g')"
@@ -315,7 +376,7 @@ ta
 s/(fastlane)[[:space:]]+--?[A-Za-z][A-Za-z0-9_-]*/\1/
 ta'; }
   CMD_MATCH="$(fl_norm "$CMD_MATCH")"
-  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?[^&|;]*(bundleRelease|assembleRelease|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx[[:space:]]+)?(expo[[:space:]]+(prebuild|run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
+  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas(-cli)?(@[^[:space:]]+)?([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?[^&|;]*(bundleRelease|assembleRelease|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx|bunx|dlx)([[:space:]]+--?[A-Za-z]+)*[[:space:]]+testflight(@[^[:space:]]+)?([[:space:]]|$)|(npx[[:space:]]+)?(expo(@[^[:space:]]+)?[[:space:]]+(prebuild|run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native(@[^[:space:]]+)?[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
   UPLOAD_ACTION_RE='(^|[^A-Za-z0-9_])(upload_to_app_store|upload_to_testflight|upload_to_play_store|deliver|pilot|supply|appstore|testflight)([^A-Za-z0-9_]|$)'
   # A custom fastlane lane submits when a word in its name says so, when its Fastfile block calls an
   # upload action, or when the lane is a variable the guard cannot read (scanned, never assumed safe).
@@ -438,7 +499,7 @@ SELS
   if [ "$CD_COUNT" -eq 1 ] && printf '%s' "$FIRST" | grep_q -E '^[[:space:]]*cd[[:space:]]+[^&|;]+(&&|;)'; then
     TARGET="$(printf '%s' "$FIRST" | sed -E 's/^[[:space:]]*cd[[:space:]]+//; s/[[:space:]]*(&&|;).*$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/')"
     TARGET="${TARGET//\$\{CLAUDE_PROJECT_DIR\}/$DIR}"; TARGET="${TARGET//\$CLAUDE_PROJECT_DIR/$DIR}"
-    case "$TARGET" in /*) ;; '~'*) TARGET="${HOME:-}${TARGET#\~}" ;; *) TARGET="$DIR/$TARGET" ;; esac
+    case "$TARGET" in /*|[A-Za-z]:[/\\]*) ;; '~'*) TARGET="${HOME:-}${TARGET#\~}" ;; *) TARGET="$DIR/$TARGET" ;; esac
     if [ -d "$TARGET" ]; then
       REAL_T="$(cd "$TARGET" 2>/dev/null && pwd -P)"; REAL_R="$(cd "$DIR" 2>/dev/null && pwd -P)"
       case "$REAL_T/" in "$REAL_R"/*) DIR="$REAL_T" ;; esac
@@ -459,7 +520,7 @@ SEG_MAX=300
 case "${OSTYPE:-}" in msys*|cygwin*) SEG_MAX=60 ;; esac   # a process start is far slower on Windows
 # An Android token must be the gradle task, the platform flag or the build verb itself, never a word inside another argument.
 W_END='([[:space:]]|$)'
-AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/])gradlew?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
+AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/\\.])gradlew?([.]bat)?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
 # An Apple upload in a segment means that segment is never Android, whatever words its arguments carry.
 IOS_TARGET_RE='\bios\b|\bipa\b|xcodebuild|altool|notarytool|transporter|fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|appstore|testflight|upload_to_app_store|upload_to_testflight)([^A-Za-z0-9_]|$)'
 if [ -n "$CMD" ]; then
@@ -2490,13 +2551,16 @@ strip_dev_regions() { LC_ALL=C awk "$DEV_AWK"; }
 # two parts of a line, so $1 must match plain text with no space, quote or anchor. $2 is 1 when Babel read the JS files.
 # Fails when any step fails, and the caller then reads every file.
 release_candidates() {
-  local list="${SHIPLIST:-$FILELIST}" rows=/dev/null nul
+  local list="${SHIPLIST:-$FILELIST}" rows=/dev/null nul more
   [ "$2" -eq 1 ] && rows="$FILELIST.js"
-  # The loop drops NUL bytes, which can join two parts of a word, so a source file that holds one means reading them all.
+  # The loop drops NUL bytes, which can join two parts of a word, so a source file that holds one is always read. A NUL that
+  # ends the file joins nothing. The counts come back in list order, and a missing one means reading every file.
   nul="$({ grep -E "$SRC_EXT_RE" "$list" || [ $? -eq 1 ]; } | tr '\n' '\0' | xargs -0 cat -- 2>/dev/null | LC_ALL=C tr -dc '\0' | wc -c)" || return 1
-  [ "$nul" -eq 0 ] || return 1
+  more=""
+  [ "$nul" -eq 0 ] || more="$({ grep -E "$SRC_EXT_RE" "$list" | tr '\n' '\0' | LC_ALL=C xargs -0 bash -c 'grep -ahzc -e "" -- "$@"; [ $? -le 1 ]' grep 2>/dev/null && echo = && grep -E "$SRC_EXT_RE" "$list"; } \
+    | awk '!on && $0 == "=" { on = 1; next } !on { c[++n] = $0; next } { f[++m] = $0 } END { if (!m || n != m) exit 1; for (i = 1; i <= m; i++) if (c[i] > 1) { print f[i]; k++ } if (!k) exit 1 }')" || return 1
   # grep exits 1 when a batch has no match and 2 when it could not read a file. Only the second is a failure.
-  tr '\n' '\0' < "$list" | LC_ALL=C xargs -0 bash -c 'grep -alE -e "$0" -- "$@"; [ $? -le 1 ]' "$1" 2>/dev/null | ASCG_JS="$JS_STR_EXT_RE" awk '
+  { tr '\n' '\0' < "$list" | LC_ALL=C xargs -0 bash -c 'grep -alE -e "$0" -- "$@"; [ $? -le 1 ]' "$1" 2>/dev/null && printf '%s\n' "$more"; } | ASCG_JS="$JS_STR_EXT_RE" awk '
     p == 1 { hit[$0]; next }
     # A row is file, first match, first double-quoted match. A file Babel could not parse has "?" and is searched as text.
     p == 2 { n = split($0, a, "\t"); if (n == 3) { if (a[2] == "-" && a[3] == "-") none[a[1]]; else hit[a[1]] } next }
@@ -2524,9 +2588,9 @@ release_string_has() {
     fi
     # Source comments go first (issue #2413). STRIP_AWK keeps one line per line and, with gate=1, only blanks
     # a line that itself looks like a comment, so a /* in a string or regex never hides later lines (#2421).
-    # It runs in the C locale, and the raw file is read if awk still fails, so no byte can hide a file.
+    # NUL bytes go first, since awk on a Mac stops at one. It runs in the C locale, and the raw file is read if awk still fails, so no byte can hide a file.
     src=""
-    if [[ "$f" =~ $SRC_EXT_RE ]]; then src="$(LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" "$f" 2>/dev/null)" || src="$(cat "$f" 2>/dev/null)"; fi
+    if [[ "$f" =~ $SRC_EXT_RE ]]; then src="$(LC_ALL=C tr -d '\0' < "$f" 2>/dev/null | LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" 2>/dev/null)" || src="$(cat "$f" 2>/dev/null)"; fi
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
@@ -2842,7 +2906,7 @@ win_starters() {
   local d py nd
   builtin pwd -W >/dev/null 2>&1 || return 0   # Cygwin has no -W and brings its own Python
   # Only a real Windows program needs a starter. Any other one already knows these paths.
-  py="$(type -P python3)"; nd="$(type -P node)"
+  py="${ASCG_PY:-$(type -P python3)}"; nd="$(type -P node)"
   [ -n "$py" ] && { "$py" -c 'import sys; sys.exit(sys.platform != "win32")' </dev/null >/dev/null 2>&1 || py=""; }
   [ -n "$nd" ] && { "$nd" -e 'process.exit(process.platform === "win32" ? 0 : 1)' </dev/null >/dev/null 2>&1 || nd=""; }
   [ -n "$py$nd" ] || return 0
@@ -2967,7 +3031,7 @@ WINSH
     } > "$d/node"
   fi
   chmod 700 "$d"/python3 "$d"/node 2>/dev/null
-  PATH="$d:$PATH"; hash -r
+  PATH="$d:$PATH"; hash -r; unset -f python3
   # A starter that does not run would leave its checks silent, so the scan says it could not run.
   [ -z "$py" ] || [ "$(python3 -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
   [ -z "$nd" ] || [ "$(node -e 'process.stdout.write("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Node could not be started from $d"
@@ -10882,6 +10946,7 @@ COV_WHY=""
 [ -n "$UNCHECKED" ] && COV_WHY="${COV_WHY:+$COV_WHY; }no native project in $UNCHECKED"
 { [ "$ANY_NATIVE" -eq 0 ] && { [ "$ANY_WEB" -eq 0 ] || [ "$ANY_NEEDS_NATIVE" -eq 1 ]; }; } && COV_WHY="${COV_WHY:+$COV_WHY; }no iOS or Android project found"
 echo "Coverage. $([ -n "$COV_WHY" ] && echo incomplete || echo complete) ios=$ANY_IOS android=$ANY_AND web=$ANY_WEB${COV_WHY:+ reason=$COV_WHY}"
+tool_ok python3 -c pass || echo "Note. Python 3 was not found, so some checks did not run and others read less of the code. Install Python 3 and run the guard again for the full scan."
 # Issue #658. A run killed by the hook timeout looks like a silent pass, so say how long this one took.
 SLOW_SECS="${APP_STORE_GUARD_SLOW_SECS:-45}"
 case "$SLOW_SECS" in ''|*[!0-9]*) SLOW_SECS=45 ;; esac

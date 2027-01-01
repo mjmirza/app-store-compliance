@@ -68,7 +68,7 @@ If it saves you one rejection, it has paid for the ten minutes it takes to read.
 
 This puts the check in front of every submit. Your agent runs the guard before any submit command, such as an upload to App Store Connect or Google Play, and stops the command when a critical rejection risk stands. For a one-time scan, skip this section and use Start here.
 
-One command per tool, about a minute. Needs git and bash. Every tool other than Claude Code also needs python3.
+One command per tool, about a minute. Needs git and bash. Every tool other than Claude Code also needs python3, and in every tool some checks need it.
 
 ```
 git clone https://github.com/mjmirza/app-store-compliance ~/repositories/app-store-compliance
@@ -165,7 +165,7 @@ Each command ends with one line that tells you whether it worked. Add `--tool <n
 | `install.sh uninstall` | Removes the guard, the command and the hook entry, and keeps your other hooks |
 | `install.sh --version` | Prints the version of this checkout. `doctor` prints the installed one |
 
-To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one. On Windows a project with many hundreds of source files scans slowly when one of them is saved as UTF-16, and in Claude Code a hook that runs out of time does not block the submit. Save that file as UTF-8, or raise `timeout` on the hook entry.
+To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one. Python may be installed there as `python3`, `python` or `py`.
 
 To check the playbook's own sources are real, not merely reachable, run `python3 scripts/verify-citations.py --files docs/ data/` from the checkout. It can take more than 15 minutes and needs network access.
 

@@ -454,7 +454,7 @@ def main():
     print("")
 
     # --- Step 1. Run Internal Validation and Test Engines ---
-    print("Step 1 of 2. Checking the playbook itself first. This takes about two minutes.", flush=True)
+    print("Step 1 of 2. Checking the playbook itself first. From a checkout this can take 30 minutes or more.", flush=True)
 
     val_code, val_out, val_err = run_command(python_cmd("scripts/validate.py"))
     if val_code != 0:

@@ -4158,6 +4158,45 @@ for c in 'fastlane ios restore_state' 'fastlane ios shipshape' 'npm install bund
   n=$((n+1)); RC="$(hook_rc "$c" "$D")"
   [ "$RC" = "0" ] && ok "836b-$n silent. $c" || bad "836b-$n silent. $c (rc=$RC)"
 done
+# A submit tool started through a package runner, by its path, or as a Windows .cmd, .bat or .exe file is the same submit.
+mkdir -p "$D/fastlane"; printf 'lane :nightly do\n  upload_to_testflight\nend\nlane :tests do\n  scan\nend\n' > "$D/fastlane/Fastfile"
+printf '{"scripts":{"ship":"eas-cli submit -p ios","lint":"eslint ."}}\n' > "$D/package.json"
+n=0
+while IFS= read -r c; do
+  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
+  [ "$RC" = "2" ] && ok "sub-$n blocked. $c" || bad "sub-$n blocked. $c (rc=$RC)"
+done <<'SUBS'
+npx eas-cli submit
+npx --yes eas-cli@latest submit -p ios --latest
+pnpm dlx eas-cli build --auto-submit
+npx testflight
+npx expo@latest prebuild
+/usr/local/bin/fastlane release
+LANG=C sudo ./bin/fastlane nightly
+fastlane.bat deliver
+.\\bin\\FASTLANE.BAT release
+& "C:\\Program Files\\Ruby\\bin\\fastlane.bat" release
+& 'C:\\tools\\eas.cmd' submit
+cmd /c "eas.cmd submit"
+npm.cmd run ship
+& "C:\\Program Files\\nodejs\\npm.cmd" run ship
+eas `\n  submit --platform ios
+SUBS
+while IFS= read -r c; do
+  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
+  [ "$RC" = "0" ] && ok "sub-$n silent. $c" || bad "sub-$n silent. $c (rc=$RC)"
+done <<'SUBS'
+npm.cmd install -g eas-cli
+npx eas-cli login
+npm.cmd run lint
+fastlane.bat tests
+git add ios/fastlane release-notes.md
+git commit -m "run /usr/bin/fastlane release"
+echo "eas.cmd submit"
+Write-Host "eas submit"
+Select-String "eas submit" README.md
+Get-Content eas.cmd
+SUBS
 rm -rf "$D"
 
 # An explicit path that is not a directory is an error the person must see, never a silent pass.
@@ -5297,7 +5336,33 @@ if [ -n "$ON_WIN" ]; then
   grep -q 'reason=scan error' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-3 no private temp folder is a scan error, never CLEAR" || bad "win-3 no private temp folder is a scan error, never CLEAR (rc=$RC)"
   rm -rf "$NODIR"
 fi
-rm -rf "$WAPP"
+# A Python named only python or py still runs the Python checks, and a missing one is said out loud.
+PYNAME="$(mktemp -d)"; NOPY3=""; REALPY="$(python3 -c 'import sys; print(sys.executable)' | tr -d '\r')"
+if [ -n "$ON_WIN" ]; then
+  REALPY="$(cygpath -u "$REALPY")"
+  # Every folder of PATH that holds no Python. The stand-ins hide the launcher in the Windows folder.
+  IFS=: read -r -a WDIRS <<<"$PATH"
+  for x in "${WDIRS[@]}"; do [ -e "$x/python3" ] || [ -e "$x/python3.exe" ] || [ -e "$x/python" ] || [ -e "$x/python.exe" ] || NOPY3="$NOPY3${NOPY3:+:}$x"; done
+else
+  for b in bash cat grep sed awk find xargs tr head tail mktemp wc sort uniq cut dirname basename date rm ls env printf cmp mkdir chmod od comm tee sleep expr touch; do p="$(type -P "$b")"; [ -n "$p" ] && ln -s "$p" "$PYNAME/$b"; done
+fi
+wpy_run() { OUT="$(PATH="$PYNAME${NOPY3:+:$NOPY3}" OSTYPE="$1" bash "$GUARD" "$WAPP" 2>&1)"; RC=$?; }
+wpy_dead() { printf '#!/bin/bash\nexit 1\n' > "$PYNAME/$1"; chmod +x "$PYNAME/$1"; }
+wpy_dead python3; wpy_dead python; wpy_dead py
+wpy_run "$OSTYPE"
+grep -q 'Python 3 was not found' <<<"$OUT" && ok "win-4 a Python that does not run is named in the report" || bad "win-4 a Python that does not run is named in the report (rc=$RC)"
+for name in python py; do
+  printf '#!/bin/bash\nexec "%s" "$@"\n' "$REALPY" > "$PYNAME/$name"
+  if [ -n "$ON_WIN" ]; then
+    wpy_run "$OSTYPE"
+    [ "$RC" -eq 2 ] && grep -q 'GOOGLE-TARGET-API' <<<"$OUT" && ok "win-5 a Python named $name reads the target API" || bad "win-5 a Python named $name reads the target API (rc=$RC)"
+  else
+    wpy_run cygwin
+    grep -q 'Coverage[.]' <<<"$OUT" && ! grep -q 'Python 3 was not found' <<<"$OUT" && ok "win-5 a Python named $name is found on Windows" || bad "win-5 a Python named $name is found on Windows (rc=$RC)"
+  fi
+  wpy_dead "$name"
+done
+rm -rf "$WAPP" "$PYNAME"
 # CX11b2 jq on Windows ends its lines with CRLF. The guard still scans the folder in the payload, and never loops.
 if command -v jq >/dev/null 2>&1; then
   CRJQ="$(mktemp -d)"; ELSEWHERE="$(mktemp -d)"
@@ -6451,14 +6516,20 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 printf '#!/usr/bin/env bash\ncase "$*" in *"grep -alE"*) : > "%s/hit"; exit 1 ;; esac\nexec "%s" "$@"\n' "$RBSHIM" "$(type -P xargs)" > "$RBSHIM/xargs"; chmod +x "$RBSHIM/xargs"
 OUT="$(PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ -e "$RBSHIM/hit" ] && [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-3 a search that fails means every file is read" || bad "rb-3 a search that fails means every file is read (rc=$RC)"
-rm -f "$RBSHIM/xargs"; printf '#!/usr/bin/env bash\nexit 1\n' > "$RBSHIM/cat"; chmod +x "$RBSHIM/cat"
+rm -f "$RBSHIM/xargs"; cp "$D/App/F33.swift" "$RBSHIM/F33"
+# One file saved as UTF-16 is read closely, and the other files still are not.
+printf 'let v33 = 1 // plain\n' > "$D/App/F33.swift"; printf 'l\0e\0t\0 \0a\0\n\0' > "$D/App/F34.swift"; RBNUL="$(rb_starts)"
+[ "$RBNUL" -ge "$RBMANY" ] && [ "$RBNUL" -le "$((RBMANY + 9))" ] && ok "rb-6 one UTF-16 file does not make the guard read every file" || bad "rb-6 one UTF-16 file does not make the guard read every file ($RBMANY and $RBNUL)"
+printf 'let v34 = 1 // plain\n' > "$D/App/F34.swift"; cp "$RBSHIM/F33" "$D/App/F33.swift"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$RBSHIM/cat"; chmod +x "$RBSHIM/cat"
 OUT="$(PATH="$RBSHIM:$PATH" bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:2' <<<"$OUT" && ok "rb-5 a cat that fails means every file is read" || bad "rb-5 a cat that fails means every file is read (rc=$RC)"
-if [ "$(printf 'a\0b\n' | awk 1 | wc -c | tr -d '[:space:]')" = 4 ]; then  # some awks cut a line at a NUL byte
-  printf 'let u = "http://local\0host:3000"\n' > "$D/App/F33.swift"
-  OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-4 a host split by a NUL byte still blocks" || bad "rb-4 a host split by a NUL byte still blocks (rc=$RC)"
-else printf 'SKIP  rb-4 this awk cuts a line at a NUL byte\n'; fi
+printf 'let u = "http://local\0host:3000"\n' > "$D/App/F33.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-4 a host split by a NUL byte still blocks" || bad "rb-4 a host split by a NUL byte still blocks (rc=$RC)"
+printf 'l\0e\0t\0 \0u\0 \0=\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0' > "$D/App/F33.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-7 a test address in a UTF-16 file blocks" || bad "rb-7 a test address in a UTF-16 file blocks (rc=$RC)"
 rm -rf "$D" "$RBSHIM"
 # The package alone is not a login. Installed but unused, or used only in an Android file, is still flagged.
 D="$(mk_rn_social ',"expo-apple-authentication":"7.2.0"' 'export const signIn = () => GoogleSignIn.signIn()')"
