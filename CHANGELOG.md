@@ -17,6 +17,19 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
+- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings, its own `http://ipc.localhost` addresses, its build script and permission lists, and Rust code that only a test or debug build holds are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read, and a privacy manifest in it no longer counts for the app. A Unity cache in `Library` is not called the exported project.
+- A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`.
+- A minified file of several hundred KB could take most of a minute to read. It now takes about a second.
+- `release-audit.py` filed some patterns under AI regulations because their title contained the letters "ai", as in "contains".
+
+### Changed
+
+- The directory build of the plugin no longer bundles `data/detection-recipes.json` and `data/ruling-register.json`, to stay under the directory's text limit. Each recipe is in `references/`, and the register is fetched when a step needs it.
+
+## 2.6.3 (2027-01-01)
+
+### Fixed
+
 - The guard did not see a submit that starts EAS through its package name, such as `npx eas-cli submit` or `npx eas-cli@latest build --auto-submit`, so the upload went ahead unchecked. This affected every system. It now also sees `npx testflight`, `npx expo@latest prebuild`, `npx @capacitor/cli sync`, and any submit tool or script runner started by its path, such as `/usr/local/bin/fastlane release` or `/usr/bin/make release`. Every fastlane lane in a command is read, not only the first. A command that only names such a submit, such as `rg "eas-cli submit" docs`, now also starts a scan, as it already did for `eas submit`.
 - On Windows the guard did not see a submit tool started as a `.cmd`, `.bat` or `.exe` file, such as `eas.cmd submit`, `fastlane.bat deliver` or `npm.cmd run <script>`, or one that PowerShell continues on the next line with a backtick.
 - On Windows the guard and the installer looked only for `python3`. Where Python is installed as `python` or `py`, every check that needs Python was skipped. They now use the first Python 3 that starts, and looking for one never installs one.
@@ -25,16 +38,11 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `.\gradlew.bat bundleRelease` counts as an Android only build, as `./gradlew bundleRelease` does, so Apple findings no longer stop it.
 - Quoted text in PowerShell's `Write-Host`, `Write-Output`, `Select-String` or `Get-Content`, such as `Write-Host "eas submit"`, no longer counts as a submit when that command is alone on its line.
 - On Windows, `cd` with a full path, such as `cd C:\path\to\app; eas submit`, scans only that app when it is inside the project. Before, the whole project was scanned.
-- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings, its own `http://ipc.localhost` addresses, its build script and permission lists, and Rust code that only a test or debug build holds are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read, and a privacy manifest in it no longer counts for the app. A Unity cache in `Library` is not called the exported project.
-- A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`.
-- A minified file of several hundred KB could take most of a minute to read. It now takes about a second.
-- `release-audit.py` filed some patterns under AI regulations because their title contained the letters "ai", as in "contains".
 
 ### Changed
 
 - The report says when Python 3 was not found, because some checks then do not run or read less of the code. Before, most of them were skipped without a word.
 - `release-audit.py` said its first step takes about two minutes. From a checkout it can take 30 minutes or more, and it now says so.
-- The directory build of the plugin no longer bundles `data/detection-recipes.json` and `data/ruling-register.json`, to stay under the directory's text limit. Each recipe is in `references/`, and the register is fetched when a step needs it.
 
 ## 2.6.2 (2026-12-26)
 
