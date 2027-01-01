@@ -13,6 +13,9 @@ bad()  { FAIL=$((FAIL+1)); printf 'FAIL  %s\n' "$1"; }
 # Windows only. real symbolic links, UTF-8 in the suite's own Python, and a small script in place of a linked program,
 # because a Windows program does not start from a folder that lacks its DLL files.
 guard_python() { python3 "$@"; }  # runs a program taken out of the guard
+# PATH without a folder that holds a Python. On Windows the guard also tries python and py, so hiding python3 is not enough.
+nopy_path() { local x out="" dirs; IFS=: read -r -a dirs <<<"$PATH"
+  for x in "${dirs[@]}"; do [ -n "$(PATH="$x" type -P python3 python py)" ] || out="$out${out:+:}$x"; done; printf '%s' "$out"; }
 ON_WIN=""; PRIVATE_MODE=drwx------; NPM_LIB=lib/; READ_MAX=60
 case "${OSTYPE:-}" in msys*|cygwin*)
   export MSYS=winsymlinks:nativestrict PYTHONUTF8=1
@@ -4160,7 +4163,7 @@ for c in 'fastlane ios restore_state' 'fastlane ios shipshape' 'npm install bund
 done
 # A submit tool started through a package runner, by its path, or as a Windows .cmd, .bat or .exe file is the same submit.
 mkdir -p "$D/fastlane"; printf 'lane :nightly do\n  upload_to_testflight\nend\nlane :tests do\n  scan\nend\n' > "$D/fastlane/Fastfile"
-printf '{"scripts":{"ship":"eas-cli submit -p ios","lint":"eslint ."}}\n' > "$D/package.json"
+printf '{"scripts":{"ship":"eas-cli submit -p ios","shipcmd":"eas.cmd submit","shippath": "./bin/fastlane release","lint":"eslint ."}}\n' > "$D/package.json"
 n=0
 while IFS= read -r c; do
   n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
@@ -4181,6 +4184,25 @@ cmd /c "eas.cmd submit"
 npm.cmd run ship
 & "C:\\Program Files\\nodejs\\npm.cmd" run ship
 eas `\n  submit --platform ios
+npm run shipcmd
+npm.cmd run shippath
+Write-Output (cmd /c "eas submit -p ios")
+Write-Host (fastlane 'deliver')
+fastlane tests; /usr/local/bin/fastlane release
+fastlane tests && fastlane.bat release
+bundle exec ./bin/fastlane release
+cmd /c C:\\ruby\\bin\\fastlane release
+sudo -E /opt/bin/fastlane release
+if true; then ./bin/fastlane release; fi
+/Users/me/My\\ Apps/bin/fastlane release
+npm exec -- testflight
+bun x testflight
+npx --registry=https://registry.npmjs.org testflight
+npx cap@latest sync
+npx @capacitor/cli sync ios
+npx @expo/cli@latest run:ios
+npx @tauri-apps/cli ios build
+eas submit --what-to-test build.gradle assembleRelease
 SUBS
 while IFS= read -r c; do
   n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
@@ -4195,8 +4217,17 @@ git commit -m "run /usr/bin/fastlane release"
 echo "eas.cmd submit"
 Write-Host "eas submit"
 Select-String "eas submit" README.md
-Get-Content eas.cmd
+Get-Content "eas submit"
+fastlane tests; fastlane tests
+npx eslint testflight
+npm install @capacitor/cli
+git add -A ios/fastlane release-notes.md
 SUBS
+# Quotes nested thousands deep must not run into the hook timeout, which would let the submit through.
+Q="$(printf '%04000d' 0 | tr 0 "'")"; T0=$SECONDS
+RC="$(hook_rc "echo $Q\" \"$Q
+eas submit" "$D")"
+[ "$RC" = "2" ] && [ $((SECONDS - T0)) -lt 30 ] && ok "sub-nest quotes nested deep still block in time" || bad "sub-nest quotes nested deep still block in time (rc=$RC, $((SECONDS - T0))s)"
 rm -rf "$D"
 
 # An explicit path that is not a directory is an error the person must see, never a silent pass.
@@ -5340,9 +5371,7 @@ fi
 PYNAME="$(mktemp -d)"; NOPY3=""; REALPY="$(python3 -c 'import sys; print(sys.executable)' | tr -d '\r')"
 if [ -n "$ON_WIN" ]; then
   REALPY="$(cygpath -u "$REALPY")"
-  # Every folder of PATH that holds no Python. The stand-ins hide the launcher in the Windows folder.
-  IFS=: read -r -a WDIRS <<<"$PATH"
-  for x in "${WDIRS[@]}"; do [ -e "$x/python3" ] || [ -e "$x/python3.exe" ] || [ -e "$x/python" ] || [ -e "$x/python.exe" ] || NOPY3="$NOPY3${NOPY3:+:}$x"; done
+  NOPY3="$(nopy_path)"
 else
   for b in bash cat grep sed awk find xargs tr head tail mktemp wc sort uniq cut dirname basename date rm ls env printf cmp mkdir chmod od comm tee sleep expr touch; do p="$(type -P "$b")"; [ -n "$p" ] && ln -s "$p" "$PYNAME/$b"; done
 fi
@@ -5353,13 +5382,8 @@ wpy_run "$OSTYPE"
 grep -q 'Python 3 was not found' <<<"$OUT" && ok "win-4 a Python that does not run is named in the report" || bad "win-4 a Python that does not run is named in the report (rc=$RC)"
 for name in python py; do
   printf '#!/bin/bash\nexec "%s" "$@"\n' "$REALPY" > "$PYNAME/$name"
-  if [ -n "$ON_WIN" ]; then
-    wpy_run "$OSTYPE"
-    [ "$RC" -eq 2 ] && grep -q 'GOOGLE-TARGET-API' <<<"$OUT" && ok "win-5 a Python named $name reads the target API" || bad "win-5 a Python named $name reads the target API (rc=$RC)"
-  else
-    wpy_run cygwin
-    grep -q 'Coverage[.]' <<<"$OUT" && ! grep -q 'Python 3 was not found' <<<"$OUT" && ok "win-5 a Python named $name is found on Windows" || bad "win-5 a Python named $name is found on Windows (rc=$RC)"
-  fi
+  if [ -n "$ON_WIN" ]; then wpy_run "$OSTYPE"; else wpy_run cygwin; fi
+  [ "$RC" -eq 2 ] && grep -q 'GOOGLE-TARGET-API' <<<"$OUT" && ok "win-5 a Python named $name reads the target API" || bad "win-5 a Python named $name reads the target API (rc=$RC)"
   wpy_dead "$name"
 done
 rm -rf "$WAPP" "$PYNAME"
@@ -6530,6 +6554,12 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 printf 'l\0e\0t\0 \0u\0 \0=\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0' > "$D/App/F33.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-7 a test address in a UTF-16 file blocks" || bad "rb-7 a test address in a UTF-16 file blocks (rc=$RC)"
+printf '\377\376/\0/\0 \0s\0e\0e\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0l\0e\0t\0 \0a\0 \0=\0 \01\0\n\0' > "$D/App/F33.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q 'App/F33.swift' <<<"$OUT" && bad "rb-8 a test address in a comment of a UTF-16 file is ignored (rc=$RC)" || ok "rb-8 a test address in a comment of a UTF-16 file is ignored"
+rm -f "$D/App/F33.swift"; printf 'const n = s.replace(\n/\0*$/, "").length\n* f("http://localhost:3000");\n' > "$D/App/F34.js"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+[ "$RC" -eq 2 ] && grep -q 'App/F34.js:3' <<<"$OUT" && ok "rb-9 a NUL in a regex never starts a comment" || bad "rb-9 a NUL in a regex never starts a comment (rc=$RC)"
 rm -rf "$D" "$RBSHIM"
 # The package alone is not a login. Installed but unused, or used only in an Android file, is still flagged.
 D="$(mk_rn_social ',"expo-apple-authentication":"7.2.0"' 'export const signIn = () => GoogleSignIn.signIn()')"
@@ -12208,7 +12238,8 @@ rm -rf "$D"
 D="$(mk_cap_web "$CAP_WEB")"; printf '{"packages":{"node_modules/js-cookie":{"version":"3.0.5"}}}\n' > "$D/package-lock.json"
 cap_web_at "2506-18 a cookie name only in the lockfile stays silent" 0 "$D"
 D="$(mk_cap_web "$CAP_WEB")"; mkdir "$D.bin"; printf '#!/bin/sh\nexit 1\n' > "$D.bin/python3"; chmod +x "$D.bin/python3"
-OUT="$(PATH="$D.bin:$PATH" bash "$GUARD" "$D" 2>&1)"
+NOPYP="$PATH"; [ -z "$ON_WIN" ] || NOPYP="$(nopy_path)"
+OUT="$(PATH="$D.bin:$NOPYP" bash "$GUARD" "$D" 2>&1)"
 grep -qF "file. $CAP_JS:1" <<<"$(grep -A1 'WEB-COOKIE-CONSENT' <<<"$OUT")" && ok "2506-19 without a working python3 the file counts in full" || bad "2506-19 without a working python3 the file counts in full"
 rm -rf "$D" "$D.bin"
 for CAP_OUT in ':' 'echo hello'; do

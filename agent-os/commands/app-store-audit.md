@@ -16,6 +16,8 @@ Run a full pre submission compliance audit on a mobile app project so it passes 
 bash ~/.claude/hooks/app-store-compliance-guard.sh <project-path>
 ```
 
+On Windows, Python may be named `python` or `py`. Use that name if `python3` does not start. If the guard prints `Note. Python 3 was not found`, tell the user that some checks did not run.
+
 2b. Load the structured references for full context. From `~/.claude/skills/app-store-compliance/references/` load the by app type file that matches the app and the relevant rule category files, so the audit reasons from the full guideline set, not only the guard output. Offer the user `templates/REVIEW-NOTES-TEMPLATE.md` for a new submission.
 
 2c. Run the metadata layer. If the user pulled the listing into a metadata directory, run `python3 ~/.claude/skills/app-store-compliance/scripts/metadata-audit.py <metadata-dir>` to audit the real store listing, and `--propose` to write suggested fixes. The pull step is `scripts/pull-metadata.sh apple`. A large share of rejections live in the listing text.

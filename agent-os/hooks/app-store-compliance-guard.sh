@@ -69,13 +69,12 @@ cursor_reply() {  # $1 exit code about to be returned. Prints the permission or 
 # Windows only. Many Python installs there bring python or py and no python3, and a Microsoft Store placeholder named python3
 # runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
 case "${OSTYPE:-}" in msys*|cygwin*)
+  export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
   if ! python3 -c pass </dev/null >/dev/null 2>&1; then
-    for ASCG_PY in python py; do
-      ASCG_PY="$(type -P "$ASCG_PY")" && [ -n "$ASCG_PY" ] || { ASCG_PY=""; continue; }
-      PYTHON_MANAGER_AUTOMATIC_INSTALL=false env -u PYLAUNCHER_ALLOW_INSTALL "$ASCG_PY" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && break
-      ASCG_PY=""
-    done
-    [ -z "${ASCG_PY:-}" ] || python3() { "$ASCG_PY" "$@"; }
+    while IFS= read -r p; do
+      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+    done < <(type -aP python3 python py)
+    [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
   fi ;;
 esac
 
@@ -312,7 +311,7 @@ INERT
       while (f ~ /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/) sub(/^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/, "", f)
       split(f, w, /[ \t]+/); c=w[1]
       simple = (index(l, "$(") == 0 && index(l, bt) == 0 && l !~ /[|;&<>]/)
-      if (simple && (c ~ /^(echo|printf|grep|egrep|fgrep|cat|head|tail|wc|sort|uniq|tee)$/ || tolower(c) ~ /^(write-host|write-output|select-string|get-content)$/)) {
+      if (simple && (c ~ /^(echo|printf|grep|egrep|fgrep|cat|head|tail|wc|sort|uniq|tee)$/ || (index(l, "(") == 0 && tolower(c) ~ /^(write-host|write-output|select-string|get-content)$/))) {
         gsub(sq "[^" sq "]*" sq, sq sq, l); gsub(dq "[^" dq "]*" dq, dq dq, l); sub(/(^|[ \t])#.*$/, "", l) }
       else { gsub(sq, "", l); gsub(dq, "", l) }
       print l }' 2>/dev/null | sed -E 's/\\([A-Za-z0-9])/\1/g'; }
@@ -324,31 +323,38 @@ BEGIN {
   sq = sprintf("%c", 39); dq = "\""; bs = sprintf("%c", 92)
   n = split("fastlane eas eas-cli npx npm pnpm yarn bun bunx turbo nx lerna make expo cap react-native ionic cordova flutter dotnet tauri helm-asc asc", a, " ")
   for (i = 1; i <= n; i++) tool[a[i]]
-  n = split("exec sudo time env call /c", a, " ")
-  for (i = 1; i <= n; i++) opens[a[i]]
+  n = split("exec /c sudo time env call nohup caffeinate arch if then else do while until !", a, " ")
+  for (i = 1; i <= n; i++) opens[a[i]] = i
+  n = split("@capacitor/cli=cap @expo/cli=expo expo-cli=expo @react-native-community/cli=react-native @tauri-apps/cli=tauri @ionic/cli=ionic", a, " ")
+  for (i = 1; i <= n; i++) { split(a[i], p, "="); pkg[p[1]] = p[2] }
 }
 # One word, as its tool name when it is one. first says that a command starts here. Only there is a bare path dropped, so a
-# folder named fastlane stays a folder.
-function plain(w, first,   b, q, k, ext) {
+# folder named fastlane stays a folder. Quotes inside quotes are followed four deep, so odd input cannot run for minutes.
+function plain(w, first, d,   b, q, k, ext) {
   q = substr(w, 1, 1); b = w
   if ((q == sq || q == dq) && length(w) > 1 && substr(w, length(w)) == q) b = substr(w, 2, length(w) - 2); else q = ""
+  k = b; if (match(k, /.@[^@\/]*$/)) k = substr(k, 1, RSTART)
+  if (k in pkg) return pkg[k]
+  if (k != b && (k in tool)) return k
   k = b; while (match(k, /[\/\\]/)) k = substr(k, RSTART + 1)
   ext = (tolower(k) ~ /[.](bat|cmd|exe|ps1)$/)
   if (ext) { k = tolower(k); sub(/[.][a-z0-9]+$/, "", k) }
   if ((k in tool) && (ext || (first && k != b))) return k
-  if (q != "" && index(b, " ")) return q line(b) q
+  if (q != "" && d < 4 && index(b, " ")) return q line(b, d + 1) q
   return w
 }
-function line(s,   o, w, c, i, n, q, first) {
+function line(s, d,   o, w, c, i, n, q, first) {
   o = ""; w = ""; q = ""; first = 1; n = length(s)
   for (i = 1; i <= n + 1; i++) {
     c = (i > n) ? " " : substr(s, i, 1)
     if (q != "" && i <= n) { w = w c; if (c == q) q = ""; continue }
     if (c == sq || c == dq) { q = c; w = w c; continue }
+    if (c == bs && substr(s, i + 1, 1) == " ") { w = w c " "; i++; continue }
     if (c !~ /[ \t;&|(){}]/) { w = w c; continue }
     if (w != "") {
-      o = o plain(w, first)
-      if (w !~ /^[A-Za-z_][A-Za-z0-9_]*=/ && !(tolower(w) in opens)) first = 0
+      o = o plain(w, first, d)
+      if ((tolower(w) in opens) && (first || opens[tolower(w)] < 3)) first = 1
+      else if (w !~ /^([A-Za-z_][A-Za-z0-9_]*=|-)/) first = 0
       w = ""
     }
     if (c != " " && c != "\t") first = 1
@@ -376,11 +382,20 @@ ta
 s/(fastlane)[[:space:]]+--?[A-Za-z][A-Za-z0-9_-]*/\1/
 ta'; }
   CMD_MATCH="$(fl_norm "$CMD_MATCH")"
-  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas(-cli)?(@[^[:space:]]+)?([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?[^&|;]*(bundleRelease|assembleRelease|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx|bunx|dlx)([[:space:]]+--?[A-Za-z]+)*[[:space:]]+testflight(@[^[:space:]]+)?([[:space:]]|$)|(npx[[:space:]]+)?(expo(@[^[:space:]]+)?[[:space:]]+(prebuild|run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native(@[^[:space:]]+)?[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
+  SUBMIT_RE='fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|supply|submit|appstore|testflight|upload_to_app_store|upload_to_testflight|upload_to_play_store)([^A-Za-z0-9_]|$)|eas(-cli)?(@[^[:space:]]+)?([[:space:]]+--?[A-Za-z][A-Za-z0-9-]*([=[:space:]][^-[:space:]][^[:space:]]*)?)*[[:space:]]+(submit|build)|xcrun[[:space:]]+(altool|notarytool)|transporter|gradlew?[^&|;]*(bundleRelease|assembleRelease|publish[A-Za-z]*(Bundle|Apk|Apps)|promote[A-Za-z]*Artifact)|bundletool|xcodebuild[^&|;]*archive|flutter[[:space:]]+build[[:space:]]+(ipa|appbundle|apk|ios)|(npx|bunx|dlx|(npm|pnpm|bun)[[:space:]]+(exec|x))([[:space:]]+--([A-Za-z-]+(=[^[:space:]]+)?)?|[[:space:]]+-[A-Za-z]+)*[[:space:]]+testflight(@[^[:space:]]+)?([[:space:]]|$)|(npx[[:space:]]+)?(expo(@[^[:space:]]+)?[[:space:]]+(prebuild|run:ios|run:android|submit|upload:(ios|android)|build:(ios|android))|cap[[:space:]]+(sync|build|run|copy|open)|react-native(@[^[:space:]]+)?[[:space:]]+run-(ios|android))|ionic[[:space:]]+capacitor[[:space:]]+(build|run)|cordova[[:space:]]+build([[:space:]]+--release)?|(^|[^A-Za-z0-9_])unity(-editor|\.exe)?[[:space:]][^;&|]*-buildtarget[[:space:]]+(ios|android)|dotnet[[:space:]]+publish[^;&|]*(-f|--framework)[[:space:]=]+net[0-9.]+-(ios|android)|tauri[[:space:]]+(ios|android)[[:space:]]+build|helm-asc[^;&|]*([[:space:]]builds?[[:space:]]+upload|--submit|[[:space:]]submissions?[[:space:]]+(create|submit)|[[:space:]]review-submissions?)|(^|[[:space:]/])asc[[:space:]]+(builds?[[:space:]]+upload|submissions?[[:space:]]+(create|submit)|review-submissions?)|app-store-connect[[:space:]]+publish'
   UPLOAD_ACTION_RE='(^|[^A-Za-z0-9_])(upload_to_app_store|upload_to_testflight|upload_to_play_store|deliver|pilot|supply|appstore|testflight)([^A-Za-z0-9_]|$)'
   # A custom fastlane lane submits when a word in its name says so, when its Fastfile block calls an
   # upload action, or when the lane is a variable the guard cannot read (scanned, never assumed safe).
-  fastlane_lane_submits() {
+  fastlane_lane_submits() {  # every lane the command starts, not only the first
+    local one
+    while IFS= read -r one; do
+      [ -z "$one" ] || ! lane_submits "$one" || return 0
+    done <<LANES
+$(printf '%s\n' "$1" | tr ';&|' '\n\n\n' | grep fastlane | awk '!seen[$0]++')
+LANES
+    return 1
+  }
+  lane_submits() {
     local lane ff
     lane="$(printf '%s' "$1" | sed -nE 's/.*(^|[^A-Za-z0-9_.\/-])fastlane[[:space:]]+((ios|android|mac)[[:space:]]+)?([$`]|[A-Za-z_][A-Za-z0-9_]*).*/\4/p' | head -1)"
     [ -z "$lane" ] && return 1
@@ -506,7 +521,8 @@ SELS
     fi
   fi
   if ! submits "$CMD_MATCH"; then
-    WRAPPED="$(wrapper_body | tr -d "\"'\\\\")"
+    WRAPPED="$(wrapper_body)"
+    WRAPPED="$({ printf '%s\n' "$WRAPPED"; printf '%s\n' "$WRAPPED" | sed -E 's/^("[^"]*"[[:space:]]*:)/\1 /' | LC_ALL=C awk "$PLAIN_AWK" 2>/dev/null; } | tr -d "\"'\\\\")"
     { [ -n "$WRAPPED" ] && submits "$WRAPPED"; } || exit 0
   fi
 fi
@@ -520,7 +536,7 @@ SEG_MAX=300
 case "${OSTYPE:-}" in msys*|cygwin*) SEG_MAX=60 ;; esac   # a process start is far slower on Windows
 # An Android token must be the gradle task, the platform flag or the build verb itself, never a word inside another argument.
 W_END='([[:space:]]|$)'
-AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/\\.])gradlew?([.]bat)?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
+AND_TARGET_RE="(^|[[:space:]])flutter[[:space:]]+build[[:space:]]+(apk|appbundle)$W_END|(^|[[:space:]/\\])[.]?gradlew?([.]bat)?([[:space:]]+[^[:space:]]+)*[[:space:]]+:?([A-Za-z0-9_.-]+:)*(assembleRelease|bundleRelease)$W_END|(^|[[:space:]])(run-android|run:android)$W_END|(^|[[:space:]])(-p|--platform)([[:space:]]+|=)android$W_END|capacitor[[:space:]]+android$W_END|(^|[[:space:]])-buildtarget[[:space:]]+android$W_END|(^|[[:space:]=])net[0-9.]+-android$W_END|tauri[[:space:]]+android$W_END"
 # An Apple upload in a segment means that segment is never Android, whatever words its arguments carry.
 IOS_TARGET_RE='\bios\b|\bipa\b|xcodebuild|altool|notarytool|transporter|fastlane[[:space:]]+(run[[:space:]]+)?(deliver|pilot|appstore|testflight|upload_to_app_store|upload_to_testflight)([^A-Za-z0-9_]|$)'
 if [ -n "$CMD" ]; then
@@ -2568,6 +2584,10 @@ release_candidates() {
     ($0 in hit) || index($0, "\t")' p=1 - p=2 "$rows" p=3 "$list" 2>/dev/null
 }
 # RELEASE_HIT is set to the file and line of the string that matched, for the finding to name (issue #2397).
+# A UTF-16 file starts with a byte order mark, or has a 1 byte beside nearly every character of its first line.
+UTF16_AWK='NR == 1 { a = $0; n = gsub(/\001/, "", a); u = ($0 ~ /^(\377\376|\376\377)/ || (length($0) > 16 && n * 5 > length($0) * 2)) }
+u { gsub(/\001/, ""); if (NR == 1) sub(/^(\377\376|\376\377)/, "") }
+'
 release_string_has() {
   RELEASE_HIT=""
   [ -s "$FILELIST" ] || return 1
@@ -2588,9 +2608,10 @@ release_string_has() {
     fi
     # Source comments go first (issue #2413). STRIP_AWK keeps one line per line and, with gate=1, only blanks
     # a line that itself looks like a comment, so a /* in a string or regex never hides later lines (#2421).
-    # NUL bytes go first, since awk on a Mac stops at one. It runs in the C locale, and the raw file is read if awk still fails, so no byte can hide a file.
+    # awk on a Mac stops at a NUL, so each one becomes a 1 byte and goes after the comments, or a NUL in a regex such as /NUL*$/
+    # would become the start of one. A UTF-16 file loses them first. It runs in the C locale, and the raw file is read if awk still fails, so no byte can hide a file.
     src=""
-    if [[ "$f" =~ $SRC_EXT_RE ]]; then src="$(LC_ALL=C tr -d '\0' < "$f" 2>/dev/null | LC_ALL=C awk -v tc=1 -v gate=1 "$STRIP_AWK" 2>/dev/null)" || src="$(cat "$f" 2>/dev/null)"; fi
+    if [[ "$f" =~ $SRC_EXT_RE ]]; then src="$(LC_ALL=C tr '\0' '\001' < "$f" 2>/dev/null | LC_ALL=C awk -v tc=1 -v gate=1 "$UTF16_AWK$STRIP_AWK" 2>/dev/null | LC_ALL=C tr -d '\001')" || src="$(cat "$f" 2>/dev/null)"; fi
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       *.swift)
@@ -3036,7 +3057,17 @@ WINSH
   [ -z "$py" ] || [ "$(python3 -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
   [ -z "$nd" ] || [ "$(node -e 'process.stdout.write("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Node could not be started from $d"
 }
-case "${OSTYPE:-}" in msys*|cygwin*) win_starters ;; esac
+case "${OSTYPE:-}" in msys*|cygwin*)
+  win_starters
+  # A Python found under another name that needs no starter still has to answer xargs, which cannot see a shell function.
+  if [ -n "$ASCG_PY" ] && [ -n "$ASCG_DIR" ] && [ ! -e "$ASCG_DIR/bin/python3" ]; then
+    unset -f python3
+    if "$ASCG_PY" -c 'import sys; sys.exit(sys.platform == "win32")' </dev/null >/dev/null 2>&1; then
+      mkdir -p "$ASCG_DIR/bin" && printf '#!%s\nexec %q "$@"\n' "$BASH" "$ASCG_PY" > "$ASCG_DIR/bin/python3" && chmod 700 "$ASCG_DIR/bin/python3" && PATH="$ASCG_DIR/bin:$PATH"
+      hash -r
+    fi
+  fi ;;
+esac
 
 # Terms of Use evidence for an auto-renewable subscription (Schedule 2 section 3.8(b)).
 # Files are read whole, so a literal or JSX text that spans lines counts. Comments never count.

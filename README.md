@@ -36,7 +36,7 @@ Pick one row. The time shown is for that first step.
 | Not a developer | Open [the checklist](docs/PRE-SUBMISSION-CHECKLIST.md) and do its first two checks | 5 minutes |
 | Using an AI coding tool (Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, Grok, Qwen, Kimi and more), and want this on every submit | Go to [the install](#install-it-into-your-ai-coding-tool) | 1 minute |
 
-The two commands. Needs git and bash. The first downloads this playbook. The second scans your app. Nothing is installed and nothing in your app is changed.
+The two commands. Needs git and bash, and Python 3 for the full scan. On Windows, run them in Git Bash. The first downloads this playbook. The second scans your app. Nothing is installed and nothing in your app is changed.
 
 ```
 git clone https://github.com/mjmirza/app-store-compliance ~/repositories/app-store-compliance
@@ -68,7 +68,7 @@ If it saves you one rejection, it has paid for the ten minutes it takes to read.
 
 This puts the check in front of every submit. Your agent runs the guard before any submit command, such as an upload to App Store Connect or Google Play, and stops the command when a critical rejection risk stands. For a one-time scan, skip this section and use Start here.
 
-One command per tool, about a minute. Needs git and bash. Every tool other than Claude Code also needs python3, and in every tool some checks need it.
+One command per tool, about a minute. Needs git and bash. Claude Code also needs Python 3 or jq, so the installer can edit `settings.json`. Every other tool needs Python 3. In every tool, some checks do not run without Python 3.
 
 ```
 git clone https://github.com/mjmirza/app-store-compliance ~/repositories/app-store-compliance
@@ -165,7 +165,7 @@ Each command ends with one line that tells you whether it worked. Add `--tool <n
 | `install.sh uninstall` | Removes the guard, the command and the hook entry, and keeps your other hooks |
 | `install.sh --version` | Prints the version of this checkout. `doctor` prints the installed one |
 
-To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one. Python may be installed there as `python3`, `python` or `py`.
+To update later, run `git -C ~/repositories/app-store-compliance pull` and then the same install command again. On Windows, run it from Git Bash. The installer then registers the hook for both Bash and PowerShell, widens a Bash-only hook left by an older install, and `doctor` checks that the matcher covers both. Copilot gets a `powershell` handler next to its `bash` one. The guard and the installer find Python there as `python3`, `python` or `py`. Where a command in this README starts with `python3`, type the name your machine has. Save source files as UTF-8. In a file saved as UTF-16 the guard looks for a localhost or staging address, but most other checks cannot read it.
 
 To check the playbook's own sources are real, not merely reachable, run `python3 scripts/verify-citations.py --files docs/ data/` from the checkout. It can take more than 15 minutes and needs network access.
 
@@ -389,7 +389,8 @@ python3 scripts/deadline-checker.py
 | The guard does not fire in Claude Code | Restart Claude Code once, then run `install.sh doctor` |
 | The guard does not fire in Codex | Run `/hooks` in Codex and approve the app-store-compliance hook. Codex runs no new or changed hook until you approve it. Then run `install.sh --tool codex doctor` |
 | The guard does not fire in Gemini CLI | Restart Gemini CLI. Check that `tools.enableHooks` is true in `~/.gemini/settings.json`. Then run `install.sh --tool gemini doctor` |
-| The install for any tool other than Claude Code says python3 is needed | Install python3, then run the same command again |
+| The install for any tool other than Claude Code says python3 is needed | Install Python 3, then run the same command again. On Windows it may be named `python3`, `python` or `py` |
+| `Note. Python 3 was not found` | Install Python 3 and run the guard again. Without it the deadline list, the privacy manifest validator and some Apple and Android checks do not run, and others read less of the code. A `CLEAR.` from that run covers less |
 | `verify-citations.py` seems stuck | It checks almost 1,800 links over the network, one after another, and prints at the end. That can take more than 15 minutes |
 | A demo or example app inside your app is scanned with it | A nested Xcode or Android project in a folder named exactly demo, example, sample, or playground (or the plural) stays part of the root's scan. Any other nested app (an `.xcodeproj` or an Android application module) with its own Info.plist or AndroidManifest.xml, that no root build file names, is scanned as its own app when the root has its own project for that platform. A native host that embeds the framework stays with the root, and a split app keeps every framework check the pooled tree showed. To scan a nested app alone, point the guard at its folder |
 | One `[CRITICAL]` finding is a false positive you have checked | For 21 of the critical rules you can waive it. Copy `templates/compliance-waivers.example.txt` to `compliance-waivers.txt` in the folder you scan and add one line for that rule and that file, with an end date at most 180 days away and a reason. Every other finding still blocks. A submit hook reads the file only when `APP_STORE_GUARD_WAIVERS=1` is set in its environment ([the rules it works for](docs/WHAT-THE-SCAN-PROVES.md)) |

@@ -25,13 +25,12 @@ export ASC_MATCHER="$MATCHER"
 # On Windows, Python is often installed as python or py with no python3, and a Microsoft Store placeholder named python3
 # runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
 case "${OSTYPE:-}" in msys*|cygwin*)
+  export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
   if ! python3 -c pass </dev/null >/dev/null 2>&1; then
-    for ASCG_PY in python py; do
-      ASCG_PY="$(type -P "$ASCG_PY")" && [ -n "$ASCG_PY" ] || { ASCG_PY=""; continue; }
-      PYTHON_MANAGER_AUTOMATIC_INSTALL=false env -u PYLAUNCHER_ALLOW_INSTALL "$ASCG_PY" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && break
-      ASCG_PY=""
-    done
-    [ -z "${ASCG_PY:-}" ] || python3() { "$ASCG_PY" "$@"; }
+    while IFS= read -r p; do
+      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+    done < <(type -aP python3 python py)
+    [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
   fi ;;
 esac
 
