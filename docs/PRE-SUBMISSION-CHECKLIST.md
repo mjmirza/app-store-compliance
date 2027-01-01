@@ -34,7 +34,7 @@ Then work down the page. Do Shared first, then the store you ship to. Skip any s
 - [ ] Every data collection has user consent before it happens.
 - [ ] Every permission has a specific reason string that names the real feature using it.
 - [ ] Account creating apps offer in app account deletion.
-- [ ] Account deletion tested on a real device. Delete the account, wait for the completion time you tell users, then check that the account and its sessions are gone, that its data is deleted except what you disclose keeping (Apple allows records the law requires, Google Play also allows security, fraud-prevention, and regulatory records), and that signing in again does not bring the old account back.
+- [ ] Account deletion tested on a real device. Delete the account, wait for the completion time you tell users, then check that the account and its sessions are gone, that its data is deleted except what you disclose keeping (Apple allows records the law requires, Google Play also allows security, fraud-prevention, and regulatory records), and that signing in again does not bring the old account back. [A free flow](RUNTIME-PROOF.md) does the taps and the second login for you.
 - [ ] Apple. A custom screen before a permission alert has one button titled Continue or Next, never Allow, and no Close or Cancel, unless the screen also collects legally required consent (Apple HIG Privacy, 5.1.1(iv)).
 - [ ] Google Play. A screen that explains a permission before the request lets the user decline, and the app keeps working without it (Android permission guidance).
 - [ ] Users can withdraw consent and the app still works for non core features.
@@ -145,6 +145,7 @@ The full detail with dated sources is in the [platform mechanics guide](PLATFORM
 
 Apple.
 
+- [ ] The exported `.ipa` passes `python3 scripts/artifact-audit.py <file>`. It reads the SDK version, the signing, and the privacy manifest and signature of every embedded framework.
 - [ ] macOS app distributed outside the Mac App Store is Developer ID signed with the hardened runtime, notarized with `notarytool`, and stapled with `stapler`.
 - [ ] Not a thin wrapper (Guideline 4.2) and not a duplicate, clone, or un-differentiated saturated-category app (Guideline 4.3, tightened June 2026).
 - [ ] Reader app using the External Link Account Entitlement meets every 3.1.3(a) condition and link rule, and offers no in-app purchase while the entitlement is used.
@@ -159,6 +160,7 @@ Android.
 - [ ] Every foreground service declares `foregroundServiceType` in the manifest with the matching permission, and each type is declared in the Play Console with a demo video.
 - [ ] No SafetyNet Attestation. attestation uses the Play Integrity API, verified server-side.
 - [ ] Play Billing Library at version 8 or later (required for new apps and updates since 31 August 2026, extension available to 1 November 2026), and digital goods route through Play Billing.
+- [ ] The built `.aab` or `.apk` passes `python3 scripts/artifact-audit.py <file>`. It reads the merged manifest, signing, and 16 KB page size support of every 64-bit library. An app that targets Android 15 or later and lacks 16 KB support cannot release updates from 1 February 2027.
 - [ ] `targetSdkVersion` at least 36 for new apps and updates (required since 31 August 2026, extension available to 1 November 2026). Wear OS and Android Automotive OS at least 35, Android TV and Android XR at least 34.
 - [ ] No unexpected launch-time or mid-task full-screen interstitial, and every interstitial is closable by 15 seconds.
 - [ ] Health app has the Health Apps Declaration, a core-function justification per Health Connect permission, the migrated Organization Account, and the correct medical-device label or disclaimer.

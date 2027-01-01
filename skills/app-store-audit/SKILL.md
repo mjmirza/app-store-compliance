@@ -24,7 +24,9 @@ bash "$ROOT"/agent-os/hooks/app-store-compliance-guard.sh <project-path>
 
 2c. Run the metadata layer. If the user pulled the listing into a metadata directory, run `python3 "$ROOT"/scripts/metadata-audit.py <metadata-dir>` to audit the real store listing, and `--propose` to write suggested fixes. The pull step is `bash "$ROOT"/scripts/pull-metadata.sh apple`. A large share of rejections live in the listing text.
 
-2d. Run the Apple Developer requirements monitor. Run `python3 "$ROOT"/scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
+2d. Check the built file. If the project holds the `.ipa`, `.apk` or `.aab` that will be uploaded, run `python3 "$ROOT"/scripts/artifact-audit.py <file>`. It reads the merged manifest, 16 KB page size support, signing, and the privacy manifest of every embedded SDK. Exit 2 is a critical finding, exit 1 means a file could not be read in full, which is not a pass.
+
+2e. Run the Apple Developer requirements monitor. Run `python3 "$ROOT"/scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
 
 3. Run the human checks the scanner cannot see, from `docs/PRE-SUBMISSION-CHECKLIST.md`.
    - The production backend is live and stays up during review.

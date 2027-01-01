@@ -173,6 +173,11 @@ def apk(
     return AA.audit(path, today)
 
 
+def write_sample(path, app):
+    """A small signed APK with these attributes on its application, for the guard's own tests."""
+    pack(path, {"AndroidManifest.xml": axml(manifest(app=app)), **CERT})
+
+
 def aab(tmp, tree=None, libs=None, config=b"", cert=CERT, today=BEFORE):
     path = os.path.join(tmp, "a.aab")
     parts = {
@@ -793,7 +798,38 @@ def damaged(tmp):
     )
 
 
+def release_audit():
+    """release-audit.py --artifact. The built file adds findings and can only raise a severity."""
+    path = os.path.join(HERE, "release-audit.py")
+    spec = importlib.util.spec_from_file_location("release_audit", path)
+    ra = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ra)
+    with tempfile.TemporaryDirectory() as tmp:
+        bad, other = os.path.join(tmp, "b.apk"), os.path.join(tmp, "o.aab")
+        write_sample(bad, {"testOnly": "true"})
+        with zipfile.ZipFile(other, "w") as zf:
+            zf.writestr("a.txt", "x")
+        got, problems = ra.audit_built([bad, other])
+        check("release audit reads the built file", [f["id"] for f in got] == ["ANDROID-TEST-ONLY-BUILD"], got)
+        check("release audit names a file it could not read", len(problems) == 1 and "o.aab" in problems[0], problems)
+        status, code = ra.decide_status(got, [])
+        check("a critical built file blocks the release", code == 2, (status, code))
+        status, code = ra.decide_status([], problems)
+        check("an unread built file is an incomplete audit", code == 3, (status, code))
+        out = io.StringIO()
+        sys.argv, old = ["release-audit.py", tmp, "--artifact", os.path.join(tmp, "none.ipa")], sys.argv
+        with contextlib.redirect_stderr(out):
+            code = ra.main()
+        sys.argv = old
+        check("a built file that is not there stops the audit", code == 1 and "is not a file" in out.getvalue(), out.getvalue())
+    low = {"id": "X-1", "severity": "high", "title": "a", "fix": ""}
+    top = dict(low, severity="critical")
+    for first, more, want in (([low], [top], "critical"), ([top], [low], "critical"), ([], [low], "high")):
+        check(f"one finding per ID, {want} stays", [f["severity"] for f in ra.merge_findings(first, more)] == [want])
+
+
 def main():
+    release_audit()
     with tempfile.TemporaryDirectory() as tmp:
         for part in (android, sixteen_kb, ios, damaged):
             part(tmp)

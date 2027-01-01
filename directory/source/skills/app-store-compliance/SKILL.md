@@ -13,10 +13,9 @@ Set `ROOT` to the plugin root, the folder two levels above this SKILL.md, which 
 ## Reference files
 
 - `data/rejection-patterns.json` the machine readable taxonomy. Each pattern has an id, a platform, the cited guideline, a severity, what triggers it, and the fix.
-- `data/detection-recipes.json` search patterns per pattern id. Use each one as a Grep pattern over the app project.
 - `data/upcoming-deadlines.json` the deadlines still ahead or still open, with dates and sources. The full record with every requirement is `data/regulatory-deadlines.json`.
 - `data/ruling-register.json` how past ambiguous cases were ruled.
-- `references/README.md` the index of the structured reference tree. `references/rules/<category>.md` holds every rule by category, and `references/guidelines/by-app-type/<type>.md` routes the rules by app type.
+- `references/README.md` the index of the structured reference tree. `references/rules/<category>.md` holds every rule by category with its search pattern under How to detect, and `references/guidelines/by-app-type/<type>.md` routes the rules by app type.
 - `docs/APPLE.md` and `docs/GOOGLE-PLAY.md` the full rejection maps.
 - `docs/PRE-SUBMISSION-CHECKLIST.md` the verifiable checklist.
 - `docs/RELEASE-REVIEW-GUIDE.md` the 15 point release review list.
@@ -45,7 +44,8 @@ Read `references/guidelines/by-app-type/universal-every-app.md` and the by app t
 
 For each pattern that applies to the platform and app type, look for its trigger in the project.
 
-- Take the pattern's recipe from `data/detection-recipes.json` and run it as a Grep search with the Grep tool. Translate a shell recipe into Grep calls, never into a shell command.
+- Take the pattern's recipe from How to detect in `references/rules/<category>.md` and run it as a Grep search with the Grep tool. Translate a shell recipe into Grep calls, never into a shell command.
+- A recipe that names `artifact-audit.py` is about the built `.ipa`, `.apk` or `.aab`. No search over source can answer it. List it as not checked, and point the user to the script in the full playbook.
 - Read the files that decide the outcome. `Info.plist`, `PrivacyInfo.xcprivacy`, the entitlements file, `AndroidManifest.xml`, the Gradle files, the dependency manifests and lockfiles, and the login, purchase and account settings code.
 - For every hit, read the surrounding code before reporting it. A match in a comment, a test, or a debug only build is not a finding.
 

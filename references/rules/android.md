@@ -1,6 +1,6 @@
 # Rules. Google Play specific
 
-39 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+47 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## ANDROID-HEALTH-PERMISSIONS
 
@@ -242,6 +242,57 @@ How to detect.
 
 ```bash
 grep -rqi 'random chat\|anonymous chat\|chat with strangers\|Omegle' . && ! grep -rqi 'ageGate\|minorBlock\|csae' .
+```
+
+## ANDROID-TEST-ONLY-BUILD
+
+- Title. Build marked testOnly
+- Platform. google
+- Guideline or policy. Play Console upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The Run button in Android Studio marks the app android:testOnly. Such a file cannot be installed from Play. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Build the release variant with Gradle and upload that file.
+- Detection signals. android:testOnly="true"
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
+## ANDROID-EXPORTED-MISSING
+
+- Title. Component with an intent filter and no android:exported in the merged manifest
+- Platform. google
+- Guideline or policy. Android 12 behavior change
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. An app that targets Android 12 (API 31) or higher must set android:exported on every activity, service and receiver with an intent filter, or Android refuses to install it. A library can add such a component, so the merged manifest decides. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Set android:exported on each component, and override it for a library's component in your own manifest.
+- Detection signals. <intent-filter>, android:exported
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
+## ANDROID-RESOURCES-ARSC-ALIGNMENT
+
+- Title. resources.arsc compressed or not aligned
+- Platform. google
+- Guideline or policy. Android 11 behavior change
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. An APK that targets Android 11 (API 30) or higher cannot be installed when resources.arsc is compressed or not aligned to 4 bytes. Tools that repack an APK cause this. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Run zipalign -P 16 4 on the APK before you sign it.
+- Detection signals. resources.arsc
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source
 ```
 
 ## ANDROID-ADVERTISING-ID
@@ -565,6 +616,74 @@ How to detect.
 echo 'manual. if an in-app AI assistant, chat agent, or embedded experience buys digital content, credits, a subscription, or a feature, confirm the purchase uses Google Play billing or an enrolled Payments policy section 8 or 9 program, and is not completed on a web checkout outside those programs. Content only consumed outside any Play app, such as web-only content, is exempt'
 ```
 
+## ANDROID-16KB-PAGE-SIZE
+
+- Title. 64-bit native library not built for 16 KB memory pages
+- Platform. google
+- Guideline or policy. Google Play 16 KB page size requirement
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Update the library, or build it with NDK r28 or later, then test on a 16 KB emulator.
+- Detection signals. lib/arm64-v8a/*.so, LOAD align 0x1000
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
+## ANDROID-16KB-ZIP-ALIGNMENT
+
+- Title. Uncompressed native library not aligned to 16 KB inside the APK
+- Platform. google
+- Guideline or policy. Google Play 16 KB page size requirement
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). The built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Build with Android Gradle Plugin 8.5.1 or later, or run zipalign -P 16 4 before you sign.
+- Detection signals. zipalign -c -P 16
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source
+```
+
+## ANDROID-ARTIFACT-UNSIGNED
+
+- Title. Unsigned APK or app bundle
+- Platform. google
+- Guideline or policy. Play Console upload validation
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. Play Console takes only a signed file. The built file holds no signature. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Sign the release build with your upload key.
+- Detection signals. META-INF/*.RSA, APK Sig Block 42
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
+## ANDROID-FGS-PERMISSION-MISSING
+
+- Title. Foreground service without the FOREGROUND_SERVICE permission
+- Platform. google
+- Guideline or policy. Android foreground service requirement
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Declare FOREGROUND_SERVICE and the permission for the service type, or remove the service.
+- Detection signals. android:foregroundServiceType
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
 ## ANDROID-ACCESSIBILITY-FONTSCALING
 
 - Title. Font scaling disabled due to dp text sizing
@@ -667,4 +786,21 @@ How to detect.
 
 ```bash
 grep -rnE 'android:(resizeableActivity="false"|screenOrientation="(portrait|landscape|sensorPortrait|sensorLandscape|reversePortrait|reverseLandscape|userPortrait|userLandscape|nosensor|locked)")' --include='AndroidManifest.xml' .   # a lead only. the guard reads only build/intermediates/merged_manifest(s)/<release variant>/AndroidManifest.xml, since a variant or library manifest can override it
+```
+
+## ANDROID-16KB-RELRO
+
+- Title. Native library can crash on a 16 KB device
+- Platform. google
+- Guideline or policy. Google Play 16 KB page size requirement
+- Severity. medium
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The protected read-only part of a library (RELRO) ends inside a 16 KB page that also holds writable data, so a 16 KB device can crash when it loads the library (https://developer.android.com/guide/practices/page-sizes). Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Update the library, or build it with NDK r28 or later, then test on a 16 KB emulator.
+- Detection signals. GNU_RELRO
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
 ```

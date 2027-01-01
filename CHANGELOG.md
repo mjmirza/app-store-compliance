@@ -4,6 +4,17 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Added
+
+- `scripts/artifact-audit.py` audits the built `.ipa`, `.apk` or `.aab` before you upload it. The guard reads source, this reads what the store receives, so it also sees what a library, a plugin or the build added. Android. The merged manifest (permissions, exported components, foreground services, target API, debuggable and test-only builds), 16 KB page size of every 64-bit library, ZIP alignment, missing 64-bit libraries, and signing. iOS. The SDK version, signing, simulator code, purpose strings, privacy manifests and required reason APIs, and the privacy manifest and signature of every embedded framework. It needs only Python 3, reads the file in place, and sends nothing.
+- 19 rejection patterns for the findings of that audit, 147 in total.
+- `release-audit.py --artifact <file>` adds the built file to the release report. A critical or high finding there blocks, and a file that could not be read in full makes the audit incomplete.
+- When a submit command names an `.ipa`, `.apk` or `.aab`, the guard reads that file and prints `Built file.` lines. They are advice, so a submit that passed before still passes. `APP_STORE_GUARD_ARTIFACT=block` makes a critical one block, `0` turns it off.
+- The guard audits the store listing when a fastlane `metadata` folder sits beside the app, and prints `Listing.` lines. They are advice and do not change the verdict. `APP_STORE_GUARD_LISTING=0` turns them off.
+- `templates/runtime-proof/` holds free XCUITest and Maestro flows that prove account deletion, Restore Purchases and Sign in with Apple on a running app. The XCUITest was run on an iOS 27.2 simulator against a working and a broken sample app. The Maestro files have not been run yet. `docs/RUNTIME-PROOF.md` explains both, and what they do not prove.
+- An Xcode or Gradle project that Unity exported into `build` or `dist` is now scanned. Before, those folders were skipped and only the C# source was read.
+- A Tauri app with both an iOS and an Android project is also scanned once as one app, so a finding in its shared Rust or web code is no longer missed.
+
 ### Fixed
 
 - The guard did not see a submit that starts EAS through its package name, such as `npx eas-cli submit` or `npx eas-cli@latest build --auto-submit`, so the upload went ahead unchecked. This affected every system. It now also sees `npx testflight`, `npx expo@latest prebuild`, `npx @capacitor/cli sync`, and any submit tool or script runner started by its path, such as `/usr/local/bin/fastlane release` or `/usr/bin/make release`. Every fastlane lane in a command is read, not only the first. A command that only names such a submit, such as `rg "eas-cli submit" docs`, now also starts a scan, as it already did for `eas submit`.
@@ -14,11 +25,16 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `.\gradlew.bat bundleRelease` counts as an Android only build, as `./gradlew bundleRelease` does, so Apple findings no longer stop it.
 - Quoted text in PowerShell's `Write-Host`, `Write-Output`, `Select-String` or `Get-Content`, such as `Write-Host "eas submit"`, no longer counts as a submit when that command is alone on its line.
 - On Windows, `cd` with a full path, such as `cd C:\path\to\app; eas submit`, scans only that app when it is inside the project. Before, the whole project was scanned.
+- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings and its own `http://ipc.localhost` addresses are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read.
+- A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`.
+- A minified file of several hundred KB could take most of a minute to read. It now takes about a second.
+- `release-audit.py` filed some patterns under AI regulations because their title contained the letters "ai", as in "contains".
 
 ### Changed
 
 - The report says when Python 3 was not found, because some checks then do not run or read less of the code. Before, most of them were skipped without a word.
 - `release-audit.py` said its first step takes about two minutes. From a checkout it can take 30 minutes or more, and it now says so.
+- The directory build of the plugin no longer bundles `data/detection-recipes.json` and `data/ruling-register.json`, to stay under the directory's text limit. Each recipe is in `references/`, and the register is fetched when a step needs it.
 
 ## 2.6.2 (2026-12-26)
 

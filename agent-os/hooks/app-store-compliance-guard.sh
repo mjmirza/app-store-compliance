@@ -1819,7 +1819,7 @@ SRC_EXT_RE='\.(swift|m|mm|h|kt|kts|java|js|jsx|ts|tsx|dart|cs|rs)$'
 # Comments dropped line by line, with no string state, so a misread quote can never hide a later line.
 # Only the implementation buffer is stripped. Triggers read every line raw, as in 1.0.0, so no comment rule can hide a call.
 STRIP_AWK='BEGIN { sq=sprintf("%c", 39) }
-    function opener(s, m,   i) { for (i=2; i<length(s); i++) if (substr(s, i, 2) == m && substr(s, i-1, 1) ~ /[ \t;{},)]/) return i; return 0 }
+    function opener(s, m,   i, b, r) { b=0; r=s; while ((i=index(r, m)) > 0) { i+=b; if (i > 1 && substr(s, i-1, 1) ~ /[ \t;{},)]/) return i; b=i; r=substr(s, i+1) }; return 0 }
     FNR == 1 { blk=0 }
     { l=$0; if (index(l, "/") == 0 && index(l, "*") == 0) { blk=0; print l; next }
       t=l; sub(/^[ \t]+/, "", t)
@@ -1841,7 +1841,7 @@ build_code() {  # .code is the trigger buffer, .impl the buffer an implementatio
   CODE_OK=0
   : > "$FILELIST.code" 2>/dev/null || return 0
   : > "$FILELIST.impl" 2>/dev/null || return 0
-  { grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | xargs -0 awk -v tc=1 "$STRIP_AWK" 2>/dev/null
+  { grep -E "$SRC_EXT_RE" "$FILELIST" | tr '\n' '\0' | LC_ALL=C xargs -0 awk -v tc=1 "$STRIP_AWK" 2>/dev/null
     grep -E '\.html$' "$FILELIST" | tr '\n' '\0' | xargs -0 awk 'function flush(   k) { if (nh) { for (k=1; k<=nh; k++) print hr[k]; nh=0 } }
       FNR == 1 { flush(); hc=0 } { l=$0; o=""
         while (l != "") { if (hc) { p=index(l, "-->"); if (p == 0) { l=""; break }; l=substr(l, p+3); hc=0; continue }
@@ -2614,6 +2614,10 @@ release_string_has() {
     if [[ "$f" =~ $SRC_EXT_RE ]]; then src="$(LC_ALL=C tr '\0' '\001' < "$f" 2>/dev/null | LC_ALL=C awk -v tc=1 -v gate=1 "$UTF16_AWK$STRIP_AWK" 2>/dev/null | LC_ALL=C tr -d '\001')" || src="$(cat "$f" 2>/dev/null)"; fi
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
+      # The dev server reads these settings, a csp is an allow list and no backend, and name.localhost without a port is how Tauri serves the app's own files.
+      */tauri.conf.json|*/tauri.*.conf.json|*/Tauri.toml|*/Tauri.*.toml)
+        m="$(LC_ALL=C sed -E -e 's/"?(csp|devCsp|devUrl|devPath|dev-url|dev-path|beforeDevCommand|before-dev-command)"?[[:space:]]*[:=][[:space:]]*"[^"]*"//g' \
+          -e 's#https?://[A-Za-z0-9-]+[.]localhost([^:A-Za-z0-9.-]|$)#\1#g' "$f" 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.swift)
         devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
           # Only the bare operand of == or != is a comparison, never of a longer operator such as <==.
@@ -5929,6 +5933,22 @@ $(find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name 
 LINKS
   [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Check them by hand, or scan them inside a copy of the project."
 }
+# Files that do not say what the submitted app does. A .NET debug build leaves a debuggable manifest in obj/Debug. A Unity export always holds CameraCapture.h,
+# and with UNITY_USES_WEBCAM 0 Unity compiles that camera code out. The pdf.js worker names image stripes, not the Stripe SDK.
+own_source() {
+  local f c
+  while IFS= read -r f; do
+    case "$f" in
+      */obj/Debug/net*|*/bin/Debug/net*)
+        for c in "${f%/*/Debug/net*}"/*.csproj; do [ -f "$c" ] && continue 2; done ;;
+      */Classes/Unity/CameraCapture.h)
+        grep -qE '^#define[[:space:]]+UNITY_USES_WEBCAM[[:space:]]+0[[:space:]]*$' "${f%/Unity/CameraCapture.h}/Preprocessor.h" 2>/dev/null && continue ;;
+      */pdf.worker.js|*/pdf.worker.min.js|*/pdf.sandbox.js|*/pdf.sandbox.min.js)
+        head -c 2000 "$f" 2>/dev/null | grep -a 'Mozilla Foundation' >/dev/null && continue ;;
+    esac
+    printf '%s\n' "$f"
+  done
+}
 scan_tree() {
   set_output_prune   # every pass, including the pooled one, prunes relative to its own root
 
@@ -5940,7 +5960,7 @@ scan_tree() {
 # reads as app source. .xcprivacy is scanned because NSPrivacyCollectedDataTypes lives there.
 { find "$DIR" -mindepth 1 \
     \( -type d \( "${SRC_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-    -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null || :; } | list_write || SCAN_ERROR="the file list could not be written to $FILELIST"
+    -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null || :; } | own_source | list_write || SCAN_ERROR="the file list could not be written to $FILELIST"
 [ "$POOL_PASS" -eq 1 ] || linked_note
 # JS and TS test files (*.test.ts, *.spec.tsx) sit next to the code they test and never ship, unless
 # app code or a web page names one (an import, a require, a <script src>). Then every test file stays.
@@ -6025,7 +6045,11 @@ fi
 [ "$NEEDS_NATIVE" -eq 1 ] && ANY_NEEDS_NATIVE=1
 [ "$IS_WEB" -eq 1 ] && ANY_WEB=1
 echo "Frameworks. Flutter=$IS_FLUTTER ReactNative/Expo=$IS_RN Ionic/Capacitor/Cordova=$IS_IONIC Unity=$IS_UNITY MAUI=$IS_MAUI Tauri=$IS_TAURI KotlinMultiplatform=$IS_KMP"
-[ "$IS_UNITY" -eq 1 ] && echo "Unity. No Xcode or Gradle project exists before export, so Info.plist and the Gradle settings were not read. Scan the exported project too."
+if [ "$IS_UNITY" -eq 1 ]; then
+  if [ -n "${UNITY_OUT:-}" ]; then echo "Unity. The exported project is scanned on its own below."
+  elif find_app 7 -type d \( -name Unity-iPhone.xcodeproj -o -name unityLibrary \) | grep . >/dev/null; then echo "Unity. The exported project was found and read."
+  else echo "Unity. No Xcode or Gradle project exists before export, so Info.plist and the Gradle settings were not read. Scan the exported project too."; fi
+fi
 [ "$IS_TAURI" -eq 1 ] && [ "$IS_IOS" -eq 0 ] && [ "$IS_AND" -eq 0 ] && echo "Tauri. No src-tauri/gen/apple or gen/android folder. Run cargo tauri ios init or cargo tauri android init before a mobile submit, then scan again."
 [ "$CMD_TARGET_ANDROID_ONLY" -eq 1 ] && echo "Command targets Android only. Apple-only checks suppressed for this run."
 echo ""
@@ -10377,12 +10401,15 @@ is_library() {  # $1 dir. a Flutter plugin, or a React Native module (peerDepend
   fi
   return 1
 }
+web_app_config() {  # $1 an app.config.* file. 0 when it configures a Nuxt or Angular web app, which use the same file name as Expo
+  grep -qE 'defineAppConfig[[:space:]]*[(<]|[^A-Za-z]ApplicationConfig[^A-Za-z]|@angular/' "$1" 2>/dev/null && ! grep -qiE '(^|[^a-z])expo([^a-z]|$)' "$1" 2>/dev/null
+}
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
   is_library "$1" && return 1
   [ -f "$1/pubspec.yaml" ] && return 0
   for f in "$1"/capacitor.config.*; do [ -e "$f" ] && return 0; done
-  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] && return 0; done
+  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] && ! web_app_config "$1/$f" && return 0; done
   [ -f "$1/app.json" ] && grep -qE '"(expo|displayName)"' "$1/app.json" 2>/dev/null && return 0
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
   return 1
@@ -10419,7 +10446,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
 }
 dir_has_app_marker() {  # $1 dir. 0 when an app marker sits at its top level
   local t="$1" f
-  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$t/$f" ] && return 0; done
+  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$t/$f" ] && ! web_app_config "$t/$f" && return 0; done
   for f in "$t"/capacitor.config.* "$t"/*.xcodeproj "$t"/*.xcworkspace "$t"/settings.gradle "$t"/settings.gradle.kts; do [ -e "$f" ] && return 0; done
   [ -f "$t/app.json" ] && grep -qE '"(expo|displayName)"' "$t/app.json" 2>/dev/null && return 0
   [ -f "$t/pubspec.yaml" ] && { [ -d "$t/ios" ] || [ -d "$t/android" ] || [ -f "$t/lib/main.dart" ]; } && return 0
@@ -10476,6 +10503,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
+          */app.config.*) web_app_config "$m" && continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
           */capacitor.config.json) cap_synced_dir "$d" && continue ;;
@@ -10516,6 +10544,32 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
       elif [ "${#links[@]}" -ge 1 ]; then printf '%s\n' "$DIR" "${links[@]}"; fi
     fi
   }
+}
+
+# Unity and Tauri write an Xcode project and a Gradle project. Each is its own app root, so the shared C#, Rust and web
+# source that made them is read in one more pass.
+# A hook that already found a critical blocks at once, so these passes never run it into its time limit.
+extra_pass() { [ -z "$STDIN_JSON" ] || [ "$CRIT" -eq 0 ]; }
+export_owner() {  # $1 an app root. prints the Unity or Tauri project that wrote it, nothing when it is hand-made
+  local o="${1%/}" f
+  while :; do
+    case "$o" in "$PROJECT_ROOT"/*) o="${o%/*}" ;; *) return 0 ;; esac
+    [ -f "$o/ProjectSettings/ProjectVersion.txt" ] && { printf '%s\n' "$o"; return 0; }
+    case "$1/" in "$o"/src-tauri/gen/*) for f in tauri.conf.json tauri.conf.json5 Tauri.toml; do
+      [ -f "$o/src-tauri/$f" ] && { printf '%s\n' "$o"; return 0; }; done ;; esac
+  done
+}
+# A folder named build or dist is skipped as output, and Unity exports often sit in one. Library and Temp hold its caches.
+unity_exports() {  # $1 dir. prints each exported Xcode or Gradle project that the normal scan skips
+  local p
+  find "$1" -mindepth 1 -maxdepth 6 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name build -o -name dist -o -name Library -o -name Temp \) -prune \) \
+    -o -type f -path '*/ProjectSettings/ProjectVersion.txt' -print 2>/dev/null | while IFS= read -r p; do
+    p="${p%/ProjectSettings/ProjectVersion.txt}"
+    find "$p" -mindepth 1 -maxdepth 7 \( -type d \( -name node_modules -o -name .git -o -name Pods -o -name Library -o -name Temp -o -name Assets \) -prune \) \
+      -o -type d \( -name Unity-iPhone.xcodeproj -o -name unityLibrary \) -print -prune 2>/dev/null | while IFS= read -r e; do
+      case "/${e#"$p"/}" in */build/*|*/dist/*) printf '%s\n' "${e%/*}" ;; esac
+    done
+  done | sort -u
 }
 
 # ----- report routing (issue #610). Hook mode buffers the report. A block goes to stderr, the only
@@ -10847,6 +10901,89 @@ READINESS_EOF
 }
 
 # The deadline list prints after the findings, and only for the stores this project ships to (issue #842).
+helper_script() {  # $1 a script name. prints where this install keeps it
+  local hd c
+  hd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  for c in "$hd/../../scripts/$1" "$hd/../skills/app-store-compliance/scripts/$1" "${HOME:-}/.agents/skills/app-store-compliance/scripts/$1"; do
+    [ -f "$c" ] && { printf '%s/%s\n' "$(cd "${c%/*}" && pwd)" "$1"; return 0; }
+  done
+  return 1
+}
+# The store listing beside the app. Advice only, it never changes the verdict. APP_STORE_GUARD_LISTING=0 turns it off.
+# Each line starts with its own word, so no reader of this report takes a listing line for a code finding.
+listing_check() {
+  local py d out n
+  [ "${APP_STORE_GUARD_LISTING:-1}" != 0 ] || return 0
+  extra_pass && tool_ok python3 -c pass && py="$(helper_script metadata-audit.py)" || return 0
+  { find "$PROJECT_ROOT" -mindepth 1 -maxdepth 5 \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o -name dist -o -name vendor -o -name DerivedData \) -prune \) \
+      -o -type d -path '*/fastlane/metadata' -print -prune 2>/dev/null | sort
+    for d in "$PROJECT_ROOT"/metadata; do
+      [ -n "$(find "$d" -maxdepth 3 -type f \( -name name.txt -o -name title.txt -o -name description.txt -o -name full_description.txt \) -print 2>/dev/null | head -n 1)" ] && printf '%s\n' "$d"
+    done; } | head -n 5 | while IFS= read -r d; do
+    if [ "$CMD_TARGET_ANDROID_ONLY" -eq 1 ]; then [ -d "$d/android" ] || continue; d="$d/android"; fi
+    out="$(python3 "$py" "$d" 2>/dev/null)"
+    n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] //p')"
+    [ -n "$n" ] || continue
+    echo ""
+    echo "Listing. ${d#"$PROJECT_ROOT"/} $n. Advice only, the verdict below is about the code."
+    printf '%s\n' "$out" | awk '/^  \[(CRITICAL|HIGH)\] / { sev = $1; gsub(/[][]/, "", sev); id = $2; at = $0; sub(/^[^(]*\(/, "", at); sub(/\)$/, "", at); getline m; sub(/^ +/, "", m)
+      if (++n <= 8) print "  listing. " sev " " id " " m " (" at ")" } END { if (n > 8) print "  listing. and " n - 8 " more high or critical lines" }'
+    echo "Listing. Every line and its fix. python3 \"$py\" \"$d\""
+  done
+}
+# The built file the command uploads. The source scan cannot see what a library or the build added to it.
+# Advice by default, so a submit that passed before still passes. APP_STORE_GUARD_ARTIFACT=block makes a critical one block, 0 turns it off.
+artifact_check() {
+  local py f out n mode="${APP_STORE_GUARD_ARTIFACT:-1}" g
+  [ "$mode" != 0 ] || return 0
+  tool_ok python3 -c pass && py="$(helper_script artifact-audit.py)" || return 0
+  if [ -n "$CMD" ]; then
+    ARTIFACTS="$(ASCG_C="$CMD" ASCG_D="$PROJECT_ROOT" python3 -c '
+import os, re, shlex
+cmd, root, seen = os.environ["ASCG_C"], os.environ["ASCG_D"], []
+try:
+    words = shlex.split(cmd)
+except ValueError:
+    words = []
+for w in words + [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]:
+    w = w.rstrip(";&|)")
+    if not re.search(r"[.](ipa|apk|aab)$", w, re.I):
+        continue
+    for v in (w, w.split("=", 1)[-1]):
+        v = os.path.expanduser(v)
+        for p in (v, os.path.join(root, v)):
+            p = os.path.abspath(p)
+            if os.path.isfile(p) and p not in seen and "\n" not in p:
+                seen.append(p)
+print("\n".join(seen[:3]))' 2>/dev/null)"
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      out="$(python3 "$py" "$f" 2>/dev/null)"
+      n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] critical=\([0-9][0-9]*\).*/\1/p')"
+      [ -n "$n" ] || { echo ""; echo "Built file. $f could not be read."; continue; }
+      echo ""
+      if [ "$mode" = block ] && [ "$n" -gt 0 ]; then
+        echo "Built file. $f"
+        printf '%s\n' "$out" | grep -E '^  \[|^        (file|fix)[.] ' | sed 's/^        /      /'
+        CRIT=$((CRIT+n))
+      else
+        echo "Built file. $f $(printf '%s\n' "$out" | sed -n 's/^Summary[.] //p'). Advice only, set APP_STORE_GUARD_ARTIFACT=block to stop on a critical one."
+        printf '%s\n' "$out" | sed -nE 's/^  \[(CRITICAL|HIGH)\] +([A-Z0-9][A-Z0-9.-]*)  (.*)$/  built. \1 \2 \3/p'
+      fi
+      printf '%s\n' "$out" | grep -E '^Not read[.] ' | head -n 3
+      echo "Built file. Every line and its fix. python3 \"$py\" \"$f\""
+    done <<EOF7
+$ARTIFACTS
+EOF7
+    return 0
+  fi
+  for g in build/app/outputs/bundle/release build/app/outputs/flutter-apk build/ios/ipa app/build/outputs/bundle/release app/build/outputs/apk/release android/app/build/outputs/bundle/release android/app/build/outputs/apk/release; do
+    f="$(find "$PROJECT_ROOT/$g" -maxdepth 1 -type f \( -name '*-release.aab' -o -name '*-release.apk' -o -name '*.ipa' \) -print 2>/dev/null | head -n 1)"
+    [ -n "$f" ] || continue
+    echo ""
+    echo "Built file. ${f#"$PROJECT_ROOT"/} was not read. Check it before the upload. python3 \"$py\" \"$f\""
+  done
+}
 print_deadlines() {
   local hd py="" c plats=""
   hd="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10865,6 +11002,7 @@ echo "== App Store Compliance Guard =="
 echo "Project. $DIR"
 rule_pack_line
 ROOTS="$(app_roots)"
+UNITY_OUT="$(unity_exports "${DIR%/}")"
 ALL_APP_ROOTS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -n "$r" ] && (cd "$r" 2>/dev/null && pwd -P); done)"
 if [ -n "$ROOTS" ]; then
   PROJECT_ROOT="${DIR%/}"
@@ -10937,7 +11075,30 @@ EOF
       flush_findings
     fi
   fi
+  # The source an exported project was made from. Only findings not listed above are added.
+  OWNERS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -z "$r" ] || export_owner "$r"; done | sort -u)"
+  while IFS= read -r OWNER; do
+    [ -n "$OWNER" ] && extra_pass || continue
+    printf '%s\n' "$ROOTS" | sed 's:/$::' | grep -xF "$OWNER" >/dev/null && continue
+    NESTED_PRUNE=()
+    while IFS= read -r OTHER; do
+      case "$OTHER" in "$OWNER"/*) ;; *) continue ;; esac
+      [ "$(export_owner "$OTHER")" = "$OWNER" ] || NESTED_PRUNE+=(-o -path "$(printf '%s' "${OTHER%/}" | sed 's/[][*?\\]/\\&/g')")
+    done <<EOF4
+$ROOTS
+EOF4
+    INHERIT_FW=""; DIR="$OWNER"; WAIVE_APP="${OWNER#"$PROJECT_ROOT"}"; WAIVE_APP="${WAIVE_APP#/}"; WAIVE_APP="$WAIVE_APP${WAIVE_APP:+/}"; POOL_PASS=1
+    scan_tree >/dev/null
+    POOL_PASS=0
+    if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} + ${#F_WAIVED[@]} ))" -gt 0 ]; then
+      echo "App. $OWNER with the projects it exported, scanned as one"
+      flush_findings
+    fi
+  done <<EOF5
+$OWNERS
+EOF5
 else
+  PROJECT_ROOT="${DIR%/}"
   scan_tree
   flush_findings
   readiness_check "$DIR" "$DIR"
@@ -10946,6 +11107,20 @@ else
     echo "Manual checks. Another readiness file below this folder was not read, for example ${RD_OTHER#"${DIR%/}"/}. The guard reads the file in the folder you scan, so scan that app folder to use it."
   fi
 fi
+if [ -n "$UNITY_OUT" ] && extra_pass; then
+  while IFS= read -r ROOT; do
+    NESTED_PRUNE=(); INHERIT_FW=""; DIR="$ROOT"; WAIVE_APP="${ROOT#"$PROJECT_ROOT"/}/"
+    echo "App. $ROOT"
+    echo "Exported. Unity wrote this project, so it is scanned as well. Export it again or delete it if it is older than the build you submit."
+    scan_tree
+    flush_findings
+  done <<EOF6
+$UNITY_OUT
+EOF6
+  DIR="$PROJECT_ROOT"
+fi
+listing_check
+artifact_check
 print_deadlines
 
 

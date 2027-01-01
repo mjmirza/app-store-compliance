@@ -1,6 +1,6 @@
 # Rules. Performance and completeness
 
-35 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+43 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## APPLE-2.1-CLOUD-NOT-IN-PRODUCTION
 
@@ -113,6 +113,125 @@ How to detect.
 
 ```bash
 grep -rnE "android:debuggable *= *[\"']true" --include='AndroidManifest.xml' . | grep -vE '/src/(debug|test|androidTest)'
+```
+
+## ANDROID-DEBUG-CERTIFICATE
+
+- Title. File signed with the Android debug certificate
+- Platform. google
+- Guideline or policy. Play Console upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. Play Console refuses a file signed in debug mode. This happens when the release build type uses the debug signing config, which the Flutter and React Native templates do until you change it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Set a release signingConfig with your upload key and build again.
+- Detection signals. CN=Android Debug, signingConfig signingConfigs.debug
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
+```
+
+## APPLE-SDK-TOO-OLD
+
+- Title. App built with an SDK older than Apple accepts
+- Platform. apple
+- Guideline or policy. App Store Connect upload requirement (Upcoming Requirements)
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. Since 28 April 2026 an app uploaded to App Store Connect must be built with Xcode 26 and a version 26 SDK. DTSDKName in the built Info.plist names the SDK that was used. This is not the lowest iOS version the app supports. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Archive with Xcode 26 or later.
+- Detection signals. DTSDKName
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
+## APPLE-SIMULATOR-BUILD
+
+- Title. App built for the simulator
+- Platform. apple
+- Guideline or policy. App Store Connect upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. DTPlatformName in the built Info.plist is iphonesimulator. App Store Connect takes only a device build. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Archive for Any iOS Device and export again.
+- Detection signals. iphonesimulator
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
+## APPLE-SIMULATOR-SLICE
+
+- Title. Simulator code inside the app or a framework
+- Platform. apple
+- Guideline or policy. App Store Connect upload validation (ITMS-90087)
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The app binary or an embedded framework holds an x86_64 or i386 part, or a part built for the simulator. App Store Connect refuses it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Use an xcframework, or the device part of the framework only.
+- Detection signals. x86_64, i386
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
+## APPLE-NOT-APP-STORE-SIGNED
+
+- Title. App signed for development, ad hoc or enterprise use
+- Platform. apple
+- Guideline or policy. App Store Connect upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The signature or the provisioning profile allows a debugger (get-task-allow), lists test devices, or is for enterprise distribution. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Export the archive again with the App Store Connect method.
+- Detection signals. get-task-allow, ProvisionedDevices, ProvisionsAllDevices
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
+## APPLE-NESTED-FRAMEWORK
+
+- Title. Framework that contains another framework
+- Platform. apple
+- Guideline or policy. App Store Connect upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. A framework in the built app has its own Frameworks folder. App Store Connect refuses nested bundles on iOS. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Embed each framework in the app target only, and set Embed to Do Not Embed in the inner target.
+- Detection signals. *.framework/Frameworks/*.framework
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
+## APPLE-FRAMEWORK-UNSIGNED
+
+- Title. Embedded framework without a code signature
+- Platform. apple
+- Guideline or policy. App Store Connect upload validation
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. A framework in the built app has no code signature. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Set the framework to Embed & Sign and export again.
+- Detection signals. _CodeSignature/CodeResources
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
 ```
 
 ## APPLE-2.1-DEBUG-FEATURES
@@ -454,6 +573,23 @@ How to detect.
 
 ```bash
 grep -rnE 'IPHONEOS_DEPLOYMENT_TARGET *= *"?(8|9|10|11|12)[.;]|platform :ios, .(8|9|10|11|12)[.\x27]' --include='*.pbxproj' --include='*.xcconfig' --include='Podfile' .
+```
+
+## APPLE-REQUIRED-REASON-UNDECLARED
+
+- Title. App binary uses a required reason API that no privacy manifest declares
+- Platform. apple
+- Guideline or policy. Required reason API (ITMS-91053)
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. The app binary imports a required reason API, and no privacy manifest outside its frameworks declares that category. A library linked into the app binary counts as the app. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Declare the category with an approved reason in the app's PrivacyInfo.xcprivacy.
+- Detection signals. NSPrivacyAccessedAPITypes
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
 ```
 
 ## APPLE-ACCESSIBILITY-COLORCONTRAST

@@ -1,0 +1,17 @@
+# Apple 4.8. Proves the button is on the login screen and that the tap leaves that screen.
+# The Maestro docs do not say that it can read Apple's own sheet, so look at the second screenshot,
+# or use RuntimeProofTests.swift, which checks the sheet itself. A person finishes the sign in.
+#
+# Run it on a simulator or a test device. clearKeychain empties the whole iOS keychain of that device.
+#
+#   maestro test -e APP_ID=com.example.app sign-in-with-apple.yaml
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- assertVisible: "Sign in with Apple"   # EDIT when your button says Continue with Apple or Sign up with Apple
+- takeScreenshot: sign-in-with-apple-1-button
+- tapOn: "Sign in with Apple"           # EDIT the same text
+- waitForAnimationToEnd
+- takeScreenshot: sign-in-with-apple-2-sheet

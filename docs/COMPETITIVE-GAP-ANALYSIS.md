@@ -99,6 +99,12 @@ The survey was repeated a month later. Of the six repositories above, only `truo
 - Debuggable Android builds, `specialUse` foreground services without their subtype property, and `abiFilters` that ship `armeabi-v7a` without `arm64-v8a`.
 - HealthKit and iCloud storage in the same app (5.1.3(ii)), reported for a human to confirm, because co-occurrence alone does not prove health data reaches iCloud.
 
+### Adopted in 2.7.0
+
+- Inspecting the built IPA, APK and AAB. `scripts/artifact-audit.py` reads the merged Android manifest, 16 KB ELF and ZIP alignment, signing, and embedded framework privacy manifests and signatures.
+- Runtime proof flows for account deletion, Restore Purchases and Sign in with Apple, as a free XCUITest and as Maestro files. See [Runtime proof](RUNTIME-PROOF.md).
+- Exported Unity and Tauri projects are scanned together with the code they came from, and the store listing beside the app is audited in the same run.
+
 ### Considered and not adopted, with the reason
 
 - A 200 MB cellular download limit as a rejection rule. It is not an upload rejection threshold, so encoding it would block valid apps.
@@ -107,8 +113,6 @@ The survey was repeated a month later. Of the six repositories above, only `truo
 
 ### Open, larger work tracked for later releases
 
-- Inspecting the built IPA, APK and AAB, including the merged Android manifest, 16 KB ELF and ZIP alignment, and embedded framework privacy manifests and signatures.
-- Runtime proof that account deletion, restore purchases and Sign in with Apple work, with free XCUITest or Maestro flows.
 - A Data safety CSV generator, rejection message to reply drafting, an MCP server over the pattern data, and a weekly guideline page diff.
 
 ## The standing process
