@@ -1,0 +1,806 @@
+#!/usr/bin/env python3
+"""Tests for artifact-audit.py. Every app file is built here byte by byte, so no real app is needed."""
+
+import contextlib
+import datetime
+import importlib.util
+import io
+import os
+import plistlib
+import struct
+import sys
+import tempfile
+import zipfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location(
+    "artifact_audit", os.path.join(HERE, "artifact-audit.py")
+)
+AA = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(AA)
+
+BEFORE, AFTER = datetime.date(2027, 1, 31), datetime.date(2027, 2, 1)
+PERM = "android.permission."
+LIB = "lib/arm64-v8a/liba.so"
+IDS = {v: k for k, v in AA.ATTR_IDS.items()}
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(bool(ok))
+    print(f"{'PASS' if ok else 'FAIL'}  {name}{'' if ok else '  ' + str(detail)}")
+
+
+# ----- builders -----
+def manifest(target="36", app=None, perms=(), feats=(), comps=()):
+    """A manifest as nested tuples of (element, attributes, children)."""
+    kids = [("uses-sdk", {"targetSdkVersion": target} if target else {}, [])]
+    kids += [("uses-permission", {"name": p}, []) for p in perms]
+    kids += [("uses-feature", dict(f), []) for f in feats]
+    return ("manifest", {}, kids + [("application", app or {}, list(comps))])
+
+
+def axml(tree, utf8=False, hide_names=False):
+    names = list(IDS)
+    strings = ["" if hide_names else n for n in names] + [AA.AND]
+    body = b""
+
+    def idx(s):
+        if s not in strings[len(names) :]:
+            strings.append(s)
+        return len(names) + strings[len(names) :].index(s)
+
+    def emit(node):
+        nonlocal body
+        name, attrs, kids = node
+        raw = b""
+        for k, v in attrs.items():
+            kind, val = (
+                (0x12, -1 if v == "true" else 0)
+                if v in ("true", "false")
+                else (0x10, int(v))
+                if v.isdigit()
+                else ((0x01, int(v[1:], 16)) if v.startswith("@") else (0x03, idx(v)))
+            )
+            raw += struct.pack(
+                "<iiiHBBi", len(names), names.index(k), -1, 8, 0, kind, val
+            )
+        ext = struct.pack("<iiHHHHHH", -1, idx(name), 20, 20, len(attrs), 0, 0, 0) + raw
+        body += struct.pack("<HHIii", 0x0102, 16, 16 + len(ext), 1, -1) + ext
+        for kid in kids:
+            emit(kid)
+        body += struct.pack("<HHIiiii", 0x0103, 16, 24, 1, -1, -1, idx(name))
+
+    emit(tree)
+    data, offs = b"", []
+    for s in strings:
+        offs.append(len(data))
+        e = s.encode("utf-8" if utf8 else "utf-16-le")
+        data += (
+            bytes([len(s), len(e)]) + e + b"\0"
+            if utf8
+            else struct.pack("<H", len(s)) + e + b"\0\0"
+        )
+    data += b"\0" * (-len(data) % 4)
+    start = 28 + 4 * len(offs)
+    pool = struct.pack(
+        "<HHIIIIII",
+        1,
+        28,
+        start + len(data),
+        len(offs),
+        0,
+        0x100 if utf8 else 0,
+        start,
+        0,
+    )
+    pool += struct.pack(f"<{len(offs)}I", *offs) + data
+    ids = struct.pack("<HHI", 0x0180, 8, 8 + 4 * len(names)) + struct.pack(
+        f"<{len(names)}I", *IDS.values()
+    )
+    return (
+        struct.pack("<HHI", 3, 8, 8 + len(pool) + len(ids) + len(body))
+        + pool
+        + ids
+        + body
+    )
+
+
+def varint(n):
+    out = b""
+    while n > 127:
+        out, n = out + bytes([n & 127 | 128]), n >> 7
+    return out + bytes([n])
+
+
+def field(num, val):
+    if isinstance(val, int):
+        return varint(num << 3) + varint(val)
+    val = val.encode() if isinstance(val, str) else val
+    return varint(num << 3 | 2) + varint(len(val)) + val
+
+
+def proto(node):
+    name, attrs, kids = node
+    el = field(3, name)
+    for k, v in attrs.items():
+        el += field(4, field(1, AA.AND) + field(2, k) + field(3, v) + field(5, IDS[k]))
+    return field(1, el + b"".join(field(5, proto(k)) for k in kids))
+
+
+def elf(align=0x4000, relro=None, bits=2):
+    """One loaded segment of 0x8000 bytes, and a RELRO part as (start, size)."""
+    heads = [(1, 0, 0x8000, align)] + ([(0x6474E552, *relro, 1)] if relro else [])
+    out = (
+        b"\x7fELF"
+        + bytes([bits, 1, 1])
+        + b"\0" * 9
+        + struct.pack(
+            "<HHIQQQIHHHHHH", 3, 183, 1, 0, 64, 0, 0, 64, 56, len(heads), 0, 0, 0
+        )
+    )
+    return out + b"".join(
+        struct.pack("<IIQQQQQQ", k, 6, 0, v, v, m, m, a) for k, v, m, a in heads
+    )
+
+
+def pack(path, parts, align=None):
+    """A ZIP. A part given as (bytes, True) is stored, and align pads its data to that boundary."""
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in parts.items():
+            data, stored = data if isinstance(data, tuple) else (data, False)
+            info = zipfile.ZipInfo(name)
+            info.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+            if stored and align:
+                at = zf.fp.tell() + 30 + len(name.encode())
+                pad = -(at + 4) % align
+                info.extra = struct.pack("<HH", 0xD935, pad) + b"\0" * pad
+            zf.writestr(info, data)
+
+
+CERT = {"META-INF/CERT.RSA": b"CN=Example Upload Key"}
+
+
+def apk(
+    tmp, tree=None, libs=None, cert=CERT, align=0x4000, today=BEFORE, raw=None, **more
+):
+    path = os.path.join(tmp, "a.apk")
+    parts = {"AndroidManifest.xml": raw or axml(tree or manifest())}
+    parts.update(libs or {})
+    parts.update(cert)
+    parts.update(more.get("extra", {}))
+    pack(path, parts, align)
+    return AA.audit(path, today)
+
+
+def aab(tmp, tree=None, libs=None, config=b"", cert=CERT, today=BEFORE):
+    path = os.path.join(tmp, "a.aab")
+    parts = {
+        "BundleConfig.pb": config,
+        "base/manifest/AndroidManifest.xml": proto(tree or manifest()),
+    }
+    parts.update(libs or {})
+    parts.update(cert)
+    pack(path, parts)
+    return AA.audit(path, today)
+
+
+def macho(cpu=0x0100000C, platform=2, names=(), signed=True, ents=None):
+    table = b"\0" + b"".join(n + b"\0" for n in names)
+    xml = plistlib.dumps(ents or {})
+    sig = (
+        struct.pack(">IIIII", 0xFADE0CC0, 28 + len(xml), 1, 5, 20)
+        + struct.pack(">II", 0xFADE7171, 8 + len(xml))
+        + xml
+    )
+    size = 24 + 24 + (16 if signed else 0)
+    end = 32 + size
+    cmds = struct.pack("<IIIIII", 2, 24, 0, 0, end, len(table)) + struct.pack(
+        "<IIIIII", 0x32, 24, platform, 0, 0, 0
+    )
+    if signed:
+        cmds += struct.pack("<IIII", 0x1D, 16, end + len(table), len(sig))
+    return (
+        struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, 3 if signed else 2, size, 0, 0)
+        + cmds
+        + table
+        + (sig if signed else b"")
+    )
+
+
+def fat(*slices):
+    at, head, body = (
+        8 + 20 * len(slices),
+        struct.pack(">II", 0xCAFEBABE, len(slices)),
+        b"",
+    )
+    for s in slices:
+        head += struct.pack(
+            ">IIIII", struct.unpack_from("<I", s, 4)[0], 0, at + len(body), len(s), 0
+        )
+        body += s
+    return head + body
+
+
+INFO = {
+    "CFBundleExecutable": "App",
+    "DTSDKName": "iphoneos26.1",
+    "DTPlatformName": "iphoneos",
+    "MinimumOSVersion": "15.0",
+    "ITSAppUsesNonExemptEncryption": False,
+}
+GOOD_PRIVACY = {
+    "NSPrivacyTracking": False,
+    "NSPrivacyAccessedAPITypes": [
+        {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
+        }
+    ],
+}
+DEFAULTS = b"_OBJC_CLASS_$_NSUserDefaults"
+
+
+def framework(name, privacy=True, exe=None, signed=True, at="Frameworks/"):
+    base = f"{at}{name}.framework/"
+    out = {
+        base + "Info.plist": plistlib.dumps({"CFBundleExecutable": name}),
+        base + name: exe or macho(),
+    }
+    if signed:
+        out[base + "_CodeSignature/CodeResources"] = b"x"
+    if privacy:
+        out[base + "PrivacyInfo.xcprivacy"] = plistlib.dumps(
+            {"NSPrivacyTracking": False}
+        )
+    return out
+
+
+def ipa(
+    tmp,
+    info=None,
+    exe=None,
+    parts=None,
+    privacy=GOOD_PRIVACY,
+    profile=None,
+    outside=None,
+):
+    path = os.path.join(tmp, "a.ipa")
+    app = {
+        "Info.plist": plistlib.dumps(
+            dict(INFO, **(info or {})), fmt=plistlib.FMT_BINARY
+        ),
+        "App": exe or macho(names=[DEFAULTS]),
+    }
+    if privacy is not None:
+        app["PrivacyInfo.xcprivacy"] = plistlib.dumps(privacy)
+    if profile is not None:
+        app["embedded.mobileprovision"] = (
+            b"\x30\x82junk" + plistlib.dumps(profile) + b"\x00\xffmore"
+        )
+    app.update(parts or {})
+    full = {"Payload/App.app/" + k: v for k, v in app.items()}
+    full.update(outside or {})
+    pack(path, full)
+    return AA.audit(path)
+
+
+def found(rep):
+    return {f["id"]: f["severity"] for f in rep.findings}
+
+
+def expect(name, rep, want, unread=False):
+    got = found(rep)
+    check(name, got == want and bool(rep.unread) == unread, (got, rep.unread))
+
+
+# ----- Android -----
+def android(tmp):
+    expect("apk-1 a clean APK has no finding", apk(tmp), {})
+    expect(
+        "apk-2 a UTF-8 string pool reads the same",
+        apk(tmp, raw=axml(manifest("30"), utf8=True)),
+        {"GOOGLE-TARGET-API": "critical"},
+    )
+    expect(
+        "apk-3 attribute names removed by a shrinker still count",
+        apk(tmp, raw=axml(manifest("36", {"debuggable": "true"}), hide_names=True)),
+        {"ANDROID-DEBUGGABLE-RELEASE": "critical"},
+    )
+    expect("aab-1 a clean bundle has no finding", aab(tmp), {})
+    for make, kind in ((apk, "apk"), (aab, "aab")):
+        expect(
+            f"{kind}-4 target 35 blocks",
+            make(tmp, manifest("35")),
+            {"GOOGLE-TARGET-API": "critical"},
+        )
+        expect(
+            f"{kind}-5 debuggable blocks",
+            make(tmp, manifest(app={"debuggable": "true"})),
+            {"ANDROID-DEBUGGABLE-RELEASE": "critical"},
+        )
+        expect(
+            f"{kind}-6 debuggable false does not",
+            make(tmp, manifest(app={"debuggable": "false", "testOnly": "false"})),
+            {},
+        )
+        expect(
+            f"{kind}-7 testOnly blocks",
+            make(tmp, manifest(app={"testOnly": "true"})),
+            {"ANDROID-TEST-ONLY-BUILD": "critical"},
+        )
+        expect(
+            f"{kind}-8 a missing target is not a pass",
+            make(tmp, manifest(None)),
+            {},
+            unread=True,
+        )
+        expect(
+            f"{kind}-9 a library permission is named",
+            make(tmp, manifest(perms=[PERM + "READ_SMS", PERM + "INTERNET"])),
+            {"GOOGLE-PERM-SMS-CALLLOG": "high"},
+        )
+        expect(
+            f"{kind}-10 the debug certificate blocks",
+            make(tmp, cert={"META-INF/A.RSA": b"..CN=Android Debug.."}),
+            {"ANDROID-DEBUG-CERTIFICATE": "critical"},
+        )
+        expect(
+            f"{kind}-11 an unsigned file is reported",
+            make(tmp, cert={}),
+            {"ANDROID-ARTIFACT-UNSIGNED": "high"},
+        )
+    watch = [{"name": "android.hardware.type.watch"}]
+    expect(
+        "apk-12 a watch app may target 35", apk(tmp, manifest("35", feats=watch)), {}
+    )
+    expect(
+        "apk-13 a watch app at 34 blocks",
+        apk(tmp, manifest("34", feats=watch)),
+        {"GOOGLE-TARGET-API": "critical"},
+    )
+    tv = {"name": "android.software.leanback"}
+    expect("apk-14 a TV app may target 34", apk(tmp, manifest("34", feats=[tv])), {})
+    expect(
+        "apk-15 a phone app with optional TV support may not",
+        apk(tmp, manifest("34", feats=[dict(tv, required="false")])),
+        {"GOOGLE-TARGET-API": "critical"},
+    )
+    rep = apk(tmp, manifest(app={"debuggable": "@7f050001"}))
+    check(
+        "apk-16 a debuggable value behind a resource is named",
+        found(rep) == {} and any("android:debuggable" in n for n in rep.notes),
+        rep.notes,
+    )
+    flt = ("intent-filter", {}, [])
+    act = ("activity", {"name": ".Main"}, [flt])
+    expect(
+        "apk-17 an intent filter with no exported value blocks",
+        apk(tmp, manifest(comps=[act])),
+        {"ANDROID-EXPORTED-MISSING": "critical"},
+    )
+    expect(
+        "apk-18 one that sets it does not",
+        apk(
+            tmp,
+            manifest(
+                comps=[
+                    ("activity", {"name": ".Main", "exported": "false"}, [flt]),
+                    ("activity", {"name": ".B"}, []),
+                ]
+            ),
+        ),
+        {},
+    )
+    fgs = [("service", {"name": ".S", "foregroundServiceType": "1"}, [])]
+    expect(
+        "apk-19 a foreground service needs its permission",
+        apk(tmp, manifest(comps=fgs)),
+        {"ANDROID-FGS-PERMISSION-MISSING": "high"},
+    )
+    expect(
+        "apk-20 and is quiet with it",
+        apk(tmp, manifest(comps=fgs, perms=[PERM + "FOREGROUND_SERVICE"])),
+        {},
+    )
+
+
+def sixteen_kb(tmp):
+    small, good = {LIB: (elf(0x1000), True)}, {LIB: (elf(), True)}
+    expect(
+        "kb-1 a 4 KB library is high before the date",
+        apk(tmp, libs=small),
+        {"ANDROID-16KB-PAGE-SIZE": "high"},
+    )
+    expect(
+        "kb-2 and critical from 1 February 2027",
+        apk(tmp, libs=small, today=AFTER),
+        {"ANDROID-16KB-PAGE-SIZE": "critical"},
+    )
+    expect("kb-3 a 16 KB library passes", apk(tmp, libs=good, today=AFTER), {})
+    expect(
+        "kb-4 a 64 KB library passes",
+        apk(tmp, libs={LIB: (elf(0x10000), True)}, today=AFTER),
+        {},
+    )
+    expect(
+        "kb-5 the rule starts at target 35",
+        apk(
+            tmp,
+            manifest("34", feats=[{"name": "android.software.leanback"}]),
+            libs=small,
+            today=AFTER,
+        ),
+        {},
+    )
+    expect(
+        "kb-6 a 32-bit library beside its 64-bit pair is fine",
+        apk(
+            tmp,
+            libs=dict(good, **{"lib/armeabi-v7a/liba.so": (elf(0x1000, bits=1), True)}),
+        ),
+        {},
+    )
+    expect(
+        "kb-7 a 32-bit library alone is not",
+        apk(tmp, libs={"lib/armeabi-v7a/liba.so": b"x"}),
+        {"ANDROID-64BIT-ABI-MISSING": "high"},
+    )
+    expect(
+        "kb-8 a stored library off the 16 KB line",
+        apk(tmp, libs=good, align=0x1000, extra={}),
+        {}
+        if zip_offset(tmp) % AA.PAGE == 0
+        else {"ANDROID-16KB-ZIP-ALIGNMENT": "high"},
+    )
+    expect(
+        "kb-9 a stored library with no alignment",
+        apk(tmp, libs=good, align=None),
+        {"ANDROID-16KB-ZIP-ALIGNMENT": "high"},
+    )
+    expect(
+        "kb-10 a compressed library needs none",
+        apk(tmp, libs={LIB: elf()}, align=None),
+        {},
+    )
+    expect(
+        "kb-11 RELRO that shares its last page",
+        apk(tmp, libs={LIB: (elf(relro=(0, 0x5000)), True)}),
+        {"ANDROID-16KB-RELRO": "medium"},
+    )
+    expect(
+        "kb-12 RELRO that ends on a page",
+        apk(tmp, libs={LIB: (elf(relro=(0, 0x4000)), True)}),
+        {},
+    )
+    expect(
+        "kb-13 RELRO that fills its segment",
+        apk(tmp, libs={LIB: (elf(relro=(0x100, 0x7F00)), True)}),
+        {},
+    )
+    expect(
+        "kb-14 a library that is no library is not a pass",
+        apk(tmp, libs={LIB: b"hello" * 99}),
+        {},
+        unread=True,
+    )
+    expect(
+        "kb-15 a bundle is read the same way",
+        aab(tmp, libs={"base/" + LIB: elf(0x1000)}),
+        {"ANDROID-16KB-PAGE-SIZE": "high"},
+    )
+    ask = field(2, field(2, field(1, 1) + field(2, 2)))
+    silent, asks = (
+        aab(tmp, libs={"base/" + LIB: elf()}),
+        aab(tmp, libs={"base/" + LIB: elf()}, config=ask),
+    )
+    check(
+        "kb-16 a bundle that does not ask for 16 KB is noted",
+        any("16 KB" in n for n in silent.notes)
+        and not any("16 KB" in n for n in asks.notes),
+        silent.notes,
+    )
+    expect(
+        "arsc-1 a compressed resource table blocks",
+        apk(tmp, extra={"resources.arsc": b"x" * 64}),
+        {"ANDROID-RESOURCES-ARSC-ALIGNMENT": "critical"},
+    )
+    expect(
+        "arsc-2 a stored and aligned one passes",
+        apk(tmp, extra={"resources.arsc": (b"x" * 64, True)}),
+        {},
+    )
+
+
+def zip_offset(tmp):
+    path = os.path.join(tmp, "probe.apk")
+    pack(path, {"AndroidManifest.xml": axml(manifest()), LIB: (elf(), True)}, 0x1000)
+    with zipfile.ZipFile(path) as zf, open(path, "rb") as fh:
+        return AA.data_offset(fh, zf.getinfo(LIB))
+
+
+# ----- iOS -----
+def ios(tmp):
+    expect("ipa-1 a clean app has no finding", ipa(tmp), {})
+    expect(
+        "ipa-2 an iOS 18 SDK blocks",
+        ipa(tmp, {"DTSDKName": "iphoneos18.5"}),
+        {"APPLE-SDK-TOO-OLD": "critical"},
+    )
+    expect(
+        "ipa-3 no SDK name is not a pass", ipa(tmp, {"DTSDKName": ""}), {}, unread=True
+    )
+    expect(
+        "ipa-4 a simulator build blocks",
+        ipa(
+            tmp,
+            {"DTPlatformName": "iphonesimulator", "DTSDKName": "iphonesimulator26.1"},
+            exe=macho(platform=7, names=[DEFAULTS]),
+        ),
+        {"APPLE-SIMULATOR-BUILD": "critical", "APPLE-SIMULATOR-SLICE": "critical"},
+    )
+    expect(
+        "ipa-5 iOS 12 support is reported",
+        ipa(tmp, {"MinimumOSVersion": "12.4"}),
+        {"APPLE-MIN-DEPLOYMENT-TARGET-IOS13": "high"},
+    )
+    expect(
+        "ipa-6 a purpose string with a build variable blocks",
+        ipa(tmp, {"NSCameraUsageDescription": "$(CAMERA)"}),
+        {"APPLE-5.1.1-MISSING-USAGE-DESCRIPTION": "critical"},
+    )
+    expect(
+        "ipa-7 a written one does not",
+        ipa(tmp, {"NSCameraUsageDescription": "Scan a receipt"}),
+        {},
+    )
+    expect(
+        "ipa-8 get-task-allow blocks",
+        ipa(tmp, exe=macho(names=[DEFAULTS], ents={"get-task-allow": True})),
+        {"APPLE-NOT-APP-STORE-SIGNED": "critical"},
+    )
+    expect(
+        "ipa-9 a profile with devices blocks",
+        ipa(tmp, profile={"ProvisionedDevices": ["x"]}),
+        {"APPLE-NOT-APP-STORE-SIGNED": "critical"},
+    )
+    expect(
+        "ipa-10 a store profile does not",
+        ipa(tmp, profile={"Entitlements": {"get-task-allow": False}}),
+        {},
+    )
+    expect(
+        "ipa-11 a listed SDK with its manifest passes",
+        ipa(tmp, parts=framework("Alamofire")),
+        {},
+    )
+    rep = ipa(tmp, parts=framework("alamofire", privacy=False))
+    expect(
+        "ipa-12 one without it is reported",
+        rep,
+        {"APPLE-SDK-PRIVACY-MANIFEST-MISSING": "high"},
+    )
+    check(
+        "ipa-13 its missing signature file is a note",
+        any("ITMS-91065" in n for n in rep.notes),
+        rep.notes,
+    )
+    rep = ipa(
+        tmp,
+        parts=framework("Alamofire"),
+        outside={"Signatures/Alamofire.xcframework-ios.signature": b"x"},
+    )
+    check(
+        "ipa-14 a signature file ends that note",
+        not any("ITMS-91065" in n for n in rep.notes),
+        rep.notes,
+    )
+    expect(
+        "ipa-15 an SDK that is not on the list is quiet",
+        ipa(tmp, parts=framework("MyKit", privacy=False)),
+        {},
+    )
+    expect(
+        "ipa-16 an unsigned framework blocks",
+        ipa(tmp, parts=framework("MyKit", signed=False)),
+        {"APPLE-FRAMEWORK-UNSIGNED": "critical"},
+    )
+    expect(
+        "ipa-17 a framework binary without a signature blocks",
+        ipa(tmp, parts=framework("MyKit", exe=macho(signed=False))),
+        {"APPLE-FRAMEWORK-UNSIGNED": "critical"},
+    )
+    expect(
+        "ipa-18 a simulator slice blocks",
+        ipa(tmp, parts=framework("MyKit", exe=fat(macho(), macho(0x01000007, 7)))),
+        {"APPLE-SIMULATOR-SLICE": "critical"},
+    )
+    expect(
+        "ipa-19 two device slices do not",
+        ipa(tmp, parts=framework("MyKit", exe=fat(macho(), macho(12)))),
+        {},
+    )
+    inner = framework("In", at="Frameworks/Out.framework/Frameworks/")
+    expect(
+        "ipa-20 a framework inside a framework blocks",
+        ipa(tmp, parts=dict(framework("Out"), **inner)),
+        {"APPLE-NESTED-FRAMEWORK": "critical"},
+    )
+    expect(
+        "ipa-21 UIWebView in a framework blocks",
+        ipa(
+            tmp, parts=framework("MyKit", exe=macho(names=[b"_OBJC_CLASS_$_UIWebView"]))
+        ),
+        {"IONIC-UIWEBVIEW-DEPRECATED": "critical"},
+    )
+    expect(
+        "ipa-22 a longer name does not",
+        ipa(
+            tmp,
+            parts=framework(
+                "MyKit", exe=macho(names=[b"_OBJC_CLASS_$_UIWebViewHelper"])
+            ),
+        ),
+        {},
+    )
+    expect(
+        "ipa-23 UserDefaults with no manifest blocks",
+        ipa(tmp, privacy=None),
+        {"APPLE-PRIVACY-MANIFEST-MISSING": "critical"},
+    )
+    expect(
+        "ipa-24 an app that uses no such API needs none",
+        ipa(tmp, privacy=None, exe=macho()),
+        {},
+    )
+    expect(
+        "ipa-25 a category the manifest leaves out is reported",
+        ipa(tmp, exe=macho(names=[DEFAULTS, b"_statfs"])),
+        {"APPLE-REQUIRED-REASON-UNDECLARED": "high"},
+    )
+    both = {
+        "Kit_Kit.bundle/PrivacyInfo.xcprivacy": plistlib.dumps(
+            {
+                "NSPrivacyAccessedAPITypes": [
+                    {
+                        "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+                        "NSPrivacyAccessedAPITypeReasons": ["E174.1"],
+                    }
+                ]
+            }
+        )
+    }
+    expect(
+        "ipa-26 a static library may declare it",
+        ipa(tmp, exe=macho(names=[DEFAULTS, b"_statfs"]), parts=both),
+        {},
+    )
+    bad = {
+        "NSPrivacyTracking": True,
+        "NSPrivacyAccessedAPITypes": GOOD_PRIVACY["NSPrivacyAccessedAPITypes"],
+    }
+    expect(
+        "ipa-27 a wrong app manifest blocks",
+        ipa(tmp, privacy=bad),
+        {"APPLE-ITMS-91064-TRACKING-NO-DOMAINS": "critical"},
+    )
+    lib = {
+        "Kit_Kit.bundle/PrivacyInfo.xcprivacy": plistlib.dumps(
+            {"NSPrivacyAccessedAPITypes": []}
+        )
+    }
+    expect(
+        "ipa-28 a library manifest with an empty list does not",
+        ipa(tmp, parts=lib),
+        {"APPLE-SDK-PRIVACY-MANIFEST-INVALID": "medium"},
+    )
+    expect(
+        "ipa-29 a manifest that cannot be read blocks",
+        ipa(tmp, parts={"X.bundle/PrivacyInfo.xcprivacy": b"<plist"}),
+        {"APPLE-MANIFEST-UNREADABLE": "critical"},
+    )
+    expect(
+        "ipa-30 an app binary that is none is not a pass",
+        ipa(tmp, exe=b"#!/bin/sh\n"),
+        {},
+        unread=True,
+    )
+    expect(
+        "ipa-31 no export compliance key is reported",
+        AA.audit(no_compliance(tmp)),
+        {"APPLE-EXPORT-COMPLIANCE-MISSING": "high"},
+    )
+
+
+def no_compliance(tmp):
+    path = os.path.join(tmp, "b.ipa")
+    info = {k: v for k, v in INFO.items() if k != "ITSAppUsesNonExemptEncryption"}
+    pack(
+        path,
+        {
+            "Payload/App.app/Info.plist": plistlib.dumps(info),
+            "Payload/App.app/App": macho(),
+        },
+    )
+    return path
+
+
+# ----- files that are damaged, hostile or no app at all -----
+def damaged(tmp):
+    def run(*args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = AA.main(list(args))
+        return code, out.getvalue() + err.getvalue()
+
+    path = os.path.join(tmp, "x.apk")
+    pack(path, {"readme.txt": b"hi"})
+    code, out = run(path)
+    check(
+        "bad-1 a ZIP that is no app exits 1",
+        code == 1 and "NOT CHECKED" in out and "CLEAR." not in out,
+        out,
+    )
+    with open(path, "wb") as fh:
+        fh.write(b"not a zip")
+    check("bad-2 a file that is no ZIP exits 1", run(path)[0] == 1)
+    check("bad-3 a missing file exits 1", run(os.path.join(tmp, "none.ipa"))[0] == 1)
+    check(
+        "bad-4 no file and an unknown option exit 1",
+        run()[0] == 1 and run("--nope", path)[0] == 1,
+    )
+    apk(tmp, libs={LIB: (elf(), True)})
+    good = os.path.join(tmp, "a.apk")
+    check("bad-5 a clean file exits 0", run(good)[0] == 0 and "CLEAR." in run(good)[1])
+    check("bad-6 a clean file beside a broken one exits 1", run(good, path)[0] == 1)
+    apk(tmp, manifest("30"))
+    check("bad-7 a critical finding exits 2", run(good, path)[0] == 2)
+    code, out = run(good, "--json")
+    check("bad-8 JSON carries the finding", code == 2 and '"GOOGLE-TARGET-API"' in out)
+    whole = axml(manifest("30", perms=[PERM + "READ_SMS"]))
+    silent = []
+    for cut in range(0, len(whole), 7):
+        rep = apk(tmp, raw=whole[:cut] or b"\0")
+        if not rep.unread and "GOOGLE-TARGET-API" not in found(rep):
+            silent.append(cut)
+    check("bad-9 a manifest cut at any point is never a pass", not silent, silent)
+    exe, crashed = macho(names=[DEFAULTS]), []
+    for at in range(0, 96):
+        rep = ipa(tmp, exe=exe[:at] + b"\xff" + exe[at + 1 :])
+        if rep.unread and not all(isinstance(u, str) for u in rep.unread):
+            crashed.append(at)
+    check("bad-10 a damaged app binary never stops the audit", not crashed, crashed)
+    rep = apk(
+        tmp,
+        manifest(perms=[PERM + "READ_SMS"]),
+        libs={"lib/arm64-v8a/\x1b[2Jx.so": (elf(0x1000), True)},
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        AA.show(rep)
+    check(
+        "bad-11 a control character in a name is not printed",
+        "\x1b" not in out.getvalue() and "ANDROID-16KB-PAGE-SIZE" in out.getvalue(),
+    )
+    deep = ("a", {}, [])
+    for _ in range(400):
+        deep = ("a", {}, [deep])
+    expect(
+        "bad-12 a manifest nested too deeply is not a pass",
+        aab(tmp, ("manifest", {}, [deep])),
+        {},
+        unread=True,
+    )
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        for part in (android, sixteen_kb, ios, damaged):
+            part(tmp)
+    bad = results.count(False)
+    print(f"test-artifact-audit: {results.count(True)} passed, {bad} failed")
+    return 1 if bad or not results else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
