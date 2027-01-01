@@ -9,7 +9,8 @@
 import XCTest
 
 final class RuntimeProofTests: XCTestCase {
-    private let wait: TimeInterval = 20
+    /// Seconds to wait for a result. Raise PROOF_WAIT when the server is slow or a person has to answer a system prompt.
+    private let wait = TimeInterval(ProcessInfo.processInfo.environment["PROOF_WAIT"] ?? "") ?? 20
     private var app: XCUIApplication!
 
     override func setUp() {
@@ -34,12 +35,13 @@ final class RuntimeProofTests: XCTestCase {
     }
 
     /// Apple 3.1.1. Taps Restore Purchases and waits for the result the app shows.
-    /// Run it on a fresh install with a StoreKit configuration or a sandbox account that already owns the product.
+    /// The result must come from the tap, so the test fails when it is already on screen before it.
     func testRestorePurchases() throws {
         if set("PROOF_RESTORE_NEEDS_LOGIN") { try signIn() }
         let result = try value("PROOF_RESTORED_TEXT")
-        XCTAssertFalse(element(result).exists, "\"\(result)\" is on screen before the restore, so it cannot prove one")
-        try follow(value("PROOF_RESTORE_PATH"))
+        try follow(value("PROOF_RESTORE_PATH")) {
+            XCTAssertFalse(self.element(result).waitForExistence(timeout: 3), "\"\(result)\" is on screen before the tap, so it cannot prove the button works")
+        }
         see(result, "The app did not show that the purchase came back")
         proof("restore-purchases")
     }
@@ -47,9 +49,11 @@ final class RuntimeProofTests: XCTestCase {
     /// Apple 4.8. Proves the button is there, can be tapped and opens Apple's own sheet. A person finishes the sign in.
     func testSignInWithApple() throws {
         let label = try value("PROOF_APPLE_BUTTON")
-        let button = element(label)
-        XCTAssertTrue(button.waitForExistence(timeout: wait), "No \"\(label)\" button on the first screen")
+        if set("PROOF_LOGIN_PATH"), !element(label).waitForExistence(timeout: 5) { try follow(value("PROOF_LOGIN_PATH")) }
+        let button = tappable(label)
+        XCTAssertTrue(button.waitForExistence(timeout: wait), "No \"\(label)\" button on the login screen")
         XCTAssertTrue(button.isHittable, "The Sign in with Apple button is covered or off screen")
+        XCTAssertFalse(systemAlert.exists, "A system alert is open before the tap. Answer it once, then run the test again")
         proof("sign-in-with-apple-1-button")
         button.tap()
         XCTAssertTrue(appleSheetOpens(), "Nothing from Apple opened after the tap")
@@ -74,6 +78,19 @@ final class RuntimeProofTests: XCTestCase {
             .firstMatch
     }
 
+    /// The element to tap. A button wins over a title with the same words.
+    private func tappable(_ name: String) -> XCUIElement {
+        let button = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", name, name)).firstMatch
+        return button.exists ? button : element(name)
+    }
+
+    /// A text field by its identifier, its label or the grey text inside it.
+    private func field(_ name: String) -> XCUIElement {
+        let match = NSPredicate(format: "identifier == %@ OR label == %@ OR placeholderValue == %@", name, name, name)
+        let places = [app.textFields, app.secureTextFields, app.searchFields, app.textViews].map { $0.matching(match).firstMatch }
+        return places.first { $0.exists } ?? places[0]
+    }
+
     private func see(_ text: String, _ problem: String) {
         let end = Date().addingTimeInterval(wait)
         while !element(text).waitForExistence(timeout: 2), Date() < end { _ = closeSavePassword() }
@@ -81,18 +98,34 @@ final class RuntimeProofTests: XCTestCase {
     }
 
     /// Taps each step of a path such as "Settings > Account > Delete account > Delete".
-    private func follow(_ path: String) {
-        for step in path.components(separatedBy: ">").map({ $0.trimmingCharacters(in: .whitespaces) }) where !step.isEmpty {
-            let target = element(step)
+    /// A step such as "Confirm=DELETE" or "Password=$PASSWORD" types into that field instead.
+    private func follow(_ path: String, beforeLast check: () -> Void = {}) throws {
+        let steps = path.components(separatedBy: ">").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        for (index, step) in steps.enumerated() {
+            if let equals = step.firstIndex(of: "=") {
+                let text = String(step[step.index(after: equals)...])
+                try type(text == "$PASSWORD" ? value("PROOF_PASSWORD") : text, into: String(step[..<equals]))
+                continue
+            }
             var swipes = 0
-            while !(target.waitForExistence(timeout: swipes == 0 ? 5 : 1) && target.isHittable), swipes < 6 {
-                if closeSavePassword() { continue }
+            while !(element(step).waitForExistence(timeout: swipes == 0 ? 5 : 1) && tappable(step).isHittable), swipes < 6 {
+                if closeSavePassword() || closeKeyboard() { continue }
                 app.swipeUp()
                 swipes += 1
             }
+            let target = tappable(step)
             XCTAssertTrue(target.exists && target.isHittable, "Could not reach \"\(step)\" in \"\(path)\"")
+            if index == steps.count - 1 { check() }
             target.tap()
         }
+    }
+
+    /// A keyboard can cover the button under a form. Return closes it, and true means it is gone.
+    private func closeKeyboard() -> Bool {
+        guard app.keyboards.firstMatch.exists else { return false }
+        let done = app.toolbars.buttons.matching(NSPredicate(format: "label IN {'Done', 'Close'}")).firstMatch
+        if done.exists { done.tap() } else { app.typeText("\n") }
+        return !app.keyboards.firstMatch.waitForExistence(timeout: 1)
     }
 
     /// iOS covers the app with its own "Save Password?" sheet after a sign in. Set PROOF_NOT_NOW when the device is not in English.
@@ -107,11 +140,13 @@ final class RuntimeProofTests: XCTestCase {
     }
 
     private func signIn(expecting result: String? = nil) throws {
-        let email = try value("PROOF_EMAIL"), password = try value("PROOF_PASSWORD")
-        if set("PROOF_LOGIN_PATH") { try follow(value("PROOF_LOGIN_PATH")) }
-        try type(email, into: value("PROOF_EMAIL_FIELD"))
+        let email = try value("PROOF_EMAIL"), password = try value("PROOF_PASSWORD"), emailField = try value("PROOF_EMAIL_FIELD")
+        if set("PROOF_LOGIN_PATH"), !field(emailField).waitForExistence(timeout: 5) { try follow(value("PROOF_LOGIN_PATH")) }
+        type(email, into: emailField)
         try type(password, into: value("PROOF_PASSWORD_FIELD"))
-        try follow(value("PROOF_LOGIN_BUTTON"))
+        try follow(value("PROOF_LOGIN_BUTTON")) {
+            if let result { XCTAssertFalse(self.element(result).exists, "\"\(result)\" is on screen before the login, so it proves nothing") }
+        }
         if let result {
             see(result, "The deleted account was not refused")
         } else {
@@ -119,20 +154,33 @@ final class RuntimeProofTests: XCTestCase {
         }
     }
 
+    /// Replaces what the field holds, then checks what arrived. A wrong login would be refused for the wrong reason.
     private func type(_ text: String, into name: String) {
-        let field = element(name)
-        XCTAssertTrue(field.waitForExistence(timeout: wait), "No field named \"\(name)\"")
-        field.tap()
-        field.typeText(text)
+        let end = Date().addingTimeInterval(wait)
+        while !field(name).waitForExistence(timeout: 2), Date() < end { _ = closeSavePassword() }
+        let box = field(name)
+        XCTAssertTrue(box.exists, "No field named \"\(name)\"")
+        box.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
+        let old = box.value as? String ?? ""
+        if !old.isEmpty, old != box.placeholderValue {
+            box.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
+        }
+        box.typeText(text)
+        let now = box.value as? String ?? ""
+        let arrived = box.elementType == .secureTextField ? now.count == text.count : now == text
+        XCTAssertTrue(arrived, "The field \"\(name)\" does not hold what the test typed")
     }
 
-    /// Apple draws the sheet outside the app, so the app itself never lists it.
+    private var systemAlert: XCUIElement {
+        XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+    }
+
+    /// Apple draws the sheet outside the app, so the app itself never lists it. Without an Apple Account iOS shows an alert that names it.
     private func appleSheetOpens() -> Bool {
         let sheet = XCUIApplication(bundleIdentifier: "com.apple.AuthKitUIService")
-        let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         let end = Date().addingTimeInterval(wait)
         while Date() < end {
-            if sheet.state == .runningForeground || alert.exists { return true }
+            if sheet.state == .runningForeground || (systemAlert.exists && systemAlert.label.contains("Apple")) { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
         return false

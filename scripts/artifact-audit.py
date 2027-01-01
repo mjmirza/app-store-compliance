@@ -53,14 +53,34 @@ Protobuf Reachability RealmSwift RxCocoa RxRelay RxSwift SDWebImage share_plus s
 sqflite Starscream SVProgressHUD SwiftyGif SwiftyJSON Toast UnityFramework url_launcher url_launcher_ios
 video_player_avfoundation wakelock webview_flutter_wkwebview""".split()
 LISTED = {n.casefold(): n for n in LISTED_SDKS}
+# The same SDKs under the framework name their newer builds use.
+LISTED.update({"hermesvm": "hermes", "absl": "Abseil", "dgcharts": "Charts"})
 
-# The symbols Apple lists for each required reason API category that a binary imports by name.
+# The names Apple lists for each required reason API category that a binary imports by name (read 2027-01-01).
+# developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype
 REASON_APIS = {
     "NSPrivacyAccessedAPICategoryUserDefaults": (b"_OBJC_CLASS_$_NSUserDefaults",),
-    "NSPrivacyAccessedAPICategoryFileTimestamp": (b"_stat", b"_fstat", b"_fstatat", b"_lstat", b"_getattrlist"),
+    "NSPrivacyAccessedAPICategoryFileTimestamp": (
+        b"_stat", b"_fstat", b"_fstatat", b"_lstat", b"_getattrlistbulk", b"_NSFileCreationDate", b"_NSFileModificationDate",
+        b"_NSURLContentModificationDateKey", b"_NSURLCreationDateKey"),
     "NSPrivacyAccessedAPICategorySystemBootTime": (b"_mach_absolute_time",),
-    "NSPrivacyAccessedAPICategoryDiskSpace": (b"_statfs", b"_statvfs", b"_fstatfs", b"_fstatvfs"),
+    "NSPrivacyAccessedAPICategoryDiskSpace": (
+        b"_statfs", b"_statvfs", b"_fstatfs", b"_fstatvfs", b"_NSFileSystemFreeSize", b"_NSFileSystemSize",
+        b"_NSURLVolumeAvailableCapacityKey", b"_NSURLVolumeAvailableCapacityForImportantUsageKey",
+        b"_NSURLVolumeAvailableCapacityForOpportunisticUsageKey", b"_NSURLVolumeTotalCapacityKey"),
 }
+# Apple lists these under both file timestamp and disk space, so either one declares them.
+EITHER_API = (b"_getattrlist", b"_fgetattrlist", b"_getattrlistat")
+EITHER = {"NSPrivacyAccessedAPICategoryFileTimestamp", "NSPrivacyAccessedAPICategoryDiskSpace"}
+# A class that asks the person for access, and the purpose strings of which one is enough.
+PURPOSE = {
+    b"_OBJC_CLASS_$_AVCaptureDevice": ("NSCameraUsageDescription", "NSMicrophoneUsageDescription"),
+    b"_OBJC_CLASS_$_CLLocationManager": (
+        "NSLocationWhenInUseUsageDescription", "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription"),
+    b"_OBJC_CLASS_$_PHPhotoLibrary": ("NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"),
+    b"_OBJC_CLASS_$_CNContactStore": ("NSContactsUsageDescription",),
+}
+SIMULATORS = (7, 8, 9, 12)  # the Mach-O platform numbers of the iOS, tvOS, watchOS and visionOS simulators
 
 AND = "http://schemas.android.com/apk/res/android"
 ATTR_IDS = {
@@ -69,6 +89,7 @@ ATTR_IDS = {
     0x01010010: "exported",
     0x0101020C: "minSdkVersion",
     0x01010270: "targetSdkVersion",
+    0x01010271: "maxSdkVersion",
     0x01010272: "testOnly",
     0x0101028E: "required",
     0x01010599: "foregroundServiceType",
@@ -90,6 +111,13 @@ SENSITIVE = (
     (("com.google.android.gms.permission.AD_ID",), "medium", "ANDROID-ADVERTISING-ID", "The advertising ID permission",
      "Declare advertising ID use in Play Console. If no feature needs it, remove it with tools:node=\"remove\"."),
 )
+# developer.android.com/develop/background-work/services/fgs/service-types, the bit and the permission suffix of each type
+FGS_TYPES = {
+    "dataSync": (1, "DATA_SYNC"), "mediaPlayback": (2, "MEDIA_PLAYBACK"), "phoneCall": (4, "PHONE_CALL"), "location": (8, "LOCATION"),
+    "connectedDevice": (16, "CONNECTED_DEVICE"), "mediaProjection": (32, "MEDIA_PROJECTION"), "camera": (64, "CAMERA"),
+    "microphone": (128, "MICROPHONE"), "health": (256, "HEALTH"), "remoteMessaging": (512, "REMOTE_MESSAGING"),
+    "systemExempted": (1024, "SYSTEM_EXEMPTED"), "mediaProcessing": (8192, "MEDIA_PROCESSING"), "specialUse": (1 << 30, "SPECIAL_USE"),
+}
 RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
 
 
@@ -290,6 +318,13 @@ def number(text):
     return int(text) if text and re.fullmatch(r"\d+", text) else None
 
 
+def fgs_permissions(value):
+    """The type permissions one android:foregroundServiceType value needs, written as names or as a number."""
+    bits = int(value, 0) if re.fullmatch(r"0[xX][0-9a-fA-F]+|[1-9]\d*", value) else 0
+    names = value.split("|")
+    return {P + "FOREGROUND_SERVICE_" + perm for name, (bit, perm) in FGS_TYPES.items() if bits & bit or name in names}
+
+
 def check_manifest(rep, man, today):
     app = next((k for k in man.kids if k.name == "application"), Node("application"))
     sdk = next((k for k in man.kids if k.name == "uses-sdk"), Node("uses-sdk"))
@@ -307,6 +342,9 @@ def check_manifest(rep, man, today):
         rep.add("critical", "GOOGLE-TARGET-API",
                 f"The built app targets API {target}, below the API {floor} floor{form} Play enforces since 31 August 2026",
                 f"Set targetSdk to {floor} or higher and build again.")
+        tv = {k.get("name") for k in man.kids if k.name == "uses-feature"} & {"android.software.leanback", "android.hardware.type.television"}
+        if tv and not form and target >= 34:
+            rep.notes.append("The manifest names a TV feature. If this file is for Android TV only, its floor is API 34.")
     for name, ident, title, fix in (
         ("debuggable", "ANDROID-DEBUGGABLE-RELEASE", "The merged manifest marks the app debuggable",
          "Build the release variant and remove android:debuggable. Play Console refuses a debuggable file."),
@@ -323,18 +361,24 @@ def check_manifest(rep, man, today):
         hit = sorted(perms & set(names))
         if hit:
             rep.add(sev, ident, f"{label} is in the merged manifest", fix + " A library can add a permission that your own manifest never names.", hit)
-    unset, no_perm = [], []
+    unset, no_perm, no_type = [], [], []
     for c in app.walk("activity", "activity-alias", "service", "receiver"):
         if c.get("exported") is None and any(k.name == "intent-filter" for k in c.kids):
             unset.append(f"{c.name} {c.get('name') or '?'}")
         if c.name == "service" and c.get("foregroundServiceType") and P + "FOREGROUND_SERVICE" not in perms:
             no_perm.append(f"service {c.get('name') or '?'}")
+        if c.name == "service":
+            lacks = sorted(fgs_permissions(c.get("foregroundServiceType") or "") - perms)
+            no_type += [f"service {c.get('name') or '?'} needs {perm}" for perm in lacks]
     if unset and target is not None and target >= 31:
         rep.add("critical", "ANDROID-EXPORTED-MISSING", "A component with an intent filter does not set android:exported",
                 "Set android:exported on each one. Android 12 and later refuse to install the app without it.", unset)
     if no_perm and target is not None and target >= 28:
         rep.add("high", "ANDROID-FGS-PERMISSION-MISSING", "A foreground service has no FOREGROUND_SERVICE permission",
                 "Declare android.permission.FOREGROUND_SERVICE and the permission for its type. Without it, starting the service throws a SecurityException.", no_perm)
+    if no_type and target is not None and target >= 34:
+        rep.add("high", "ANDROID-FGS-PERMISSION-MISSING", "A foreground service has no permission for its type",
+                "Declare the permission for each type and the same type in Play Console. Without it, starting the service throws a SecurityException.", no_type)
     if perms:
         rep.notes.append(f"Permissions in the merged manifest. {len(perms)}. Compare them with your Data safety form and your declarations in Play Console.")
     return target
@@ -358,21 +402,21 @@ def elf_problem(zf, info):
         head = part_head(zf, info, need)
     loads, relro = [], []
     for i in range(count):
-        kind, _, _, vaddr, _, _, memsz, align = struct.unpack_from(order + "IIQQQQQQ", head, table + i * entry)
+        kind, flags, _, vaddr, _, _, memsz, align = struct.unpack_from(order + "IIQQQQQQ", head, table + i * entry)
         if kind == 1:
-            loads.append((vaddr, memsz, align))
+            loads.append((vaddr, memsz, align, flags & 2))
         elif kind == 0x6474E552:
             relro.append((vaddr, memsz))
     shared = False
     for vaddr, memsz in relro:
         stop = vaddr + memsz
-        inside = [v + m for v, m, _ in loads if v <= vaddr and stop <= v + m]
-        if stop % PAGE and not any(e == stop for e in inside):
+        page_end = -(-stop // PAGE) * PAGE
+        if any(writable and max(v, stop) < min(v + m, page_end) for v, m, _, writable in loads):
             shared = True
-    return any(a < PAGE or a % PAGE for _, _, a in loads), shared
+    return any(a < PAGE or a % PAGE for _, _, a, _ in loads), shared
 
 
-def check_native(rep, zf, infos, target, today, aligned_zip):
+def check_native(rep, zf, infos, target, today, bundle, max_sdk):
     abis, bad_load, bad_relro, bad_zip = {}, [], [], []
     with open(rep.path, "rb") as raw:
         for info in infos:
@@ -388,18 +432,19 @@ def check_native(rep, zf, infos, target, today, aligned_zip):
                     bad_load.append(info.filename)
                 elif relro:
                     bad_relro.append(info.filename)
-                if aligned_zip and info.compress_type == zipfile.ZIP_STORED and data_offset(raw, info) % PAGE:
+                if not bundle and info.compress_type == zipfile.ZIP_STORED and data_offset(raw, info) % PAGE:
                     bad_zip.append(info.filename)
             except Unread as exc:
                 rep.unread.append(str(exc))
-    for narrow, wide in (("armeabi-v7a", "arm64-v8a"), ("x86", "x86_64")):
-        if narrow in abis and wide not in abis:
-            rep.add("high", "ANDROID-64BIT-ABI-MISSING", f"Native libraries ship for {narrow} and not for {wide}",
-                    f"Build every native library for {wide} too. Play requires a 64-bit version of each one.", abis[narrow])
+    for narrow, wide in (("armeabi-v7a", "arm64-v8a"), ("armeabi", "arm64-v8a"), ("x86", "x86_64")):
+        if narrow in abis and wide not in abis and not (max_sdk and max_sdk <= 27):
+            rep.add("critical" if bundle else "high", "ANDROID-64BIT-ABI-MISSING", f"Native libraries ship for {narrow} and not for {wide}",
+                    f"Build every native library for {wide} too. Play requires a 64-bit version of each one."
+                    + ("" if bundle else f" If you upload one APK per CPU type, the {wide} APK must be in the same release."), abis[narrow])
     if target is not None and target < 35:
         return  # the rule covers apps that target Android 15 and higher
     sev = "critical" if today >= SIXTEEN_KB_ENFORCED else "high"
-    when = "Play refuses such an update from 1 February 2027."
+    when = "Google requires it of new apps since 1 November 2025, and releases no update without it from 1 February 2027."
     if bad_load:
         rep.add(sev, "ANDROID-16KB-PAGE-SIZE", "A 64-bit native library is not built for 16 KB memory pages",
                 f"Update the library, or build it with NDK r28 or later. {when}", bad_load)
@@ -412,8 +457,8 @@ def check_native(rep, zf, infos, target, today, aligned_zip):
 
 
 def signing_bytes(fh, zf):
-    """The APK signing block and every JAR signature file, where the certificate sits."""
-    out = b""
+    """(certificate bytes, signature scheme IDs) from the JAR signature files and the APK signing block."""
+    out, schemes = b"", set()
     for info in zf.infolist():
         if re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", info.filename, re.I):
             out += part(zf, info)
@@ -426,19 +471,27 @@ def signing_bytes(fh, zf):
             size = struct.unpack("<Q", tail[:8])[0]
             if 24 <= size <= min(start - 8, MAX_SMALL):
                 fh.seek(start - size)
-                out += fh.read(size - 24)
-    return out
+                block, at = fh.read(size - 24), 0
+                out += block
+                while at + 12 <= len(block):
+                    length, ident = struct.unpack_from("<QI", block, at)
+                    schemes.add(ident)
+                    at += 8 + length
+    return out, schemes
 
 
-def check_signing(rep, zf):
+def check_signing(rep, zf, bundle, target):
     with open(rep.path, "rb") as fh:
-        blob = signing_bytes(fh, zf)
+        blob, schemes = signing_bytes(fh, zf)
     if not blob:
         rep.add("high", "ANDROID-ARTIFACT-UNSIGNED", "The file is not signed",
-                "Sign it with your upload key. Play Console refuses an unsigned file.")
+                "Sign it with your upload key. Play Console refuses an unsigned file. If a later step signs it, audit the signed file.")
     elif b"Android Debug" in blob:
         rep.add("critical", "ANDROID-DEBUG-CERTIFICATE", "The file is signed with the Android debug certificate",
                 "Sign the release build with your upload key. Play Console refuses a file signed in debug mode.")
+    if blob and not bundle and target is not None and target >= 30 and not schemes & {0x7109871A, 0xF05368C0, 0x1B93AD61}:
+        rep.add("critical", "ANDROID-SIGNATURE-V1-ONLY", "The APK is signed only with the old v1 scheme",
+                "Sign it with apksigner, which adds the v2 and v3 signatures. Android 11 and later refuse to install an APK that targets API 30 or higher without one.")
 
 
 def audit_android(rep, zf, today):
@@ -453,15 +506,17 @@ def audit_android(rep, zf, today):
     if root is None or root.name != "manifest":
         raise Unread("AndroidManifest.xml does not start with a manifest element")
     target = check_manifest(rep, root, today)
-    check_native(rep, zf, infos, target, today, aligned_zip=not bundle)
-    check_signing(rep, zf)
+    sdk = next((k for k in root.kids if k.name == "uses-sdk"), Node("uses-sdk"))
+    check_native(rep, zf, infos, target, today, bundle, number(sdk.get("maxSdkVersion")))
+    check_signing(rep, zf, bundle, target)
     if bundle:
         opts = [v for n, v in _fields(part(zf, names["BundleConfig.pb"])) if n == 2]
         native = [v for o in opts for n, v in _fields(o) if n == 2]
-        alignment = [v for o in native for n, v in _fields(o) if n == 2]
-        if any("/lib/" in n and n.endswith(".so") for n in names) and 2 not in alignment and 3 not in alignment:
-            rep.notes.append("This bundle does not ask for 16 KB ZIP alignment. Android Gradle Plugin 8.5.1 and later ask for it. "
-                             "Check the APKs Play makes in the App bundle explorer.")
+        setting = dict(f for o in native for f in _fields(o))  # 1 is enabled, 2 is the alignment
+        wide = [n for n in names if re.search(r"/lib/(arm64-v8a|x86_64)/[^/]+\.so$", n)]
+        if setting.get(1) and setting.get(2, 0) in (0, 1) and wide and target is not None and target >= 35:
+            rep.add("high", "ANDROID-16KB-ZIP-ALIGNMENT", "The bundle asks Play to build APKs with libraries aligned to 4 KB",
+                    "Build with Android Gradle Plugin 8.5.1 or later, which asks for 16 KB.")
     else:
         table = names.get("resources.arsc")
         if table is not None and target is not None and target >= 30:
@@ -469,7 +524,7 @@ def audit_android(rep, zf, today):
                 off = data_offset(fh, table)
             if table.compress_type != zipfile.ZIP_STORED or off % 4:
                 rep.add("critical", "ANDROID-RESOURCES-ARSC-ALIGNMENT", "resources.arsc is compressed or not aligned to 4 bytes",
-                        "Run zipalign -P 16 4 on the APK before you sign it. Android 11 and later refuse to install it.")
+                        "Store resources.arsc uncompressed, run zipalign -P 16 4, then sign. Android 11 and later refuse to install it.")
 
 
 # ----- iOS -----
@@ -545,6 +600,19 @@ def listed_sdk(name):
     return LISTED.get(name.casefold())
 
 
+def reasons_missing(exe, declared):
+    """The required reason categories this binary uses and no manifest in `declared` names."""
+    used = {c for c, names in REASON_APIS.items() if any(exe.imports(n) for n in names)}
+    lacks = used - declared
+    if not EITHER & (used | declared) and any(exe.imports(n) for n in EITHER_API):
+        lacks.add("NSPrivacyAccessedAPICategoryFileTimestamp")
+    return sorted(lacks)
+
+
+def simulator_code(exe):
+    return any(s["cpu"] in ("x86_64", "i386") or s["platform"] in SIMULATORS for s in exe.slices)
+
+
 def audit_ios(rep, zf):
     rep.kind = "iOS app"
     infos = {i.filename: i for i in zf.infolist()}
@@ -552,6 +620,13 @@ def audit_ios(rep, zf):
     if len(apps) != 1:
         raise Unread(f"Payload holds {len(apps)} apps, and one is expected")
     app = apps[0]
+    hits = {}  # finding key to the bundles it was found in
+
+    def hit(key, where):
+        hits.setdefault(key, []).append(where)
+
+    def short(name):
+        return name[len(app):].rstrip("/") or "the app"
 
     def plist(name):
         data = plistlib.loads(part(zf, infos[name]))
@@ -559,159 +634,224 @@ def audit_ios(rep, zf):
             raise Unread(f"{name} is not a property list with keys")
         return data
 
+    # The app, and every extension, App Clip, watch app and framework in it. Each file belongs to the innermost one.
+    def owner(name):
+        m = re.match(r".*\.(?:app|appex|framework)/", name)
+        return m.group(0) if m else app
+
+    inside = {}
+    for n in infos:
+        if n.startswith(app):
+            inside.setdefault(owner(n), []).append(n)
+    for folder in list(inside):
+        parent = owner(folder[:-1])
+        while parent not in inside:
+            inside[parent] = []
+            parent = owner(parent[:-1])
     if app + "Info.plist" not in infos:
         raise Unread("no Info.plist was found in the app")
-    info = plist(app + "Info.plist")
+
+    plists, binaries, static = {}, {}, set()
+    for folder in sorted(inside):
+        is_framework = folder.endswith(".framework/")
+        try:
+            plists[folder] = plist(folder + "Info.plist") if folder + "Info.plist" in infos else {}
+        except Exception as exc:  # plistlib raises many types on a damaged file, and each one means the same here
+            if folder == app:
+                raise
+            rep.unread.append(f"{short(folder)} ({type(exc).__name__})")
+            continue
+        exe = folder + str(plists[folder].get("CFBundleExecutable") or folder.split("/")[-2].rsplit(".", 1)[0])
+        if exe not in infos and is_framework:
+            static.add(folder)  # Xcode 15 and later link a static framework into the app and leave its binary out
+            continue
+        try:
+            if exe not in infos:
+                raise Unread("its binary is missing")
+            binaries[folder] = MachO(part(zf, infos[exe], MAX_PART), exe[len(app):])
+        except (Unread, struct.error, ValueError, plistlib.InvalidFileException) as exc:
+            rep.unread.append("the app binary" + f" ({exc})" if folder == app else f"{short(folder)} ({exc})")
+    main, info = binaries.get(app), plists[app]
 
     # Built with the right SDK, for a device
-    sdk = re.match(r"[a-z]+(\d+)", str(info.get("DTSDKName", "")))
-    platform = str(info.get("DTPlatformName", ""))
-    if "simulator" in platform:
+    old_sdk = "the app"
+    for folder, data in plists.items():
+        if folder.endswith(".framework/") or not data:
+            continue
+        platform = str(data.get("DTPlatformName", ""))
+        sdk = re.match(r"[a-z]+(\d+)", str(data.get("DTSDKName", "")))
+        if "simulator" in platform:
+            hit("sim-build", short(folder))
+        if sdk is None:
+            if folder == app:
+                rep.unread.append("the SDK version in Info.plist (DTSDKName)")
+        elif int(sdk.group(1)) < IOS_SDK_FLOOR and platform != "macosx":
+            old_sdk = str(data["DTSDKName"])
+            hit("old-sdk", f"{short(folder)}, {old_sdk}")
+        for k, v in sorted(data.items()):
+            if k.startswith("NS") and k.endswith("UsageDescription") and (not isinstance(v, str) or not v.strip() or "$(" in v):
+                hit("blank", k if folder == app else f"{k} in {short(folder)}")
+    if "sim-build" in hits:
         rep.add("critical", "APPLE-SIMULATOR-BUILD", "The app was built for the simulator",
-                "Archive for Any iOS Device and export again. App Store Connect accepts only a device build.")
-    if sdk is None:
-        rep.unread.append("the SDK version in Info.plist (DTSDKName)")
-    elif int(sdk.group(1)) < IOS_SDK_FLOOR and platform != "macosx":
-        rep.add("critical", "APPLE-SDK-TOO-OLD", f"The app was built with {info['DTSDKName']}, and Apple requires the version 26 SDK since 28 April 2026",
-                "Archive with Xcode 26 or later. This is the SDK, not the minimum iOS version your app supports.")
+                "Archive for Any iOS Device and export again. App Store Connect accepts only a device build.", hits["sim-build"])
+    if "old-sdk" in hits:
+        rep.add("critical", "APPLE-SDK-TOO-OLD", f"The app was built with {old_sdk}, and Apple requires the version 26 SDK since 28 April 2026",
+                "Archive with Xcode 26 or later. This is the SDK, not the minimum iOS version your app supports.", hits["old-sdk"])
     low = re.match(r"(\d+)", str(info.get("MinimumOSVersion", "")))
-    if low and int(low.group(1)) < 13 and platform == "iphoneos":
-        rep.add("high", "APPLE-MIN-DEPLOYMENT-TARGET-IOS13", f"The app supports iOS {info['MinimumOSVersion']}, below iOS 13",
-                "Raise IPHONEOS_DEPLOYMENT_TARGET to 13.0 or later.")
+    if low and int(low.group(1)) < 13 and str(info.get("DTPlatformName", "")) == "iphoneos":
+        rep.add("critical", "APPLE-MIN-DEPLOYMENT-TARGET-IOS13", f"The app supports iOS {info['MinimumOSVersion']}, below iOS 13",
+                "Raise IPHONEOS_DEPLOYMENT_TARGET to 13.0 or later. App Store Connect requires it since 9 September 2026.")
     if "ITSAppUsesNonExemptEncryption" not in info:
         rep.add("high", "APPLE-EXPORT-COMPLIANCE-MISSING", "ITSAppUsesNonExemptEncryption is not in the built Info.plist",
                 "Set it in Info.plist, or the build waits in Missing Compliance.")
-    blank = sorted(k for k, v in info.items() if k.startswith("NS") and k.endswith("UsageDescription")
-                   and (not isinstance(v, str) or not v.strip() or "$(" in v))
-    if blank:
+    if "blank" in hits:
         rep.add("critical", "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION", "A purpose string is empty or still holds a build variable in the built app",
-                "Write the reason a person sees in the permission prompt, and check that the build fills in every variable.", blank)
-
-    # Every bundle that carries code
-    binaries = {}
-
-    def binary(folder, exe):
-        name = folder + exe
-        if name not in infos:
-            raise Unread(f"{name} is missing")
-        if name not in binaries:
-            binaries[name] = MachO(part(zf, infos[name], MAX_PART), name[len(app):])
-        return binaries[name]
-
-    main = None
-    try:
-        main = binary(app, str(info.get("CFBundleExecutable") or app.split("/")[1][:-4]))
-    except (Unread, struct.error, ValueError) as exc:
-        rep.unread.append(f"the app binary ({exc})")
+                "Write the reason a person sees in the permission prompt, and check that the build fills in every variable.", hits["blank"])
+    asks = []
+    for symbol, keys in PURPOSE.items():
+        users = [short(f) for f, exe in binaries.items() if exe.imports(symbol)]
+        if users and not any(k in info for k in keys):
+            asks += [f"{' or '.join(keys[:2])}, used by {u}" for u in users[:2]]
+    if asks:
+        rep.add("high", "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION", "Code in the app can ask for access that has no purpose string",
+                "Add the key with a clear reason, or remove the library that uses it. App Store Connect looks at libraries too.", asks)
 
     # Signed for the App Store
-    profile = {}
-    if app + "embedded.mobileprovision" in infos:
-        blob = part(zf, infos[app + "embedded.mobileprovision"])
-        m = re.search(rb"<\?xml.*?</plist>", blob, re.S)
-        if m:
-            profile = plistlib.loads(m.group(0))
-        else:
-            rep.unread.append("the provisioning profile")
-    ents = [profile.get("Entitlements") or {}] + [s["entitlements"] for s in (main.slices if main else [])]
+    signed = not main or all(s["signed"] for s in main.slices)
+    if not signed:
+        rep.add("high", "APPLE-APP-UNSIGNED", "The app is not signed",
+                "Archive it and export with the App Store Connect method. If a later step signs it, audit the signed file.")
     why = []
-    if any(e.get("get-task-allow") is True for e in ents):
-        why.append("get-task-allow is true, so a debugger can attach")
-    if profile.get("ProvisionedDevices"):
-        why.append("the profile lists test devices")
-    if profile.get("ProvisionsAllDevices"):
-        why.append("the profile is for enterprise distribution")
+    for folder, data in plists.items():
+        if folder.endswith(".framework/"):
+            continue
+        profile, name = {}, "" if folder == app else f" in {short(folder)}"
+        if folder + "embedded.mobileprovision" in infos:
+            m = re.search(rb"<\?xml.*?</plist>", part(zf, infos[folder + "embedded.mobileprovision"]), re.S)
+            if m:
+                profile = plistlib.loads(m.group(0))
+            else:
+                rep.unread.append("the provisioning profile" + name)
+        elif folder == app and signed and main:
+            rep.notes.append("The app is signed and holds no provisioning profile. App Store Connect expects one in an export for the App Store.")
+        ents = [profile.get("Entitlements") or {}] + [s["entitlements"] for s in (binaries[folder].slices if folder in binaries else [])]
+        if any(e.get("get-task-allow") is True for e in ents):
+            why.append("get-task-allow is true, so a debugger can attach" + name)
+        if profile.get("ProvisionedDevices"):
+            why.append("the profile lists test devices" + name)
+        if profile.get("ProvisionsAllDevices"):
+            why.append("the profile is for enterprise distribution" + name)
     if why:
         rep.add("critical", "APPLE-NOT-APP-STORE-SIGNED", "The app is not signed for the App Store",
-                "Export the archive again with the App Store Connect method.", why)
+                "Export the archive again with the App Store Connect method. Ignore this for a file you do not upload to App Store Connect.", why)
 
-    folders = {}
-    for n in infos:
-        m = re.match(re.escape(app) + r"((?:.*/)?([^/]+)\.framework)/", n)
-        if m and ".framework/" not in m.group(1) + "|":
-            folders.setdefault(app + m.group(1) + "/", m.group(2))
-    nested = sorted({m.group(1) for m in (re.match(re.escape(app) + r"(.*\.framework/Frameworks/[^/]+\.framework)/", n) for n in infos) if m})
-    if nested:
-        rep.add("critical", "APPLE-NESTED-FRAMEWORK", "A framework contains another framework",
-                "Embed each framework in the app target only. In the inner target, set Embed to Do Not Embed. App Store Connect refuses nested bundles.", nested)
+    # Code in a place App Store Connect does not take
+    for folder in inside:
+        if folder.endswith(".framework/"):
+            outer = owner(folder[:-1])
+            watch = str(plists.get(outer, {}).get("DTPlatformName", "")).startswith("watch")
+            if outer.endswith(".framework/") or (outer.endswith(".appex/") and not watch):
+                hit("nested", short(folder))
+    if "nested" in hits:
+        rep.add("critical", "APPLE-NESTED-FRAMEWORK", "A framework sits inside another framework or an app extension",
+                "Embed each framework in the app target only. In the inner target, set Embed to Do Not Embed.", sorted(hits["nested"]))
+    loose = sorted(short(n) for n in infos if n.startswith(app) and n.endswith(".dylib") and not n.split("/")[-1].startswith("libswift"))
+    if loose:
+        rep.add("high", "APPLE-NESTED-FRAMEWORK", "The app ships a loose dynamic library",
+                "Put it in a framework. Apple supports no standalone .dylib on iOS, apart from its own Swift libraries.", loose)
 
-    unsigned, simulator, webview, no_manifest, no_origin = [], [], [], [], []
+    # Frameworks, and what every binary holds
     signatures = {n.split("/")[-1].split(".")[0].casefold() for n in infos if n.startswith("Signatures/")}
-    for folder, name in sorted(folders.items()):
-        short = folder[len(app):-1]
-        try:
-            meta = plist(folder + "Info.plist") if folder + "Info.plist" in infos else {}
-            exe = binary(folder, str(meta.get("CFBundleExecutable") or name))
-        except (Unread, struct.error, ValueError, plistlib.InvalidFileException) as exc:
-            rep.unread.append(f"{short} ({exc})")
-            continue
-        if folder + "_CodeSignature/CodeResources" not in infos or not all(s["signed"] for s in exe.slices):
-            unsigned.append(short)
-        if any(s["cpu"] in ("x86_64", "i386") or s["platform"] == 7 for s in exe.slices):
-            simulator.append(short)
-        if listed_sdk(name):
-            if not any(n.startswith(folder) and n.endswith("/PrivacyInfo.xcprivacy") for n in infos):
-                no_manifest.append(short)
-            if name.casefold() not in signatures:
-                no_origin.append(short)
-    for name, exe in binaries.items():
+    no_origin = []
+    for folder, exe in binaries.items():
+        name = folder.split("/")[-2].rsplit(".", 1)[0]
+        if simulator_code(exe):
+            hit("sim-code", "the app binary" if folder == app else short(folder))
         if exe.imports(b"_OBJC_CLASS_$_UIWebView"):
-            webview.append(name[len(app):])
-    if main and any(s["cpu"] in ("x86_64", "i386") or s["platform"] == 7 for s in main.slices):
-        simulator.insert(0, "the app binary")
-    if unsigned:
-        rep.add("critical", "APPLE-FRAMEWORK-UNSIGNED", "An embedded framework has no code signature",
-                "Set the framework to Embed & Sign and export again. App Store Connect refuses an unsigned framework.", unsigned)
-    if simulator:
-        rep.add("critical", "APPLE-SIMULATOR-SLICE", "The app ships code for the simulator",
-                "Use the device slice of the framework, or an xcframework. App Store Connect refuses simulator code (ITMS-90087).", simulator)
-    if webview:
-        rep.add("critical", "IONIC-UIWEBVIEW-DEPRECATED", "A binary uses UIWebView",
-                "Update the library that uses it to a version with WKWebView. Apple refuses it (ITMS-90809).", webview)
-    if no_manifest:
+            hit("webview", short(folder))
+        if folder.endswith(".framework/") and signed:
+            if folder + "_CodeSignature/CodeResources" not in infos or not all(s["signed"] for s in exe.slices):
+                hit("unsigned", short(folder))
+    for folder in inside:
+        name = folder.split("/")[-2].rsplit(".", 1)[0]
+        if folder.endswith(".framework/") and listed_sdk(name):
+            if not any(n.endswith("/PrivacyInfo.xcprivacy") for n in inside[folder]):
+                hit("no-manifest", short(folder))
+            if name.casefold() not in signatures:
+                no_origin.append(short(folder))
+    for key, ident, title, fix in (
+        ("unsigned", "APPLE-FRAMEWORK-UNSIGNED", "An embedded framework has no code signature",
+         "Set the framework to Embed & Sign and export again. App Store Connect refuses an unsigned framework."),
+        ("sim-code", "APPLE-SIMULATOR-SLICE", "The app ships code for the simulator",
+         "Use the device slice of the framework, or an xcframework. App Store Connect refuses simulator code (ITMS-90087)."),
+        ("webview", "IONIC-UIWEBVIEW-DEPRECATED", "A binary uses UIWebView",
+         "Update the library that uses it to a version with WKWebView. Apple refuses it (ITMS-90809)."),
+    ):
+        if key in hits:
+            rep.add("critical", ident, title, fix, hits[key])
+    if "no-manifest" in hits:
         rep.add("high", "APPLE-SDK-PRIVACY-MANIFEST-MISSING", "An SDK on Apple's list has no privacy manifest inside it",
                 "Update the SDK. Its own maker must ship the manifest, and adding it to yours does not help (ITMS-91061). "
-                "Apple requires it for a new app, and for an update that adds the SDK.", no_manifest)
+                "Apple requires it for a new app, and for an update that adds the SDK.", sorted(hits["no-manifest"]))
     if no_origin:
-        rep.notes.append("No SDK signature file was found for " + ", ".join(no_origin) + ". Apple asks for one only when a listed SDK is added as "
+        rep.notes.append("No SDK signature file was found for " + ", ".join(sorted(no_origin)) + ". Apple asks for one only when a listed SDK is added as "
                          "a ready-made binary (ITMS-91065). If you build it from source, nothing is missing.")
 
-    # Privacy manifests, all of them, and the APIs the app binary imports
-    library = []
-    validate, declared, root_manifest = manifest_checker(), set(), app + "PrivacyInfo.xcprivacy" in infos
+    # Privacy manifests, all of them, and the APIs each binary imports
+    library, declared, borrowed = [], {}, set()
+    validate = manifest_checker()
     for name in sorted(infos):
         if not (name.startswith(app) and name.endswith("/PrivacyInfo.xcprivacy")):
             continue
         try:
             data = plist(name)
-        except Exception:  # plistlib raises many types on a damaged file, and each one means the same here
-            rep.add("critical", "APPLE-MANIFEST-UNREADABLE", "A privacy manifest in the app cannot be read", "Rebuild it with plutil or update the SDK.", [name[len(app):]])
+        except Exception:  # as above, every failure means the file cannot be read
+            hit("unreadable", short(name))
             continue
         found = []
-        validate(data, name[len(app):], found)
+        validate(data, short(name), found)
         if name == app + "PrivacyInfo.xcprivacy":
             for sev, ident, msg in found:
                 rep.add(sev, ident, msg, "Correct this privacy manifest in the app target.")
         else:
             library += [msg for _, _, msg in found]
-        if "/Frameworks/" not in name:
-            for api in data.get("NSPrivacyAccessedAPITypes") or []:
-                if isinstance(api, dict):
-                    declared.add(api.get("NSPrivacyAccessedAPIType"))
+        home = owner(name)
+        names = {a.get("NSPrivacyAccessedAPIType") for a in data.get("NSPrivacyAccessedAPITypes") or [] if isinstance(a, dict)}
+        while home in static:  # its code is in the bundle that holds it
+            home = owner(home[:-1])
+            borrowed |= names
+        declared.setdefault(home, set()).update(names)
+    if "unreadable" in hits:
+        rep.add("critical", "APPLE-MANIFEST-UNREADABLE", "A privacy manifest in the app cannot be read", "Rebuild it with plutil or update the SDK.", hits["unreadable"])
     if library:
-        # Apple's own swift-crypto ships such a manifest, so an app is not refused for it alone.
+        # Apple's own swift-crypto ships such a manifest, so this one finding alone is not read as a refusal.
         rep.add("medium", "APPLE-SDK-PRIVACY-MANIFEST-INVALID", "A library ships a privacy manifest that does not follow Apple's format",
                 "Update the library. If Apple names it in an email after the upload, its maker has to correct it.", library)
-    if main:
-        used = [c for c, symbols in REASON_APIS.items() if any(main.imports(s) for s in symbols)]
-        missing = [c for c in used if c not in declared]
-        if missing and not root_manifest:
-            rep.add("critical", "APPLE-PRIVACY-MANIFEST-MISSING", "The app uses a required reason API and has no PrivacyInfo.xcprivacy at its top level",
-                    "Add PrivacyInfo.xcprivacy to the app target and declare each category with its reason (ITMS-91053).", missing)
-        elif missing:
-            rep.add("high", "APPLE-REQUIRED-REASON-UNDECLARED", "The app binary uses a required reason API that no privacy manifest declares",
-                    "Declare each category with its reason in PrivacyInfo.xcprivacy (ITMS-91053).", missing)
-    rep.notes.append(f"Embedded frameworks. {len(folders)}.")
+    extension, framework = [], []
+    for folder, exe in binaries.items():
+        missing = reasons_missing(exe, declared.get(folder, set()))
+        if not missing:
+            continue
+        if folder == app:
+            if app + "PrivacyInfo.xcprivacy" in infos:
+                rep.add("critical", "APPLE-REQUIRED-REASON-UNDECLARED", "The app binary uses a required reason API that no privacy manifest declares",
+                        "Declare each category with its reason in PrivacyInfo.xcprivacy. Apple does not accept the upload without it (ITMS-91053).", missing)
+            else:
+                rep.add("critical", "APPLE-PRIVACY-MANIFEST-MISSING", "The app uses a required reason API and has no PrivacyInfo.xcprivacy at its top level",
+                        "Add PrivacyInfo.xcprivacy to the app target and declare each category with its reason (ITMS-91053).", missing)
+        else:
+            line = f"{short(folder)} uses {', '.join(m[len('NSPrivacyAccessedAPICategory'):] for m in missing)}"
+            (framework if folder.endswith(".framework/") else extension).append(line)
+    if extension:
+        rep.add("high", "APPLE-REQUIRED-REASON-UNDECLARED", "An app extension or watch app uses a required reason API its own privacy manifest does not declare",
+                "Add PrivacyInfo.xcprivacy to that target too. Apple wants it in the bundle that holds the code.", extension)
+    if framework:
+        rep.add("medium", "APPLE-REQUIRED-REASON-UNDECLARED", "An embedded framework uses a required reason API its own privacy manifest does not declare",
+                "Update the library. Apple wants the manifest inside the framework, and the one in your app does not cover it.", framework)
+    if borrowed:
+        rep.notes.append("A static library declares a required reason API in its own manifest. If Apple still names that API after the upload, declare it in the app's manifest too.")
+    rep.notes.append("Required reason codes are not compared with Apple's list, and systemUptime, fileModificationDate and activeInputModes are not looked for.")
+    rep.notes.append(f"Embedded frameworks. {sum(f.endswith('.framework/') for f in inside)}. An SDK built into the app binary cannot be seen here.")
 
 
 def audit(path, today=None):
@@ -765,7 +905,8 @@ def show(rep):
     elif rep.unread:
         print("NOT CHECKED. A part of this file could not be read, so this is not a pass.")
     else:
-        print("CLEAR. No critical finding in the built file. Run the guard on the source too.")
+        more = " Read the high findings above before you upload." if rep.count("high") else ""
+        print(f"CLEAR. No critical finding in the built file.{more} Run the guard on the source too.")
 
 
 def main(argv):

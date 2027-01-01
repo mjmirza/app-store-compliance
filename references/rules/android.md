@@ -1,6 +1,6 @@
 # Rules. Google Play specific
 
-47 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+48 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## ANDROID-HEALTH-PERMISSIONS
 
@@ -244,6 +244,23 @@ How to detect.
 grep -rqi 'random chat\|anonymous chat\|chat with strangers\|Omegle' . && ! grep -rqi 'ageGate\|minorBlock\|csae' .
 ```
 
+## ANDROID-SIGNATURE-V1-ONLY
+
+- Title. APK signed only with the old v1 scheme
+- Platform. google
+- Guideline or policy. Android 11 behavior change
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. Android 11 and later refuse to install an APK that targets API 30 or higher and carries only a v1 (JAR) signature (https://developer.android.com/about/versions/11/behavior-changes-11). An app bundle is not affected. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Sign the APK with apksigner, which adds the v2 and v3 signatures.
+- Detection signals. META-INF/*.RSA, no v2 or v3 block in the APK Signing Block
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source
+```
+
 ## ANDROID-TEST-ONLY-BUILD
 
 - Title. Build marked testOnly
@@ -286,7 +303,7 @@ python3 scripts/artifact-audit.py app-release.aab   # the built file, not the so
 - Severity. critical
 - Dates. Added 2027-01-01, last changed 2027-01-01
 - What triggers it. An APK that targets Android 11 (API 30) or higher cannot be installed when resources.arsc is compressed or not aligned to 4 bytes. Tools that repack an APK cause this. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
-- How to fix it. Run zipalign -P 16 4 on the APK before you sign it.
+- How to fix it. Store resources.arsc uncompressed, run zipalign -P 16 4 on the APK, then sign it.
 - Detection signals. resources.arsc
 
 How to detect.
@@ -623,7 +640,7 @@ echo 'manual. if an in-app AI assistant, chat agent, or embedded experience buys
 - Guideline or policy. Google Play 16 KB page size requirement
 - Severity. high
 - Dates. Added 2027-01-01, last changed 2027-01-01
-- What triggers it. An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- What triggers it. An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. New apps have had to since 1 November 2025. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
 - How to fix it. Update the library, or build it with NDK r28 or later, then test on a 16 KB emulator.
 - Detection signals. lib/arm64-v8a/*.so, LOAD align 0x1000
 
@@ -640,7 +657,7 @@ python3 scripts/artifact-audit.py app-release.aab   # the built file, not the so
 - Guideline or policy. Google Play 16 KB page size requirement
 - Severity. high
 - Dates. Added 2027-01-01, last changed 2027-01-01
-- What triggers it. The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). The built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- What triggers it. The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). In an app bundle the build setting decides it, and a bundle that asks for 4 KB is reported as high. For an APK the built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
 - How to fix it. Build with Android Gradle Plugin 8.5.1 or later, or run zipalign -P 16 4 before you sign.
 - Detection signals. zipalign -c -P 16
 
@@ -669,12 +686,12 @@ python3 scripts/artifact-audit.py app-release.aab   # the built file, not the so
 
 ## ANDROID-FGS-PERMISSION-MISSING
 
-- Title. Foreground service without the FOREGROUND_SERVICE permission
+- Title. Foreground service without its permission
 - Platform. google
 - Guideline or policy. Android foreground service requirement
 - Severity. high
 - Dates. Added 2027-01-01, last changed 2027-01-01
-- What triggers it. The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- What triggers it. The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE or, from target API 34, the permission for that type. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
 - How to fix it. Declare FOREGROUND_SERVICE and the permission for the service type, or remove the service.
 - Detection signals. android:foregroundServiceType
 

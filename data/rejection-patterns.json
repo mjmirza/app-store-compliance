@@ -2361,7 +2361,7 @@
       "guideline": "Google Play 16 KB page size requirement",
       "title": "64-bit native library not built for 16 KB memory pages",
       "severity": "high",
-      "detection": "An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "detection": "An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. New apps have had to since 1 November 2025. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
       "signals": [
         "lib/arm64-v8a/*.so",
         "LOAD align 0x1000"
@@ -2377,7 +2377,7 @@
       "guideline": "Google Play 16 KB page size requirement",
       "title": "Uncompressed native library not aligned to 16 KB inside the APK",
       "severity": "high",
-      "detection": "The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). The built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "detection": "The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). In an app bundle the build setting decides it, and a bundle that asks for 4 KB is reported as high. For an APK the built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
       "signals": [
         "zipalign -c -P 16"
       ],
@@ -2414,6 +2414,22 @@
       ],
       "counterSignals": [],
       "fix": "Sign the release build with your upload key.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-SIGNATURE-V1-ONLY",
+      "platform": "google",
+      "guideline": "Android 11 behavior change",
+      "title": "APK signed only with the old v1 scheme",
+      "severity": "critical",
+      "detection": "Android 11 and later refuse to install an APK that targets API 30 or higher and carries only a v1 (JAR) signature (https://developer.android.com/about/versions/11/behavior-changes-11). An app bundle is not affected. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "META-INF/*.RSA",
+        "no v2 or v3 block in the APK Signing Block"
+      ],
+      "counterSignals": [],
+      "fix": "Sign the APK with apksigner, which adds the v2 and v3 signatures.",
       "added": "2027-01-01",
       "last_changed": "2027-01-01"
     },
@@ -2468,9 +2484,9 @@
       "id": "ANDROID-FGS-PERMISSION-MISSING",
       "platform": "google",
       "guideline": "Android foreground service requirement",
-      "title": "Foreground service without the FOREGROUND_SERVICE permission",
+      "title": "Foreground service without its permission",
       "severity": "high",
-      "detection": "The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "detection": "The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE or, from target API 34, the permission for that type. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
       "signals": [
         "android:foregroundServiceType"
       ],
@@ -2490,7 +2506,7 @@
         "resources.arsc"
       ],
       "counterSignals": [],
-      "fix": "Run zipalign -P 16 4 on the APK before you sign it.",
+      "fix": "Store resources.arsc uncompressed, run zipalign -P 16 4 on the APK, then sign it.",
       "added": "2027-01-01",
       "last_changed": "2027-01-01"
     },
@@ -2544,9 +2560,9 @@
       "id": "APPLE-REQUIRED-REASON-UNDECLARED",
       "platform": "apple",
       "guideline": "Required reason API (ITMS-91053)",
-      "title": "App binary uses a required reason API that no privacy manifest declares",
-      "severity": "high",
-      "detection": "The app binary imports a required reason API, and no privacy manifest outside its frameworks declares that category. A library linked into the app binary counts as the app. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "title": "Required reason API that no privacy manifest declares",
+      "severity": "critical",
+      "detection": "A binary in the built app imports a required reason API, and the privacy manifest of its own bundle does not declare the category. Apple does not accept such an app (https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api). The built file audit reports the app binary as critical, an app extension as high and an embedded framework as medium. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
       "signals": [
         "NSPrivacyAccessedAPITypes"
       ],
@@ -2619,12 +2635,28 @@
       "last_changed": "2027-01-01"
     },
     {
+      "id": "APPLE-APP-UNSIGNED",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "iOS app without a code signature",
+      "severity": "high",
+      "detection": "The app binary in the .ipa carries no code signature. App Store Connect takes only an app that is signed and provisioned for the App Store (https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles). Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "LC_CODE_SIGNATURE",
+        "_CodeSignature/CodeResources"
+      ],
+      "counterSignals": [],
+      "fix": "Archive the app and export it with the App Store Connect method. If a later step signs it, audit the signed file.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
       "id": "APPLE-NESTED-FRAMEWORK",
       "platform": "apple",
       "guideline": "App Store Connect upload validation",
-      "title": "Framework that contains another framework",
+      "title": "Framework or library in a place the App Store does not accept",
       "severity": "critical",
-      "detection": "A framework in the built app has its own Frameworks folder. App Store Connect refuses nested bundles on iOS. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "detection": "A framework sits inside another framework or an app extension, or the app ships a loose .dylib (https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). The loose library is reported as high. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
       "signals": [
         "*.framework/Frameworks/*.framework"
       ],

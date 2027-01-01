@@ -160,7 +160,7 @@ Android.
 - [ ] Every foreground service declares `foregroundServiceType` in the manifest with the matching permission, and each type is declared in the Play Console with a demo video.
 - [ ] No SafetyNet Attestation. attestation uses the Play Integrity API, verified server-side.
 - [ ] Play Billing Library at version 8 or later (required for new apps and updates since 31 August 2026, extension available to 1 November 2026), and digital goods route through Play Billing.
-- [ ] The built `.aab` or `.apk` passes `python3 scripts/artifact-audit.py <file>`. It reads the merged manifest, signing, and 16 KB page size support of every 64-bit library. An app that targets Android 15 or later and lacks 16 KB support cannot release updates from 1 February 2027.
+- [ ] The built `.aab` or `.apk` passes `python3 scripts/artifact-audit.py <file>`. It reads the merged manifest, signing, and 16 KB page size support of every 64-bit library. An app that targets Android 15 or later and lacks 16 KB support cannot release updates from 1 February 2027. A new app has needed it since 1 November 2025.
 - [ ] `targetSdkVersion` at least 36 for new apps and updates (required since 31 August 2026, extension available to 1 November 2026). Wear OS and Android Automotive OS at least 35, Android TV and Android XR at least 34.
 - [ ] No unexpected launch-time or mid-task full-screen interstitial, and every interstitial is closable by 15 seconds.
 - [ ] Health app has the Health Apps Declaration, a core-function justification per Health Connect permission, the migrated Organization Account, and the correct medical-device label or disclaimer.

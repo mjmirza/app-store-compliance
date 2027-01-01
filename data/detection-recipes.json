@@ -136,6 +136,8 @@
     "APPLE-SIMULATOR-SLICE": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
     "APPLE-NOT-APP-STORE-SIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
     "APPLE-NESTED-FRAMEWORK": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
-    "APPLE-FRAMEWORK-UNSIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source"
+    "APPLE-FRAMEWORK-UNSIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "ANDROID-SIGNATURE-V1-ONLY": "python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source",
+    "APPLE-APP-UNSIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source"
   }
 }

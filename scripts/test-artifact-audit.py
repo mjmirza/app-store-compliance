@@ -128,9 +128,9 @@ def proto(node):
     return field(1, el + b"".join(field(5, proto(k)) for k in kids))
 
 
-def elf(align=0x4000, relro=None, bits=2):
-    """One loaded segment of 0x8000 bytes, and a RELRO part as (start, size)."""
-    heads = [(1, 0, 0x8000, align)] + ([(0x6474E552, *relro, 1)] if relro else [])
+def elf(align=0x4000, relro=None, bits=2, loads=((0, 0x8000),)):
+    """Loaded segments as (start, size), by default one of 0x8000 bytes, and a RELRO part as (start, size)."""
+    heads = [(1, *part, align) for part in loads] + ([(0x6474E552, *relro, 1)] if relro else [])
     out = (
         b"\x7fELF"
         + bytes([bits, 1, 1])
@@ -158,6 +158,20 @@ def pack(path, parts, align=None):
             zf.writestr(info, data)
 
 
+def sign_v2(path, ident=0x7109871A):
+    """Puts an APK signing block with one scheme in front of the central directory, as apksigner does."""
+    with zipfile.ZipFile(path) as zf:
+        start = zf.start_dir
+    with open(path, "rb") as fh:
+        data = fh.read()
+    pair = struct.pack("<QI", 8, ident) + b"CERT"
+    size = struct.pack("<Q", len(pair) + 24)
+    data = data[:start] + size + pair + size + b"APK Sig Block 42" + data[start:]
+    end = data.rindex(b"PK" + bytes([5, 6])) + 16
+    with open(path, "wb") as fh:
+        fh.write(data[:end] + struct.pack("<I", start + len(pair) + 32) + data[end + 4:])
+
+
 CERT = {"META-INF/CERT.RSA": b"CN=Example Upload Key"}
 
 
@@ -170,12 +184,15 @@ def apk(
     parts.update(cert)
     parts.update(more.get("extra", {}))
     pack(path, parts, align)
+    if cert and more.get("v2", 0x7109871A):
+        sign_v2(path, more.get("v2", 0x7109871A))
     return AA.audit(path, today)
 
 
 def write_sample(path, app):
     """A small signed APK with these attributes on its application, for the guard's own tests."""
     pack(path, {"AndroidManifest.xml": axml(manifest(app=app)), **CERT})
+    sign_v2(path)
 
 
 def aab(tmp, tree=None, libs=None, config=b"", cert=CERT, today=BEFORE):
@@ -405,7 +422,7 @@ def android(tmp):
     )
     expect(
         "apk-20 and is quiet with it",
-        apk(tmp, manifest(comps=fgs, perms=[PERM + "FOREGROUND_SERVICE"])),
+        apk(tmp, manifest(comps=fgs, perms=[PERM + "FOREGROUND_SERVICE", PERM + "FOREGROUND_SERVICE_DATA_SYNC"])),
         {},
     )
 
@@ -483,6 +500,10 @@ def sixteen_kb(tmp):
         apk(tmp, libs={LIB: (elf(relro=(0x100, 0x7F00)), True)}),
         {},
     )
+    rounded, shared = ((0x5C40, 0x390), (0x9FD0, 0x100)), ((0x5C40, 0x390), (0x6000, 0x100))
+    for name, loads, want in (("alone on its page", rounded, {}), ("beside writable data", shared, {"ANDROID-16KB-RELRO": "medium"})):
+        lib = elf(relro=(0x5C40, 0x3C0), loads=loads)
+        expect(f"kb-13 RELRO rounded past its segment, {name}", apk(tmp, libs={LIB: (lib, True)}), want)
     expect(
         "kb-14 a library that is no library is not a pass",
         apk(tmp, libs={LIB: b"hello" * 99}),
@@ -495,16 +516,37 @@ def sixteen_kb(tmp):
         {"ANDROID-16KB-PAGE-SIZE": "high"},
     )
     ask = field(2, field(2, field(1, 1) + field(2, 2)))
-    silent, asks = (
-        aab(tmp, libs={"base/" + LIB: elf()}),
-        aab(tmp, libs={"base/" + LIB: elf()}, config=ask),
-    )
-    check(
-        "kb-16 a bundle that does not ask for 16 KB is noted",
-        any("16 KB" in n for n in silent.notes)
-        and not any("16 KB" in n for n in asks.notes),
-        silent.notes,
-    )
+    narrow = {
+        "off": field(2, field(2, field(2, 1))),
+        "4 KB": field(2, field(2, field(1, 1) + field(2, 1))),
+        "no value": field(2, field(2, field(1, 1))),
+    }
+    libs, old = {"base/" + LIB: elf()}, {"base/lib/armeabi-v7a/liba.so": elf(bits=1)}
+    expect("kb-16 a bundle that asks for 16 KB passes", aab(tmp, libs=libs, config=ask), {})
+    expect("kb-16 so does one that compresses its libraries", aab(tmp, libs=libs, config=narrow["off"]), {})
+    for name in ("4 KB", "no value"):
+        zipped = {"ANDROID-16KB-ZIP-ALIGNMENT": "high"}
+        expect(f"kb-16 a bundle set to {name} does not", aab(tmp, libs=libs, config=narrow[name]), zipped)
+    expect("kb-16 below target 35 it does", aab(tmp, manifest("34", feats=[{"name": "android.software.leanback"}]), libs, narrow["4 KB"]), {})
+    expect("kb-17 a bundle with no 64-bit library blocks", aab(tmp, libs=old, config=narrow["4 KB"]), {"ANDROID-64BIT-ABI-MISSING": "critical"})
+    expect("kb-17 the oldest ARM folder counts too", apk(tmp, libs={"lib/armeabi/liba.so": b"x"}), {"ANDROID-64BIT-ABI-MISSING": "high"})
+    kept = manifest()
+    kept[2][0][1]["maxSdkVersion"] = "27"
+    expect("kb-17 an app for Android 8.1 and older needs none", aab(tmp, kept, old), {})
+    v1 = {"ANDROID-SIGNATURE-V1-ONLY": "critical"}
+    expect("sig-1 an APK with only a v1 signature blocks", apk(tmp, v2=0), v1)
+    expect("sig-2 an unknown block is no v2 signature", apk(tmp, v2=0x42726577), v1)
+    expect("sig-3 a v3 signature is enough", apk(tmp, v2=0xF05368C0), {})
+    expect("sig-4 a bundle needs only v1", aab(tmp), {})
+    hold = PERM + "FOREGROUND_SERVICE"
+    for n, (kind, perms, want) in enumerate((
+        ("dataSync", [hold], True), ("1", [hold], True), ("0x8", [hold], True), ("dataSync|location", [hold, hold + "_DATA_SYNC"], True),
+        ("1", [hold, hold + "_DATA_SYNC"], False), ("2048", [hold], False), ("shortService", [hold], False),
+        ("1073741825", [hold, hold + "_DATA_SYNC", hold + "_SPECIAL_USE"], False), ("@7f010001", [hold], False),
+    )):
+        tree = manifest(perms=perms, comps=[("service", {"name": ".S", "foregroundServiceType": kind}, [])])
+        got = [f["id"] for f in apk(tmp, tree).findings if f["id"] == "ANDROID-FGS-PERMISSION-MISSING"]
+        check(f"fgs-{n} type {kind} with {len(perms)} permission(s)", bool(got) == want, got)
     expect(
         "arsc-1 a compressed resource table blocks",
         apk(tmp, extra={"resources.arsc": b"x" * 64}),
@@ -547,7 +589,7 @@ def ios(tmp):
     expect(
         "ipa-5 iOS 12 support is reported",
         ipa(tmp, {"MinimumOSVersion": "12.4"}),
-        {"APPLE-MIN-DEPLOYMENT-TARGET-IOS13": "high"},
+        {"APPLE-MIN-DEPLOYMENT-TARGET-IOS13": "critical"},
     )
     expect(
         "ipa-6 a purpose string with a build variable blocks",
@@ -661,7 +703,7 @@ def ios(tmp):
     expect(
         "ipa-25 a category the manifest leaves out is reported",
         ipa(tmp, exe=macho(names=[DEFAULTS, b"_statfs"])),
-        {"APPLE-REQUIRED-REASON-UNDECLARED": "high"},
+        {"APPLE-REQUIRED-REASON-UNDECLARED": "critical"},
     )
     both = {
         "Kit_Kit.bundle/PrivacyInfo.xcprivacy": plistlib.dumps(
@@ -715,6 +757,74 @@ def ios(tmp):
         AA.audit(no_compliance(tmp)),
         {"APPLE-EXPORT-COMPLIANCE-MISSING": "high"},
     )
+
+
+def declares(category):
+    kind = {"NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategory" + category, "NSPrivacyAccessedAPITypeReasons": ["C617.1"]}
+    return plistlib.dumps({"NSPrivacyAccessedAPITypes": [kind]})
+
+
+def extension(at="PlugIns/W.appex/", exe=None, info=None, privacy=None):
+    out = {at + "Info.plist": plistlib.dumps({"CFBundleExecutable": "W", "DTSDKName": "iphoneos26.1", "DTPlatformName": "iphoneos", **(info or {})})}
+    out[at + "W"] = exe or macho()
+    if privacy:
+        out[at + "PrivacyInfo.xcprivacy"] = privacy
+    return out
+
+
+def ios_bundles(tmp):
+    """Every bundle inside the app is read, and each one answers for its own code."""
+    undeclared, missing = "APPLE-REQUIRED-REASON-UNDECLARED", {"APPLE-PRIVACY-MANIFEST-MISSING": "critical"}
+    signed, unsigned = [DEFAULTS], macho(names=[DEFAULTS], signed=False)
+    expect("app-1 an unsigned app is no clean pass", ipa(tmp, exe=unsigned), {"APPLE-APP-UNSIGNED": "high"})
+    loose = framework("MyKit", signed=False)
+    expect("app-1 its frameworks are then not blamed", ipa(tmp, exe=unsigned, parts=loose), {"APPLE-APP-UNSIGNED": "high"})
+    for at in ("PlugIns/W.appex/", "Extensions/W.appex/", "AppClips/W.app/", "Watch/W.app/", "Watch/W.app/PlugIns/X.appex/"):
+        host = extension("Watch/W.app/") if at.startswith("Watch/W.app/P") else {}
+        expect(f"app-2 a clean bundle in {at} is quiet", ipa(tmp, parts={**host, **extension(at)}), {})
+        bad = extension(at, macho(0x01000007, 7, [b"_OBJC_CLASS_$_UIWebView", DEFAULTS], ents={"get-task-allow": True}),
+                        {"DTSDKName": "iphoneos17.0", "NSCameraUsageDescription": ""})
+        want = {"APPLE-SDK-TOO-OLD": "critical", "APPLE-SIMULATOR-SLICE": "critical", "IONIC-UIWEBVIEW-DEPRECATED": "critical",
+                "APPLE-NOT-APP-STORE-SIGNED": "critical", "APPLE-5.1.1-MISSING-USAGE-DESCRIPTION": "critical", undeclared: "high"}
+        expect(f"app-2 every fault in {at} is found", ipa(tmp, parts={**host, **bad}), want)
+        own = extension(at, privacy=declares("UserDefaults"))
+        expect(f"app-3 a manifest in {at} does not cover the app", ipa(tmp, privacy=None, parts={**host, **own}), missing)
+    uses = extension(exe=macho(names=signed), privacy=declares("UserDefaults"))
+    expect("app-4 an extension with its own manifest passes", ipa(tmp, parts=uses), {})
+    expect("app-4 the app's manifest does not cover it", ipa(tmp, parts=extension(exe=macho(names=signed))), {undeclared: "high"})
+    expect("app-5 nor does it cover a framework", ipa(tmp, parts=framework("MyKit", exe=macho(names=signed))), {undeclared: "medium"})
+    for n, (names, category) in enumerate((
+        ([b"_NSURLVolumeAvailableCapacityKey"], "DiskSpace"), ([b"_NSFileSystemFreeSize"], "DiskSpace"), ([b"_NSFileModificationDate"], "FileTimestamp"),
+        ([b"_NSURLCreationDateKey"], "FileTimestamp"), ([b"_getattrlist"], "DiskSpace"), ([b"_getattrlistat"], "FileTimestamp"), ([b"_getattrlistbulk"], "FileTimestamp"),
+    )):
+        expect(f"api-{n} {names[0].decode()} needs a reason", ipa(tmp, exe=macho(names=names)), {undeclared: "critical"})
+        given = {"Kit.bundle/PrivacyInfo.xcprivacy": declares(category)}
+        expect(f"api-{n} and {category} declares it", ipa(tmp, exe=macho(names=names), parts=given), {})
+    still = {k: v for k, v in framework("Still").items() if k != "Frameworks/Still.framework/Still"}
+    expect("lib-1 a static framework without a binary passes", ipa(tmp, parts=still), {})
+    still["Frameworks/Still.framework/PrivacyInfo.xcprivacy"] = declares("DiskSpace")
+    rep = ipa(tmp, exe=macho(names=[DEFAULTS, b"_statfs"]), parts=still)
+    expect("lib-2 its manifest counts for the app that holds its code", rep, {})
+    check("lib-2 and a note says so", any("static library" in n for n in rep.notes), rep.notes)
+    for platform in (7, 8, 9, 12):
+        kit = framework("MyKit", exe=macho(platform=platform))
+        expect(f"sim-{platform} simulator code of this platform blocks", ipa(tmp, parts=kit), {"APPLE-SIMULATOR-SLICE": "critical"})
+    inner = framework("MyKit", at="PlugIns/W.appex/Frameworks/")
+    expect("place-1 a framework in an extension blocks", ipa(tmp, parts={**extension(), **inner}), {"APPLE-NESTED-FRAMEWORK": "critical"})
+    watch = {**extension("Watch/W.app/"), **extension("Watch/W.app/PlugIns/X.appex/", info={"DTPlatformName": "watchos", "DTSDKName": "watchos26.1"}),
+             **framework("MyKit", at="Watch/W.app/PlugIns/X.appex/Frameworks/")}
+    expect("place-2 a watch extension may hold one", ipa(tmp, parts=watch), {})
+    expect("place-3 a loose library is reported", ipa(tmp, parts={"Frameworks/libx.dylib": macho()}), {"APPLE-NESTED-FRAMEWORK": "high"})
+    expect("place-4 Apple's Swift library is not", ipa(tmp, parts={"Frameworks/libswiftCore.dylib": macho()}), {})
+    for symbol, key in (("AVCaptureDevice", "NSCameraUsageDescription"), ("AVCaptureDevice", "NSMicrophoneUsageDescription"),
+                        ("CLLocationManager", "NSLocationWhenInUseUsageDescription"), ("PHPhotoLibrary", "NSPhotoLibraryAddUsageDescription"),
+                        ("CNContactStore", "NSContactsUsageDescription")):
+        kit = framework("MyKit", exe=macho(names=[b"_OBJC_CLASS_$_" + symbol.encode()]))
+        expect(f"ask-1 {symbol} in a library needs {key}", ipa(tmp, parts=kit), {"APPLE-5.1.1-MISSING-USAGE-DESCRIPTION": "high"})
+        expect(f"ask-2 and {key} is enough", ipa(tmp, {key: "Scan a receipt"}, parts=kit), {})
+    for name in ("hermesvm", "absl", "DGCharts"):
+        kit = framework(name, privacy=False)
+        expect(f"sdk-1 {name} is a listed SDK under a newer name", ipa(tmp, parts=kit), {"APPLE-SDK-PRIVACY-MANIFEST-MISSING": "high"})
 
 
 def no_compliance(tmp):
@@ -831,7 +941,7 @@ def release_audit():
 def main():
     release_audit()
     with tempfile.TemporaryDirectory() as tmp:
-        for part in (android, sixteen_kb, ios, damaged):
+        for part in (android, sixteen_kb, ios, ios_bundles, damaged):
             part(tmp)
     bad = results.count(False)
     print(f"test-artifact-audit: {results.count(True)} passed, {bad} failed")

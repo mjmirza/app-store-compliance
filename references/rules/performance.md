@@ -1,6 +1,6 @@
 # Rules. Performance and completeness
 
-43 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+44 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## APPLE-2.1-CLOUD-NOT-IN-PRODUCTION
 
@@ -132,6 +132,23 @@ How to detect.
 python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source
 ```
 
+## APPLE-REQUIRED-REASON-UNDECLARED
+
+- Title. Required reason API that no privacy manifest declares
+- Platform. apple
+- Guideline or policy. Required reason API (ITMS-91053)
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. A binary in the built app imports a required reason API, and the privacy manifest of its own bundle does not declare the category. Apple does not accept such an app (https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api). The built file audit reports the app binary as critical, an app extension as high and an embedded framework as medium. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Declare the category with an approved reason in the app's PrivacyInfo.xcprivacy.
+- Detection signals. NSPrivacyAccessedAPITypes
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
 ## APPLE-SDK-TOO-OLD
 
 - Title. App built with an SDK older than Apple accepts
@@ -202,12 +219,12 @@ python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
 
 ## APPLE-NESTED-FRAMEWORK
 
-- Title. Framework that contains another framework
+- Title. Framework or library in a place the App Store does not accept
 - Platform. apple
 - Guideline or policy. App Store Connect upload validation
 - Severity. critical
 - Dates. Added 2027-01-01, last changed 2027-01-01
-- What triggers it. A framework in the built app has its own Frameworks folder. App Store Connect refuses nested bundles on iOS. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- What triggers it. A framework sits inside another framework or an app extension, or the app ships a loose .dylib (https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). The loose library is reported as high. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
 - How to fix it. Embed each framework in the app target only, and set Embed to Do Not Embed in the inner target.
 - Detection signals. *.framework/Frameworks/*.framework
 
@@ -575,16 +592,16 @@ How to detect.
 grep -rnE 'IPHONEOS_DEPLOYMENT_TARGET *= *"?(8|9|10|11|12)[.;]|platform :ios, .(8|9|10|11|12)[.\x27]' --include='*.pbxproj' --include='*.xcconfig' --include='Podfile' .
 ```
 
-## APPLE-REQUIRED-REASON-UNDECLARED
+## APPLE-APP-UNSIGNED
 
-- Title. App binary uses a required reason API that no privacy manifest declares
+- Title. iOS app without a code signature
 - Platform. apple
-- Guideline or policy. Required reason API (ITMS-91053)
+- Guideline or policy. App Store Connect upload validation
 - Severity. high
 - Dates. Added 2027-01-01, last changed 2027-01-01
-- What triggers it. The app binary imports a required reason API, and no privacy manifest outside its frameworks declares that category. A library linked into the app binary counts as the app. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
-- How to fix it. Declare the category with an approved reason in the app's PrivacyInfo.xcprivacy.
-- Detection signals. NSPrivacyAccessedAPITypes
+- What triggers it. The app binary in the .ipa carries no code signature. App Store Connect takes only an app that is signed and provisioned for the App Store (https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles). Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Archive the app and export it with the App Store Connect method. If a later step signs it, audit the signed file.
+- Detection signals. LC_CODE_SIGNATURE, _CodeSignature/CodeResources
 
 How to detect.
 

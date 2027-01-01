@@ -1,6 +1,6 @@
 # Cross-Platform Framework Coverage
 
-The guard scans the app's built artifact surface (Info.plist, AndroidManifest.xml,
+The guard scans the app's native project files (Info.plist, AndroidManifest.xml,
 entitlements, gradle, PrivacyInfo.xcprivacy) which store review inspects regardless of
 what generated it. This page documents the checks specific to the framework that
 generated the app, on top of the native checks.

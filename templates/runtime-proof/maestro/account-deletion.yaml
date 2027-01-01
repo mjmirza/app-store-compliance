@@ -37,7 +37,7 @@ appId: ${APP_ID}
     timeout: 20000
 - takeScreenshot: account-deletion-1-signed-out
 
-# A sign out looks the same up to here. Only a refused login proves the account is gone.
+# A sign out looks the same up to here. A refused login shows the account no longer works.
 - launchApp:
     clearState: true
     clearKeychain: true

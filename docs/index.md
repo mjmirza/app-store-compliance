@@ -7,7 +7,7 @@ description: How to avoid common App Store and Google Play rejections. Rejection
 
 **The short answer.** Many rejections trace back to a few documented causes. A demo account that does not work, a privacy declaration that does not match what the app and its SDKs really collect, missing in-app account deletion, digital goods sold outside in-app purchase, and an incomplete or placeholder build. This playbook maps documented rejection patterns to the rule behind each one and the fix, and ships a guard that flags selected risks in your project before you submit.
 
-- **147 rejection patterns** with the guideline, how to detect it in your code, and the fix.
+- **149 rejection patterns** with the guideline, how to detect it in your code, and the fix.
 - **122 tracked deadlines** across 35 jurisdictions and platform scopes, including the EU AI Act, the Digital Services Act, COPPA and US state age laws.
 - **A pre-submission guard** that runs locally or inside AI coding tools like Claude Code, Codex and Cursor.
 - **A check of the built file.** `scripts/artifact-audit.py` reads the IPA, APK or app bundle you are about to upload, including what libraries and the build added.

@@ -54,7 +54,7 @@ Replace only `/path/to/your/app`, with the folder that holds your Xcode project 
 
 Two more steps cover what a source scan cannot see.
 
-- **The built file.** `python3 ~/repositories/app-store-compliance/scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) reads what the store receives, libraries included. From 1 February 2027 Google Play refuses an update that targets Android 15 or later and lacks 16 KB page support, and this names the library at fault.
+- **The built file.** `python3 ~/repositories/app-store-compliance/scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) reads what the store receives, libraries included. New apps have needed 16 KB page support since 1 November 2025. From 1 February 2027 Google Play refuses an update that targets Android 15 or later and lacks 16 KB page support, and this names the library at fault.
 - **The running app.** [Free test flows](docs/RUNTIME-PROOF.md) delete a test account and try its login again, restore a purchase, and open the Sign in with Apple sheet.
 
 When a fastlane `metadata` folder sits beside the app, the guard audits the listing in the same run and prints it as `Listing.` lines. They are advice and do not change the verdict.
@@ -428,7 +428,7 @@ python3 scripts/deadline-checker.py
 | `docs/EU-REGULATORY-2026.md` | The EU legal hard rules with dated sources. the EU AI Act (Article 50 transparency by 2 August 2026, Article 4 literacy, Article 5 prohibitions, penalties), the Digital Markets Act and the Core Technology Fee, DSA trader status, the European Accessibility Act and EN 301 549, and the Apple 2025 and 2026 platform changes |
 | `docs/GLOBAL-REGULATORY-2026.md` | The USA and other-global legal hard rules with dated sources. US COPPA and the state app-store age laws, the external-link rules, plus the UK, Australia, Brazil, and other jurisdictions, and what Apple tells developers to do per region |
 | `docs/PLATFORM-MECHANICS-2026.md` | The platform-mechanics and newer-policy hard rules with dated sources. macOS notarization, Guideline 4.2 and 4.3 with the June 2026 saturation tightening, reader-app entitlement, France ANSSI encryption, visionOS and watchOS and tvOS specifics, plus Android developer verification, Foreground Service types, Play Integrity, Play Billing v8, target API, Health Connect, and the cross-cutting CSAM, UGC, accessibility, sanctions, and PCI items |
-| `docs/CROSS-PLATFORM-FRAMEWORKS.md` | What the guard covers for Flutter, React Native, Expo, Capacitor, Ionic, Cordova, Unity, .NET MAUI, Tauri mobile, and Kotlin Multiplatform apps, and why it scans the built artifact surface rather than framework source |
+| `docs/CROSS-PLATFORM-FRAMEWORKS.md` | What the guard covers for Flutter, React Native, Expo, Capacitor, Ionic, Cordova, Unity, .NET MAUI, Tauri mobile, and Kotlin Multiplatform apps, and why it scans the native project files rather than framework source |
 | `docs/BY-APP-TYPE.md` | The rejection map routed by app type. Universal, subscriptions, social, kids, health, games, macOS, AI, crypto and finance, VPN |
 | `docs/ACCESSIBILITY.md` | What the law asks of an app on accessibility, what the stores ask, and how to test it |
 | `docs/COMPETITIVE-GAP-ANALYSIS.md` | A survey of the other open source compliance repositories, what each publishes and why, the gaps they surfaced, and what was folded in here |
@@ -454,7 +454,7 @@ python3 scripts/deadline-checker.py
 | `docs/MOBILE-SECURITY-2026.md` | Mobile security requirements playbook (secure storage, backup exposure, deep link hijacking, and the checks each maps to) |
 | `AGENTS.md` | Release review guidelines for AI agents, plus the source trust hierarchy and verification rules every monitor script follows before citing a claim as fact. A monitor's corroboration is keyword based, so read the cited official source before acting |
 | `data/rejection-patterns.json` | Machine readable taxonomy of rejection patterns with detection signals and fixes. Drives the guard |
-| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (136 of 147), generated into `references/`. The other eleven are store listing and account checks done by hand |
+| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (138 of 149), generated into `references/`. The other eleven are store listing and account checks done by hand |
 | `data/regulatory-deadlines.json` | Global regulatory deadline database (jurisdiction, law, effective/grace/mandatory/enforcement dates), read by `scripts/deadline-checker.py` |
 | `data/ruling-register.json` | The release requirements behind `docs/RULING-REGISTER.md` |
 | `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit (classic installer copy) |
