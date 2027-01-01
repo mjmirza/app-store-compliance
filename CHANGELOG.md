@@ -6,14 +6,14 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Added
 
-- `scripts/artifact-audit.py` audits the built `.ipa`, `.apk` or `.aab` before you upload it. The guard reads source, this reads what the store receives, so it also sees what a library, a plugin or the build added. Android. The merged manifest (permissions, exported components, foreground services, target API, debuggable and test-only builds), 16 KB page size of every 64-bit library, ZIP alignment, missing 64-bit libraries, and signing. iOS. The SDK version, signing, simulator code, purpose strings, privacy manifests and required reason APIs, and the privacy manifest and signature of every embedded framework. It reads each app extension, App Clip and watch app too. It needs only Python 3, reads the file in place, and sends nothing.
+- `scripts/artifact-audit.py` audits the built `.ipa`, `.apk` or `.aab` before you upload it. The guard reads source, this reads what the store receives, so it also sees what a library, a plugin or the build added. Android. The merged manifest (permissions, exported components, foreground services, target API, debuggable and test-only builds), 16 KB page size of every 64-bit library, ZIP alignment, missing 64-bit libraries, and signing. iOS. The SDK version, signing, simulator code, purpose strings, privacy manifests and required reason APIs, and the signature of every embedded framework, and the privacy manifests inside the app. It reads each app extension, App Clip and watch app too. It needs only Python 3, reads the file in place, and sends nothing.
 - 21 rejection patterns for the findings of that audit, 149 in total.
 - `release-audit.py --artifact <file>` adds the built file to the release report. A critical or high finding there blocks, and a file that could not be read in full makes the audit incomplete.
 - When a submit command names an `.ipa`, `.apk` or `.aab`, the guard reads that file and prints `Built file.` lines. They are advice, so a submit that passed before still passes. `APP_STORE_GUARD_ARTIFACT=block` makes a critical one block, `0` turns it off.
 - The guard audits the store listing when a fastlane `metadata` folder sits beside the app, and prints `Listing.` lines. They are advice and do not change the verdict. `APP_STORE_GUARD_LISTING=0` turns them off.
 - `templates/runtime-proof/` holds free XCUITest and Maestro flows that prove account deletion, Restore Purchases and Sign in with Apple on a running app. The XCUITest was run on an iOS 27.2 simulator against a working and a broken sample app. The Maestro files have not been run yet. `docs/RUNTIME-PROOF.md` explains both, and what they do not prove.
 - An Xcode or Gradle project that Unity exported into `build` or `dist` is now scanned. Before, those folders were skipped and only the C# source was read.
-- A Tauri app with both an iOS and an Android project is also scanned once as one app, so a finding in its shared Rust or web code is no longer missed.
+- The shared Rust and web code of a Tauri app with both an iOS and an Android project is now read. A staging address there blocks, and so does a localhost address in a Tauri settings file. Other findings in it are printed as `shared.` lines, which are advice.
 
 ### Fixed
 
@@ -25,7 +25,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 - `.\gradlew.bat bundleRelease` counts as an Android only build, as `./gradlew bundleRelease` does, so Apple findings no longer stop it.
 - Quoted text in PowerShell's `Write-Host`, `Write-Output`, `Select-String` or `Get-Content`, such as `Write-Host "eas submit"`, no longer counts as a submit when that command is alone on its line.
 - On Windows, `cd` with a full path, such as `cd C:\path\to\app; eas submit`, scans only that app when it is inside the project. Before, the whole project was scanned.
-- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings and its own `http://ipc.localhost` addresses are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read.
+- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings, its own `http://ipc.localhost` addresses, its build script and permission lists, and Rust code that only a test or debug build holds are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read, and a privacy manifest in it no longer counts for the app. A Unity cache in `Library` is not called the exported project.
 - A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`.
 - A minified file of several hundred KB could take most of a minute to read. It now takes about a second.
 - `release-audit.py` filed some patterns under AI regulations because their title contained the letters "ai", as in "contains".

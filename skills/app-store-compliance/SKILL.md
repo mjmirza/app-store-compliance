@@ -52,7 +52,7 @@ The metadata audit checks character limits, other platform mentions, future func
 
 The guard already audits a fastlane metadata folder beside the app and prints `Listing.` lines. They are advice and do not change the verdict, so report them to the user. When a submit command names a built file it prints `Built file.` lines the same way.
 
-When the user has a built `.ipa`, `.apk` or `.aab`, run `artifact-audit.py` on it. It exits 2 on a critical finding and 1 when a file could not be read in full, which is not a pass. For account deletion, Restore Purchases and Sign in with Apple, offer the free flows in `docs/RUNTIME-PROOF.md` and never claim they passed without a run.
+When the user has a built `.ipa`, `.apk` or `.aab`, run `artifact-audit.py` on it. It exits 2 on a critical finding and 1 when a file could not be read in full, which is not a pass. Exit 0 can still come with high findings, such as an unsigned file or missing 16 KB support. Report each one and do not call the file ready. For account deletion, Restore Purchases and Sign in with Apple, offer the free flows in `docs/RUNTIME-PROOF.md` and never claim they passed without a run.
 
 The release audit blocks on any critical or high finding with exit 2. It exits 3 when a scan failed or the listing was not audited, so pass `--metadata` with your pulled listing.
 

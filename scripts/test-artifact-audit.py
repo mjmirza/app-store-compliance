@@ -898,7 +898,7 @@ def damaged(tmp):
         "\x1b" not in out.getvalue() and "ANDROID-16KB-PAGE-SIZE" in out.getvalue(),
     )
     deep = ("a", {}, [])
-    for _ in range(400):
+    for _ in range(250):
         deep = ("a", {}, [deep])
     expect(
         "bad-12 a manifest nested too deeply is not a pass",

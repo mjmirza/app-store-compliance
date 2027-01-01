@@ -145,7 +145,7 @@ The full detail with dated sources is in the [platform mechanics guide](PLATFORM
 
 Apple.
 
-- [ ] The exported `.ipa` passes `python3 scripts/artifact-audit.py <file>`. It reads the SDK version, the signing, and the privacy manifest and signature of every embedded framework.
+- [ ] `python3 scripts/artifact-audit.py <file>` on the exported `.ipa` shows no `[CRITICAL]` and no `[HIGH]` line that you have not fixed or checked. `CLEAR.` alone is not enough. It reads the SDK version, the signing, the signature of every embedded framework, and the privacy manifests inside the app. It reports a missing manifest for an SDK on Apple's list and for code that uses a required reason API.
 - [ ] macOS app distributed outside the Mac App Store is Developer ID signed with the hardened runtime, notarized with `notarytool`, and stapled with `stapler`.
 - [ ] Not a thin wrapper (Guideline 4.2) and not a duplicate, clone, or un-differentiated saturated-category app (Guideline 4.3, tightened June 2026).
 - [ ] Reader app using the External Link Account Entitlement meets every 3.1.3(a) condition and link rule, and offers no in-app purchase while the entitlement is used.
@@ -160,7 +160,7 @@ Android.
 - [ ] Every foreground service declares `foregroundServiceType` in the manifest with the matching permission, and each type is declared in the Play Console with a demo video.
 - [ ] No SafetyNet Attestation. attestation uses the Play Integrity API, verified server-side.
 - [ ] Play Billing Library at version 8 or later (required for new apps and updates since 31 August 2026, extension available to 1 November 2026), and digital goods route through Play Billing.
-- [ ] The built `.aab` or `.apk` passes `python3 scripts/artifact-audit.py <file>`. It reads the merged manifest, signing, and 16 KB page size support of every 64-bit library. An app that targets Android 15 or later and lacks 16 KB support cannot release updates from 1 February 2027. A new app has needed it since 1 November 2025.
+- [ ] `python3 scripts/artifact-audit.py <file>` on the built `.aab` or `.apk` shows no `[CRITICAL]` and no `[HIGH]` line that you have not fixed or checked. `CLEAR.` alone is not enough, because missing 16 KB support and a missing signature are `[HIGH]`. It reads the merged manifest, signing, and 16 KB page size support of every 64-bit library. An app that targets Android 15 or later and lacks 16 KB support cannot release updates from 1 February 2027. A new app has needed it since 1 November 2025.
 - [ ] `targetSdkVersion` at least 36 for new apps and updates (required since 31 August 2026, extension available to 1 November 2026). Wear OS and Android Automotive OS at least 35, Android TV and Android XR at least 34.
 - [ ] No unexpected launch-time or mid-task full-screen interstitial, and every interstitial is closable by 15 seconds.
 - [ ] Health app has the Health Apps Declaration, a core-function justification per Health Connect permission, the migrated Organization Account, and the correct medical-device label or disclaimer.

@@ -13755,7 +13755,7 @@ for p in build/iOS dist/ios Exports/build/iOS; do
   ex_ios "$D/$p" "$EX_LIVE"; ex_t "ex-1 a clean Unity export in $p stays clear" 0 "The exported project is scanned on its own below" "APPLE-2.1-STAGING-BACKEND"; rm -rf "$D"
 done
 D="$(ex_unity)"; ex_t "ex-2 a Unity project with no export says so" 0 "No Xcode or Gradle project exists before export" "Exported. "
-ex_ios "$D/Library/Bee/build/iOS" "$EX_STAGE"; ex_t "ex-2 a Unity cache is no export" "$RC" "" "Exported. "; rm -rf "$D"
+ex_ios "$D/Library/Bee/build/iOS" "$EX_STAGE"; ex_t "ex-2 a Unity cache is no export" 0 "" "Exported. "; rm -rf "$D"
 D="$(ex_unity)"; mkdir -p "$D/build/Android/unityLibrary" "$D/build/Android/launcher/src/main"; echo "include ':launcher'" > "$D/build/Android/settings.gradle"
 printf "plugins { id 'com.android.application' }\nandroid { defaultConfig { targetSdkVersion 30 } }\n" > "$D/build/Android/launcher/build.gradle"; echo '<manifest/>' > "$D/build/Android/launcher/src/main/AndroidManifest.xml"
 ex_t "ex-3 a Unity Gradle export in build is scanned" 2 "GOOGLE-TARGET-API"; rm -rf "$D"
@@ -13786,6 +13786,49 @@ for b in Debug Release; do
   echo '<manifest/>' > "$D/Platforms/Android/AndroidManifest.xml"; printf '<manifest xmlns:android="x"><application android:debuggable="true"/></manifest>' > "$D/obj/$b/net10.0-android/android/AndroidManifest.xml"
   if [ "$b" = Debug ]; then ex_t "ex-9 a .NET debug build left in obj is not the app you submit" 0 "" "ANDROID-DEBUGGABLE-RELEASE"; else ex_t "ex-9 a .NET release build in obj is read" 2 "ANDROID-DEBUGGABLE-RELEASE"; fi; rm -rf "$D"
 done
+# What a Tauri release does not hold. The same address in release code must still fire, so each case has its twin.
+ex_rs() {  # $1 name, $2 wanted rc, then lines of lib.rs
+  local n="$1" rc="$2"; shift 2; ex_tauri "$EX_CONF" ""; printf '%s\n' "$@" > "$D/src-tauri/src/lib.rs"
+  if [ "$rc" = 2 ]; then ex_t "$n" 2 "file. src-tauri/src/lib.rs"; else ex_t "$n" 0 "" "APPLE-2.1-STAGING-BACKEND"; fi; rm -rf "$D"
+}
+L='"http://localhost:8080"'; P='"https://staging.acme.com"'
+ex_rs "ex-10 a Rust test module is not released" 0 '#[cfg(test)]' 'mod tests {' '  #[test]' '  fn a() {' "    get($L);" '  }' '}' 'fn b() {}'
+ex_rs "ex-10 the code after a test module is" 2 '#[cfg(test)]' 'mod tests {' '  fn a() {' "    get($L);" '  }' '}' "const U: &str = $P;"
+ex_rs "ex-10 a debug constant is not released" 0 '#[cfg(debug_assertions)]' "const U: &str = $L;" '#[cfg(not(debug_assertions))]' 'const U: &str = "https://api.acme.com";'
+ex_rs "ex-10 the release constant beside it is" 2 '#[cfg(debug_assertions)]' "const U: &str = $L;" '#[cfg(not(debug_assertions))]' "const U: &str = $P;"
+ex_rs "ex-10 a debug branch on one line is not released" 0 "fn u() -> &str { if cfg!(debug_assertions) { $L } else { \"https://api.acme.com\" } }"
+ex_rs "ex-10 the other branch is" 2 "fn u() -> &str { if cfg!(debug_assertions) { $L } else { $P } }"
+ex_rs "ex-10 a branch for release builds is read" 2 "fn u() -> &str { if !cfg!(debug_assertions) { $P } else { $L } }"
+ex_rs "ex-10 a debug branch over several lines is not released" 0 'fn u() -> &str {' '  if cfg!(debug_assertions) {' "    $L" '  } else {' '    "https://api.acme.com"' '  }' '}'
+ex_rs "ex-10 the other branch over several lines is" 2 'fn u() -> &str {' '  if cfg!(debug_assertions) {' "    $L" '  } else {' "    $P" '  }' '}'
+ex_rs "ex-10 a test module with no end hides nothing" 2 '#[cfg(test)]' 'mod tests {' "  const U: &str = $P;"
+ex_rs "ex-10 a port opened on the phone is no backend" 0 'fn a() { let l = TcpListener::bind("127.0.0.1:0"); let w = TcpStream::connect(("127.0.0.1", self.port)); }'
+ex_tauri "$EX_CONF" "fn a() { get($L); }"; ex_t "ex-10 another local address in shared code is advice" 0 "A local address in the code. Check that the app starts that server itself. src-tauri/src/lib.rs:1" "BLOCKED"; rm -rf "$D/src-tauri/gen/android"
+ex_t "ex-10 in a Tauri app for one store it still blocks, as before" 2 "file. src-tauri/src/lib.rs:1"; rm -rf "$D"
+for c in '{"app":{"security":{"csp":{"connect-src":"ipc: http://localhost:*"}}}}' '{"build":{"beforeDevCommand":{"script":"vite --host http://localhost:1420","cwd":".."}}}'; do
+  ex_tauri "$c" 'fn a() {}'; ex_t "ex-11 an object that is no backend, $c" 0 "" "APPLE-2.1-STAGING-BACKEND"
+  printf '%s' "$c" | sed 's/[{,]/&\
+/g' > "$D/src-tauri/tauri.conf.json"; ex_t "ex-11 the same over several lines" 0 "" "APPLE-2.1-STAGING-BACKEND"; rm -rf "$D"
+done
+ex_tauri '{"app":{"security":{"csp":{"connect-src":"ipc: http://localhost:*"}}},"build":{"frontendDist":"https://staging.acme.com"}}' 'fn a() {}'; ex_t "ex-11 an address after such an object still fires" 2 "file. src-tauri/tauri.conf.json:1"; rm -rf "$D"
+ex_tauri "$EX_CONF" 'fn a() {}'; mkdir -p "$D/src-tauri/capabilities"; echo '{"allow":[{"url":"http://localhost:*"}]}' > "$D/src-tauri/capabilities/default.json"; echo "fn main() { let u = $L; }" > "$D/src-tauri/build.rs"
+for o in dev windows linux; do echo '{"app":{"windows":[{"url":"http://localhost:8080"}]}}' > "$D/src-tauri/tauri.$o.conf.json"; done; ex_t "ex-12 a build script, a permission list and desktop settings are not in the phone app" 0 "" "APPLE-2.1-STAGING-BACKEND"
+echo '{"app":{"windows":[{"url":"http://localhost:8080"}]}}' > "$D/src-tauri/tauri.ios.conf.json"; ex_t "ex-12 the iOS settings are" 2 "file. src-tauri/tauri.ios.conf.json:1"; rm -rf "$D"
+ex_tauri "$EX_CONF" "const U: &str = $P;"; R="$D"; D="$R/src-tauri"; ex_t "ex-13 a scan that starts in src-tauri reads the Rust code" 2 "file. src/lib.rs:1"; rm -rf "$R"
+for f in tauri.conf.json5 Tauri.toml; do
+  ex_tauri '{}' 'fn a() {}'; rm "$D/src-tauri/tauri.conf.json"; if [ "$f" = Tauri.toml ]; then printf "[build]\nfrontendDist = 'https://staging.acme.com'\n"; else echo '{ build: { frontendDist: "https://staging.acme.com" } }'; fi > "$D/src-tauri/$f"
+  ex_t "ex-13 a release address in $f fires" 2 "file. src-tauri/$f"; rm -rf "$D"
+done
+ex_tauri "$EX_CONF" '    SentCodeType::FirebaseSms(t) => ("Firebase SMS", t.length),'; ex_t "ex-14 another finding in shared code is advice" 0 "  shared. " "BLOCKED"; rm -rf "$D"
+D="$(ex_unity)"; ex_ios "$D/build/iOS" "$EX_STAGE"
+for c in 'Unity -batchmode -quit -projectPath . -executeMethod Build.Run -buildTarget iOS:0' 'fastlane deliver:2'; do
+  OUT="$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "${c%:*}" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
+  [ "$RC" -eq "${c##*:}" ] && ok "ex-15 an old Unity export, ${c%:*}" || bad "ex-15 an old Unity export, ${c%:*} (rc=$RC)"
+done; rm -rf "$D"
+D="$(ex_unity)"; mkdir -p "$D/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary"; ex_t "ex-16 a Unity cache is not called the exported project" 0 "No Xcode or Gradle project exists before export" "The exported project was found"; rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/Platforms/iOS" "$D/bin/Debug/net10.0-ios/App.app"; echo '<Project><PropertyGroup><TargetFrameworks>net10.0-ios</TargetFrameworks><UseMaui>true</UseMaui></PropertyGroup></Project>' > "$D/A.csproj"
+printf '<plist><dict/></plist>' > "$D/Platforms/iOS/Info.plist"; echo 'var x = NSUserDefaults.StandardUserDefaults;' > "$D/A.cs"; printf '<plist><dict/></plist>' > "$D/bin/Debug/net10.0-ios/App.app/PrivacyInfo.xcprivacy"
+ex_t "ex-17 a privacy manifest in a .NET debug build does not count" 2 "APPLE-PRIVACY-MANIFEST-MISSING"; rm -rf "$D"
 # The listing beside the app. Advice, and never read as a finding in the code.
 D="$(mk_ios_clean)"; mkdir -p "$D/fastlane/metadata/en-US" "$D/fastlane/metadata/android/en-US"; echo 'Best App for Android' > "$D/fastlane/metadata/en-US/name.txt"; echo 'Free Notes' > "$D/fastlane/metadata/android/en-US/title.txt"
 ex_t "ls-1 the listing is audited and the verdict stays" 0 "listing. HIGH APPLE-2.3-CROSS-PLATFORM-REFERENCE" "[HIGH] APPLE-2.3-CROSS-PLATFORM-REFERENCE"
@@ -13816,6 +13859,11 @@ ar_t "ar-1 a path after an equals sign is read" "fastlane supply --apk='bad app.
 ar_t "ar-2 a built file with no finding" "fastlane supply --apk good.apk" 0 "good.apk critical=0" "built. CRITICAL"
 ar_t "ar-3 a file that is no app is named and is no pass" "fastlane supply --aab other.aab" 0 "Not read."
 ar_t "ar-4 a built file that is not there adds nothing" "fastlane supply --apk none.apk" 0 "" "Built file."
+if [ -n "$ON_WIN" ]; then
+  W="$(cygpath -w "$D")\\bad app.apk"
+  ar_t "ar-8 a path with a drive letter is read" "fastlane supply --apk \"$W\"" 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
+  ar_t "ar-8 a drive letter and forward slashes" "fastlane supply --apk='$(cygpath -m "$D")/bad app.apk'" 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
+fi
 export APP_STORE_GUARD_ARTIFACT=block; ar_t "ar-5 block mode stops on a critical build" 'fastlane supply --apk "bad app.apk"' 2 "[CRITICAL] ANDROID-TEST-ONLY-BUILD"
 ar_t "ar-5 block mode lets a good build pass" "fastlane supply --apk good.apk" 0 "CLEAR."
 export APP_STORE_GUARD_ARTIFACT=0; ar_t "ar-6 the built file audit can be turned off" 'fastlane supply --apk "bad app.apk"' 0 "" "Built file."; unset APP_STORE_GUARD_ARTIFACT

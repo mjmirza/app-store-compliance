@@ -58,6 +58,7 @@ final class RuntimeProofTests: XCTestCase {
         button.tap()
         XCTAssertTrue(appleSheetOpens(), "Nothing from Apple opened after the tap")
         proof("sign-in-with-apple-2-sheet")
+        if systemAlert.exists { systemAlert.buttons.firstMatch.tap() }  // or it covers the next test
     }
 
     // MARK: Helpers
@@ -104,19 +105,29 @@ final class RuntimeProofTests: XCTestCase {
         for (index, step) in steps.enumerated() {
             if let equals = step.firstIndex(of: "=") {
                 let text = String(step[step.index(after: equals)...])
-                try type(text == "$PASSWORD" ? value("PROOF_PASSWORD") : text, into: String(step[..<equals]))
+                let name = String(step[..<equals])
+                scroll { self.field(name) }
+                try type(text == "$PASSWORD" ? value("PROOF_PASSWORD") : text, into: name)
                 continue
             }
-            var swipes = 0
-            while !(element(step).waitForExistence(timeout: swipes == 0 ? 5 : 1) && tappable(step).isHittable), swipes < 6 {
-                if closeSavePassword() || closeKeyboard() { continue }
-                app.swipeUp()
-                swipes += 1
-            }
+            scroll { self.tappable(step) }
             let target = tappable(step)
             XCTAssertTrue(target.exists && target.isHittable, "Could not reach \"\(step)\" in \"\(path)\"")
             if index == steps.count - 1 { check() }
             target.tap()
+        }
+    }
+
+    /// Scrolls down until the element can be tapped. Gives up after six swipes, and the caller then fails.
+    private func scroll(to target: () -> XCUIElement) {
+        for swipe in 0..<6 {
+            let end = Date().addingTimeInterval(swipe == 0 ? 5 : 1)
+            repeat {
+                if target().exists, target().isHittable { return }
+                _ = closeSavePassword()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            } while Date() < end
+            if !closeKeyboard() { app.swipeUp() }
         }
     }
 

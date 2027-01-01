@@ -17,7 +17,7 @@ FILELIST=""
 REPORT=""; REPORT_DEGRADED=0; ASCG_DIR=""
 # The private folder goes at exit. When none could be made, the buffer files main used are removed instead.
 ascg_rmtree() { case "$1" in */ascg.*) [ -d "$1" ] && [ ! -L "$1" ] && rm -rf "$1" >/dev/null 2>&1 ;; esac; return 0; }
-cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" "$FILELIST.siwa" "$FILELIST.cand" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
+cleanup() { if [ -n "$ASCG_DIR" ]; then ascg_rmtree "$ASCG_DIR"; else [ -n "$FILELIST" ] && rm -f "$FILELIST" "$FILELIST.conf" "$FILELIST.blob" "$FILELIST.manifest" "$FILELIST.code" "$FILELIST.impl" "$FILELIST.ship" "$FILELIST.js" "$FILELIST.jscfg" "$FILELIST.login" "$FILELIST.siwa" "$FILELIST.cand" 2>/dev/null; [ -n "$REPORT" ] && rm -f "$REPORT" 2>/dev/null; fi; true; }
 trap cleanup EXIT
 
 # ----- resolve mode and project dir -----
@@ -1889,7 +1889,7 @@ own_privacy_manifest() {
 $(find "$DIR" -mindepth 1 \( -type d \( -name node_modules -o -name Pods -o -name Carthage -o -name .build -o -name checkouts \
     -o -name SourcePackages -o -name .symlinks -o -name vendor -o -name .pub-cache -o -name .dart_tool -o -name DerivedData \
     -o -name androidTest -o -name __tests__ -o -name test -o -name tests -o -name integration_test \
-    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null)
+    -o -name build -o -name .git "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null | own_source)
 MANIFESTS
   return 1
 }
@@ -2596,6 +2596,8 @@ release_string_has() {
   files="$FILELIST.cand"
   { release_candidates "$1" "$js" > "$files"; } 2>/dev/null || files="${SHIPLIST:-$FILELIST}"
   while IFS= read -r f; do
+    # A Tauri build script, permission list and desktop or dev settings are not in the phone app.
+    case "$f" in */src-tauri/build.rs|*/src-tauri/capabilities/*|*/tauri.dev.conf.json*|*/tauri.windows.conf.json*|*/tauri.linux.conf.json*|*/Tauri.dev.toml|*/Tauri.windows.toml|*/Tauri.linux.toml) continue ;; esac
     # A JS or TS file Babel read is decided by its strings alone. One it could not parse takes the path below.
     if [ "$js" -eq 1 ] && [[ "$f" =~ $JS_STR_EXT_RE ]]; then
       if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE" || js_dev_only "$f"; then r=3; else r=2; fi
@@ -2615,8 +2617,10 @@ release_string_has() {
     # Removed lines print empty, so a line number counts the lines of a DEBUG block too.
     case "$f" in
       # The dev server reads these settings, a csp is an allow list and no backend, and name.localhost without a port is how Tauri serves the app's own files.
-      */tauri.conf.json|*/tauri.*.conf.json|*/Tauri.toml|*/Tauri.*.toml)
-        m="$(LC_ALL=C sed -E -e 's/"?(csp|devCsp|devUrl|devPath|dev-url|dev-path|beforeDevCommand|before-dev-command)"?[[:space:]]*[:=][[:space:]]*"[^"]*"//g' \
+      */tauri.conf.json|*/tauri.*.conf.json|*/tauri*.conf.json5|*/Tauri.toml|*/Tauri.*.toml)
+        m="$(LC_ALL=C sed -E -e "/=[[:space:]]*'[^']*'/s/'/\"/g" -e '/"?(csp|devCsp|beforeDevCommand)"?[[:space:]]*:[[:space:]]*[{][^}]*$/,/[}]/s/"[^"]*"//g' \
+          -e 's/"?(csp|devCsp|beforeDevCommand)"?[[:space:]]*:[[:space:]]*[{][^{}]*[}]//g' \
+          -e 's/"?(csp|devCsp|devUrl|devPath|dev-url|dev-path|beforeDevCommand|before-dev-command)"?[[:space:]]*[:=][[:space:]]*"[^"]*"//g' \
           -e 's#https?://[A-Za-z0-9-]+[.]localhost([^:A-Za-z0-9.-]|$)#\1#g' "$f" 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.swift)
         devsrc="$(printf '%s\n' "$src" | LC_ALL=C awk '
@@ -2653,6 +2657,28 @@ release_string_has() {
         ' 2>/dev/null)" || devsrc="$src"   # an awk that fails must not silence the file
         # A pipe, since bash 3.2 needs a temp file outside TMPDIR for a here-string and would read nothing in a sandbox.
         m="$(printf '%s\n' "$devsrc" | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
+      *.rs)
+        # Code under cfg(test) or cfg(debug_assertions) is not in a release build, and bind opens a port on the phone itself.
+        m="$(printf '%s\n' "$src" | LC_ALL=C awk '
+          # Every line stays a line. A block whose end is not found is put back, so a brace this cannot count hides nothing.
+          function braces(s,  o, c) {
+            gsub(/"([^"\\]|\\.)*"/, "", s); gsub(/\047[{}]\047/, "", s)
+            o = gsub(/[{]/, "", s); c = gsub(/[}]/, "", s); seen += o; return o - c
+          }
+          { raw[NR] = $0 }
+          !skip {
+            gsub(/bind\([ \t]*[(]?[ \t]*"[^"]*"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, ""); gsub(/[^!]cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "")
+            if (/^[ \t]*#\[cfg\((test|debug_assertions)\)\]/) { skip = NR; d = seen = 0; sub(/^[ \t]*#\[cfg\([a-z_]+\)\]/, "") }
+            else if (/[^!]cfg!\(debug_assertions\)[ \t]*[{][ \t]*$/) { skip = NR; d = seen = 1; out[NR] = ""; next }
+            else { out[NR] = $0; next }
+          }
+          {
+            out[NR] = ""
+            if (/^[ \t]*(#\[.*)?$/) next
+            if (/^[ \t]*[}]/ && d == 1) { d = 0; if (/[}][ \t]*else/) out[NR] = $0 } else d += braces($0)
+            if (d <= 0 && (seen || /;[ \t]*$/)) skip = 0
+          }
+          END { for (i = 1; i <= NR; i++) print (skip && i >= skip) ? raw[i] : out[i] }' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
         # Blank __DEV__ regions before the quote search (issue #2425). Same line count, or the
         # original text is kept and the host still fires.
@@ -2705,7 +2731,7 @@ hit_file() {
 }
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
-F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; WAIVED=0
+F_CRIT=(); F_HIGH=(); F_MED=(); F_WAIVED=(); FOUND_IDS=""; POOL_PASS=0; SHARED_PASS=0; LOCAL_HIT=""; F_NOTE=(); WAIVED=0
 # compliance-waivers.txt in the scanned folder lets one reviewed false positive, in one file, step aside until a date (#2503).
 # Only the critical rules listed here can be waived. Each one is rechecked in the other files with what its trigger reads.
 WAIVABLE=' APPLE-2.1-STAGING-BACKEND APPLE-3.1.1-EXTERNAL-PAYMENT APPLE-4.0-SIWA-RELAY-DOMAIN APPLE-5.1.1-MISSING-USAGE-DESCRIPTION APPLE-5.1.1-NO-ACCOUNT-DELETION APPLE-ASCAPI-AGERATING-ENDPOINT-REMOVED APPLE-GAMBLING-BRAZIL-LICENSE APPLE-PRIVACY-MANIFEST-MISSING RN-PRIVACY-MANIFEST-MISSING IONIC-UIWEBVIEW-DEPRECATED ANDROID-HEALTH-PERMISSIONS ANDROID-USER-DATA-DISCLOSURE GOOGLE-ANON-CHAT-MINOR-BLOCK GOOGLE-PERM-ACCESSIBILITY-MISUSE GOOGLE-PERM-ALL-FILES GOOGLE-PERM-BACKGROUND-LOCATION GOOGLE-PERM-SMS-CALLLOG GOOGLE-PLAY-AGE-SIGNALS-MISUSE GOOGLE-PLAY-BILLING WEB-COOKIE-CONSENT WEB-GDPR-COMPLIANCE '
@@ -2792,6 +2818,10 @@ finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at 
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
   case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
+  if [ "$SHARED_PASS" -eq 1 ] && [ "$2" != APPLE-2.1-STAGING-BACKEND ]; then
+    [ "$1" != critical ] || F_NOTE+=("  shared. $2  $3${w:+. $w}")
+    return 0
+  fi
   if [ "$1" = critical ] && [ -n "$WAIVERS" ]; then
     if [ "${5:-}" = at ]; then waive_walk "$2" "$3" "$w" "${8:-}" "${7:-}"; else waive_walk "$2" "$3" "$w" "${5:-}" "${6:-}"; fi && return 0
     w="$WAIVE_LEFT"
@@ -5909,7 +5939,7 @@ SRC_NAMES=(-name '*.swift' -o -name '*.m' -o -name '*.h' -o -name '*.kt' -o -nam
   -o -name '*.json' -o -name '*.js' -o -name '*.jsx' -o -name '*.ts' -o -name '*.tsx'
   -o -name '*.dart' -o -name '*.xcconfig' -o -name '*.yaml' -o -name '*.yml'
   -o -name '*.pbxproj' -o -name '*.entitlements' -o -name '*.html' -o -name '*.xcprivacy'
-  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml')
+  -o -name '*.cs' -o -name '*.rs' -o -name '*.csproj' -o -name '*.xaml' -o -name '*.toml' -o -name 'tauri*.conf.json5')
 # find never follows a link, so code an app compiles through a linked folder outside the project is not read. The report
 # says so. Reading it was tried and mixed in other apps, their settings and their packages.
 linked_note() {
@@ -6047,7 +6077,7 @@ fi
 echo "Frameworks. Flutter=$IS_FLUTTER ReactNative/Expo=$IS_RN Ionic/Capacitor/Cordova=$IS_IONIC Unity=$IS_UNITY MAUI=$IS_MAUI Tauri=$IS_TAURI KotlinMultiplatform=$IS_KMP"
 if [ "$IS_UNITY" -eq 1 ]; then
   if [ -n "${UNITY_OUT:-}" ]; then echo "Unity. The exported project is scanned on its own below."
-  elif find_app 7 -type d \( -name Unity-iPhone.xcodeproj -o -name unityLibrary \) | grep . >/dev/null; then echo "Unity. The exported project was found and read."
+  elif find_app 7 -type d \( -name Unity-iPhone.xcodeproj -o -name unityLibrary \) | grep -vE '/(Library|Temp)/' | grep . >/dev/null; then echo "Unity. The exported project was found and read."
   else echo "Unity. No Xcode or Gradle project exists before export, so Info.plist and the Gradle settings were not read. Scan the exported project too."; fi
 fi
 [ "$IS_TAURI" -eq 1 ] && [ "$IS_IOS" -eq 0 ] && [ "$IS_AND" -eq 0 ] && echo "Tauri. No src-tauri/gen/apple or gen/android folder. Run cargo tauri ios init or cargo tauri android init before a mobile submit, then scan again."
@@ -6220,7 +6250,20 @@ fi
 # Gated like the framework checks, so an Android-only command never meets an Apple finding.
 if [ "$IOS_TARGET_ACTIVE" -eq 1 ]; then
   RELEASE_RX='localhost|127\.0\.0\.1|staging\.[a-z]|ngrok\.io'
-  if release_string_has "$RELEASE_RX"; then
+  # A Tauri app often runs a local server of its own. So the shared pass blocks on a local address only in a Tauri settings file.
+  if [ "$SHARED_PASS" -eq 1 ]; then
+    release_string_has "$RELEASE_RX" && LOCAL_HIT="$RELEASE_HIT"
+    if [ -z "$LOCAL_HIT" ]; then :
+    elif release_string_has 'staging\.[a-z]|ngrok\.io'; then RELEASE_RX='staging\.[a-z]|ngrok\.io'
+    else
+      grep -E '/[Tt]auri[^/]*[.](json|json5|toml)$' "${SHIPLIST:-$FILELIST}" > "$FILELIST.conf" 2>/dev/null
+      RELEASE_HIT="$( [ -s "$FILELIST.conf" ] && { SHIPLIST="$FILELIST.conf"; release_string_has "$RELEASE_RX" && printf '%s' "$RELEASE_HIT"; } )"
+    fi
+    [ "$RELEASE_HIT" != "$LOCAL_HIT" ] || LOCAL_HIT=""
+  else
+    release_string_has "$RELEASE_RX"
+  fi
+  if [ -n "$RELEASE_HIT" ]; then
     finding critical "APPLE-2.1-STAGING-BACKEND" "A release-build string points at localhost or a staging host" "Point the release build at the live production backend. A localhost/staging URL inside #if DEBUG, an if (__DEV__) block, or a comment is fine. this only flags strings the release build actually compiles." at "$RELEASE_HIT" "$RELEASE_RX" release
   fi
   # The trigger must end a camelCase piece (or read "into"), so logInterval or designInfo is no login (#2468).
@@ -7503,7 +7546,7 @@ ENTPY
         -o -name '*Tests' -o -name androidTest -o -name __tests__ -o -name test -o -name tests \
         -o -name integration_test -o -name .venv -o -name venv -o -name site-packages -o -name .pub-cache \
       "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
-      -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null \
+      -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null | own_source \
       | while IFS= read -r manifest; do
           python3 "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null
         done > "$FILELIST.manifest" 2>/dev/null || true
@@ -7514,7 +7557,7 @@ ENTPY
       done < "$FILELIST.manifest"
     fi
     rm -f "$FILELIST.manifest" 2>/dev/null || true
-  elif find_app 12 -name 'PrivacyInfo.xcprivacy' | grep . >/dev/null; then
+  elif find_app 12 -name 'PrivacyInfo.xcprivacy' | own_source | grep . >/dev/null; then
     finding medium "APPLE-MANIFEST-VALIDATOR-UNAVAILABLE" "Privacy manifests present but python3 or scripts/validate-privacy-manifest.py is missing, so their internals were not validated" "Install python3 and keep scripts/validate-privacy-manifest.py next to the guard, or run plutil -lint on each manifest by hand."
   fi
   [ "$IS_UNITY" -eq 1 ] || grep_has 'ITSAppUsesNonExemptEncryption' || finding high "APPLE-EXPORT-COMPLIANCE-MISSING" "ITSAppUsesNonExemptEncryption not set" "Set it in Info.plist or the build stalls in Missing Compliance and never reaches review."
@@ -10552,6 +10595,8 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
 extra_pass() { [ -z "$STDIN_JSON" ] || [ "$CRIT" -eq 0 ]; }
 export_owner() {  # $1 an app root. prints the Unity or Tauri project that wrote it, nothing when it is hand-made
   local o="${1%/}" f
+  case "$1/" in "$PROJECT_ROOT"/gen/*) for f in tauri.conf.json tauri.conf.json5 Tauri.toml; do
+    [ -f "$PROJECT_ROOT/$f" ] && { printf '%s\n' "$PROJECT_ROOT"; return 0; }; done ;; esac
   while :; do
     case "$o" in "$PROJECT_ROOT"/*) o="${o%/*}" ;; *) return 0 ;; esac
     [ -f "$o/ProjectSettings/ProjectVersion.txt" ] && { printf '%s\n' "$o"; return 0; }
@@ -10950,12 +10995,14 @@ for w in words + [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]:
     if not re.search(r"[.](ipa|apk|aab)$", w, re.I):
         continue
     for v in (w, w.split("=", 1)[-1]):
+        if os.environ.get("ASC_W_ROOT"):  # Git Bash, where a drive is a folder
+            v = re.sub(r"^([A-Za-z]):[\\/]+", lambda m: "/" + m[1].lower() + "/", v).replace("\\", "/")
         v = os.path.expanduser(v)
         for p in (v, os.path.join(root, v)):
             p = os.path.abspath(p)
             if os.path.isfile(p) and p not in seen and "\n" not in p:
                 seen.append(p)
-print("\n".join(seen[:3]))' 2>/dev/null)"
+print("\n".join(seen[:3]))' 2>/dev/null)" || { echo ""; echo "Built file. This command could not be searched for one. Audit it with python3 \"$py\" <file>."; }
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       out="$(python3 "$py" "$f" 2>/dev/null)"
@@ -11087,9 +11134,14 @@ EOF
     done <<EOF4
 $ROOTS
 EOF4
-    INHERIT_FW=""; DIR="$OWNER"; WAIVE_APP="${OWNER#"$PROJECT_ROOT"}"; WAIVE_APP="${WAIVE_APP#/}"; WAIVE_APP="$WAIVE_APP${WAIVE_APP:+/}"; POOL_PASS=1
+    INHERIT_FW=""; DIR="$OWNER"; WAIVE_APP="${OWNER#"$PROJECT_ROOT"}"; WAIVE_APP="${WAIVE_APP#/}"; WAIVE_APP="$WAIVE_APP${WAIVE_APP:+/}"; POOL_PASS=1; SHARED_PASS=1; F_NOTE=(); LOCAL_HIT=""
     scan_tree >/dev/null
-    POOL_PASS=0
+    POOL_PASS=0; SHARED_PASS=0
+    [ -z "$LOCAL_HIT" ] || F_NOTE+=("  shared. APPLE-2.1-STAGING-BACKEND  A local address in the code. Check that the app starts that server itself. $LOCAL_HIT")
+    if [ "${#F_NOTE[@]}" -gt 0 ]; then
+      echo "Shared code. $OWNER holds the source of its exported apps. These lines are advice and do not change the verdict, so check each one by hand."
+      printf '%s\n' "${F_NOTE[@]}"
+    fi
     if [ "$(( ${#F_CRIT[@]} + ${#F_HIGH[@]} + ${#F_MED[@]} + ${#F_WAIVED[@]} ))" -gt 0 ]; then
       echo "App. $OWNER with the projects it exported, scanned as one"
       flush_findings
@@ -11107,7 +11159,9 @@ else
     echo "Manual checks. Another readiness file below this folder was not read, for example ${RD_OTHER#"${DIR%/}"/}. The guard reads the file in the folder you scan, so scan that app folder to use it."
   fi
 fi
-if [ -n "$UNITY_OUT" ] && extra_pass; then
+if [ -n "$UNITY_OUT" ] && printf '%s' "$CMD" | grep_q -iE -e '-buildtarget[[:space:]]+(ios|android)'; then
+  echo "Exported. This command writes the Unity export again, so the older one in build or dist was not read."
+elif [ -n "$UNITY_OUT" ] && extra_pass; then
   while IFS= read -r ROOT; do
     NESTED_PRUNE=(); INHERIT_FW=""; DIR="$ROOT"; WAIVE_APP="${ROOT#"$PROJECT_ROOT"/}/"
     echo "App. $ROOT"

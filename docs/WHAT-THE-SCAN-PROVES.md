@@ -11,7 +11,7 @@ A clean scan and a ready submission are different things. The guard reads your p
 | Half | What it covers | How you prove it |
 |---|---|---|
 | Checked by the scan | Selected patterns in source code, missing purpose-string keys in Info.plist, the privacy manifest, AndroidManifest permissions, Gradle and Xcode build settings, SDK names in your dependencies, placeholder text, signs of non-store payment code. Whether a purpose string fits its feature is a manual check | `bash agent-os/hooks/app-store-compliance-guard.sh "/path/to/app"` |
-| Checked in the built file | What libraries and the build added. The merged Android manifest, 16 KB support of every 64-bit library, signing, the iOS SDK, and the privacy manifest and signature of every embedded framework | `python3 scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) |
+| Checked in the built file | What libraries and the build added. The merged Android manifest, 16 KB support of every 64-bit library, signing, the iOS SDK, the signature of every embedded framework, and the privacy manifests inside the app. It reports a missing manifest for an SDK on Apple's list and for code that uses a required reason API. An SDK built into the app binary itself is not seen | `python3 scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) |
 | Only a person can prove | A demo account that signs in, a backend that is live and holds test data, review notes that say where each feature is, screenshots of this build for each device family you support, account deletion working on a real device, privacy labels that match real traffic, an in-app purchase the reviewer can reach | `.app-review-readiness.json`, read by the same guard |
 
 Since version 2.5.0 the guard prints both halves on every run. With no readiness file it says plainly which checks it could not see. Copy [the template](../templates/app-review-readiness.json) into your app folder, test each item on the release build, write `pass`, `fail`, `n/a`, or `todo`, and set `checked_on` to that day.
@@ -23,7 +23,7 @@ Since version 2.5.0 the guard prints both halves on every run. With no readiness
 - A `checked_on` date older than 30 days, missing, or in the future is flagged, because a pass on last month's build says nothing about this one.
 - In a monorepo each app is read on its own. The guard uses the nearest file above each app, up to the workspace root, and names the file it used. In a single app tree it reads only the file in the folder you scan. If another readiness file sits up to eight folders below it, outside node_modules, Pods, .pub-cache, and .git, the report names one as not read, so scan that app folder to use it. A repeated key in the file is reported, and a recorded fail among its values still counts.
 
-Three of the things only a person could prove now have a free flow that runs your app. Account deletion, Restore Purchases and the Sign in with Apple button are in [Runtime proof](RUNTIME-PROOF.md).
+Free flows do part of this work on your running app. They test account deletion, Restore Purchases and the Sign in with Apple button. A person still checks that the data is gone and finishes one Apple sign in. See [Runtime proof](RUNTIME-PROOF.md).
 
 ### The listing and the built file in the same run
 
@@ -91,7 +91,7 @@ Taken from rejection reasons developers described in public replies in November 
 | UI not "1:1 and consistent across screens" | Not covered. The reason as reported is too vague to map to one guideline | None |
 | iPad layout and iPad screenshots | `screenshots_match_build` in the readiness file. Layout on iPad is not scanned | Person |
 | Trial or intro offer text shown to an Apple ID that already used it | Not scanned. Check `Product.SubscriptionInfo.isEligibleForIntroOffer` (StoreKit 2) before you show trial wording, and state what is charged after the trial (3.1.2(a)) | Guidance only |
-| Account deletion that let the account sign back in | Guard. APPLE-5.1.1-NO-ACCOUNT-DELETION and APPLE-ACCOUNT-DELETION-WEAK, plus `account_deletion_device_test` in the readiness file and [a flow that deletes the account and tries the login again](RUNTIME-PROOF.md) | Scan finds the flow, the runtime flow or a person proves it works |
+| Account deletion that let the account sign back in | Guard. APPLE-5.1.1-NO-ACCOUNT-DELETION and APPLE-ACCOUNT-DELETION-WEAK, plus `account_deletion_device_test` in the readiness file and [a flow that deletes the account and tries the login again](RUNTIME-PROOF.md) | Scan finds the flow, the runtime flow shows the old login is refused, a person checks the data is gone |
 | Permissions pulled in by a third-party SDK | Guard. APPLE-5.1.2-MISSING-ATT for tracking SDKs, APPLE-PRIVACY-MANIFEST-MISSING for required reason SDKs, GOOGLE-DATASAFETY-MISMATCH for analytics and ad SDKs. `scripts/artifact-audit.py` reads the merged manifest, so it also sees a permission a library added | Partial |
 
 Rows marked None or Guidance only are the honest gaps. If you were rejected for one of them, [open an issue](https://github.com/mjmirza/app-store-compliance/issues) with the guideline number from the letter and it becomes a check or a documented pattern.

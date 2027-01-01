@@ -4,6 +4,7 @@
 
 ## Core
 - [Pre-submission checklist](https://mjmirza.github.io/app-store-compliance/PRE-SUBMISSION-CHECKLIST.html): every check before you submit
+- [Built file audit](https://github.com/mjmirza/app-store-compliance/blob/main/scripts/artifact-audit.py): checks the .ipa, .apk or .aab before upload
 - [Runtime proof flows](https://mjmirza.github.io/app-store-compliance/RUNTIME-PROOF.html): account deletion, Restore Purchases and Sign in with Apple on a running app
 - [Apple rejection map](https://mjmirza.github.io/app-store-compliance/APPLE.html): guideline, trigger and fix
 - [Google Play rejection map](https://mjmirza.github.io/app-store-compliance/GOOGLE-PLAY.html): policy, trigger and fix

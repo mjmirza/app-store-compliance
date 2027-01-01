@@ -56,7 +56,7 @@ A step in a path is a tap. A step with `=` types instead. `Type DELETE=DELETE` t
 | `PROOF_WAIT` | Seconds to wait for a result, 20 if you leave it out | Optional |
 | `PROOF_NOT_NOW` | The button that closes the system's Save Password sheet, when the device is not in English | Optional |
 
-A value you leave out makes its test fail and names the value, so an unfinished setup never reads as a pass. Each step keeps a screenshot in the test result, also when the test passes.
+A value you leave out makes its test fail and names the value, so an unfinished setup never reads as a pass. Each test keeps one or two screenshots of its key moments in the test result, also when it passes.
 
 Restore needs something to restore. Use a device signed in with a sandbox Apple Account that already owns the product. iOS can ask for that account's password after the tap, so raise `PROOF_WAIT` and type it in yourself.
 
@@ -66,9 +66,10 @@ The XCUITest does not handle a login in a browser, a one-time code, or an app th
 
 ## Maestro
 
-1. Copy the three files from `templates/runtime-proof/maestro/` and change every line marked `EDIT`.
-2. Use a simulator, an emulator or a spare test device. `clearKeychain` empties the whole iOS keychain of that device.
-3. Run one flow at a time.
+1. Create a throwaway account. The deletion flow really deletes it, so never use your own or a customer's account. Make a new one for each run.
+2. Copy the three files from `templates/runtime-proof/maestro/` and change every line marked `EDIT`.
+3. Use a simulator, an emulator or a spare test device. `clearKeychain` empties the whole iOS keychain of that device.
+4. Run one flow at a time.
 
 ```
 maestro test -e APP_ID=com.example.app -e EMAIL=throwaway@example.com -e PASSWORD=the-test-password account-deletion.yaml
@@ -80,13 +81,13 @@ On the iOS simulator, Password AutoFill can get in the way of typing into a pass
 
 Copy [the readiness template](../templates/app-review-readiness.json) to `.app-review-readiness.json` in your app folder if you have none, and set these on the day you ran the flows.
 
-- `account_deletion_device_test` to `pass` when the deletion flow passed on a real device. A `fail` blocks the submit.
+- `account_deletion_device_test` to `pass` only when the deletion flow passed on a real device and you checked in your backend that the account, its sessions and its data are gone, except what you tell users you keep. The flow alone is not enough. A `fail` blocks the submit.
 - `iap_reachable_by_reviewer` stays a check for a person. The restore flow does not prove a reviewer can find the purchase.
 
 ## What these flows do not prove
 
 - That the account is deleted and not only switched off. Both refuse the login. Check it in your backend.
 - That the data is gone from your servers, your backups and your SDK vendors. Check that in your backend.
-- That Sign in with Apple finishes. A person signs in once on a real device. Deleting such an account must also revoke its token, see [the Apple map](APPLE.md).
+- That Sign in with Apple finishes. A person signs in once on a real device. Deleting such an account must also revoke its token, see [Apple's note on revoking tokens](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple).
 - That the web deletion page Google Play asks for works. Open its address in a browser with the app removed.
 - Anything about a build you did not run. Run them again on the build you submit.

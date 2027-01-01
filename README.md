@@ -351,7 +351,7 @@ python3 scripts/monitor-security.py --dir /path/to/your/app         # 17 mobile 
 python3 scripts/generate-timeline.py                                # chronological regulatory timeline
 ```
 
-What to expect, measured on 24 December 2026.
+What to expect, measured on 24 December 2026. The `artifact-audit.py` row was added on 1 January 2027.
 
 | Command | Output and time | Writes a file |
 |---|---|---|
@@ -359,8 +359,8 @@ What to expect, measured on 24 December 2026.
 | `monitor-regulatory.py` | About 95 lines | No |
 | `monitor-android.py`, `monitor-ai-policy.py` | About 205 and 95 lines | Only with `--output-docs <path>` or `--pr-output <path>` |
 | `monitor-privacy.py`, `monitor-security.py` | About 27 lines each | Only with `--output-docs <path>` or `--pr-output <path>` |
-| `release-audit.py` | 30 minutes or more from a checkout, because it runs the guard's own test suite before it checks your app. Pass `--metadata <dir>` with your pulled listing, and `--artifact <file>` with the built app. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed or the listing was not audited | `RELEASE-READINESS-REPORT.md` in your app folder |
-| `artifact-audit.py` | One block per file, in seconds for most apps. Exit 0 is no critical finding, 1 is a file that could not be read in full, 2 is a critical finding | No |
+| `release-audit.py` | 30 minutes or more from a checkout, because it runs the guard's own test suite before it checks your app. Pass `--metadata <dir>` with your pulled listing, and `--artifact <file>` with the built app. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed, the listing was not audited, or the built file could not be read in full | `RELEASE-READINESS-REPORT.md` in your app folder |
+| `artifact-audit.py` | One block per file, in seconds for most apps. Exit 0 is no critical finding, so read any high line too, 1 is a file that could not be read in full, 2 is a critical finding | No |
 | `generate-timeline.py` | The open deadlines, then one completion line | Rewrites `docs/REGULATORY-TIMELINE.md` in the playbook folder |
 | `deadline-checker.py` | Several lines for each deadline in the window, about 360 in late December 2026. Add `--brief` for one line per open deadline | No |
 
@@ -474,7 +474,7 @@ python3 scripts/deadline-checker.py
 | `scripts/monitor-ai-policy.py` | Platform-specific generative AI policy monitor (Apple and Google) |
 | `scripts/deadline-checker.py` | Prints every regulatory deadline inside a rolling 90-day window, timezone-aware. Runs automatically as part of the guard |
 | `scripts/release-audit.py` | Release readiness compliance audit engine, writes `RELEASE-READINESS-REPORT.md` into the audited project. Runs the guard and the listing audit, and `--metadata <dir>` points the listing audit at a pulled metadata folder. Exit 0 is clear. Exit 2 is blocked on a critical or high finding. Exit 3 is incomplete, a scan failed or did not check the app |
-| `scripts/artifact-audit.py` | Audits the built `.ipa`, `.apk` or `.aab` before upload. Merged Android manifest, 16 KB page size and ZIP alignment, signing, iOS SDK version, and the privacy manifest and signature of every embedded framework. Reads the file in place and sends nothing. Exit 0 is no critical finding, 1 is a file that could not be read in full, 2 is a critical finding |
+| `scripts/artifact-audit.py` | Audits the built `.ipa`, `.apk` or `.aab` before upload. Merged Android manifest, 16 KB page size and ZIP alignment, signing, iOS SDK version, the signature of every embedded framework, and the privacy manifests inside the app. It reports a missing manifest for an SDK on Apple's list and for code that uses a required reason API. Reads the file in place and sends nothing. Exit 0 is no critical finding, so read any high line too, 1 is a file that could not be read in full, 2 is a critical finding |
 | `scripts/fleet-sweep.py` | Runs the guard across every app you ship and returns one release verdict |
 | `scripts/ruling-register.py` | Validates, queries and exports the Ruling Register |
 | `scripts/accessibility-audit.py` | Continuous accessibility compliance audit (VoiceOver, Dynamic Type, Reduce Motion, contrast, TalkBack, touch targets). Runnable standalone, deliberately not wired into the guard hook |
