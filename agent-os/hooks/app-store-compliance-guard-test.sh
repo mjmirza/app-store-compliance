@@ -4125,7 +4125,8 @@ grep -qE '^Scan time\. [0-9]+s$' <<<"$OUT" && ! grep -q 'hook timeout' <<<"$OUT"
 rm -rf "$D"
 
 # ===== Submit commands that reach the store through a wrapper or a custom lane (#836) =====
-hook_rc() { python3 -c 'import json,sys; print(json.dumps({"tool_name":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$1" "${3:-Bash}" | CLAUDE_PROJECT_DIR="$2" bash "$GUARD" >/dev/null 2>&1; echo $?; }
+# $4 is what Git Bash must not rewrite. It turns an argument such as /usr/local/bin/x into a Windows path.
+hook_rc() { MSYS2_ARG_CONV_EXCL="${4:-}" python3 -c 'import json,sys; print(json.dumps({"tool_name":sys.argv[2],"tool_input":{"command":sys.argv[1]}}))' "$1" "${3:-Bash}" | CLAUDE_PROJECT_DIR="$2" bash "$GUARD" >/dev/null 2>&1; echo $?; }
 D="$(mk_ios_bad)"
 mkdir -p "$D/fastlane"
 printf 'default_platform(:ios)\nplatform :ios do\n  lane :tests do\n    scan\n  end\n  lane :nightly do\n    build_app\n    upload_to_testflight\n  end\n  lane :screens do\n    snapshot\n  end\nend\n' > "$D/fastlane/Fastfile"
@@ -4166,7 +4167,7 @@ mkdir -p "$D/fastlane"; printf 'lane :nightly do\n  upload_to_testflight\nend\nl
 printf '{"scripts":{"ship":"eas-cli submit -p ios","shipcmd":"eas.cmd submit","shippath": "./bin/fastlane release","lint":"eslint ."}}\n' > "$D/package.json"
 n=0
 while IFS= read -r c; do
-  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
+  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell "*")"
   [ "$RC" = "2" ] && ok "sub-$n blocked. $c" || bad "sub-$n blocked. $c (rc=$RC)"
 done <<'SUBS'
 npx eas-cli submit
@@ -4205,7 +4206,7 @@ npx @tauri-apps/cli ios build
 eas submit --what-to-test build.gradle assembleRelease
 SUBS
 while IFS= read -r c; do
-  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell)"
+  n=$((n+1)); RC="$(hook_rc "$(printf '%b' "$c")" "$D" PowerShell "*")"
   [ "$RC" = "0" ] && ok "sub-$n silent. $c" || bad "sub-$n silent. $c (rc=$RC)"
 done <<'SUBS'
 npm.cmd install -g eas-cli
@@ -5356,7 +5357,7 @@ OUT="$(OSTYPE=cygwin bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
 if [ -n "$ON_WIN" ]; then
   # Stand-ins that look like Windows programs but run nothing else.
   for tool in python3 node; do
-    DEAD="$(mktemp -d)"; printf '#!/bin/bash\ncase "$*" in *win32*) exit 0 ;; esac\nexit 1\n' > "$DEAD/$tool"; chmod +x "$DEAD/$tool"
+    DEAD="$(mktemp -d)"; printf '#!/bin/bash\ncase "$*" in *win32*|*version_info*) exit 0 ;; esac\nexit 1\n' > "$DEAD/$tool"; chmod +x "$DEAD/$tool"
     OUT="$(PATH="$DEAD:$PATH" bash "$GUARD" "$WAPP" 2>&1)"; RC=$?
     grep -q 'reason=scan error' <<<"$OUT" && ! grep -q 'CLEAR[.]' <<<"$OUT" && [ "$RC" -ne 0 ] && ok "win-2 a $tool that cannot be started is a scan error, never CLEAR" || bad "win-2 a $tool that cannot be started is a scan error, never CLEAR (rc=$RC)"
     rm -rf "$DEAD"
