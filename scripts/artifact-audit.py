@@ -11,6 +11,7 @@ import struct
 import sys
 import zipfile
 import zlib
+from xml.parsers.expat import ExpatError
 
 USAGE = (
     "Audit a built app file before upload. Reads an .ipa, .apk or .aab and needs nothing but Python 3.\n"
@@ -325,7 +326,7 @@ def fgs_permissions(value):
     return {P + "FOREGROUND_SERVICE_" + perm for name, (bit, perm) in FGS_TYPES.items() if bits & bit or name in names}
 
 
-def check_manifest(rep, man, today):
+def check_manifest(rep, man):
     app = next((k for k in man.kids if k.name == "application"), Node("application"))
     sdk = next((k for k in man.kids if k.name == "uses-sdk"), Node("uses-sdk"))
     feats = {k.get("name") for k in man.kids if k.name == "uses-feature" and k.get("required") != "false"}
@@ -355,7 +356,7 @@ def check_manifest(rep, man, today):
         if value == "true":
             rep.add("critical", ident, title, fix)
         elif value and value.startswith("@"):
-            rep.notes.append(f"android:{name} is set through a resource, so its value was not read. Check it by hand.")
+            rep.unread.append(f"android:{name} (it is set through a resource, so check its value by hand)")
     perms = {k.get("name") for k in man.kids if k.name.startswith("uses-permission")}
     for names, sev, ident, label, fix in SENSITIVE:
         hit = sorted(perms & set(names))
@@ -407,6 +408,8 @@ def elf_problem(zf, info):
             loads.append((vaddr, memsz, align, flags & 2))
         elif kind == 0x6474E552:
             relro.append((vaddr, memsz))
+    if not loads:
+        raise Unread(f"{info.filename} has no loaded segment")
     shared = False
     for vaddr, memsz in relro:
         stop = vaddr + memsz
@@ -505,7 +508,7 @@ def audit_android(rep, zf, today):
     root = parse_proto_xml(part(zf, man)) if bundle else parse_axml(part(zf, man))
     if root is None or root.name != "manifest":
         raise Unread("AndroidManifest.xml does not start with a manifest element")
-    target = check_manifest(rep, root, today)
+    target = check_manifest(rep, root)
     sdk = next((k for k in root.kids if k.name == "uses-sdk"), Node("uses-sdk"))
     check_native(rep, zf, infos, target, today, bundle, number(sdk.get("maxSdkVersion")))
     check_signing(rep, zf, bundle, target)
@@ -549,6 +552,8 @@ class MachO:
                 self._slice(data, off, size, name)
         else:
             self._slice(data, 0, len(data), name)
+        if not self.slices:
+            raise Unread(f"{name} holds no code")
 
     def _slice(self, data, base, size, name):
         magic = data[base:base + 4]
@@ -561,16 +566,20 @@ class MachO:
             cmd, length = struct.unpack_from("<II", data, at)
             if length < 8 or at + length > base + size:
                 raise Unread(f"{name} has a damaged header")
+            if cmd in (0x02, 0x1D):  # the symbol names and the signature
+                off, n = struct.unpack_from("<II", data, at + (16 if cmd == 0x02 else 8))
+                if off + n > size:
+                    raise Unread(f"{name} is cut off")
             if cmd == 0x02:
-                off, n = struct.unpack_from("<II", data, at + 16)
                 out["names"] = b"\0" + data[base + off:base + off + n] + b"\0"
             elif cmd == 0x32:
                 out["platform"] = struct.unpack_from("<I", data, at + 8)[0]
             elif cmd == 0x1D:
-                off, n = struct.unpack_from("<II", data, at + 8)
                 out["signed"] = True
                 out["entitlements"] = self._entitlements(data[base + off:base + off + n])
             at += length
+        if not out["names"]:
+            raise Unread(f"{name} has no symbol table")
         self.slices.append(out)
 
     @staticmethod
@@ -669,7 +678,7 @@ def audit_ios(rep, zf):
             if exe not in infos:
                 raise Unread("its binary is missing")
             binaries[folder] = MachO(part(zf, infos[exe], MAX_PART), exe[len(app):])
-        except (Unread, struct.error, ValueError, plistlib.InvalidFileException) as exc:
+        except (Unread, struct.error, ValueError, ExpatError, plistlib.InvalidFileException) as exc:
             rep.unread.append("the app binary" + f" ({exc})" if folder == app else f"{short(folder)} ({exc})")
     main, info = binaries.get(app), plists[app]
 
@@ -764,7 +773,6 @@ def audit_ios(rep, zf):
     signatures = {n.split("/")[-1].split(".")[0].casefold() for n in infos if n.startswith("Signatures/")}
     no_origin = []
     for folder, exe in binaries.items():
-        name = folder.split("/")[-2].rsplit(".", 1)[0]
         if simulator_code(exe):
             hit("sim-code", "the app binary" if folder == app else short(folder))
         if exe.imports(b"_OBJC_CLASS_$_UIWebView"):
@@ -869,7 +877,7 @@ def audit(path, today=None):
         rep.unread.append(str(exc))
     except (OSError, EOFError, zipfile.BadZipFile, zlib.error, struct.error, IndexError, ValueError, KeyError, TypeError,
             AttributeError, RuntimeError, NotImplementedError, RecursionError, MemoryError, OverflowError,
-            plistlib.InvalidFileException) as exc:
+            ExpatError, plistlib.InvalidFileException) as exc:
         # A damaged file fails in many ways. Each one is reported as not read and never as a pass.
         rep.unread.append(f"the rest of the file ({type(exc).__name__}. {exc})")
     rep.findings.sort(key=lambda f: RANK[f["severity"]])

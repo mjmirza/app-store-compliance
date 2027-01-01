@@ -245,7 +245,7 @@ def get_areas_for_pattern(pid, patterns_dict):
         return MAP_PATTERNS_TO_AREAS[pid]
 
     pdata = patterns_dict.get(pid, {})
-    platform = pdata.get("platform", "").lower()
+    platform = pdata.get("platform", "").lower() or ("apple" if pid.startswith("APPLE-") else "")
 
     areas = []
     if platform == "apple":
@@ -449,6 +449,9 @@ def main():
             print(f"release-audit. '{args[0]}' is not a directory.", file=sys.stderr)
             return 1
         target_dir = os.path.abspath(args[0])
+        if len(args) > 1:
+            print(f"release-audit. '{args[1]}' is not understood. Write --artifact <file> as two words.", file=sys.stderr)
+            return 1
 
     guard_path, guard_missing = resolve_guard()
     if not guard_path:
@@ -551,7 +554,7 @@ def audit_built(paths):
     except ValueError:
         return [], [f"built app audit gave no result (exit {code}). {' '.join(tail(err))}".strip()]
     findings = [
-        {"id": f["id"], "severity": f["severity"], "title": f["title"], "fix": f["fix"]}
+        {"id": f["id"], "severity": f["severity"], "title": f["title"] + (" (" + ", ".join(f["where"][:3]) + ")" if f["where"] else ""), "fix": f["fix"]}
         for r in reports for f in r["findings"]
     ]
     return findings, [f"built app audit. {os.path.basename(r['file'])}, {part}" for r in reports for part in r["not_read"]]

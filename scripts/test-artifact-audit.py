@@ -391,8 +391,8 @@ def android(tmp):
     rep = apk(tmp, manifest(app={"debuggable": "@7f050001"}))
     check(
         "apk-16 a debuggable value behind a resource is named",
-        found(rep) == {} and any("android:debuggable" in n for n in rep.notes),
-        rep.notes,
+        found(rep) == {} and any("android:debuggable" in n for n in rep.unread),
+        rep.unread,
     )
     flt = ("intent-filter", {}, [])
     act = ("activity", {"name": ".Main"}, [flt])
@@ -827,6 +827,116 @@ def ios_bundles(tmp):
         expect(f"sdk-1 {name} is a listed SDK under a newer name", ipa(tmp, parts=kit), {"APPLE-SDK-PRIVACY-MANIFEST-MISSING": "high"})
 
 
+def edges(tmp):
+    """Each limit from both sides, and each name a list holds."""
+    def one(name, rep, ident, sev):
+        check(name, found(rep).get(ident) == sev, (found(rep), rep.unread))
+
+    for sdk, want in (("iphoneos25.4", {"APPLE-SDK-TOO-OLD": "critical"}), ("iphoneos26.0", {})):
+        expect(f"edge-1 {sdk}", ipa(tmp, {"DTSDKName": sdk}), want)
+    for feat, low in (("android.hardware.type.automotive", 35), ("android.software.leanback", 34), ("android.software.xr.api.spatial", 34)):
+        for api, want in ((low, {}), (low - 1, {"GOOGLE-TARGET-API": "critical"})):
+            expect(f"edge-2 {feat} at {api}", apk(tmp, manifest(str(api), feats=[{"name": feat}])), want)
+    for perm, ident, sev in (
+        ("ACCESS_BACKGROUND_LOCATION", "GOOGLE-PERM-BACKGROUND-LOCATION", "high"), ("MANAGE_EXTERNAL_STORAGE", "GOOGLE-PERM-ALL-FILES", "high"),
+        ("QUERY_ALL_PACKAGES", "ANDROID-QUERY-ALL-PACKAGES", "high"), ("READ_CALL_LOG", "GOOGLE-PERM-SMS-CALLLOG", "high"),
+        ("RECEIVE_MMS", "GOOGLE-PERM-SMS-CALLLOG", "high"), ("READ_MEDIA_IMAGES", "GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION", "high"),
+        ("READ_MEDIA_VIDEO", "GOOGLE-PHOTO-VIDEO-PERMISSIONS-DECLARATION", "high"),
+    ):
+        expect(f"edge-3 {perm}", apk(tmp, manifest(perms=[PERM + perm])), {ident: sev})
+    expect("edge-3 the advertising ID", apk(tmp, manifest(perms=["com.google.android.gms.permission.AD_ID"])), {"ANDROID-ADVERTISING-ID": "medium"})
+    tree = manifest()
+    tree[2].append(("uses-permission-sdk-23", {"name": PERM + "READ_SMS"}, []))
+    expect("edge-3 a permission for API 23 and later counts", apk(tmp, tree), {"GOOGLE-PERM-SMS-CALLLOG": "high"})
+    flt, hold, tv = ("intent-filter", {}, []), PERM + "FOREGROUND_SERVICE", [{"name": "android.software.leanback"}]
+    for kind in ("activity-alias", "service", "receiver"):
+        expect(f"edge-4 {kind} with no exported value", apk(tmp, manifest(comps=[(kind, {"name": ".C"}, [flt])])), {"ANDROID-EXPORTED-MISSING": "critical"})
+    for api, sev in (("31", "critical"), ("30", None)):
+        one(f"edge-4 no exported value at {api}", apk(tmp, manifest(api, comps=[("receiver", {"name": ".C"}, [flt])])), "ANDROID-EXPORTED-MISSING", sev)
+    typed = [("service", {"name": ".S", "foregroundServiceType": "camera"}, [])]
+    for api, perms, sev in (("28", [], "high"), ("27", [], None), ("34", [hold], "high"), ("33", [hold], None)):
+        one(f"edge-5 a foreground service at {api} with {len(perms)} permission(s)", apk(tmp, manifest(api, perms=perms, comps=typed)), "ANDROID-FGS-PERMISSION-MISSING", sev)
+    bits = {"dataSync": 0, "mediaPlayback": 1, "phoneCall": 2, "location": 3, "connectedDevice": 4, "mediaProjection": 5, "camera": 6, "microphone": 7,
+            "health": 8, "remoteMessaging": 9, "systemExempted": 10, "mediaProcessing": 13, "specialUse": 30}
+    check("edge-5 each service type has its bit", {k: 1 << v for k, v in bits.items()} == {k: v[0] for k, v in AA.FGS_TYPES.items()})
+    intel, small = "lib/x86_64/liba.so", {LIB: (elf(0x1000), True)}
+    expect("edge-6 a 4 KB x86_64 library", apk(tmp, libs={intel: (elf(0x1000), True)}), {"ANDROID-16KB-PAGE-SIZE": "high"})
+    expect("edge-6 x86 alone", apk(tmp, libs={"lib/x86/liba.so": b"x"}), {"ANDROID-64BIT-ABI-MISSING": "high"})
+    expect("edge-6 an alignment that is no multiple of 16 KB", apk(tmp, libs={LIB: (elf(0x5000), True)}), {"ANDROID-16KB-PAGE-SIZE": "high"})
+    expect("edge-6 the 16 KB rule at target 35", apk(tmp, manifest("35", feats=[{"name": "android.hardware.type.watch"}]), small), {"ANDROID-16KB-PAGE-SIZE": "high"})
+    rep = apk(tmp, manifest(None), small)
+    check("edge-6 an unknown target does not skip it", "ANDROID-16KB-PAGE-SIZE" in found(rep) and rep.unread, found(rep))
+    kept = manifest()
+    kept[2][0][1]["maxSdkVersion"] = "28"
+    expect("edge-6 an app for Android 9 needs the 64-bit pair", aab(tmp, kept, {"base/lib/armeabi-v7a/liba.so": b"x"}), {"ANDROID-64BIT-ABI-MISSING": "critical"})
+    for api, sev in (("30", "critical"), ("29", None)):
+        one(f"edge-7 a v1 signature at {api}", apk(tmp, manifest(api), v2=0), "ANDROID-SIGNATURE-V1-ONLY", sev)
+        one(f"edge-7 a compressed table at {api}", apk(tmp, manifest(api), extra={"resources.arsc": b"x" * 64}), "ANDROID-RESOURCES-ARSC-ALIGNMENT", sev)
+    for pad in range(4):  # one of four name lengths is aligned by chance, and the other three are not
+        rep = apk(tmp, align=None, extra={"a" * (pad + 1): (b"", True), "resources.arsc": (b"x" * 64, True)})
+        with zipfile.ZipFile(rep.path) as zf, open(rep.path, "rb") as fh:
+            off = AA.data_offset(fh, zf.getinfo("resources.arsc")) % 4
+        one(f"edge-7 a stored table {off} bytes off", rep, "ANDROID-RESOURCES-ARSC-ALIGNMENT", "critical" if off else None)
+    for end in ("DSA", "EC"):
+        expect(f"edge-7 a debug certificate in .{end}", apk(tmp, cert={"META-INF/A." + end: b"CN=Android Debug"}), {"ANDROID-DEBUG-CERTIFICATE": "critical"})
+    plain, wide = macho(names=[DEFAULTS]), fat(macho(names=[DEFAULTS]), macho(12, signed=False))
+    expect("edge-8 one unsigned slice of the app", ipa(tmp, exe=wide), {"APPLE-APP-UNSIGNED": "high"})
+    expect("edge-8 one unsigned slice of a framework", ipa(tmp, parts=framework("MyKit", exe=fat(macho(), macho(12, signed=False)))), {"APPLE-FRAMEWORK-UNSIGNED": "critical"})
+    for cpu in (0x01000007, 7):
+        expect(f"edge-8 CPU {cpu:#x} with no simulator platform", ipa(tmp, parts=framework("MyKit", exe=macho(cpu))), {"APPLE-SIMULATOR-SLICE": "critical"})
+    for what, profile in (("an enterprise profile", {"ProvisionsAllDevices": True}), ("a development profile", {"Entitlements": {"get-task-allow": True}})):
+        expect(f"edge-9 {what}", ipa(tmp, profile=profile), {"APPLE-NOT-APP-STORE-SIGNED": "critical"})
+    expect("edge-9 a profile that cannot be read", ipa(tmp, parts={"embedded.mobileprovision": b"junk"}), {}, unread=True)
+    expect("edge-9 a purpose string that is no text", ipa(tmp, {"NSCameraUsageDescription": True}), {"APPLE-5.1.1-MISSING-USAGE-DESCRIPTION": "critical"})
+    for at, part in (("PlugIns/W.appex/W", None), ("PlugIns/W.appex/W", b"junk"), ("PlugIns/W.appex/Info.plist", b"junk")):
+        ext = extension()
+        ext.pop(at) if part is None else ext.update({at: part})
+        expect(f"edge-10 {at}, {part}", ipa(tmp, parts=ext), {}, unread=True)
+    expect("edge-10 two apps in one file", ipa(tmp, outside={"Payload/B.app/Info.plist": b"x"}), {}, unread=True)
+    for category, names in AA.REASON_APIS.items():
+        for n in names:
+            expect(f"edge-11 {n.decode()}", ipa(tmp, privacy=None, exe=macho(names=[n])), {"APPLE-PRIVACY-MANIFEST-MISSING": "critical"})
+    check("edge-11 no name went missing", sorted(map(len, AA.REASON_APIS.values())) == [1, 1, 9, 10], AA.REASON_APIS)
+    for n in ("_stat", "_mach_absolute_time", "_NSURLVolumeTotalCapacityKey"):
+        expect(f"edge-11 {n}", ipa(tmp, privacy=None, exe=macho(names=[n.encode()])), {"APPLE-PRIVACY-MANIFEST-MISSING": "critical"})
+    tree = manifest(None)
+    tree[2][0][1]["minSdkVersion"] = "30"
+    expect("edge-12 no target means the minimum API level", apk(tmp, tree), {"GOOGLE-TARGET-API": "critical"})
+    rep = apk(tmp, manifest("34", feats=[{"name": "android.software.leanback", "required": "false"}]))
+    check("edge-12 an optional TV feature gets a note", any("Android TV only" in n for n in rep.notes), rep.notes)
+    watch, old = [{"name": "android.hardware.type.watch"}], field(2, field(2, field(1, 1) + field(2, 1)))
+    expect("edge-12 a 4 KB bundle setting at target 35", aab(tmp, manifest("35", feats=watch), {"base/" + LIB: elf()}, old), {"ANDROID-16KB-ZIP-ALIGNMENT": "high"})
+    fake = field(4, field(1, "http://example.com/x") + field(2, "debuggable") + field(3, "false"))
+    real = field(4, field(1, AA.AND) + field(2, "debuggable") + field(3, "true") + field(5, IDS["debuggable"]))
+    app = field(5, field(1, field(3, "application") + fake + real))
+    sdk = field(5, proto(("uses-sdk", {"targetSdkVersion": "36"}, [])))
+    node = AA.parse_proto_xml(field(1, field(3, "manifest") + sdk + app))
+    check("edge-13 another namespace cannot hide debuggable", node.kids[1].get("debuggable") == "true", node.kids[1].attrs)
+    body = macho(0x01000007, 7)
+    fat64 = struct.pack(">II", 0xCAFEBABF, 1) + struct.pack(">IIQQII", 0x01000007, 0, 40, len(body), 0, 0) + body
+    expect("edge-14 a 64-bit fat file", ipa(tmp, parts=framework("MyKit", exe=fat64)), {"APPLE-SIMULATOR-SLICE": "critical"})
+    check("edge-14 a signed app with no profile gets a note", any("no provisioning profile" in n for n in ipa(tmp).notes))
+    kit = framework("MyKit", exe=macho(names=[b"_OBJC_CLASS_$_CLLocationManager"]))
+    expect("edge-14 the older location key is enough", ipa(tmp, {"NSLocationAlwaysUsageDescription": "Show stores near you"}, parts=kit), {})
+
+
+def unread_parts(tmp):
+    """Damage inside a part that parses is reported as not read."""
+    good = macho(names=[DEFAULTS, b"_OBJC_CLASS_$_UIWebView"], ents={"get-task-allow": True})
+    far = struct.pack("<I", 0x7FFFFFFF)
+    for name, exe in (
+        ("a fat file with no slice", struct.pack(">II", 0xCAFEBABE, 0)), ("a symbol table past the end", good[:48] + far + good[52:]),
+        ("no symbol table", good[:32] + struct.pack("<I", 0x99) + good[36:]), ("a signature past the end", good[:88] + far + good[92:]),
+        ("damaged entitlements", good.replace(b"</dict>", b"</dixt>")),
+    ):
+        expect(f"part-1 {name}", ipa(tmp, exe=exe, privacy=None), {}, unread=True)
+    broken = b"<?xml version='1.0'?><plist><dict></plist>"
+    for at in ("Info.plist", "embedded.mobileprovision"):
+        expect(f"part-2 broken XML in {at}", ipa(tmp, parts={at: broken}), {}, unread=True)
+    lib = elf(0x1000)
+    expect("part-3 a library with no loaded segment", apk(tmp, libs={LIB: (lib[:64] + struct.pack("<I", 6) + lib[68:], True)}), {}, unread=True)
+
+
 def no_compliance(tmp):
     path = os.path.join(tmp, "b.ipa")
     info = {k: v for k, v in INFO.items() if k != "ITSAppUsesNonExemptEncryption"}
@@ -870,6 +980,7 @@ def damaged(tmp):
     check("bad-6 a clean file beside a broken one exits 1", run(good, path)[0] == 1)
     apk(tmp, manifest("30"))
     check("bad-7 a critical finding exits 2", run(good, path)[0] == 2)
+    check("bad-7 in any order", run(path, good)[0] == 2)
     code, out = run(good, "--json")
     check("bad-8 JSON carries the finding", code == 2 and '"GOOGLE-TARGET-API"' in out)
     whole = axml(manifest("30", perms=[PERM + "READ_SMS"]))
@@ -919,6 +1030,11 @@ def release_audit():
         write_sample(bad, {"testOnly": "true"})
         with zipfile.ZipFile(other, "w") as zf:
             zf.writestr("a.txt", "x")
+        sys.argv, old = ["release-audit.py", tmp, "--artifact=" + bad], sys.argv
+        with contextlib.redirect_stderr(io.StringIO()):
+            code = ra.main()
+        sys.argv = old
+        check("release audit stops on an option it does not know", code == 1, code)
         got, problems = ra.audit_built([bad, other])
         check("release audit reads the built file", [f["id"] for f in got] == ["ANDROID-TEST-ONLY-BUILD"], got)
         check("release audit names a file it could not read", len(problems) == 1 and "o.aab" in problems[0], problems)
@@ -941,7 +1057,7 @@ def release_audit():
 def main():
     release_audit()
     with tempfile.TemporaryDirectory() as tmp:
-        for part in (android, sixteen_kb, ios, ios_bundles, damaged):
+        for part in (android, sixteen_kb, ios, ios_bundles, edges, unread_parts, damaged):
             part(tmp)
     bad = results.count(False)
     print(f"test-artifact-audit: {results.count(True)} passed, {bad} failed")

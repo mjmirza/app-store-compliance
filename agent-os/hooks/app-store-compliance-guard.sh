@@ -11007,7 +11007,13 @@ print("\n".join(seen[:3]))' 2>/dev/null)" || { echo ""; echo "Built file. This c
       [ -n "$f" ] || continue
       out="$(python3 "$py" "$f" 2>/dev/null)"
       n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] critical=\([0-9][0-9]*\).*/\1/p')"
-      [ -n "$n" ] || { echo ""; echo "Built file. $f could not be read."; continue; }
+      [ -n "$n" ] || { echo ""; echo "Built file. $f could not be read."; [ "$mode" != block ] || CRIT=$((CRIT+1)); continue; }
+      # In block mode a file that was not read in full is no pass.
+      if [ "$mode" = block ] && [ "$n" -eq 0 ] && printf '%s\n' "$out" | grep '^Not read[.] ' >/dev/null; then
+        echo ""; echo "Built file. $f could not be read in full, so it blocks."; CRIT=$((CRIT+1))
+        printf '%s\n' "$out" | grep -E '^Not read[.] ' | head -n 3
+        continue
+      fi
       echo ""
       if [ "$mode" = block ] && [ "$n" -gt 0 ]; then
         echo "Built file. $f"

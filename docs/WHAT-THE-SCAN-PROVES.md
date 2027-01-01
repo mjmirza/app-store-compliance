@@ -28,7 +28,7 @@ Free flows do part of this work on your running app. They test account deletion,
 ### The listing and the built file in the same run
 
 - When a fastlane `metadata` folder sits beside the app, the guard audits it too and prints `Listing.` lines. They are advice. The verdict is about the code. `APP_STORE_GUARD_LISTING=0` turns them off. `scripts/release-audit.py` does block on a listing finding.
-- When a submit command names an `.ipa`, `.apk` or `.aab`, the guard reads that file and prints `Built file.` lines. They are advice as well, so a submit that passed before still passes. Set `APP_STORE_GUARD_ARTIFACT=block` to make a critical one block, or `0` to turn the check off. A scan by hand names a built file in the usual output folders and gives the command that reads it.
+- When a submit command names an `.ipa`, `.apk` or `.aab`, the guard reads that file and prints `Built file.` lines. They are advice as well, so a submit that passed before still passes. Set `APP_STORE_GUARD_ARTIFACT=block` to make a critical one block, and a file that could not be read in full, or `0` to turn the check off. A scan by hand names a built file in the usual output folders and gives the command that reads it.
 - `scripts/release-audit.py --artifact <file>` adds the built file to the release report, and a critical or high finding there blocks.
 
 The full manual walk is [the pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md). For the review notes themselves, use [the review notes template](../templates/REVIEW-NOTES-TEMPLATE.md).

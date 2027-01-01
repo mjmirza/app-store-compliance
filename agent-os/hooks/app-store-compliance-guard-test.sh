@@ -13829,6 +13829,13 @@ D="$(ex_unity)"; mkdir -p "$D/Library/Bee/Android/Prj/IL2CPP/Gradle/unityLibrary
 D="$(mktemp -d)"; mkdir -p "$D/Platforms/iOS" "$D/bin/Debug/net10.0-ios/App.app"; echo '<Project><PropertyGroup><TargetFrameworks>net10.0-ios</TargetFrameworks><UseMaui>true</UseMaui></PropertyGroup></Project>' > "$D/A.csproj"
 printf '<plist><dict/></plist>' > "$D/Platforms/iOS/Info.plist"; echo 'var x = NSUserDefaults.StandardUserDefaults;' > "$D/A.cs"; printf '<plist><dict/></plist>' > "$D/bin/Debug/net10.0-ios/App.app/PrivacyInfo.xcprivacy"
 ex_t "ex-17 a privacy manifest in a .NET debug build does not count" 2 "APPLE-PRIVACY-MANIFEST-MISSING"; rm -rf "$D"
+D="$(ex_unity)"; echo 'class A { string u = "https://staging.acme.com"; }' > "$D/Assets/A.cs"; ex_ios "$D/Exports/iOS" "$EX_LIVE"; ex_ios "$D/Exports/iOS2" "$EX_LIVE"
+ex_t "ex-20 the C# source of two Unity exports is read" 2 "App. $D with the projects it exported"; rm -rf "$D"
+ex_tauri '{"app":{"windows":[{"url":"http://tauri.localhost/"}]}}' 'fn a() {}'; ex_t "ex-20 a tauri.localhost page is no backend" 0 "" "APPLE-2.1-STAGING-BACKEND"
+mkdir -p "$D/app"; echo 'export default defineAppConfig({ expo: { name: "x" } })' > "$D/app/app.config.ts"; ex_t "ex-20 an Expo config with a helper of that name is an app" 1 "Apps. 3 app roots"; rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/Platforms/Android" "$D/bin/Debug/net10.0-android"; echo '<Project><PropertyGroup><TargetFrameworks>net10.0-android</TargetFrameworks><UseMaui>true</UseMaui></PropertyGroup></Project>' > "$D/A.csproj"
+echo '<manifest/>' > "$D/Platforms/Android/AndroidManifest.xml"; printf '<manifest xmlns:android="x"><application android:debuggable="true"/></manifest>' > "$D/bin/Debug/net10.0-android/AndroidManifest.xml"
+ex_t "ex-21 a .NET debug build left in bin is not the app you submit" 0 "" "ANDROID-DEBUGGABLE-RELEASE"; rm -rf "$D"
 # The listing beside the app. Advice, and never read as a finding in the code.
 D="$(mk_ios_clean)"; mkdir -p "$D/fastlane/metadata/en-US" "$D/fastlane/metadata/android/en-US"; echo 'Best App for Android' > "$D/fastlane/metadata/en-US/name.txt"; echo 'Free Notes' > "$D/fastlane/metadata/android/en-US/title.txt"
 ex_t "ls-1 the listing is audited and the verdict stays" 0 "listing. HIGH APPLE-2.3-CROSS-PLATFORM-REFERENCE" "[HIGH] APPLE-2.3-CROSS-PLATFORM-REFERENCE"
@@ -13847,6 +13854,7 @@ t = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(t)
 t.write_sample(pathlib.Path(sys.argv[1], "bad app.apk"), {"testOnly": "true"})
 t.write_sample(pathlib.Path(sys.argv[1], "good.apk"), {})
+t.ipa(sys.argv[1], {"DTSDKName": "iphoneos18.5"})
 with zipfile.ZipFile(pathlib.Path(sys.argv[1], "other.aab"), "w") as z:
     z.writestr("a.txt", "x")
 PY
@@ -13859,16 +13867,23 @@ ar_t "ar-1 a path after an equals sign is read" "fastlane supply --apk='bad app.
 ar_t "ar-2 a built file with no finding" "fastlane supply --apk good.apk" 0 "good.apk critical=0" "built. CRITICAL"
 ar_t "ar-3 a file that is no app is named and is no pass" "fastlane supply --aab other.aab" 0 "Not read."
 ar_t "ar-4 a built file that is not there adds nothing" "fastlane supply --apk none.apk" 0 "" "Built file."
+ar_t "ar-9 an .ipa is read" "fastlane pilot upload --ipa a.ipa" 0 "built. CRITICAL APPLE-SDK-TOO-OLD"
+ar_t "ar-9 a path before a semicolon is read" "fastlane supply --apk good.apk; echo x" 0 "good.apk critical=0"
+ar_t "ar-9 each file of a command is read" 'fastlane supply --apk good.apk && fastlane supply --apk "bad app.apk"' 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
 if [ -n "$ON_WIN" ]; then
   W="$(cygpath -w "$D")\\bad app.apk"
   ar_t "ar-8 a path with a drive letter is read" "fastlane supply --apk \"$W\"" 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
   ar_t "ar-8 a drive letter and forward slashes" "fastlane supply --apk='$(cygpath -m "$D")/bad app.apk'" 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
 fi
 export APP_STORE_GUARD_ARTIFACT=block; ar_t "ar-5 block mode stops on a critical build" 'fastlane supply --apk "bad app.apk"' 2 "[CRITICAL] ANDROID-TEST-ONLY-BUILD"
+ar_t "ar-5 block mode stops on a file that could not be read" "fastlane supply --aab other.aab" 2 "Not read."
 ar_t "ar-5 block mode lets a good build pass" "fastlane supply --apk good.apk" 0 "CLEAR."
 export APP_STORE_GUARD_ARTIFACT=0; ar_t "ar-6 the built file audit can be turned off" 'fastlane supply --apk "bad app.apk"' 0 "" "Built file."; unset APP_STORE_GUARD_ARTIFACT
 mkdir -p "$D/build/ios/ipa"; echo x > "$D/build/ios/ipa/App.ipa"; ex_t "ar-7 a scan by hand names a built file it did not read" 0 "build/ios/ipa/App.ipa was not read"
 rm -rf "$D"
+D="$(mk_ios_clean)"; mkdir -p "$D/fastlane/metadata/en-US"; echo 'Best App for Android' > "$D/fastlane/metadata/en-US/name.txt"
+ar_t "ls-5 a hook that passes reads the listing" "fastlane deliver" 0 "Listing. fastlane/metadata"
+echo 'let u = "https://staging.acme.com"' > "$D/Stage.swift"; ar_t "ls-5 a hook that already blocks does not" "fastlane deliver" 2 "APPLE-2.1-STAGING-BACKEND" "Listing."; rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
