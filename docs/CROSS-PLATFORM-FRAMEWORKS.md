@@ -38,12 +38,18 @@ file-tree detection.
 
 ## Submission commands the guard recognizes
 
-`fastlane deliver/pilot/supply/submit`, `eas submit`, `eas build`, `xcrun altool`,
-`xcrun notarytool`, `transporter`, `gradlew bundleRelease/assembleRelease`,
-`bundletool`, `xcodebuild archive`, `flutter build ipa/appbundle/apk`,
-`cap sync/build/run` (with or without `npx`), `ionic capacitor build/run`,
+`fastlane deliver/pilot/supply/submit`, a fastlane lane whose name or content says it uploads,
+`eas submit`, `eas build`, the same two through `eas-cli`, `npx testflight`,
+`expo prebuild/run:ios/run:android/submit`, `react-native run-ios/run-android`,
+`xcrun altool`, `xcrun notarytool`, `transporter`,
+`gradlew bundleRelease/assembleRelease`, Gradle publish and promote tasks,
+`bundletool`, `xcodebuild archive`, `flutter build ipa/ios/appbundle/apk`,
+`cap sync/build/run/copy/open` (with or without `npx`), `ionic capacitor build/run`,
 `cordova build` (with or without `--release`), `Unity ... -buildTarget iOS/Android`,
-`dotnet publish -f net8.0-ios/android`, `tauri ios/android build`.
+`dotnet publish -f net8.0-ios/android`, `tauri ios/android build`,
+uploads and submissions through `helm-asc` and `asc`, and `app-store-connect publish`.
+
+A version such as `eas-cli@latest` or `expo@latest` does not matter. A tool started by its path, or on Windows as a `.cmd`, `.bat`, `.exe` or `.ps1` file, counts as the same tool. A package script or make target is followed one level deep.
 
 ## Flutter checks
 

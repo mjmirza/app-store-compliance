@@ -4,6 +4,22 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ## Unreleased
 
+### Fixed
+
+- The guard did not see a submit that starts EAS through its package name, such as `npx eas-cli submit` or `npx eas-cli@latest build --auto-submit`, so the upload went ahead unchecked. This affected every system. It now also sees `npx testflight`, `npx expo@latest prebuild`, `npx @capacitor/cli sync`, and any submit tool or script runner started by its path, such as `/usr/local/bin/fastlane release` or `/usr/bin/make release`. Every fastlane lane in a command is read, not only the first. A command that only names such a submit, such as `rg "eas-cli submit" docs`, now also starts a scan, as it already did for `eas submit`.
+- On Windows the guard did not see a submit tool started as a `.cmd`, `.bat` or `.exe` file, such as `eas.cmd submit`, `fastlane.bat deliver` or `npm.cmd run <script>`, or one that PowerShell continues on the next line with a backtick.
+- On Windows the guard and the installer looked only for `python3`. Where Python is installed as `python` or `py`, every check that needs Python was skipped. They now use the first Python 3 that starts, and looking for one never installs one.
+- One source file saved as UTF-16 made the localhost and staging check read every file closely, which was slow on Windows. Now it adds only that file. Most other checks still cannot read a UTF-16 file, so save source files as UTF-8.
+- On a Mac the guard missed a localhost or staging address in a source file saved as UTF-16.
+- `.\gradlew.bat bundleRelease` counts as an Android only build, as `./gradlew bundleRelease` does, so Apple findings no longer stop it.
+- Quoted text in PowerShell's `Write-Host`, `Write-Output`, `Select-String` or `Get-Content`, such as `Write-Host "eas submit"`, no longer counts as a submit when that command is alone on its line.
+- On Windows, `cd` with a full path, such as `cd C:\path\to\app; eas submit`, scans only that app when it is inside the project. Before, the whole project was scanned.
+
+### Changed
+
+- The report says when Python 3 was not found, because some checks then do not run or read less of the code. Before, most of them were skipped without a word.
+- `release-audit.py` said its first step takes about two minutes. From a checkout it can take 30 minutes or more, and it now says so.
+
 ## 2.6.2 (2026-12-26)
 
 A patch release. The guard gives the same answers on Windows as on macOS and Linux and scans large projects there much faster, every rejection pattern shows when it was added and last changed, and the South Korea entries name Google's billing choice program.

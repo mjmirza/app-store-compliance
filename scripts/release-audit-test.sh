@@ -40,7 +40,7 @@ OUT="$(python3 scripts/release-audit.py "$FX/no-such-app" 2>&1)"; RC=$?
 
 # The audit runs the playbook's own tests first, which is slow. The reader is told how long before the wait.
 FIRST="$(python3 scripts/release-audit.py "$FX/no-such-app" 2>&1; sed -n '/Starting Release Readiness/,/Scanning your app/p' scripts/release-audit.py)"
-grep -q "about two minutes" <<<"$FIRST" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
+grep -q "30 minutes or more" <<<"$FIRST" && ok "the slow self-check step says how long it takes" || bad "the slow self-check step says how long it takes"
 
 # A finding whose title contains "(mandatory " is a finding. Only deadline lines, which carry a date there, are skipped.
 python3 - <<'PYT' && ok "only deadline lines are dropped from the finding list" || bad "only deadline lines are dropped from the finding list"

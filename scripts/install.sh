@@ -22,6 +22,17 @@ case "${ASC_UNAME:-$(uname -s 2>/dev/null)}" in
   *) MATCHER="Bash" ;;
 esac
 export ASC_MATCHER="$MATCHER"
+# On Windows, Python is often installed as python or py with no python3, and a Microsoft Store placeholder named python3
+# runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
+case "${OSTYPE:-}" in msys*|cygwin*)
+  export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
+  if ! python3 -c pass </dev/null >/dev/null 2>&1; then
+    while IFS= read -r p; do
+      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+    done < <(type -aP python3 python py)
+    [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
+  fi ;;
+esac
 
 # shellcheck disable=SC2088
 if [ "$CONF" = "${HOME:-}/.claude" ]; then SHOWN='~/.claude'; else SHOWN="$CONF"; fi
@@ -367,7 +378,7 @@ verify() {
     fi
     rm -rf "$fx"
   fi
-  have python3 -c pass || warn "python3 not found. The guard still runs, the deadline list and the privacy manifest validator are skipped."
+  have python3 -c pass || warn "python3 not found. The guard still runs, but some checks do not run or read less of the code, and the deadline list is skipped."
   say ""
   if [ "$PROBLEMS" -eq 0 ]; then
     say "Install verified."
