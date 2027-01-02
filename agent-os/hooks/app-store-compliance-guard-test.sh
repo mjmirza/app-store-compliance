@@ -13967,6 +13967,11 @@ rs_t "rg-15 the code after it is read" 2 "lib.rs:6" "#[cfg(debug_assertions)]\n#
 rs_t "rg-15 an attribute and its item on one line end there" 2 "lib.rs:2" "#[cfg(desktop)] #[allow(dead_code)] const A: &str = \"x\";\nconst U: &str = $RS_S;\n"
 rs_t "rg-15 an attribute that never closes hides nothing" 2 "lib.rs:3" "#[cfg(desktop)]\n#[allow(dead_code\nconst U: &str = $RS_S;\n"
 rs_t "rg-15 a debug variable over two lines" 0 "" "fn u() {\n  #[cfg(debug_assertions)]\n  let m: HashMap<String,\n    String> = mk($RS_S);\n}\n"
+rs_t "rg-14 a bracket in a character" 2 "lib.rs:3" "fn u() {\n  if c == '(' || c == ')' && cfg!(debug_assertions) {\n    $RS_S\n  }\n}\n"
+rs_t "rg-14 a single bar is no or" 0 "" "fn u() {\n  if f & A | B != 0 && cfg!(debug_assertions) {\n    $RS_S\n  }\n}\n"
+T0=$SECONDS; rs_t "rg-17 a hostile attribute hides nothing" 2 "lib.rs:4" "#[cfg(debug_assertions)]\n#[$(python3 -c 'print("[]" * 300000)')]\nfn a() {}\nconst U: &str = $RS_S;\n"
+rs_t "rg-17 nor do hostile conditions" 2 "lib.rs:301" "$(python3 -c 'print(("if " + "(" * 2000 + ")" * 1900 + chr(92) + "n") * 300)')const U: &str = $RS_S;\n"
+[ $((SECONDS - T0)) -lt 60 ] && ok "rg-17 and neither holds up the scan" || bad "rg-17 and neither holds up the scan ($((SECONDS - T0))s)"
 # 2.7.1. Files that never ship.
 D="$(mk_ios_clean)"; printf 'services:\n  a:\n    environment:\n      URL: "https://staging.acme.com"\n' > "$D/docker-compose.yml"; cp "$D/docker-compose.yml" "$D/compose.dev.yaml"
 ex_t "rg-7 a compose file is not in the app" 0 "" "APPLE-2.1-STAGING-BACKEND"; mv "$D/compose.dev.yaml" "$D/composer.yaml"; ex_t "rg-7 another file still counts" 2 "file. composer.yaml:4"; rm -rf "$D"
@@ -13997,7 +14002,13 @@ echo 'export const api = "https://staging.acme.com";' > "$D/projects/site/src/ap
 ex_t "rg-16 a site of an Angular workspace is not the phone app" 0 "Website. projects/site"
 echo "export default { appId: 'a.b', webDir: 'www' }" > "$D/capacitor.config.ts"; ex_t "rg-16 when webDir names no project every one is read" 2 "projects/site/src/app/api.ts:1"
 echo "export default { appId: 'a.b', webDir: 'dist/mobile/browser' }" > "$D/capacitor.config.ts"; mv "$D/projects/site/src/app/api.ts" "$D/projects/mobile/src/app/api.ts"
-ex_t "rg-16 the project in webDir is the phone app" 2 "projects/mobile/src/app/api.ts:1"; rm -rf "$D"
+ex_t "rg-16 the project in webDir is the phone app" 2 "projects/mobile/src/app/api.ts:1";
+echo '{ "projects": { "site": { "root": "projects/site" }, "phone": { "root": "projects/mobile" } } }' > "$D/angular.json"; echo "export default { appId: 'a.b', webDir: 'dist/phone' }" > "$D/capacitor.config.ts"
+ex_t "rg-16 a project goes by its name, not its folder" 2 "projects/mobile/src/app/api.ts:1"
+mv "$D/projects/mobile/src/app/api.ts" "$D/projects/site/src/app/api.ts"; ex_t "rg-16 and the other one stays apart" 0 "Website. projects/site"
+mkdir -p "$D/src"; mv "$D/projects/mobile/src/app" "$D/src/app"; echo '{ "projects": { "shop": { "root": "", "architect": { "build": { "options": { "outputPath": { "base": "www" } } } } }, "site": { "root": "projects/site" } } }' > "$D/angular.json"
+echo "export default { appId: 'a.b', webDir: 'www/browser' }" > "$D/capacitor.config.ts"; ex_t "rg-16 a site beside an app in the workspace root stays apart" 0 "Website. projects/site"
+mv "$D/projects/site/src/app/api.ts" "$D/src/app/api.ts"; ex_t "rg-16 the app in the workspace root is read" 2 "file. src/app/api.ts:1"; rm -rf "$D"
 # 2.7.1. Nothing in the scanned project runs as code, and block mode never passes a file it did not read.
 D="$(mk_ios_bad)"; python3 - "$D" "$(dirname "$GUARD")/../../scripts" <<'PY'
 import importlib.util, pathlib, sys
@@ -14040,6 +14051,12 @@ while IFS='~' read -r want text cmd; do iso_t "blk-3 $cmd" "${cmd//\"/\\\"}" "$w
 2~$NO~fastlane supply --apk=out/\$NAME
 2~$NO~fastlane supply --apk out/*
 2~$NO~fastlane supply --apk gone
+2~$NO~fastlane supply -b out/\$NAME
+2~$NO~fastlane pilot upload -i "\$IPA"
+2~$NO~SUPPLY_APK=\$APK fastlane supply
+2~$NO~xcrun iTMSTransporter -m upload -assetFile out/\$NAME
+0~critical=0~rm -f "\$UPLOAD_LOG" fastlane/old.apk; fastlane supply --apk g0.apk
+0~critical=0~[ -f "\$UPLOAD_KEY" ] && fastlane supply -b g0.apk
 2~$NO~fastlane run upload_to_play_store apk:out/\$N
 2~$NO~xcrun altool --upload-app -t ios --file ./out/\$NAME
 0~CLEAR.~fastlane supply --skip_upload_apk true

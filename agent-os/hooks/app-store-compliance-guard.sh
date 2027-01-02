@@ -2688,40 +2688,45 @@ release_string_has() {
           }
           function pad(n,  x) { if (n < 1) return ""; x = sprintf("%" n "s", ""); gsub(/ /, "_", x); return x }
           function strs(s) {  # strings out, same length
-            gsub(/\047"\047/, "___", s)
+            gsub(/\047[^\047\\]\047/, "___", s)
             while (match(s, /"([^"\\]|\\.)*"/)) s = substr(s, 1, RSTART - 1) pad(RLENGTH) substr(s, RSTART + RLENGTH)
             return s
           }
-          function masked(s) {  # strings and everything in round brackets out, same length, so only an outer "or" is left
-            if (length(s) > 4096) return s
+          function masked(s) {  # strings and round brackets out, same length, and @@ for an outer "or". A long line stays as it is, to keep this fast
+            if (length(s) > 1024) return s
             s = strs(s); gsub(/cfg!\(debug_assertions\)/, "cfg!<debug_assertions>", s)
             while (match(s, /\([^()]*\)/)) s = substr(s, 1, RSTART - 1) " " pad(RLENGTH - 2) " " substr(s, RSTART + RLENGTH)
-            return s
+            gsub(/[|][|]/, "@@", s); return s
           }
-          function past(s,  m) {  # what follows the attributes in front of an item. open counts brackets left open by earlier lines
-            m = length(s) > 4096 ? s : strs(s)
+          function past(s,  m, a, n, i, at) {  # what follows the attributes in front of an item. open counts brackets left open by earlier lines
+            m = length(s) > 1024 ? s : strs(s)
             while (1) {
               if (!open) { if (!match(m, /^[ \t]*#!?[[]/)) return s; open = 1; s = substr(s, RLENGTH + 1); m = substr(m, RLENGTH + 1) }
-              while (open && match(m, /[][]/)) { open += (substr(m, RSTART, 1) == "[") ? 1 : -1; s = substr(s, RSTART + 1); m = substr(m, RSTART + 1) }
+              n = split(m, a, "]"); at = 0
+              for (i = 1; i <= n && open; i++) { at += length(a[i]) + 1; open += gsub(/[[]/, "", a[i]); if (i < n) open-- }
               if (open) return ""
+              if (++many > 64) return s
+              s = substr(s, at + 1); m = substr(m, at + 1)
             }
           }
           { sub(/\r$/, ""); raw[NR] = $0 }
           !skip {
             gsub(/bind\([ \t]*[(]?[ \t]*"((tcp|udp|wss?|https?):\/\/)?(localhost|[0-9.]+|[[][0-9A-Fa-f:]*[]])?(:[^"\/]*)?(\/[^"]*)?"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, "");
-            if (/cfg!\(debug_assertions\)/) {
+            if (length($0) > 1024) gsub(/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "")
+            else if (/cfg!\(debug_assertions\)/) {
               t = masked($0)
-              while (match(t, /(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][^{}]*[}]/)) {
+              while (match(t, /(^|[^A-Za-z0-9_])if[ \t]+([^@{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][^{}]*[}]/)) {
                 $0 = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH); t = substr(t, 1, RSTART - 1) substr(t, RSTART + RLENGTH)
               }
             }
-            if (/^[ \t]*#\[cfg\((test|debug_assertions|desktop|not\(mobile\))\)\]/) { skip = NR; d = seen = p = open = 0; cond = ""; item = -1; sub(/^[ \t]*#\[cfg\([a-z_()]+\)\]/, "") }
+            if (/^[ \t]*#\[cfg\((test|debug_assertions|desktop|not\(mobile\))\)\]/) { skip = NR; d = seen = p = open = many = 0; cond = ""; item = -1; sub(/^[ \t]*#\[cfg\([a-z_()]+\)\]/, "") }
             else {
               # A condition can run over several lines. It is judged once its block opens.
               if (cond != "" || /(^|[^A-Za-z0-9_])if([^A-Za-z0-9_]|$)/) {
-                cond = cond " " $0; t = masked(cond)
-                if (t ~ /(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][ \t]*$/) { skip = NR; d = seen = item = 1; p = 0; cond = out[NR] = ""; next }
-                if (length(cond) > 4096 || t !~ /(^|[^A-Za-z0-9_])if([ \t][^{;]*)?$/) cond = ""
+                cond = masked(cond " " $0)
+                if (cond ~ /(^|[^A-Za-z0-9_])if[ \t]+([^@|{]*&&[ \t]*)?cfg![<(]debug_assertions[>)][ \t]*[{][ \t]*$/ ||
+                    (length(cond) <= 1024 && cond ~ /(^|[^A-Za-z0-9_])if[ \t]+([^@{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][ \t]*$/)) { skip = NR; d = seen = item = 1; p = rows = 0; cond = out[NR] = ""; next }
+                if (++rows > 20 || length(cond) > 1024 || cond !~ /(^|[^A-Za-z0-9_])if([ \t][^{;]*)?$/) { cond = ""; rows = 0 }
               }
               out[NR] = $0; next
             }
@@ -10569,22 +10574,26 @@ web_part_of_app() {  # $1 a folder below $DIR. 0 when it has no package.json and
   done
   [ "$d" != "${1%/}" ] && dir_has_app_marker "$d" || return 1
   [ -f "$d/angular.json" ] || return 0
-  # An Angular workspace lists its projects, and webDir names the one that goes into the app. Unsure means it is part of the app.
-  local roots web own="" e="${1%/}" r
-  roots="$(tr -d '[:space:]' < "$d/angular.json" 2>/dev/null | grep -oE '"root":"[^"]+"' | cut -d'"' -f4)"
-  web="/$(cat "$d"/capacitor.config.* 2>/dev/null | tr -d '[:space:]' | grep -oE "webDir[\"']?:[\"'][^\"']+" | sed "s/.*[\"']//;q")/"
-  while [ "$e" != "$d" ]; do
-    while IFS= read -r r; do [ "${r%/}" != "${e#"$d"/}" ] || own="${e##*/}"; done <<<"$roots"
-    [ -z "$own" ] || break
-    e="${e%/*}"
-  done
-  [ -n "$own" ] || return 0
-  case "$web" in */"$own"/*) return 0 ;; esac
-  while IFS= read -r r; do
-    r="${r%/}"; [ -n "$r" ] || continue
-    case "$web" in */"${r##*/}"/*) return 1 ;; esac
-  done <<<"$roots"
-  return 0
+  # An Angular workspace builds several projects, and webDir is the output of the one in the app. Unsure means it is part of the app.
+  ! python3 -I -c '
+import json, os, sys
+top, here, web = sys.argv[1:]
+def parts(p):
+    return [x for x in p.replace(chr(92), "/").split("/") if x not in ("", ".")]
+with open(os.path.join(top, "angular.json"), encoding="utf-8-sig") as f:
+    projects = json.load(f)["projects"]
+here, web, own, app = parts(here), parts(web), (-1, None), set()
+for name, v in projects.items():
+    root = parts(v.get("root") or "")
+    if here[:len(root)] == root:
+        own = max(own, (len(root), name))
+    build = (v.get("architect") or v.get("targets") or {}).get("build") or {}
+    out = (build.get("options") or {}).get("outputPath") or "dist/" + name
+    out = parts(out["base"] if isinstance(out, dict) else out)
+    if out and web[:len(out)] == out:
+        app.add(name)
+sys.exit(0 if len(app) == 1 and own[1] and own[1] not in app else 1)' "$d" "${1#"$d"/}" \
+    "$(cat "$d"/capacitor.config.* 2>/dev/null | tr -d '\n\r' | grep -oE "webDir[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']+" | sed "s/.*[\"']//;q")" 2>/dev/null
 }
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
@@ -11148,7 +11157,9 @@ import os, re, shlex
 cmd, root, seen, lost = os.environ["ASCG_C"], os.environ["ASCG_D"], [], []
 named = re.compile(r"[.](ipa|apk|aab)(?![A-Za-z0-9_])", re.I)
 uploads = re.compile(r"fastlane|supply|pilot|deliver|upload|submit|publish|altool|transporter", re.I)
-takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|f|upload-package)(_paths?)?[:=]?\Z", re.I)
+takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|upload-package|assetfile)(_paths?)?[:=]?\Z|(SUPPLY|PILOT|DELIVER)_(IPA|APK|AAB)(_PATHS)?\Z", re.I)
+short = {"altool": ("-f",), "fastlane": ("-b", "-i"), "supply": ("-b",), "pilot": ("-i",), "deliver": ("-i",)}
+quiet = {"rm", "cp", "mv", "ls", "cd", "cat", "echo", "printf", "mkdir", "touch", "chmod", "test", "[", "[["}
 only = re.compile(r"(--?)?(ipa|apk|aab)(_paths?)?[:=]?\Z", re.I)  # takes a built file and nothing else
 raw = [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]
 def look(w):  # a path, or one after = or : or @, or a list with commas
@@ -11177,12 +11188,14 @@ def walk(text, deep):
         else:
             parts[-1].append(w)
     for part in parts:
-        sends = uploads.search(" ".join(part))
+        first = next((os.path.basename(w) for w in part if not re.match(r"\w+=", w)), "")
+        sends = uploads.search(" ".join(part)) and first not in quiet
+        flags = {f for w in part for f in short.get(os.path.basename(w), ())}
         for n, w in enumerate(part):
             before = part[n - 1] if n else ""
             key, _, value = re.sub("[:=]", "=", w, count=1).partition("=")
             for k, v in ((before if before[:1] == "-" or before[-1:] in (":", "=") else "", w), (key, value)):
-                if sends and v and v[0] != "-" and "://" not in v and takes.match(k) and (re.search("[$`*?]", v) or only.match(k) and not named.search(v)):
+                if sends and v and v[0] != "-" and "://" not in v and (takes.match(k) or k in flags) and (re.search("[$`*?]", v) or only.match(k) and not named.search(v)):
                     lost.append(v)  # a variable, a wildcard, or a name without the extension of a built file
             if not named.search(w) or look(w) or w in plain:
                 continue
