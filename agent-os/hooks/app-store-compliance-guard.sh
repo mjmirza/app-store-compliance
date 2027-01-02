@@ -70,9 +70,9 @@ cursor_reply() {  # $1 exit code about to be returned. Prints the permission or 
 # runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
 case "${OSTYPE:-}" in msys*|cygwin*)
   export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
-  if ! python3 -c pass </dev/null >/dev/null 2>&1; then
+  if ! python3 -I -c pass </dev/null >/dev/null 2>&1; then
     while IFS= read -r p; do
-      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+      "$p" -I -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
     done < <(type -aP python3 python py)
     [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
   fi ;;
@@ -86,8 +86,8 @@ payload_command() {
   if tool_ok jq -n true; then
     out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
   fi
-  if tool_ok python3 -c pass; then
-    out="$(printf '%s' "$STDIN_JSON" | python3 -c '
+  if tool_ok python3 -I -c pass; then
+    out="$(printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
@@ -161,8 +161,8 @@ payload_cwd() {
     printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null | LC_ALL=C tr -d '\r'   # jq on Windows ends lines with CRLF
     return 0
   fi
-  if tool_ok python3 -c pass; then
-    printf '%s' "$STDIN_JSON" | python3 -c '
+  if tool_ok python3 -I -c pass; then
+    printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
@@ -197,8 +197,8 @@ antigravity_read() {
           + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
         else "-" end else "-" end' 2>/dev/null | LC_ALL=C tr -d '\r')" || out=""
   fi
-  if [ -z "$out" ] && tool_ok python3 -c pass; then
-    out="$(printf '%s' "$STDIN_JSON" | python3 -c '
+  if [ -z "$out" ] && tool_ok python3 -I -c pass; then
+    out="$(printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
     d = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
@@ -670,7 +670,7 @@ permission_at() {
       [ -n "$(tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -Ev "tools:node[[:space:]]*=[[:space:]]*[\"']remove[\"']" ; tr '\n\r\t' '   ' < "$f" | tr '<' '\n' | grep -E -e "$re" | grep -E 'tools:selector')" ] || continue ;;
     esac
     n="$(grep -En -m1 -e "$re" "$f" 2>/dev/null | cut -d: -f1)"
-    printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+    printf '%s%s' "$(rel_of "$f")" "${n:+:$n}"
     return 0
   done <<< "$hits"
 }
@@ -766,7 +766,7 @@ web_cookie_at() {  # prints the first file:line that matches $1, lockfiles and t
         case "$n" in *[!0-9]*) n="" ;; esac ;;
     esac
     [ -n "$n" ] || n="$(grep -En -m1 -e "$1" "$f" 2>/dev/null | cut -d: -f1)"
-    printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+    printf '%s%s' "$(rel_of "$f")" "${n:+:$n}"
     break
   done
 }
@@ -788,7 +788,7 @@ apple_imagecreator_hit() {
   command -v python3 >/dev/null 2>&1 || return 1
   local out
   # The list goes in on stdin, so one process sees every file and a declaration in any of them counts.
-  out="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | python3 -c "$(cat <<'ICPY'
+  out="$(grep -E "$APPLE_SRC_RE" "$FILELIST" | python3 -I -c "$(cat <<'ICPY'
 import re
 import sys
 
@@ -2588,6 +2588,25 @@ release_candidates() {
 UTF16_AWK='NR == 1 { a = $0; n = gsub(/\001/, "", a); u = ($0 ~ /^(\377\376|\376\377)/ || (length($0) > 16 && n * 5 > length($0) * 2)) }
 u { gsub(/\001/, ""); if (NR == 1) sub(/^(\377\376|\376\377)/, "") }
 '
+rel_of() {  # $1 a file of the scan. Prints its path below the project, also when $1 is the UTF-8 copy of a UTF-16 file
+  local r="${1#"${DIR%/}"/}"
+  [ -z "${U8_DIR:-}" ] || r="${r#"$U8_DIR"/}"
+  printf '%s' "$r"
+}
+unity_editor_only() {  # $1 a C# file. 0 when Unity leaves it out of the player. The nearest asmdef decides, and without one an Editor folder does
+  local d a
+  d="${DIR%/}/$(rel_of "$1")"; d="${d%/*}"
+  while :; do
+    for a in "$d"/*.asmdef; do
+      [ -f "$a" ] || continue
+      tr -d '[:space:]' < "$a" 2>/dev/null | grep -E '"includePlatforms":\["Editor"\]' >/dev/null; return
+    done
+    for a in "$d"/*.asmref; do [ ! -f "$a" ] || return 1; done  # part of an assembly elsewhere, so it is read
+    case "$d" in */Assets|"${DIR%/}"|"") break ;; */*) d="${d%/*}" ;; *) break ;; esac
+  done
+  case "$1" in */Assets/Editor/*|*/Assets/*/Editor/*) return 0 ;; esac
+  return 1
+}
 release_string_has() {
   RELEASE_HIT=""
   [ -s "$FILELIST" ] || return 1
@@ -2597,7 +2616,8 @@ release_string_has() {
   { release_candidates "$1" "$js" > "$files"; } 2>/dev/null || files="${SHIPLIST:-$FILELIST}"
   while IFS= read -r f; do
     # A Tauri build script, permission list and desktop or dev settings are not in the phone app.
-    case "$f" in */src-tauri/build.rs|*/src-tauri/capabilities/*|*/tauri.dev.conf.json*|*/tauri.windows.conf.json*|*/tauri.linux.conf.json*|*/Tauri.dev.toml|*/Tauri.windows.toml|*/Tauri.linux.toml) continue ;; esac
+    case "$f" in */src-tauri/build.rs|*/src-tauri/capabilities/*|*/tauri.dev.conf.json*|*/tauri.windows.conf.json*|*/tauri.linux.conf.json*|*/Tauri.dev.toml|*/Tauri.windows.toml|*/Tauri.linux.toml) continue ;;
+      */Editor/*.cs) [ "${IS_UNITY:-0}" -eq 1 ] && unity_editor_only "$f" && continue ;; esac
     # A JS or TS file Babel read is decided by its strings alone. One it could not parse takes the path below.
     if [ "$js" -eq 1 ] && [[ "$f" =~ $JS_STR_EXT_RE ]]; then
       if [[ "${f#"${DIR%/}"/}" =~ $JS_NOSHIP_RE ]] || js_root_cfg "$f" "$JS_TOOLCFG_RE" || js_dev_only "$f"; then r=3; else r=2; fi
@@ -2606,7 +2626,7 @@ release_string_has() {
       # A file with no row was never read by Babel, so it takes the double-quoted grep below.
       if [ "$r" = "-" ]; then continue; fi
       if [ -z "$r" ]; then r="?"; fi
-      if [ "$r" != "?" ]; then RELEASE_HIT="${f#"${DIR%/}"/}:$r"; return 0; fi
+      if [ "$r" != "?" ]; then RELEASE_HIT="$(rel_of "$f"):$r"; return 0; fi
     fi
     # Source comments go first (issue #2413). STRIP_AWK keeps one line per line and, with gate=1, only blanks
     # a line that itself looks like a comment, so a /* in a string or regex never hides later lines (#2421).
@@ -2662,21 +2682,66 @@ release_string_has() {
         m="$(printf '%s\n' "$src" | LC_ALL=C awk '
           # Every line stays a line. A block whose end is not found is put back, so a brace this cannot count hides nothing.
           function braces(s,  o, c) {
-            gsub(/"([^"\\]|\\.)*"/, "", s); gsub(/\047[{}]\047/, "", s)
+            gsub(/"([^"\\]|\\.)*"/, "", s); gsub(/\047[][(){}]\047/, "", s)
+            p += gsub(/[(]/, "", s) + gsub(/[[]/, "", s) - gsub(/[)]/, "", s) - gsub(/[]]/, "", s)
             o = gsub(/[{]/, "", s); c = gsub(/[}]/, "", s); seen += o; return o - c
           }
-          { raw[NR] = $0 }
+          function pad(n,  x) { if (n < 1) return ""; x = sprintf("%" n "s", ""); gsub(/ /, "_", x); return x }
+          function strs(s) {  # strings out, same length
+            gsub(/\047[^\047\\]\047/, "___", s)
+            while (match(s, /"([^"\\]|\\.)*"/)) s = substr(s, 1, RSTART - 1) pad(RLENGTH) substr(s, RSTART + RLENGTH)
+            return s
+          }
+          function masked(s) {  # strings and round brackets out, same length, and @@ for an outer "or". A long line stays as it is, to keep this fast
+            if (length(s) > 1024) return s
+            s = strs(s); gsub(/cfg!\(debug_assertions\)/, "cfg!<debug_assertions>", s)
+            while (match(s, /\([^()]*\)/)) s = substr(s, 1, RSTART - 1) " " pad(RLENGTH - 2) " " substr(s, RSTART + RLENGTH)
+            gsub(/[|][|]/, "@@", s); return s
+          }
+          function past(s,  m, a, n, i, at) {  # what follows the attributes in front of an item. open counts brackets left open by earlier lines
+            m = length(s) > 1024 ? s : strs(s)
+            while (1) {
+              if (!open) { if (!match(m, /^[ \t]*#!?[[]/)) return s; open = 1; s = substr(s, RLENGTH + 1); m = substr(m, RLENGTH + 1) }
+              n = split(m, a, "]"); at = 0
+              for (i = 1; i <= n && open; i++) { at += length(a[i]) + 1; open += gsub(/[[]/, "", a[i]); if (i < n) open-- }
+              if (open) return ""
+              if (++many > 64) return s
+              s = substr(s, at + 1); m = substr(m, at + 1)
+            }
+          }
+          { sub(/\r$/, ""); raw[NR] = $0 }
           !skip {
-            gsub(/bind\([ \t]*[(]?[ \t]*"[^"]*"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, ""); gsub(/[^!]cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "")
-            if (/^[ \t]*#\[cfg\((test|debug_assertions)\)\]/) { skip = NR; d = seen = 0; sub(/^[ \t]*#\[cfg\([a-z_]+\)\]/, "") }
-            else if (/[^!]cfg!\(debug_assertions\)[ \t]*[{][ \t]*$/) { skip = NR; d = seen = 1; out[NR] = ""; next }
-            else { out[NR] = $0; next }
+            gsub(/bind\([ \t]*[(]?[ \t]*"((tcp|udp|wss?|https?):\/\/)?(localhost|[0-9.]+|[[][0-9A-Fa-f:]*[]])?(:[^"\/]*)?(\/[^"]*)?"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, "");
+            # A longer line is left whole, since this search takes the square of its length. A finding in it stays.
+            if (length($0) > 1024) { if (length($0) <= 4096 && index($0, "cfg!(debug_assertions)")) gsub(/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "") }
+            else if (/cfg!\(debug_assertions\)/) {
+              t = masked($0)
+              while (match(t, /(^|[^A-Za-z0-9_])if[ \t]+([^@{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][^{}]*[}]/)) {
+                $0 = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH); t = substr(t, 1, RSTART - 1) substr(t, RSTART + RLENGTH)
+              }
+            }
+            if (/^[ \t]*#\[cfg\((test|debug_assertions|desktop|not\(mobile\))\)\]/) { skip = NR; d = seen = p = open = many = 0; cond = ""; item = -1; sub(/^[ \t]*#\[cfg\([a-z_()]+\)\]/, "") }
+            else {
+              # A condition can run over several lines. It is judged once its block opens.
+              if (cond != "" || /(^|[^A-Za-z0-9_])if([^A-Za-z0-9_]|$)/) {
+                cond = masked(cond " " $0)
+                if (cond ~ /(^|[^A-Za-z0-9_])if[ \t]+([^@|{]*&&[ \t]*)?cfg![<(]debug_assertions[>)][ \t]*[{][ \t]*$/ ||
+                    (length(cond) <= 1024 && cond ~ /(^|[^A-Za-z0-9_])if[ \t]+([^@{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][ \t]*$/)) { skip = NR; d = seen = item = 1; p = rows = 0; cond = out[NR] = ""; next }
+                if (++rows > 20 || length(cond) > 1024 || cond !~ /(^|[^A-Za-z0-9_])if([ \t][^{;]*)?$/) { cond = ""; rows = 0 }
+              }
+              out[NR] = $0; next
+            }
           }
           {
             out[NR] = ""
-            if (/^[ \t]*(#\[.*)?$/) next
+            if (item < 0) $0 = past($0)
+            if (/^[ \t]*$/) next
+            # A function, type or block ends at its own brace or semicolon, never at a comma.
+            if (item < 0) item = /^[ \t]*(pub([ \t]*\([^)]*\))?[ \t]+)?((const|async|unsafe|default)[ \t]+)*(extern[ \t]+("[^"]*"[ \t]+)?)?(fn|impl|struct|enum|trait|mod|type|union|static|const|use|let)([^A-Za-z0-9_:]|$)/
             if (/^[ \t]*[}]/ && d == 1) { d = 0; if (/[}][ \t]*else/) out[NR] = $0 } else d += braces($0)
-            if (d <= 0 && (seen || /;[ \t]*$/)) skip = 0
+            # A field, a match arm or an argument ends at a comma outside every bracket, or at the bracket that closes its list.
+            if (d < 0 || p < 0) { out[NR] = $0; skip = 0 }
+            else if (d == 0 && (seen || /;[ \t]*$/ || (p == 0 && !item && /,[ \t]*$/))) skip = 0
           }
           END { for (i = 1; i <= NR; i++) print (skip && i >= skip) ? raw[i] : out[i] }' 2>/dev/null | LC_ALL=C grep -aEn "\"[^\"]*($1)[^\"]*\"" 2>/dev/null)" ;;
       *.js|*.jsx|*.ts|*.tsx)
@@ -2704,7 +2769,7 @@ release_string_has() {
     # NOTE. no `grep -q` or `-m 1`. Either one stops reading early, the awk producer gets SIGPIPE,
     # and pipefail reports a miss though grep matched (timing-dependent, seen on the CI runner).
     # Plain grep drains its input. Only the captured output is read, never the exit status.
-    if [ -n "$m" ]; then RELEASE_HIT="${f#"${DIR%/}"/}:${m%%:*}"; return 0; fi
+    if [ -n "$m" ]; then RELEASE_HIT="$(rel_of "$f"):${m%%:*}"; return 0; fi
   done < "$files"
   return 1
 }
@@ -2727,7 +2792,7 @@ hit_file() {
   fi
   [ -n "$f" ] || return 0
   n="$(grep -En -m1 -e "$2" "$f" 2>/dev/null | cut -d: -f1)"
-  printf '%s%s' "${f#"${DIR%/}"/}" "${n:+:$n}"
+  printf '%s%s' "$(rel_of "$f")" "${n:+:$n}"
 }
 
 # Findings are held and printed by flush_findings, critical first (issue #842).
@@ -2798,7 +2863,8 @@ waive_walk() {  # $1 id, $2 title, $3 location, $4 kind, $5 regex. 0 when a waiv
   base="$(mktemp "${ASCG_DIR:-${TMPDIR:-/tmp}}/ascg-waive.XXXXXX")" || w='?'
   while waiver_for "$1" "$w"; do
     f="$w"; n=""; [[ "$w" =~ ^(.*):([0-9]+)$ ]] && { f="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"; }
-    f="${DIR%/}/$f"; t="${WAIVE_HIT#*|}"; nr="${t%%|*}"
+    if [ -n "$U8_DIR" ] && [ -f "$U8_DIR/$f" ]; then f="$U8_DIR/$f"; else f="${DIR%/}/$f"; fi
+    t="${WAIVE_HIT#*|}"; nr="${t%%|*}"
     n="$({ printf '%s\n' "$n"; LC_ALL=C grep -anE -e "$5" "$f" | cut -d: -f1; } | sort -nu | awk 'NF { if (++n <= 20) printf "%s%s", (n > 1 ? ", " : ""), $0 } END { if (n > 20) printf " and %d more", n - 20 }')"
     t="  [WAIVED]   $1  $2"$'\n'"      file. $w"$'\n'"      lines. $n"$'\n'"      waived until ${WAIVE_HIT%%|*}. ${t#*|}"
     case "$POOL_PASS$WAIVED_TEXT" in 1*"$t"*) ;; *) new+=("$t") ;; esac   # the pooled pass lists nothing twice
@@ -2818,6 +2884,7 @@ finding() {  # severity id title fix [src|ship|nolock|manifest|apple regex | at 
   local t w=""
   case "$FOUND_IDS" in *"|$1:$2|"*) [ "$POOL_PASS" -eq 1 ] && return 0 ;; esac
   case "${5:-}" in at) w="${6:-}" ;; ?*) w="$(hit_file "$5" "${6:-}")" ;; esac
+  [ -z "$U8_DIR" ] || w="${w#"$U8_DIR"/}"
   if [ "$SHARED_PASS" -eq 1 ] && [ "$2" != APPLE-2.1-STAGING-BACKEND ]; then
     [ "$1" != critical ] || F_NOTE+=("  shared. $2  $3${w:+. $w}")
     return 0
@@ -3088,7 +3155,7 @@ WINSH
   chmod 700 "$d"/python3 "$d"/node 2>/dev/null
   PATH="$d:$PATH"; hash -r; unset -f python3
   # A starter that does not run would leave its checks silent, so the scan says it could not run.
-  [ -z "$py" ] || [ "$(python3 -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
+  [ -z "$py" ] || [ "$(python3 -I -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
   [ -z "$nd" ] || [ "$(node -e 'process.stdout.write("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Node could not be started from $d"
 }
 case "${OSTYPE:-}" in msys*|cygwin*)
@@ -3489,7 +3556,7 @@ terms_inputs() {  # source files, then a marker, then the strings files the app 
 subscription_hit() {
   [ -s "$FILELIST" ] && command -v python3 >/dev/null 2>&1 || return 1
   local h
-  h="$(grep -E "$SRC_EXT_RE" "$FILELIST" | python3 -c "$TERMS_PY" trigger 2>/dev/null | head -n 1)"
+  h="$(grep -E "$SRC_EXT_RE" "$FILELIST" | python3 -I -c "$TERMS_PY" trigger 2>/dev/null | head -n 1)"
   [ -n "$h" ] || return 1
   printf '%s' "${h#"${DIR%/}"/}"
 }
@@ -5833,7 +5900,7 @@ rc_find_js() {
 rc_ui_import_seen() {
   impl_has "$RC_UI_IMPORT_RE" && return 0
   command -v python3 >/dev/null 2>&1 || return 1
-  [ "$(rc_find_js -name '*.mjs' -o -name '*.mts' | python3 -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
+  [ "$(rc_find_js -name '*.mjs' -o -name '*.mts' | python3 -I -c "$RC_INDIRECT_PY" --gate 2>/dev/null)" = 1 ]
 }
 # React Native picks a .ios file over the plain one, a Capacitor web bundle never does.
 rc_js_platform() {
@@ -5845,7 +5912,7 @@ rc_replaced() {
   command -v python3 >/dev/null 2>&1 || return 1
   [ -n "$(grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lE 'Paywall|constructor' /dev/null 2>/dev/null | tr '\n' '\0' \
     | xargs -0 grep -lE '(Paywall|PaywallIfNeeded|ContainerView|[]])[[:space:]]*=([^=>]|$)|[.][[:space:]]*assign|constructor.{1,20}constructor' /dev/null 2>/dev/null)" ] || return 1
-  [ "$(RC_JS_PLATFORM="$(rc_js_platform)" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -c "$RC_INDIRECT_PY" --replaced "$FILELIST" 2>/dev/null)" = 1 ]
+  [ "$(RC_JS_PLATFORM="$(rc_js_platform)" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -I -c "$RC_INDIRECT_PY" --replaced "$FILELIST" 2>/dev/null)" = 1 ]
 }
 revenuecat_paywall_present() {
   { impl_has "$RC_PAYWALL_RE" || impl_has "$RC_INDIRECT_RE"; } && rc_ui_import_seen || return 1
@@ -5878,7 +5945,7 @@ revenuecat_paywall_present() {
   local root="$DIR" e
   while [ "${root%/}" != "$root" ] && [ -n "${root%/}" ]; do root="${root%/}"; done
   e="$(printf '%s' "$root" | sed 's/[][*?\\]/\\&/g')"; [ "$root" = / ] && e=""
-  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
+  [ "$(printf '%s' "$cands" | RC_STRICT="$strict" RC_JS_PLATFORM="$plat" RC_ROOT="$DIR" RC_NOSHIP="$JS_NOSHIP_RE" python3 -I -c "$RC_INDIRECT_PY" "$FILELIST" 2>/dev/null \
     3< <(find "$root" -mindepth 1 \( -type d \( -path "$e/node_modules" -o -name Pods -o -name .git "${OUTPUT_PRUNE[@]}" \) -prune \) \
       -o \( -type f -o -type l \) -print0 2>/dev/null))" = 1 ]
 }
@@ -5887,7 +5954,7 @@ terms_link_present() {
   if impl_has 'SubscriptionStoreView' && ! impl_has 'storeButton\([[:space:]]*\.hidden[[:space:]]*,[[:space:]]*for:[^)]*\.policies'; then return 0; fi
   revenuecat_paywall_present && return 0
   command -v python3 >/dev/null 2>&1 || return 0
-  terms_inputs 2>/dev/null | python3 -c "$TERMS_PY" terms 2>/dev/null
+  terms_inputs 2>/dev/null | python3 -I -c "$TERMS_PY" terms 2>/dev/null
 }
 
 # ----- the scan of one tree (issue #612). Runs once per app root, or once on the project root -----
@@ -5983,6 +6050,45 @@ own_source() {
     printf '%s\n' "$f"
   done
 }
+# Nearly every check reads a file with grep, which skips UTF-16 as binary. The list names a UTF-8 copy of each such file, and
+# finding() turns the path back. The copy drops the encoding an XML declaration names, since it would be the old one.
+U8_DIR=""; U8_N=0
+U8_XML="1s/^(<[?]xml[^>]*) encoding=(\"[^\"]*\"|'[^']*')/\1/"
+utf8_copies() {
+  local f rel enc out bad=0 names=""
+  U8_DIR=""
+  [ -n "$ASCG_DIR" ] && [ -s "$FILELIST" ] || return 0
+  tr '\n' '\0' < "$FILELIST" | xargs -0 grep -EIl -e '' /dev/null 2>/dev/null \
+    | LC_ALL=C awk 'FILENAME == "-" { t[$0] = 1; next } !($0 in t)' - "$FILELIST" > "$FILELIST.bin" 2>/dev/null
+  [ -s "$FILELIST.bin" ] || return 0
+  U8_N=$((U8_N+1)); : > "$FILELIST.u8"
+  while IFS= read -r f; do
+    [ -s "$f" ] || continue
+    case "$(head -c 4 "$f" 2>/dev/null | LC_ALL=C od -An -tx1 | tr -d ' \n')" in
+      fffe0000|0000feff) continue ;;
+      fffe*) enc=UTF-16LE ;;
+      feff*) enc=UTF-16BE ;;
+      0000*|??0000*) continue ;;
+      00??00??) enc=UTF-16BE ;;
+      ??00??00) enc=UTF-16LE ;;
+      *) continue ;;
+    esac
+    rel="${f#"${DIR%/}"/}"
+    U8_DIR="$ASCG_DIR/u8.$U8_N"; out="$U8_DIR/$rel"
+    if { [ -d "${out%/*}" ] || mkdir -p "${out%/*}" 2>/dev/null; } && iconv -f "$enc" -t UTF-8 < "$f" > "$out.raw" 2>/dev/null; then :
+    else bad=$((bad+1)); [ "$bad" -gt 5 ] || names="$names${names:+, }$rel"; fi
+    if [[ -s "$out.raw" ]] && LC_ALL=C sed -E -e $'1s/^\357\273\277//' -e "$U8_XML" "$out.raw" > "$out" 2>/dev/null; then
+      printf '%s\n' "$f" >> "$FILELIST.u8"
+    fi
+    rm -f "$out.raw"
+  done < "$FILELIST.bin"
+  if [ -s "$FILELIST.u8" ]; then
+    { ASCG_D="${DIR%/}/" ASCG_U="$U8_DIR/" LC_ALL=C awk 'BEGIN { d = length(ENVIRON["ASCG_D"]) + 1; u = ENVIRON["ASCG_U"] }
+      NR == FNR { c[$0] = 1; next } { print (($0 in c) ? u substr($0, d) : $0) }' "$FILELIST.u8" "$FILELIST" > "$FILELIST.bin" \
+      && list_write < "$FILELIST.bin"; } || SCAN_ERROR="the file list could not be written to $FILELIST"
+  fi
+  [ "$bad" -eq 0 ] || echo "UTF-16 source. $bad file(s) could not be read in full: $names. Save them as UTF-8 and scan again."
+}
 scan_tree() {
   set_output_prune   # every pass, including the pooled one, prunes relative to its own root
 
@@ -5995,6 +6101,7 @@ scan_tree() {
 { find "$DIR" -mindepth 1 \
     \( -type d \( "${SRC_PRUNE[@]}" "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
     -o -type f \( "${SRC_NAMES[@]}" \) -print 2>/dev/null || :; } | own_source | list_write || SCAN_ERROR="the file list could not be written to $FILELIST"
+utf8_copies
 [ "$POOL_PASS" -eq 1 ] || linked_note
 # JS and TS test files (*.test.ts, *.spec.tsx) sit next to the code they test and never ship, unless
 # app code or a web page names one (an import, a require, a <script src>). Then every test file stays.
@@ -6014,7 +6121,7 @@ grep '/package[.]json$' "$FILELIST" 2>/dev/null | tr '\n' '\0' | xargs -0 grep -
 # Lockfiles never ship either. A registry or funding URL there is dependency metadata, not a release string (#2431).
 # CI and editor config, end-to-end flows and npm scripts never ship either, imported or not (issue #2397).
 # Matched below the project root, so a project that itself sits in a folder named e2e is still read.
-NOSHIP_RE='^ci/|(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|[.]vscode|[.]idea|[.]fleet|[.]zed|[.]devcontainer|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines)[.]ya?ml$'
+NOSHIP_RE='^ci/|(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|[.]vscode|[.]idea|[.]fleet|[.]zed|[.]devcontainer|__e2e__|e2e)/|(^|/)([.]gitlab-ci|bitrise|codemagic|[.]travis|azure-pipelines|(docker-)?compose([.-][^/]*)?)[.]ya?ml$'
 # package.json ships only when code imports or requires it. Any path naming package.json counts, an
 # extensionless one through a relative or alias path. Vue, Svelte, Astro and .mjs files are not in the source list, so they are found here too.
 { grep -v '/package[.]json$' "$FILELIST" 2>/dev/null | grep -Ev "$LOCK_RE"
@@ -6025,8 +6132,8 @@ NOSHIP_RE='^ci/|(^|/)([.]github|[.]circleci|[.]gitlab|[.]buildkite|[.]maestro|[.
 SHIP_TEST_RE='^$'
 [ -z "$TEST_IMPORTERS" ] && SHIP_TEST_RE="$JS_TEST_RE"
 SHIPLIST="$FILELIST"
-if awk -v root="${DIR%/}/" -v n="$NOSHIP_RE" -v t="$SHIP_TEST_RE" -v k="$ROUTE_KEEP" -v l="$LOCK_RE" \
-     '{ p = (index($0, root) == 1) ? substr($0, length(root) + 1) : $0 } $0 !~ l && ((p !~ n && $0 !~ t) || $0 ~ k)' \
+if awk -v root="${DIR%/}/" -v u="${U8_DIR:+$U8_DIR/}" -v n="$NOSHIP_RE" -v t="$SHIP_TEST_RE" -v k="$ROUTE_KEEP" -v l="$LOCK_RE" \
+     '{ p = (index($0, root) == 1) ? substr($0, length(root) + 1) : (u != "" && index($0, u) == 1) ? substr($0, length(u) + 1) : $0 } $0 !~ l && ((p !~ n && $0 !~ t) || $0 ~ k)' \
      "$FILELIST" > "$FILELIST.ship" 2>/dev/null && ! cmp -s "$FILELIST" "$FILELIST.ship"; then
   SHIPLIST="$FILELIST.ship"
 fi
@@ -6343,7 +6450,7 @@ login_ast_has() {  # 0 when the parser found a GoogleSignin login call
 }
 js_apple_login_started() {  # 0 if JS or TS code calls signInAsync( or performRequest({... Operation.LOGIN ...})
     [ -s "$FILELIST" ] || return 1
-    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'SIWAPY'
+    grep -E '[.][cm]?[jt]sx?$' "$FILELIST" | tr '\n' '\0' | xargs -0 python3 -I -c "$(cat <<'SIWAPY'
 import re
 import sys
 
@@ -6407,7 +6514,7 @@ SIWAPY
     local pf
     pf="$(grep '[.]xcodeproj/project[.]pbxproj$' "$FILELIST")"
     [ -n "$pf" ] || return 1
-    printf '%s\n' "$pf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'PBXPY'
+    printf '%s\n' "$pf" | tr '\n' '\0' | xargs -0 python3 -I -c "$(cat <<'PBXPY'
 import re
 import sys
 
@@ -6504,7 +6611,7 @@ PBXPY
   ios13_hits_not_shipped() {
     [ -s "$FILELIST" ] || return 1
     command -v python3 >/dev/null 2>&1 || return 1
-    python3 - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
+    python3 -I - "$FILELIST" "$DIR" 2>/dev/null <<'I13PY'
 import fnmatch
 import os
 import re
@@ -7114,7 +7221,7 @@ I13PY
       schemes="$(grep -E '[.]plist$|/app[.]json$|/app[.]config[.][cm]?[jt]s$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lIs -e 'CFBundleURLSchemes' 2>/dev/null)"
       [ -n "$(grep -E '[.](pbxproj|xcconfig)$' "$FILELIST" | tr '\n' '\0' | xargs -0 grep -lIs -e 'INFOPLIST_KEY_CFBundleURLTypes' 2>/dev/null)" ] && in_settings=1
       [ -n "$schemes" ] || [ "$in_settings" -eq 1 ] || return 1
-      grep '[.]pbxproj$' "$FILELIST" | tr '\n' '\0' | DL_SCHEMES="$schemes" DL_IN_SETTINGS="$in_settings" xargs -0 python3 -c "$(cat <<'ENTPY'
+      grep '[.]pbxproj$' "$FILELIST" | tr '\n' '\0' | DL_SCHEMES="$schemes" DL_IN_SETTINGS="$in_settings" xargs -0 python3 -I -c "$(cat <<'ENTPY'
 import fnmatch
 import os
 import plistlib
@@ -7552,7 +7659,7 @@ ENTPY
       "${OUTPUT_PRUNE[@]}" ${NESTED_PRUNE[@]+"${NESTED_PRUNE[@]}"} \) -prune \) \
       -o -name 'PrivacyInfo.xcprivacy' -print 2>/dev/null | own_source \
       | while IFS= read -r manifest; do
-          python3 "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null
+          python3 -I "$MANIFEST_VALIDATOR" "$manifest" 2>/dev/null
         done > "$FILELIST.manifest" 2>/dev/null || true
     if [ -s "$FILELIST.manifest" ]; then
       while IFS="$(printf '\t')" read -r sev id msg; do
@@ -7576,7 +7683,7 @@ ENTPY
     # A trusted parser marks JS template text. Without one the follower reads JS as it always has.
     local djs=""
     command -v node >/dev/null 2>&1 && grep -qE '\.(js|jsx|ts|tsx|mjs|cjs)$' "$FILELIST" && djs="$(js_parser)"
-    ASC_DEL_JS_PARSER="$djs" python3 -c "$(cat <<'DELPY'
+    ASC_DEL_JS_PARSER="$djs" python3 -I -c "$(cat <<'DELPY'
 import json
 import os
 import re
@@ -9876,7 +9983,7 @@ TSDKPY
     local mf
     mf="$(grep '/AndroidManifest[.]xml$' "$FILELIST" | grep -vE '/src/(debug|androidTest|test)[^/]*/')"
     [ -n "$mf" ] || return 1
-    printf '%s\n' "$mf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'FGSPY'
+    printf '%s\n' "$mf" | tr '\n' '\0' | xargs -0 python3 -I -c "$(cat <<'FGSPY'
 import sys
 import xml.etree.ElementTree as ET
 
@@ -9907,7 +10014,7 @@ FGSPY
     local gf
     gf="$(grep -E '[.](gradle|kts)$' "$FILELIST")"
     [ -n "$gf" ] || return 1
-    printf '%s\n' "$gf" | tr '\n' '\0' | xargs -0 python3 -c "$(cat <<'ABIPY'
+    printf '%s\n' "$gf" | tr '\n' '\0' | xargs -0 python3 -I -c "$(cat <<'ABIPY'
 import re
 import sys
 
@@ -10459,6 +10566,36 @@ web_only_root() {  # $1 an app root. 0 when a Nuxt or Angular config is its only
   for f in "$1/app.json" "$1/package.json"; do grep -qE '"(expo|displayName|react-native|@capacitor/core)"' "$f" 2>/dev/null && return 1; done
   return 0
 }
+web_part_of_app() {  # $1 a folder below $DIR. 0 when it has no package.json and the nearest one above it belongs to a phone app
+  local d="${1%/}"
+  web_only_root "$d" || return 1
+  while [ ! -f "$d/package.json" ]; do
+    [ ! -f "$d/project.json" ] || { dir_has_app_marker "$d"; return; }  # an Nx project, which has no package.json of its own
+    case "$d" in "${DIR%/}"/*) d="${d%/*}" ;; *) return 1 ;; esac
+  done
+  [ "$d" != "${1%/}" ] && dir_has_app_marker "$d" || return 1
+  [ -f "$d/angular.json" ] || return 0
+  # An Angular workspace builds several projects, and webDir is the output of the one in the app. Unsure means it is part of the app.
+  ! python3 -I -c '
+import json, os, sys
+top, here, web = sys.argv[1:]
+def parts(p):
+    return [x for x in p.replace(chr(92), "/").split("/") if x not in ("", ".")]
+with open(os.path.join(top, "angular.json"), encoding="utf-8-sig") as f:
+    projects = json.load(f)["projects"]
+here, web, own, app = parts(here), parts(web), (-1, None), set()
+for name, v in projects.items():
+    root = parts(v.get("root") or "")
+    if here[:len(root)] == root:
+        own = max(own, (len(root), name))
+    build = (v.get("architect") or v.get("targets") or {}).get("build") or {}
+    out = (build.get("options") or {}).get("outputPath") or "dist/" + name
+    out = parts(out["base"] if isinstance(out, dict) else out)
+    if out and web[:len(out)] == out:
+        app.add(name)
+sys.exit(0 if len(app) == 1 and own[1] and own[1] not in app else 1)' "$d" "${1#"$d"/}" \
+    "$(cat "$d"/capacitor.config.* 2>/dev/null | grep -vE '^[[:space:]]*(//|[*])' | tr -d '\n\r' | grep -oE "webDir[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']+" | sed "s/.*[\"']//;q")" 2>/dev/null
+}
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
   is_library "$1" && return 1
@@ -10561,6 +10698,7 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
           */capacitor.config.json) cap_synced_dir "$d" && continue ;;
+          */app.config.*) web_part_of_app "$d" && continue ;;
           */package.json) { [ -d "$d/ios" ] || [ -d "$d/android" ]; } && rn_dependency "$m" && ! is_library "$d" || continue ;;  # issue #655
         esac
         printf '%s\n' "$d"
@@ -10731,11 +10869,27 @@ readiness_check() {  # $1 app root, $2 workspace root
     finding critical "MANUAL-READINESS-UNREADABLE" ".app-review-readiness.json for $label${from} exists but is not a readable file, so a fail inside it cannot be seen" "Replace it with a regular file shaped like templates/app-review-readiness.json, or remove it."
     flush_findings; return 0
   fi
-  if ! tool_ok python3 -c pass; then
+  if ! tool_ok python3 -I -c pass; then
     finding critical "MANUAL-READINESS-UNREAD" ".app-review-readiness.json exists for $label, but python3 is not available to read it" "Install python3, then run the guard again."
     flush_findings; return 0
   fi
-  out="$(python3 - "$f" "$req" "$from" <<'PYR'
+  # Isolated, unless PYTHONPATH is set and every folder in it lies apart from the project. The tests load a sitecustomize that way.
+  local iso=-I
+  if [ -n "${PYTHONPATH:-}" ] && python3 -I -c '
+import os, sys
+here = [os.path.realpath(p) for p in [os.getcwd()] + sys.argv[1:]]
+for p in os.environ["PYTHONPATH"].split(os.pathsep):
+    q = os.path.realpath(p)
+    for h in here:
+        try:
+            near = os.path.commonpath([q, h]) in (q, h)
+        except ValueError:  # two Windows drives
+            near = False
+        if near or not p:
+            sys.exit(1)' "${f%/*}" "${DIR:-.}" "${PROJECT_ROOT:-.}" 2>/dev/null; then iso=""; fi
+  out="$(python3 ${iso:+"$iso"} - "$f" "$req" "$from" <<'PYR'
+import sys
+sys.path[:] = [p for p in sys.path if p]
 import datetime, json, os, re, signal, stat, sys, threading
 
 CHECKS = [
@@ -10970,14 +11124,14 @@ helper_script() {  # $1 a script name. prints where this install keeps it
 listing_check() {
   local py d out n
   [ "${APP_STORE_GUARD_LISTING:-1}" != 0 ] || return 0
-  extra_pass && tool_ok python3 -c pass && py="$(helper_script metadata-audit.py)" || return 0
+  extra_pass && tool_ok python3 -I -c pass && py="$(helper_script metadata-audit.py)" || return 0
   { find "$PROJECT_ROOT" -mindepth 1 -maxdepth 5 \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o -name dist -o -name vendor -o -name DerivedData \) -prune \) \
       -o -type d -path '*/fastlane/metadata' -print -prune 2>/dev/null | sort
     for d in "$PROJECT_ROOT"/metadata; do
       [ -n "$(find "$d" -maxdepth 3 -type f \( -name name.txt -o -name title.txt -o -name description.txt -o -name full_description.txt \) -print 2>/dev/null | head -n 1)" ] && printf '%s\n' "$d"
     done; } | head -n 5 | while IFS= read -r d; do
     if [ "$CMD_TARGET_ANDROID_ONLY" -eq 1 ]; then [ -d "$d/android" ] || continue; d="$d/android"; fi
-    out="$(python3 "$py" "$d" 2>/dev/null)"
+    out="$(python3 -I "$py" "$d" 2>/dev/null)"
     n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] //p')"
     [ -n "$n" ] || continue
     echo ""
@@ -10990,53 +11144,108 @@ listing_check() {
 # The built file the command uploads. The source scan cannot see what a library or the build added to it.
 # Advice by default, so a submit that passed before still passes. APP_STORE_GUARD_ARTIFACT=block makes a critical one block, 0 turns it off.
 artifact_check() {
-  local py f out n mode="${APP_STORE_GUARD_ARTIFACT:-1}" g
+  local py f s out n mode="${APP_STORE_GUARD_ARTIFACT:-1}" g
   [ "$mode" != 0 ] || return 0
-  tool_ok python3 -c pass && py="$(helper_script artifact-audit.py)" || return 0
+  if ! tool_ok python3 -I -c pass || ! py="$(helper_script artifact-audit.py)"; then
+    if [ "$mode" = block ] && grep -iE '[.](ipa|apk|aab)|(ipa|apk|aab|file|path)(_paths?)?["'\'']?[=:[:space:]]|upload-package|[[:space:]]-f[[:space:]]' <<<"$CMD" >/dev/null; then
+      echo ""; echo "Built file. Python 3 or scripts/artifact-audit.py was not found, so the built file was not read and this blocks."; CRIT=$((CRIT+1))
+    fi
+    return 0
+  fi
   if [ -n "$CMD" ]; then
-    ARTIFACTS="$(ASCG_C="$CMD" ASCG_D="$PROJECT_ROOT" python3 -c '
+    ARTIFACTS="$(ASCG_C="$CMD" ASCG_D="$PROJECT_ROOT" python3 -I -c '
 import os, re, shlex
-cmd, root, seen = os.environ["ASCG_C"], os.environ["ASCG_D"], []
-try:
-    words = shlex.split(cmd)
-except ValueError:
-    words = []
-for w in words + [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]:
-    w = w.rstrip(";&|)")
-    if not re.search(r"[.](ipa|apk|aab)$", w, re.I):
-        continue
-    for v in (w, w.split("=", 1)[-1]):
+cmd, root, seen, lost = os.environ["ASCG_C"], os.environ["ASCG_D"], [], []
+named = re.compile(r"[.](ipa|apk|aab)(?![A-Za-z0-9_])", re.I)
+uploads = re.compile(r"fastlane|supply|pilot|deliver|upload|submit|publish|altool|transporter", re.I)
+takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|upload-package|assetfile)(_paths?)?[:=]?\Z|(SUPPLY|PILOT|DELIVER)_(IPA|APK|AAB)(_PATHS?)?\Z", re.I)
+short = {"altool": ("-f",), "fastlane": ("-b", "-f", "-i"), "supply": ("-b", "-f"), "pilot": ("-i",), "deliver": ("-i",)}
+quiet = {"rm", "cp", "mv", "ls", "cd", "cat", "echo", "printf", "mkdir", "touch", "chmod", "test", "[", "[["}
+only = re.compile(r"(--?)?(ipa|apk|aab)(_paths?)?[:=]?\Z", re.I)  # takes a built file and nothing else
+raw = [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]
+def look(w):  # a path, or one after = or : or @, or a list with commas
+    if "," in w and all([look(x) for x in w.split(",") if x]):
+        return True
+    found = False
+    for v in [w] + [w.split(c, 1)[1] for c in "=:@" if c in w]:
+        if not named.search(v[-5:]):
+            continue
         if os.environ.get("ASC_W_ROOT"):  # Git Bash, where a drive is a folder
             v = re.sub(r"^([A-Za-z]):[\\/]+", lambda m: "/" + m[1].lower() + "/", v).replace("\\", "/")
         v = os.path.expanduser(v)
         for p in (v, os.path.join(root, v)):
             p = os.path.abspath(p)
-            if os.path.isfile(p) and p not in seen and "\n" not in p:
-                seen.append(p)
-print("\n".join(seen[:3]))' 2>/dev/null)" || { echo ""; echo "Built file. This command could not be searched for one. Audit it with python3 \"$py\" <file>."; }
+            if os.path.isfile(p) and "\n" not in p:
+                found = True
+                if not any(os.path.samefile(p, q) for q in seen):
+                    seen.append(p)
+    return found
+def walk(text, deep):
+    lex = shlex.shlex(text.replace(chr(92) + "\n", " ").replace("\n", " ; "), posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters, parts = True, "", [[]]
+    for w in lex:
+        if w and not w.strip("();|&"):
+            parts.append([])
+        else:
+            parts[-1].append(w)
+    for part in parts:
+        first = next((os.path.basename(w) for w in part if not re.match(r"\w+=", w)), "")
+        sends = uploads.search(" ".join(part)) and first not in quiet
+        flags = {f for w in part for f in short.get(os.path.basename(w), ())}
+        for n, w in enumerate(part):
+            before = part[n - 1] if n else ""
+            key, _, value = re.sub("[:=]", "=", w, count=1).partition("=")
+            for k, v in ((before if before[:1] == "-" or before[-1:] in (":", "=") else "", w), (key, value)):
+                if sends and v and v[0] != "-" and "://" not in v and (takes.match(k) or k in flags) and (re.search("[$`*?]", v) or only.match(k) and not named.search(v)):
+                    lost.append(v)  # a variable, a wildcard, or a name without the extension of a built file
+            if not named.search(w) or look(w) or w in plain:
+                continue
+            if deep < 3 and re.search(r"\s", w) and "$(" not in w and "`" not in w and uploads.search(w):
+                walk(w, deep + 1)
+            elif sends and not re.search("output|dest", before + " " + key, re.I) and before != "-o" and before.strip("<>"):
+                lost.append(w)
+for x in raw:
+    look(x.rstrip(";&|)"))
+# PowerShell writes a path with single backslashes, which the shell rules above take out.
+plain = {x.replace(chr(92), "") for x in raw if named.search(x) and look(x)}
+try:
+    walk(cmd, 0)
+except ValueError:
+    if named.search(cmd) and uploads.search(cmd):
+        lost.append(cmd)
+print("\n".join(seen[:3]))
+if lost or len(seen) > 3:
+    print("?")' 2>/dev/null)" || ARTIFACTS="?"
     while IFS= read -r f; do
       [ -n "$f" ] || continue
+      if [ "$f" = "?" ]; then  # a fourth file, a variable, a wildcard, a file that is not there yet, or a failed search
+        [ "$mode" = block ] || continue
+        echo ""; echo "Built file. This command names one that could not be checked here, so it blocks. Name up to three files that exist, by their full path."
+        CRIT=$((CRIT+1)); continue
+      fi
+      s="${f//[[:cntrl:]]/?}"
       # A hook has little time left here, and one that runs out lets the submit through.
-      out="$(APP_STORE_ARTIFACT_SECONDS="${APP_STORE_ARTIFACT_SECONDS:-20}" python3 "$py" "$f" 2>/dev/null)"
+      out="$(APP_STORE_ARTIFACT_SECONDS="${APP_STORE_ARTIFACT_SECONDS:-20}" python3 -I "$py" "$f" 2>/dev/null)"
       n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] critical=\([0-9][0-9]*\).*/\1/p')"
-      [ -n "$n" ] || { echo ""; echo "Built file. $f could not be read."; [ "$mode" != block ] || CRIT=$((CRIT+1)); continue; }
+      [ -n "$n" ] || { echo ""; echo "Built file. $s could not be read."; [ "$mode" != block ] || CRIT=$((CRIT+1)); continue; }
       # In block mode a file that was not read in full is no pass.
       if [ "$mode" = block ] && [ "$n" -eq 0 ] && printf '%s\n' "$out" | grep '^Not read[.] ' >/dev/null; then
-        echo ""; echo "Built file. $f could not be read in full, so it blocks."; CRIT=$((CRIT+1))
+        echo ""; echo "Built file. $s could not be read in full, so it blocks."; CRIT=$((CRIT+1))
         printf '%s\n' "$out" | grep -E '^Not read[.] ' | head -n 3
         continue
       fi
       echo ""
       if [ "$mode" = block ] && [ "$n" -gt 0 ]; then
-        echo "Built file. $f"
+        echo "Built file. $s"
         printf '%s\n' "$out" | grep -E '^  \[|^        (file|fix)[.] ' | sed 's/^        /      /'
         CRIT=$((CRIT+n))
       else
-        echo "Built file. $f $(printf '%s\n' "$out" | sed -n 's/^Summary[.] //p'). Advice only, set APP_STORE_GUARD_ARTIFACT=block to stop on a critical one."
+        g=" Advice only, set APP_STORE_GUARD_ARTIFACT=block to stop on a critical one."; [ "$mode" != block ] || g=""
+        echo "Built file. $s $(printf '%s\n' "$out" | sed -n 's/^Summary[.] //p').$g"
         printf '%s\n' "$out" | sed -nE 's/^  \[(CRITICAL|HIGH)\] +([A-Z0-9][A-Z0-9.-]*)  (.*)$/  built. \1 \2 \3/p'
       fi
       printf '%s\n' "$out" | grep -E '^Not read[.] ' | head -n 3
-      echo "Built file. Every line and its fix. python3 \"$py\" \"$f\""
+      echo "Built file. Every line and its fix. python3 \"$py\" \"$s\""
     done <<EOF7
 $ARTIFACTS
 EOF7
@@ -11057,10 +11266,10 @@ print_deadlines() {
   done
   [ -n "$py" ] || return 0
   echo ""
-  if ! tool_ok python3 -c pass; then echo "Regulatory deadline list skipped. python3 not found."; return 0; fi
+  if ! tool_ok python3 -I -c pass; then echo "Regulatory deadline list skipped. python3 not found."; return 0; fi
   [ "$ANY_IOS" -eq 1 ] && plats="ios"
   [ "$ANY_AND" -eq 1 ] && plats="${plats:+$plats,}android"
-  if [ -n "$plats" ]; then python3 "$py" --brief --platforms "$plats"; else python3 "$py" --brief; fi
+  if [ -n "$plats" ]; then python3 -I "$py" --brief --platforms "$plats"; else python3 -I "$py" --brief; fi
 }
 
 echo "== App Store Compliance Guard =="
@@ -11225,7 +11434,7 @@ COV_WHY=""
 [ -n "$UNCHECKED" ] && COV_WHY="${COV_WHY:+$COV_WHY; }no native project in $UNCHECKED"
 { [ "$ANY_NATIVE" -eq 0 ] && { [ "$ANY_WEB" -eq 0 ] || [ "$ANY_NEEDS_NATIVE" -eq 1 ]; }; } && COV_WHY="${COV_WHY:+$COV_WHY; }no iOS or Android project found"
 echo "Coverage. $([ -n "$COV_WHY" ] && echo incomplete || echo complete) ios=$ANY_IOS android=$ANY_AND web=$ANY_WEB${COV_WHY:+ reason=$COV_WHY}"
-tool_ok python3 -c pass || echo "Note. Python 3 was not found, so some checks did not run and others read less of the code. Install Python 3 and run the guard again for the full scan."
+tool_ok python3 -I -c pass || echo "Note. Python 3 was not found, so some checks did not run and others read less of the code. Install Python 3 and run the guard again for the full scan."
 # Issue #658. A run killed by the hook timeout looks like a silent pass, so say how long this one took.
 SLOW_SECS="${APP_STORE_GUARD_SLOW_SECS:-45}"
 case "$SLOW_SECS" in ''|*[!0-9]*) SLOW_SECS=45 ;; esac

@@ -5,7 +5,7 @@ type: software
 authors:
   - alias: mjmirza
     name: Mirza Iqbal
-version: 2.7.0
+version: 2.7.1
 date-released: '2027-01-02'
 repository-code: https://github.com/mjmirza/app-store-compliance
 url: https://github.com/mjmirza/app-store-compliance
