@@ -2,7 +2,9 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
-## Unreleased
+## 2.6.3 (2027-01-01)
+
+Happy New Year! A patch release. The guard finds more submits, most of all on Windows, and uses Python under any of its names there.
 
 ### Added
 
