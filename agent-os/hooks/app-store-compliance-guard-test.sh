@@ -13747,7 +13747,7 @@ ex_ios() {  # $1 dir of an exported Xcode project, $2 Swift line
 ex_unity() { local d; d="$(mktemp -d)"; mkdir -p "$d/ProjectSettings" "$d/Assets"; echo 'm_EditorVersion: 6000.0.1f1' > "$d/ProjectSettings/ProjectVersion.txt"; echo 'class A {}' > "$d/Assets/A.cs"; printf '%s\n' "$d"; }
 ex_t() {  # $1 name, $2 wanted rc, $3 text the report must hold, $4 text it must not hold
   OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
-  [ "$RC" -eq "$2" ] && { [ -z "$3" ] || grep -qF -- "$3" <<<"$OUT"; } && { [ -z "${4:-}" ] || ! grep -qF -- "$4" <<<"$OUT"; } && ok "$1" || bad "$1 (rc=$RC)"
+  [ "$RC" -eq "$2" ] && [[ "$OUT" == *"$3"* ]] && { [ -z "${4:-}" ] || ! grep -qF -- "$4" <<<"$OUT"; } && ok "$1" || bad "$1 (rc=$RC)"
 }
 EX_LIVE='let u = "https://api.acme.com"'; EX_STAGE='let u = "https://staging.acme.com"'
 for p in build/iOS dist/ios Exports/build/iOS; do
@@ -13868,7 +13868,7 @@ with zipfile.ZipFile(pathlib.Path(sys.argv[1], "other.aab"), "w") as z:
 PY
 ar_t() {  # $1 name, $2 command, $3 wanted rc, $4 text that must be there, $5 text that must not
   OUT="$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$2" | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
-  [ "$RC" -eq "$3" ] && { [ -z "$4" ] || grep -qF -- "$4" <<<"$OUT"; } && { [ -z "${5:-}" ] || ! grep -qF -- "$5" <<<"$OUT"; } && ok "$1" || bad "$1 (rc=$RC)"
+  [ "$RC" -eq "$3" ] && [[ "$OUT" == *"$4"* ]] && { [ -z "${5:-}" ] || ! grep -qF -- "$5" <<<"$OUT"; } && ok "$1" || bad "$1 (rc=$RC)"
 }
 ar_t "ar-1 the built file of an upload is read and the verdict stays" 'fastlane supply --apk "bad app.apk"' 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD" "[CRITICAL] ANDROID-TEST-ONLY-BUILD"
 ar_t "ar-1 a path after an equals sign is read" "fastlane supply --apk='bad app.apk'" 0 "built. CRITICAL ANDROID-TEST-ONLY-BUILD"
