@@ -5,11 +5,14 @@ import contextlib
 import datetime
 import importlib.util
 import io
+import json
 import os
 import plistlib
 import struct
+import subprocess
 import sys
 import tempfile
+import warnings
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1019,6 +1022,52 @@ def damaged(tmp):
     )
 
 
+def hostile():
+    """Small files made to hang or crash the audit. Each one ends as not read, in a moment."""
+    with tempfile.TemporaryDirectory() as tmp:
+        nest = "x"
+        for _ in range(60):
+            nest = [nest, nest]
+        check("a nested list is no SDK name and is never printed", AA.word(nest) == "" and AA.word("iphoneos26.0") == "iphoneos26.0", "")
+        raw = struct.pack("<iiHHHHHH", -1, 0, 20, 0, 65535, 0, 0, 0)
+        node = struct.pack("<HHIii", 0x0102, 16, 16 + len(raw), 0, -1) + raw
+        data = struct.pack("<HHI", 3, 8, 8 + len(node)) + node
+        try:
+            AA.parse_axml(data)
+            got = "read"
+        except AA.Unread as exc:
+            got = str(exc)
+        check("an element that claims more attributes than it holds", "damaged element" in got, got)
+        body = b"".join(struct.pack("<I", 0) for _ in range(400)) + struct.pack("<H", 400) + b"a\0" * 400
+        pool = struct.pack("<HHIIIIII", 1, 28, 28 + len(body), 400, 0, 0, 28 + 1600, 0) + body
+        try:
+            AA.parse_axml(struct.pack("<HHI", 3, 8, 8 + len(pool)) + pool)
+            got = "read"
+        except AA.Unread as exc:
+            got = str(exc)
+        check("strings that overlap in the manifest", "overlap" in got, got)
+        path = os.path.join(tmp, "twice.apk")
+        write_sample(path, {})
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(path, "a") as zf:
+                zf.writestr("AndroidManifest.xml", "x")
+        rep = AA.audit(path)
+        check("a name that is in the archive twice is not read as a pass", any("twice" in u for u in rep.unread), rep.unread)
+        code = (
+            "import importlib.util, sys, time\n"
+            "s = importlib.util.spec_from_file_location('a', sys.argv[1])\n"
+            "m = importlib.util.module_from_spec(s)\n"
+            "s.loader.exec_module(m)\n"
+            "m.audit = lambda p: time.sleep(60)\n"
+            "sys.exit(m.main(['--json', 'one.ipa', 'two.ipa']))\n"
+        )
+        env = dict(os.environ, APP_STORE_ARTIFACT_SECONDS="1")
+        run = subprocess.run([sys.executable, "-c", code, os.path.join(HERE, "artifact-audit.py")], capture_output=True, text=True, env=env, timeout=50)
+        late = [r["not_read"] for r in json.loads(run.stdout or "[]")]
+        check("an audit that takes too long names each file and is no pass", run.returncode == 1 and len(late) == 2 and all("longer than 1 seconds" in n[0] for n in late), run)
+
+
 def release_audit():
     """release-audit.py --artifact. The built file adds findings and can only raise a severity."""
     path = os.path.join(HERE, "release-audit.py")
@@ -1055,6 +1104,7 @@ def release_audit():
 
 
 def main():
+    hostile()
     release_audit()
     with tempfile.TemporaryDirectory() as tmp:
         for part in (android, sixteen_kb, ios, ios_bundles, edges, unread_parts, damaged):

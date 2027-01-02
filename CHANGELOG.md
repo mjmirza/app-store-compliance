@@ -17,8 +17,8 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Fixed
 
-- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings, its own `http://ipc.localhost` addresses, its build script and permission lists, and Rust code that only a test or debug build holds are no backend. The pdf.js worker is no payment code. A .NET debug build left in `obj` or `bin` is not read, and a privacy manifest in it no longer counts for the app. A Unity cache in `Library` is not called the exported project.
-- A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`.
+- False findings in exported and cross-platform projects. The camera header that every Unity export carries no longer asks for a purpose string when the export compiles the camera out. Tauri's dev server settings, its own `http://ipc.localhost` addresses, its build script and permission lists, and Rust code that only a test or debug build holds are no backend. The pdf.js worker is no payment code. A debuggable manifest or a privacy manifest that a .NET debug build left in `obj` or `bin` no longer counts for the app. A Unity cache in `Library` is not called the exported project.
+- A Nuxt or Angular `app.config.ts` made the guard look for an Expo app and end with `NOT CHECKED`. The report now names it as a website, and its code still stays apart from the mobile app beside it.
 - A minified file of several hundred KB could take most of a minute to read. It now takes about a second.
 - `release-audit.py` filed some patterns under AI regulations because their title contained the letters "ai", as in "contains".
 

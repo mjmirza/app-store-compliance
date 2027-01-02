@@ -13773,8 +13773,9 @@ ex_tauri "$EX_CONF" 'const U: &str = "https://staging.acme.com";'; ex_t "ex-5 th
 OUT="$(python3 -c 'import json; print(json.dumps({"tool_name":"Bash","tool_input":{"command":"fastlane deliver"}}))' | CLAUDE_PROJECT_DIR="$D" bash "$GUARD" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && ok "ex-5 a submit of that Tauri app is blocked" || bad "ex-5 a submit of that Tauri app is blocked (rc=$RC)"; rm -rf "$D"
 ex_tauri "$EX_CONF" 'const U: &str = "https://api.acme.com";'; ex_t "ex-6 Tauri dev settings and its own protocol are no backend" 0 "" "APPLE-2.1-STAGING-BACKEND"
-mkdir -p "$D/app"; echo 'export default defineAppConfig({ name: "x" })' > "$D/app/app.config.ts"; ex_t "ex-6 a Nuxt app.config.ts is no app of its own" 0 "Apps. 2 app roots"
-printf 'import { ApplicationConfig } from "@angular/core";\nexport const c: ApplicationConfig = {};\n' > "$D/app/app.config.ts"; ex_t "ex-6 an Angular app.config.ts is no app of its own" 0 "Apps. 2 app roots"
+mkdir -p "$D/app"; echo 'export default defineAppConfig({ name: "x" })' > "$D/app/app.config.ts"; ex_t "ex-6 a Nuxt app.config.ts does not end the scan as not checked" 0 "Website. app is a Nuxt"
+echo "const u = \"https://staging.acme.com\";" > "$D/app/a.ts"; ex_t "ex-6 the Nuxt pages of a Tauri app are read" 2 "file. app/a.ts:1"; rm "$D/app/a.ts"
+printf 'import { ApplicationConfig } from "@angular/core";\nexport const c: ApplicationConfig = {};\n' > "$D/app/app.config.ts"; ex_t "ex-6 an Angular app.config.ts does not either" 0 "Website. app is a Nuxt"
 echo 'export default { expo: { name: "x" } }' > "$D/app/app.config.ts"; ex_t "ex-6 an Expo app.config.ts still is one" 1 "Apps. 3 app roots"; rm -rf "$D"
 for c in '{"build":{"frontendDist":"https://staging.acme.com"}}' '{"app":{"windows":[{"url":"http://localhost:8080"}]}}' '{"plugins":{"updater":{"endpoints":["http://api.localhost:9000/u"]}}}'; do
   ex_tauri "$c" 'fn a() {}'; ex_t "ex-7 a release address in tauri.conf.json still fires, $c" 2 "file. src-tauri/tauri.conf.json:1"; rm -rf "$D"
@@ -13833,9 +13834,16 @@ D="$(ex_unity)"; echo 'class A { string u = "https://staging.acme.com"; }' > "$D
 ex_t "ex-20 the C# source of two Unity exports is read" 2 "App. $D with the projects it exported"; rm -rf "$D"
 ex_tauri '{"app":{"windows":[{"url":"http://tauri.localhost/"}]}}' 'fn a() {}'; ex_t "ex-20 a tauri.localhost page is no backend" 0 "" "APPLE-2.1-STAGING-BACKEND"
 mkdir -p "$D/app"; echo 'export default defineAppConfig({ expo: { name: "x" } })' > "$D/app/app.config.ts"; ex_t "ex-20 an Expo config with a helper of that name is an app" 1 "Apps. 3 app roots"; rm -rf "$D"
+for c in 'export default defineAppConfig({ title: "x" })' 'import { ApplicationConfig } from "@angular/core"; export const c: ApplicationConfig = {};'; do
+  D="$(mktemp -d)"; ex_ios "$D/mobile" "$EX_LIVE"
+  mkdir -p "$D/web"; echo "$c" > "$D/web/app.config.ts"; echo 'import { loadStripe } from "@stripe/stripe-js"; const s = new Stripe("pk_live_x"); const u = "https://staging.acme.com"; const d = () => deleteAccount();' > "$D/web/pay.ts"
+  ex_t "ex-22 a website beside the app adds no finding to it, ${c%% *}" 0 "Website. web is a Nuxt" "APPLE-3.1.1-EXTERNAL-PAYMENT"
+  echo 'func signUp() { createAccount(email) }' > "$D/mobile/Join.swift"; ex_t "ex-22 and hides none of the app's own, ${c%% *}" 2 "APPLE-5.1.1-NO-ACCOUNT-DELETION"; rm -rf "$D"
+done
 D="$(mktemp -d)"; mkdir -p "$D/Platforms/Android" "$D/bin/Debug/net10.0-android"; echo '<Project><PropertyGroup><TargetFrameworks>net10.0-android</TargetFrameworks><UseMaui>true</UseMaui></PropertyGroup></Project>' > "$D/A.csproj"
 echo '<manifest/>' > "$D/Platforms/Android/AndroidManifest.xml"; printf '<manifest xmlns:android="x"><application android:debuggable="true"/></manifest>' > "$D/bin/Debug/net10.0-android/AndroidManifest.xml"
-ex_t "ex-21 a .NET debug build left in bin is not the app you submit" 0 "" "ANDROID-DEBUGGABLE-RELEASE"; rm -rf "$D"
+ex_t "ex-21 a .NET debug build left in bin is not the app you submit" 0 "" "ANDROID-DEBUGGABLE-RELEASE"; printf '<manifest xmlns:android="x"><uses-permission android:name="android.permission.READ_SMS"/><application android:debuggable="true"/></manifest>' > "$D/bin/Debug/net10.0-android/AndroidManifest.xml"
+ex_t "ex-21 a permission in that manifest still fires" 2 "GOOGLE-PERM-SMS-CALLLOG" "ANDROID-DEBUGGABLE-RELEASE"; rm -rf "$D"
 # The listing beside the app. Advice, and never read as a finding in the code.
 D="$(mk_ios_clean)"; mkdir -p "$D/fastlane/metadata/en-US" "$D/fastlane/metadata/android/en-US"; echo 'Best App for Android' > "$D/fastlane/metadata/en-US/name.txt"; echo 'Free Notes' > "$D/fastlane/metadata/android/en-US/title.txt"
 ex_t "ls-1 the listing is audited and the verdict stays" 0 "listing. HIGH APPLE-2.3-CROSS-PLATFORM-REFERENCE" "[HIGH] APPLE-2.3-CROSS-PLATFORM-REFERENCE"

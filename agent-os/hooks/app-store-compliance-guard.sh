@@ -5963,14 +5963,18 @@ $(find "$DIR" -mindepth 1 -maxdepth 8 \( -type d \( -name node_modules -o -name 
 LINKS
   [ -z "$names" ] || echo "Linked source. Not read, since it sits outside the project: $names. Check them by hand, or scan them inside a copy of the project."
 }
-# Files that do not say what the submitted app does. A .NET debug build leaves a debuggable manifest in obj/Debug. A Unity export always holds CameraCapture.h,
+# Files that do not say what the submitted app does. A .NET debug build leaves its own privacy manifest. A Unity export always holds CameraCapture.h,
 # and with UNITY_USES_WEBCAM 0 Unity compiles that camera code out. The pdf.js worker names image stripes, not the Stripe SDK.
+net_debug() {  # $1 a file. 0 when a .NET debug build wrote it
+  local c
+  case "$1" in */obj/Debug/net[0-9]*|*/bin/Debug/net[0-9]*) for c in "${1%/*/Debug/net[0-9]*}"/*.csproj; do [ -f "$c" ] && return 0; done ;; esac
+  return 1
+}
 own_source() {
-  local f c
+  local f
   while IFS= read -r f; do
     case "$f" in
-      */obj/Debug/net*|*/bin/Debug/net*)
-        for c in "${f%/*/Debug/net*}"/*.csproj; do [ -f "$c" ] && continue 2; done ;;
+      */PrivacyInfo.xcprivacy) net_debug "$f" && continue ;;
       */Classes/Unity/CameraCapture.h)
         grep -qE '^#define[[:space:]]+UNITY_USES_WEBCAM[[:space:]]+0[[:space:]]*$' "${f%/Unity/CameraCapture.h}/Preprocessor.h" 2>/dev/null && continue ;;
       */pdf.worker.js|*/pdf.worker.min.js|*/pdf.sandbox.js|*/pdf.sandbox.min.js)
@@ -9859,7 +9863,7 @@ TSDKPY
   # Play Console refuses a debuggable APK or app bundle.
   release_manifest_debuggable() {
     [ -s "$FILELIST" ] || return 1
-    grep '/AndroidManifest[.]xml$' "$FILELIST" | grep -vE '/src/(debug|androidTest|test)[^/]*/' | tr '\n' '\0' \
+    grep '/AndroidManifest[.]xml$' "$FILELIST" | grep -vE '/src/(debug|androidTest|test)[^/]*/' | while IFS= read -r m; do net_debug "$m" || printf '%s\n' "$m"; done | tr '\n' '\0' \
       | xargs -0 grep -EIls -e "android:debuggable[[:space:]]*=[[:space:]]*[\"']true[\"']" 2>/dev/null | grep . >/dev/null
   }
   if release_manifest_debuggable; then
@@ -10447,12 +10451,20 @@ is_library() {  # $1 dir. a Flutter plugin, or a React Native module (peerDepend
 web_app_config() {  # $1 an app.config.* file. 0 when it configures a Nuxt or Angular web app, which use the same file name as Expo
   grep -qE 'defineAppConfig[[:space:]]*[(<]|[^A-Za-z]ApplicationConfig[^A-Za-z]|@angular/' "$1" 2>/dev/null && ! grep -qiE '(^|[^a-z])expo([^a-z]|$)' "$1" 2>/dev/null
 }
+web_only_root() {  # $1 an app root. 0 when a Nuxt or Angular config is its only app marker, so no store build comes from it
+  local f hit=1
+  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] || continue; web_app_config "$1/$f" || return 1; hit=0; done
+  [ "$hit" -eq 0 ] && [ ! -f "$1/pubspec.yaml" ] || return 1
+  for f in "$1"/capacitor.config.* "$1"/ios "$1"/android; do [ -e "$f" ] && return 1; done
+  for f in "$1/app.json" "$1/package.json"; do grep -qE '"(expo|displayName|react-native|@capacitor/core)"' "$f" 2>/dev/null && return 1; done
+  return 0
+}
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
   is_library "$1" && return 1
   [ -f "$1/pubspec.yaml" ] && return 0
   for f in "$1"/capacitor.config.*; do [ -e "$f" ] && return 0; done
-  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] && ! web_app_config "$1/$f" && return 0; done
+  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$1/$f" ] && return 0; done
   [ -f "$1/app.json" ] && grep -qE '"(expo|displayName)"' "$1/app.json" 2>/dev/null && return 0
   [ -f "$1/package.json" ] && grep -qE '"react-native"|"expo"' "$1/package.json" 2>/dev/null && return 0
   return 1
@@ -10489,7 +10501,7 @@ linked_app_dir() {  # $1 a symlink below the root (issue #657). 0 when it points
 }
 dir_has_app_marker() {  # $1 dir. 0 when an app marker sits at its top level
   local t="$1" f
-  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$t/$f" ] && ! web_app_config "$t/$f" && return 0; done
+  for f in app.config.js app.config.ts app.config.mjs app.config.cjs; do [ -f "$t/$f" ] && return 0; done
   for f in "$t"/capacitor.config.* "$t"/*.xcodeproj "$t"/*.xcworkspace "$t"/settings.gradle "$t"/settings.gradle.kts; do [ -e "$f" ] && return 0; done
   [ -f "$t/app.json" ] && grep -qE '"(expo|displayName)"' "$t/app.json" 2>/dev/null && return 0
   [ -f "$t/pubspec.yaml" ] && { [ -d "$t/ios" ] || [ -d "$t/android" ] || [ -f "$t/lib/main.dart" ]; } && return 0
@@ -10546,7 +10558,6 @@ app_roots() {  # prints the roots, one per line, only when two or more distinct 
         d="$(dirname "$m")"
         case "$m" in
           */app.json) grep -qE '"(expo|displayName)"' "$m" 2>/dev/null || continue ;;
-          */app.config.*) web_app_config "$m" && continue ;;
           */pubspec.yaml) { [ -d "$d/ios" ] || [ -d "$d/android" ] || [ -f "$d/lib/main.dart" ]; } && ! is_library "$d" || continue ;;
           */build.gradle|*/build.gradle.kts) grep -qE 'com\.android\.application|android\.application' "$m" 2>/dev/null || continue ;;
           */capacitor.config.json) cap_synced_dir "$d" && continue ;;
@@ -11005,7 +11016,8 @@ for w in words + [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]:
 print("\n".join(seen[:3]))' 2>/dev/null)" || { echo ""; echo "Built file. This command could not be searched for one. Audit it with python3 \"$py\" <file>."; }
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      out="$(python3 "$py" "$f" 2>/dev/null)"
+      # A hook has little time left here, and one that runs out lets the submit through.
+      out="$(APP_STORE_ARTIFACT_SECONDS="${APP_STORE_ARTIFACT_SECONDS:-20}" python3 "$py" "$f" 2>/dev/null)"
       n="$(printf '%s\n' "$out" | sed -n 's/^Summary[.] critical=\([0-9][0-9]*\).*/\1/p')"
       [ -n "$n" ] || { echo ""; echo "Built file. $f could not be read."; [ "$mode" != block ] || CRIT=$((CRIT+1)); continue; }
       # In block mode a file that was not read in full is no pass.
@@ -11112,7 +11124,8 @@ EOF2
     if [ "${ROOT%/}" = "$PROJECT_ROOT" ] && [ "$IS_IOS" -eq 0 ] && [ "$IS_AND" -eq 0 ] && [ "$IS_WEB" -eq 0 ] && [ "$NEEDS_NATIVE" -eq 0 ] && ! dir_has_app_marker "$PROJECT_ROOT"; then
       :
     elif [ "$IS_IOS" -eq 0 ] && [ "$IS_AND" -eq 0 ] && { [ "$IS_WEB" -eq 0 ] || [ "$NEEDS_NATIVE" -eq 1 ]; }; then
-      UNCHECKED="${UNCHECKED:+$UNCHECKED, }${ROOT#"$PROJECT_ROOT"/}"
+      if web_only_root "$ROOT"; then echo "Website. ${ROOT#"$PROJECT_ROOT"/} is a Nuxt or Angular site and no store app, so no store check ran there."
+      else UNCHECKED="${UNCHECKED:+$UNCHECKED, }${ROOT#"$PROJECT_ROOT"/}"; fi
     fi
   done <<EOF
 $ROOTS
@@ -11132,11 +11145,11 @@ EOF
   OWNERS="$(printf '%s\n' "$ROOTS" | while IFS= read -r r; do [ -z "$r" ] || export_owner "$r"; done | sort -u)"
   while IFS= read -r OWNER; do
     [ -n "$OWNER" ] && extra_pass || continue
-    printf '%s\n' "$ROOTS" | sed 's:/$::' | grep -xF "$OWNER" >/dev/null && continue
+    ! web_only_root "$OWNER" && printf '%s\n' "$ROOTS" | sed 's:/$::' | grep -xF "$OWNER" >/dev/null && continue
     NESTED_PRUNE=()
     while IFS= read -r OTHER; do
       case "$OTHER" in "$OWNER"/*) ;; *) continue ;; esac
-      [ "$(export_owner "$OTHER")" = "$OWNER" ] || NESTED_PRUNE+=(-o -path "$(printf '%s' "${OTHER%/}" | sed 's/[][*?\\]/\\&/g')")
+      [ "$(export_owner "$OTHER")" = "$OWNER" ] || web_only_root "$OTHER" || NESTED_PRUNE+=(-o -path "$(printf '%s' "${OTHER%/}" | sed 's/[][*?\\]/\\&/g')")
     done <<EOF4
 $ROOTS
 EOF4

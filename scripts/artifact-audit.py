@@ -9,9 +9,8 @@ import plistlib
 import re
 import struct
 import sys
+import threading
 import zipfile
-import zlib
-from xml.parsers.expat import ExpatError
 
 USAGE = (
     "Audit a built app file before upload. Reads an .ipa, .apk or .aab and needs nothing but Python 3.\n"
@@ -36,6 +35,7 @@ USAGE = (
 PAGE = 0x4000
 MAX_PART = 1 << 30  # a larger single part is reported as not read
 MAX_SMALL = 64 << 20  # manifests and plists
+MAX_SECONDS = 600  # APP_STORE_ARTIFACT_SECONDS changes it. A slower file is reported as not read
 SIXTEEN_KB_ENFORCED = datetime.date(2027, 2, 1)  # developer.android.com/guide/practices/page-sizes, read 2027-01-01
 TARGET_FLOOR = 36  # support.google.com/googleplay/android-developer/answer/11926878, since 2026-08-31
 IOS_SDK_FLOOR = 26  # developer.apple.com/news/upcoming-requirements, since 2026-04-28
@@ -126,6 +126,11 @@ class Unread(Exception):
     """A part of the file that could not be read, so no verdict covers it."""
 
 
+def word(value):
+    """A plist value as text. A list or a dictionary in its place is no value, and printing one can take forever."""
+    return str(value) if isinstance(value, (str, int, float)) else ""
+
+
 class Report:
     def __init__(self, path):
         self.path, self.kind = path, ""
@@ -189,7 +194,7 @@ def _utf8_len(data, at):
 
 def _string_pool(data, at):
     header, _, count, _, flags, start, _ = struct.unpack_from("<HIIIIII", data, at + 2)
-    out = []
+    out, room = [], 2 * len(data)
     for i in range(count):
         p = at + start + struct.unpack_from("<I", data, at + header + 4 * i)[0]
         if flags & 0x100:
@@ -203,6 +208,9 @@ def _string_pool(data, at):
                 n = ((n & 0x7FFF) << 16) | struct.unpack_from("<H", data, p)[0]
                 p += 2
             out.append(data[p:p + 2 * n].decode("utf-16-le", "replace"))
+        room -= len(out[-1])
+        if room < 0:
+            raise Unread("AndroidManifest.xml holds strings that overlap")
     return out
 
 
@@ -226,6 +234,8 @@ def parse_axml(data):
         elif kind == 0x0102:
             _, name, a_start, a_size, a_count = struct.unpack_from("<iiHHH", data, at + head)
             node = Node(text(name))
+            if a_count and (a_size < 20 or head + a_start + a_count * a_size > size):
+                raise Unread("AndroidManifest.xml has a damaged element")
             for i in range(a_count):
                 a = at + head + a_start + i * a_size
                 a_ns, a_name, raw, _, _, v_type, value = struct.unpack_from("<iiiHBBi", data, a)
@@ -397,7 +407,7 @@ def elf_problem(zf, info):
     order = "<" if head[5] == 1 else ">"
     table, entry, count = struct.unpack_from(order + "Q", head, 32)[0], *struct.unpack_from(order + "HH", head, 54)
     need = table + entry * count
-    if entry < 56 or not count or need > min(info.file_size, MAX_SMALL):
+    if entry < 56 or not 0 < count <= 1024 or need > min(info.file_size, MAX_SMALL):
         raise Unread(f"{info.filename} has a damaged program header")
     if need > size:
         head = part_head(zf, info, need)
@@ -670,7 +680,7 @@ def audit_ios(rep, zf):
                 raise
             rep.unread.append(f"{short(folder)} ({type(exc).__name__})")
             continue
-        exe = folder + str(plists[folder].get("CFBundleExecutable") or folder.split("/")[-2].rsplit(".", 1)[0])
+        exe = folder + (word(plists[folder].get("CFBundleExecutable")) or folder.split("/")[-2].rsplit(".", 1)[0])
         if exe not in infos and is_framework:
             static.add(folder)  # Xcode 15 and later link a static framework into the app and leave its binary out
             continue
@@ -678,7 +688,7 @@ def audit_ios(rep, zf):
             if exe not in infos:
                 raise Unread("its binary is missing")
             binaries[folder] = MachO(part(zf, infos[exe], MAX_PART), exe[len(app):])
-        except (Unread, struct.error, ValueError, ExpatError, plistlib.InvalidFileException) as exc:
+        except Exception as exc:
             rep.unread.append("the app binary" + f" ({exc})" if folder == app else f"{short(folder)} ({exc})")
     main, info = binaries.get(app), plists[app]
 
@@ -687,8 +697,8 @@ def audit_ios(rep, zf):
     for folder, data in plists.items():
         if folder.endswith(".framework/") or not data:
             continue
-        platform = str(data.get("DTPlatformName", ""))
-        sdk = re.match(r"[a-z]+(\d+)", str(data.get("DTSDKName", "")))
+        platform = word(data.get("DTPlatformName"))
+        sdk = re.match(r"[a-z]+(\d+)", word(data.get("DTSDKName")))
         if "simulator" in platform:
             hit("sim-build", short(folder))
         if sdk is None:
@@ -706,8 +716,8 @@ def audit_ios(rep, zf):
     if "old-sdk" in hits:
         rep.add("critical", "APPLE-SDK-TOO-OLD", f"The app was built with {old_sdk}, and Apple requires the version 26 SDK since 28 April 2026",
                 "Archive with Xcode 26 or later. This is the SDK, not the minimum iOS version your app supports.", hits["old-sdk"])
-    low = re.match(r"(\d+)", str(info.get("MinimumOSVersion", "")))
-    if low and int(low.group(1)) < 13 and str(info.get("DTPlatformName", "")) == "iphoneos":
+    low = re.match(r"(\d+)", word(info.get("MinimumOSVersion")))
+    if low and int(low.group(1)) < 13 and word(info.get("DTPlatformName")) == "iphoneos":
         rep.add("critical", "APPLE-MIN-DEPLOYMENT-TARGET-IOS13", f"The app supports iOS {info['MinimumOSVersion']}, below iOS 13",
                 "Raise IPHONEOS_DEPLOYMENT_TARGET to 13.0 or later. App Store Connect requires it since 9 September 2026.")
     if "ITSAppUsesNonExemptEncryption" not in info:
@@ -758,7 +768,7 @@ def audit_ios(rep, zf):
     for folder in inside:
         if folder.endswith(".framework/"):
             outer = owner(folder[:-1])
-            watch = str(plists.get(outer, {}).get("DTPlatformName", "")).startswith("watch")
+            watch = word(plists.get(outer, {}).get("DTPlatformName")).startswith("watch")
             if outer.endswith(".framework/") or (outer.endswith(".appex/") and not watch):
                 hit("nested", short(folder))
     if "nested" in hits:
@@ -867,6 +877,9 @@ def audit(path, today=None):
     try:
         with zipfile.ZipFile(path) as zf:
             names = zf.namelist()
+            twice = len(names) - len(set(names))
+            if twice:
+                rep.unread.append(f"{twice} file name(s) that are in the archive twice, so the store may read the other copy")
             if any(n.startswith("Payload/") for n in names):
                 audit_ios(rep, zf)
             elif "BundleConfig.pb" in names or "AndroidManifest.xml" in names:
@@ -875,9 +888,7 @@ def audit(path, today=None):
                 raise Unread("this is not an .ipa, .apk or .aab file")
     except Unread as exc:
         rep.unread.append(str(exc))
-    except (OSError, EOFError, zipfile.BadZipFile, zlib.error, struct.error, IndexError, ValueError, KeyError, TypeError,
-            AttributeError, RuntimeError, NotImplementedError, RecursionError, MemoryError, OverflowError,
-            ExpatError, plistlib.InvalidFileException) as exc:
+    except Exception as exc:
         # A damaged file fails in many ways. Each one is reported as not read and never as a pass.
         rep.unread.append(f"the rest of the file ({type(exc).__name__}. {exc})")
     rep.findings.sort(key=lambda f: RANK[f["severity"]])
@@ -927,7 +938,27 @@ def main(argv):
     if unknown or not paths:
         print(f"artifact-audit. {'unknown option ' + unknown[0] if unknown else 'name an .ipa, .apk or .aab file'}.", file=sys.stderr)
         return 1
-    reps = [audit(p) for p in paths]
+    limit = number(os.environ.get("APP_STORE_ARTIFACT_SECONDS")) or MAX_SECONDS
+    reps, clock = [], threading.Timer(limit, lambda: give_up(list(reps), paths, as_json, limit))
+    clock.daemon = True
+    clock.start()
+    for p in paths:
+        reps.append(audit(p))
+    clock.cancel()
+    return report(reps, as_json)
+
+
+def give_up(done, paths, as_json, limit):
+    """The time is up. Print what is known, name every file that was not read, and leave."""
+    for p in paths[len(done):]:
+        done.append(Report(p))
+        done[-1].unread.append(f"the file, because the audit took longer than {limit} seconds. Set APP_STORE_ARTIFACT_SECONDS to allow more")
+    code = report(done, as_json)
+    sys.stdout.flush()
+    os._exit(code)
+
+
+def report(reps, as_json):
     if as_json:
         print(json.dumps([{"file": r.path, "kind": r.kind, "findings": r.findings, "notes": r.notes, "not_read": r.unread} for r in reps], indent=2))
     else:
