@@ -13892,6 +13892,157 @@ rm -rf "$D"
 D="$(mk_ios_clean)"; mkdir -p "$D/fastlane/metadata/en-US"; echo 'Best App for Android' > "$D/fastlane/metadata/en-US/name.txt"
 ar_t "ls-5 a hook that passes reads the listing" "fastlane deliver" 0 "Listing. fastlane/metadata"
 echo 'let u = "https://staging.acme.com"' > "$D/Stage.swift"; ar_t "ls-5 a hook that already blocks does not" "fastlane deliver" 2 "APPLE-2.1-STAGING-BACKEND" "Listing."; rm -rf "$D"
+# 2.7.1. A source file saved as UTF-16 gets the report its UTF-8 twin gets.
+u16_report() { sed -e '/^Project[.]/d' -e '/^Scan time/d' <<<"$OUT"; }
+D="$(mk_ios_bad)"; ex_t "u16-1 the UTF-8 project blocks" 2 "APPLE-3.1.1-EXTERNAL-PAYMENT"; U8_WANT="$(u16_report)"
+for e in "le with a mark" "be with a mark" "le without one"; do
+  python3 - "$D/App/X.swift" "$e" <<'PY'
+import pathlib, sys
+p, kind = pathlib.Path(sys.argv[1]), sys.argv[2]
+raw = p.read_bytes()
+text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("utf-8")
+mark = "" if "without" in kind else "\ufeff"
+p.write_bytes((mark + text).encode("utf-16-be" if kind.startswith("be") else "utf-16-le"))
+PY
+  ex_t "u16-2 UTF-16 $e is read" 2 "file. App/X.swift:"
+  [ "$(u16_report)" = "$U8_WANT" ] && ok "u16-3 UTF-16 $e gives the same report" || bad "u16-3 UTF-16 $e gives the same report"
+done
+rm -rf "$D"
+D="$(mk_ios_clean)"; python3 - "$D" <<'PY'
+import pathlib, sys
+d = pathlib.Path(sys.argv[1])
+for p in list(d.rglob("*.swift")) + list(d.rglob("*.xcprivacy")):
+    text = p.read_bytes().decode("utf-8").replace('encoding="UTF-8"', 'encoding="UTF-16"')
+    p.write_bytes(("\ufeff" + text).encode("utf-16-le"))
+(d / "App" / "Odd.swift").write_bytes(b"\xff\xfe" + "let a = 1\n".encode("utf-16-le") + b"\x00\xd8x")
+PY
+ex_t "u16-4 a clean UTF-16 project stays clear, and a damaged file is named" 0 "UTF-16 source. 1 file(s) could not be read in full: App/Odd.swift"; rm -rf "$D"
+D="$(mk_ios_clean)"; printf '\377\376l\0' > "$D/App/Short.swift"; printf '\0\0\0\0\0\0' > "$D/App/Zero.swift"; : > "$D/App/Empty.swift"
+ex_t "u16-5 a short, a zero and an empty file change nothing" 0 "" "UTF-16 source."; rm -rf "$D"
+# 2.7.1. An Angular or Nuxt config inside a Capacitor app is a part of that app.
+for c in "src/app|import { ApplicationConfig } from '@angular/core'; export const appConfig: ApplicationConfig = {};" "app|export default defineAppConfig({})"; do
+  D="$(mktemp -d)"; f="${c%%|*}"; mkdir -p "$D/$f"; ex_ios "$D/ios/App" "$EX_LIVE"; echo '{"dependencies":{"@capacitor/core":"7.0.0"}}' > "$D/package.json"; echo 'export default { appId: "a.b" }' > "$D/capacitor.config.ts"
+  echo "${c#*|}" > "$D/$f/app.config.ts"; echo 'export const api = "https://staging.acme.com";' > "$D/$f/api.ts"
+  ex_t "rg-1 the web code in $f of a Capacitor app is read" 2 "file. $f/api.ts:1" "Website."
+  echo '{"name":"site"}' > "$D/$f/package.json"; ex_t "rg-1 with a package.json of its own, $f stays apart" 0 "App. $D/$f" "api.ts"; rm -rf "$D"
+done
+# 2.7.1. Rust that is not in a release build, and Rust that is.
+rs_t() {  # $1 name, $2 wanted rc, $3 text wanted, $4 the Rust source
+  D="$(mktemp -d)"; mkdir -p "$D/src-tauri/src"; ex_ios "$D/src-tauri/gen/apple" "$EX_LIVE"; echo '{}' > "$D/src-tauri/tauri.conf.json"; printf '%b' "$4" > "$D/src-tauri/src/lib.rs"; ex_t "$1" "$2" "$3"; rm -rf "$D"
+}
+RS_S='"https://staging.acme.com"'; RS_L='"https://api.acme.com"'
+rs_t "rg-2 the release field after a debug field is read" 2 "lib.rs:5" "let c = Config {\n  #[cfg(debug_assertions)]\n  api: \"http://localhost:3000\",\n  #[cfg(not(debug_assertions))]\n  api: $RS_S,\n};\n"
+rs_t "rg-2 a debug field alone is not in the release build" 0 "" "let c = Config {\n  #[cfg(debug_assertions)]\n  api: $RS_S,\n  #[cfg(not(debug_assertions))]\n  api: $RS_L,\n};\n"
+rs_t "rg-2 a debug field without a last comma ends with its list" 2 "lib.rs:5" "let c = Config {\n  #[cfg(debug_assertions)]\n  api: \"http://localhost:3000\"\n};\nconst U: &str = $RS_S;\n"
+rs_t "rg-2 the arguments of a debug function do not end it" 0 "" "#[cfg(debug_assertions)]\nfn dev(\n  a: i32,\n  b: i32,\n) -> &str {\n  $RS_S\n}\n"
+rs_t "rg-3 a release build can reach an or with cfg!" 2 "lib.rs:1" "fn u() { if beta || cfg!(debug_assertions) { $RS_S } else { $RS_L } }\n"
+rs_t "rg-3 and the same over several lines" 2 "lib.rs:2" "fn u() { if beta || cfg!(debug_assertions) {\n  $RS_S\n} else { $RS_L } }\n"
+rs_t "rg-3 an and with cfg! is debug only" 0 "" "fn u() { if beta && cfg!(debug_assertions) { $RS_S } else { $RS_L } }\n"
+rs_t "rg-4 bind with a web address is no socket" 2 "lib.rs:1" "fn u() { q.bind($RS_S); }\n"
+rs_t "rg-4 bind with a local socket address stays silent" 0 "" "fn u() { TcpListener::bind(\"127.0.0.1:0\"); UdpSocket::bind((\"localhost\", 80)); }\n"
+rs_t "rg-5 a debug constant in a file with Windows line ends" 0 "" "#[cfg(debug_assertions)]\r\nconst U: &str = $RS_S;\r\n#[cfg(not(debug_assertions))]\r\nconst U: &str = $RS_L;\r\n"
+rs_t "rg-6 desktop code is not in the phone app" 0 "" "#[cfg(desktop)]\nconst U: &str = $RS_S;\n#[cfg(mobile)]\nconst U: &str = $RS_L;\n"
+rs_t "rg-6 and mobile code is" 2 "lib.rs:4" "#[cfg(desktop)]\nconst U: &str = $RS_L;\n#[cfg(mobile)]\nconst U: &str = $RS_S;\n"
+rs_t "rg-9 a debug function with a where clause" 0 "" "#[cfg(debug_assertions)]\nfn dev<T>(t: T) -> &'static str\nwhere\n  T: Into<String>,\n{\n  $RS_S\n}\n"
+rs_t "rg-9 a test impl with a where clause" 0 "" "#[cfg(test)]\nimpl<T> Api for A<T>\nwhere\n  T: Clone,\n{\n  const U: &'static str = $RS_S;\n}\n"
+rs_t "rg-9 the code after such a function is read" 2 "lib.rs:8" "#[cfg(debug_assertions)]\nfn dev<T>(t: T)\nwhere\n  T: Into<String>,\n{\n  a();\n}\nconst U: &str = $RS_S;\n"
+rs_t "rg-10 a condition over two lines that needs a debug build" 0 "" "fn u() {\n  if beta()\n    && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+rs_t "rg-10 the same with an or in front is in the release build" 2 "lib.rs:4" "fn u() {\n  if beta() || gamma()\n    && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+rs_t "rg-10 a local message socket is no backend" 0 "" "fn u(s: Socket) { s.bind(\"tcp://127.0.0.1:5555\"); }\n"
+# 2.7.1. Files that never ship.
+D="$(mk_ios_clean)"; printf 'services:\n  a:\n    environment:\n      URL: "https://staging.acme.com"\n' > "$D/docker-compose.yml"; cp "$D/docker-compose.yml" "$D/compose.dev.yaml"
+ex_t "rg-7 a compose file is not in the app" 0 "" "APPLE-2.1-STAGING-BACKEND"; mv "$D/compose.dev.yaml" "$D/composer.yaml"; ex_t "rg-7 another file still counts" 2 "file. composer.yaml:4"; rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/ProjectSettings" "$D/Assets/Editor" "$D/Assets/Kit/Editor"; echo 'm_EditorVersion: 6000.0.1f1' > "$D/ProjectSettings/ProjectVersion.txt"; ex_ios "$D/Exports/iOS" "$EX_LIVE"
+echo 'class T { string u = "https://staging.acme.com"; }' > "$D/Assets/Editor/Tool.cs"; ex_t "rg-8 an Editor script is not in the player" 0 "" "APPLE-2.1-STAGING-BACKEND"
+mv "$D/Assets/Editor/Tool.cs" "$D/Assets/Kit/Editor/Tool.cs"; echo '{ "name": "Kit", "includePlatforms": [] }' > "$D/Assets/Kit/Kit.asmdef"; ex_t "rg-8 an Editor folder inside a player assembly is" 2 "Assets/Kit/Editor/Tool.cs:1"
+echo '{ "name": "Kit.Editor", "includePlatforms": [ "Editor" ] }' > "$D/Assets/Kit/Editor/Kit.Editor.asmdef"; ex_t "rg-8 its own Editor assembly takes it out again" 0 "" "APPLE-2.1-STAGING-BACKEND"; rm -rf "$D"
+# 2.7.1. Cases where the first version of these fixes went too far.
+to16() { python3 -c 'import pathlib,sys; p = pathlib.Path(sys.argv[1]); p.write_bytes(p.read_text(encoding="utf-8").encode("utf-16"))' "$1"; }
+D="$(mktemp -d)"; mkdir -p "$D/ProjectSettings" "$D/Assets/Kit/Editor"; echo 'm_EditorVersion: 6000.0.1f1' > "$D/ProjectSettings/ProjectVersion.txt"; ex_ios "$D/Exports/iOS" "$EX_LIVE"
+echo '{ "name": "Kit", "includePlatforms": [] }' > "$D/Assets/Kit/Kit.asmdef"; echo 'class T { string u = "https://staging.acme.com"; }' > "$D/Assets/Kit/Editor/Tool.cs"; to16 "$D/Assets/Kit/Editor/Tool.cs"
+ex_t "rg-11 a UTF-16 script in a player assembly is read" 2 "file. Assets/Kit/Editor/Tool.cs:1"; rm -rf "$D"
+D="$(mk_ios_clean)"; for n in A B; do echo 'let u = "https://staging.acme.com"' > "$D/App/$n.swift"; to16 "$D/App/$n.swift"; done
+ex_t "rg-12 a UTF-16 file is named by its own path" 2 "file. App/"
+for n in A B; do echo "APPLE-2.1-STAGING-BACKEND | App/$n.swift | $(python3 -c 'import datetime; print(datetime.date.today() + datetime.timedelta(days=30))') | reviewed false positive"; done > "$D/compliance-waivers.txt"
+ex_t "rg-12 two waived UTF-16 files stay waived" 0 "App/B.swift"; rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/apps/site/src/app" "$D/apps/mobile/src/app"; echo '{"name":"mono","dependencies":{"@capacitor/core":"7.0.0","@angular/core":"20.0.0"}}' > "$D/package.json"
+for n in site mobile; do echo '{"name":"x"}' > "$D/apps/$n/project.json"; echo "import { ApplicationConfig } from '@angular/core'; export const appConfig: ApplicationConfig = {};" > "$D/apps/$n/src/app/app.config.ts"; done
+echo 'export const api = "https://staging.acme.com";' > "$D/apps/site/src/app/api.ts"; echo 'export default { appId: "a.b" }' > "$D/apps/mobile/capacitor.config.ts"; ex_ios "$D/apps/mobile/ios/App" "$EX_LIVE"
+ex_t "rg-13 a site of an Nx workspace is not the phone app" 0 "Website. apps/site"; mv "$D/apps/site/src/app/api.ts" "$D/apps/mobile/src/app/api.ts"
+ex_t "rg-13 the web code of its phone app is" 2 "api.ts:1"; rm -rf "$D"
+# 2.7.1. Nothing in the scanned project runs as code, and block mode never passes a file it did not read.
+D="$(mk_ios_bad)"; python3 - "$D" "$(dirname "$GUARD")/../../scripts" <<'PY'
+import importlib.util, pathlib, sys
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location("t", pathlib.Path(sys.argv[2], "test-artifact-audit.py"))
+t = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(t)
+root = pathlib.Path(sys.argv[1])
+t.write_sample(root / "bad.apk", {"testOnly": "true"})
+for n in range(4):
+    t.write_sample(root / f"g{n}.apk", {})
+for name in "ast base64 codecs collections datetime fnmatch functools io json os pathlib plistlib posixpath re shlex stat string struct subprocess tempfile traceback typing unicodedata zipfile".split():
+    (root / f"{name}.py").write_text(f"open({str(root / 'ran.txt')!r}, 'a').write('{name} ')\nraise ImportError('planted')\n")
+PY
+echo '{}' > "$D/.app-review-readiness.json"; echo 'import { deleteAccount } from "./b"; document.cookie = "a";' > "$D/App/a.ts"
+iso_t() {  # $1 name, $2 command, $3 wanted rc, $4 text that must be there. It runs from inside the project, as an agent does
+  OUT="$(printf '{"tool_name":"Bash","cwd":"%s","tool_input":{"command":"%s"}}' "$D" "$2" | (cd "$D" && CLAUDE_PROJECT_DIR="$D" APP_STORE_GUARD_ARTIFACT=block bash "$GUARD") 2>&1)"; RC=$?
+  [ "$RC" -eq "$3" ] && [[ "$OUT" == *"$4"* ]] && [ ! -e "$D/ran.txt" ] && ok "$1" || bad "$1 (rc=$RC, ran=$(cat "$D/ran.txt" 2>/dev/null))"; rm -f "$D/ran.txt"
+}
+iso_t "iso-1 a submit from a project with planted modules" "fastlane supply --apk bad.apk" 2 "BLOCKED."
+(cd "$D" && bash "$GUARD" "$D") >/dev/null 2>&1; RC=$?; [ "$RC" -eq 2 ] && [ ! -e "$D/ran.txt" ] && ok "iso-2 a scan by hand inside it" || bad "iso-2 a scan by hand inside it (rc=$RC, ran=$(cat "$D/ran.txt" 2>/dev/null))"
+NOJQ="$(mktemp -d)"; for t in bash sh python3 cat grep egrep sed awk tr head tail sort uniq find dirname basename mktemp rm cut wc date env printf git uname node xargs cp mv ls cmp touch chmod sleep stat; do p="$(type -P "$t")" && ln -s "$p" "$NOJQ/$t" 2>/dev/null; done
+if [ -z "$ON_WIN" ] && ! (PATH="$NOJQ"; hash -r; command -v jq >/dev/null); then
+  PATH="$NOJQ" iso_t "iso-4 any other command, on a machine without jq" "git status" 0 ""
+  PATH="$NOJQ" iso_t "iso-4 a submit, on a machine without jq" "fastlane supply --apk bad.apk" 2 "BLOCKED."
+fi
+rm -rf "$NOJQ" "$D/App"; G="$(mk_ios_clean)"; cp -R "$G"/. "$D"/; rm -rf "$G" "$D/.app-review-readiness.json"
+iso_t "iso-3 the planted modules do not hide the built file" "fastlane supply --apk bad.apk" 2 "ANDROID-TEST-ONLY-BUILD"
+iso_t "blk-1 three good files pass" "fastlane supply --apk g0.apk --apk g1.apk --apk g2.apk" 0 "CLEAR."
+iso_t "blk-2 a fourth file is not skipped in silence" "fastlane supply --apk g0.apk --apk g1.apk --apk g2.apk --apk g3.apk" 2 "could not be checked here"
+cp "$D/g0.apk" "$D/g 0.apk"; cp "$D/bad.apk" "$D/b 1.apk"; mkdir "$D/out"; cp "$D/bad.apk" "$D/out/"
+NO="could not be checked here"
+while IFS='~' read -r want text cmd; do iso_t "blk-3 $cmd" "${cmd//\"/\\\"}" "$want" "$text"; done <<LIST
+2~$NO~fastlane supply --apk out/*.apk
+2~$NO~fastlane supply --apk \$APK_DIR/a.apk
+2~$NO~fastlane supply --apk "\$APK"
+2~$NO~fastlane supply --apk=\$APK
+2~$NO~fastlane supply --apk "\$(ls out/*.apk | head -1)"
+2~$NO~fastlane supply --apk \`ls out/*.apk\`
+2~$NO~gradlew build && fastlane supply --apk new.apk
+2~$NO~bash -c 'fastlane supply --apk new.apk'
+2~$NO~eas submit -p android --path new.apk
+2~$NO~fastlane supply --apk_paths g0.apk,new.apk
+2~ANDROID-TEST-ONLY-BUILD~fastlane supply --apk_paths g0.apk,bad.apk
+2~ANDROID-TEST-ONLY-BUILD~fastlane supply --apk bad.apk>log.txt
+2~ANDROID-TEST-ONLY-BUILD~fastlane supply --apk bad.apk&&echo ok
+2~ANDROID-TEST-ONLY-BUILD~fastlane supply --apk 'b 1.apk'
+2~ANDROID-TEST-ONLY-BUILD~fastlane run upload_to_play_store apk:bad.apk
+0~critical=0~fastlane run upload_to_play_store apk:g0.apk
+0~critical=0~fastlane supply --apk 'g 0.apk'
+0~critical=0~fastlane supply --apk g0.apk && mv g0.apk old/v2.apk
+0~critical=0~rm -f old/*.ipa && fastlane supply --apk g0.apk
+0~CLEAR.~eas build --platform android --local --output ./build/app.aab
+0~CLEAR.~flutter build ipa --release && cp build/ios/ipa/a.ipa /tmp/
+LIST
+iso_t "blk-3 an open quote is no pass" "echo don't; fastlane supply --apk g0.apk" 2 "could not be checked here"
+iso_t "blk-4 a file inside another command is found" "bash -c 'fastlane supply --apk g0.apk'" 0 "CLEAR."
+iso_t "blk-5 a command that names no file is left alone" "fastlane supply" 0 "CLEAR."
+[[ "$OUT" != *"Built file."* ]] && ok "blk-5 and prints no line about one" || bad "blk-5 and prints no line about one"
+iso_t "blk-6 a file with no critical finding" "fastlane supply --apk g0.apk" 0 "g0.apk critical=0"
+[ "$(grep -c 'g0.apk critical=0' <<<"$OUT")" -eq 1 ] && ok "blk-6 and is read once" || bad "blk-6 and is read once"
+[[ "$OUT" != *"Advice only"* ]] && ok "blk-6 is not called advice in block mode" || bad "blk-6 is not called advice in block mode"
+NOPY="$(mktemp -d)"; for t in bash sh cat grep egrep sed awk tr head tail sort uniq find dirname basename mktemp rm cut wc date env git uname xargs cp mv ls cmp touch chmod sleep stat od iconv; do p="$(type -P "$t")" && ln -s "$p" "$NOPY/$t" 2>/dev/null; done
+if [ -z "$ON_WIN" ]; then
+  OUT="$(printf '{"tool_name":"Bash","tool_input":{"command":"fastlane supply --apk g0.apk"}}' | PATH="$NOPY" CLAUDE_PROJECT_DIR="$D" APP_STORE_GUARD_ARTIFACT=block bash "$GUARD" 2>&1)"; RC=$?
+  [ "$RC" -eq 2 ] && [[ "$OUT" == *"was not found, so the built file was not read"* ]] && ok "blk-7 without Python a named file is no pass" || bad "blk-7 without Python a named file is no pass (rc=$RC)"
+else
+  iso_t "blk-7 a path with single backslashes" "fastlane supply --apk out2\\\\\\\\g0.apk" 2 "could not be checked here"; mkdir "$D/out2"; cp "$D/g0.apk" "$D/out2/"
+  iso_t "blk-7 and it is read when the file is there" "fastlane supply --apk out2\\\\\\\\g0.apk" 0 "critical=0"
+fi
+for m in json plistlib datetime zipfile struct; do printf 'open("ran.txt", "a").write("%s ")\n' "$m" > "$D/$m.py"; done; echo '{}' > "$D/.app-review-readiness.json"
+PYTHONPATH=. iso_t "iso-5 a search path that names the current folder" "fastlane supply --apk bad.apk" 2 "ANDROID-TEST-ONLY-BUILD"; rm -rf "$NOPY"
+rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

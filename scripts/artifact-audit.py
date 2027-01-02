@@ -36,7 +36,11 @@ USAGE = (
 
 PAGE = 0x4000
 MAX_PART = 1 << 30  # a larger single part is reported as not read
-MAX_SMALL = 64 << 20  # manifests and plists
+MAX_SMALL = 64 << 20  # plists and program headers
+MAX_MANIFEST = 8 << 20  # an Android manifest, which is rarely larger than 1 MB
+MAX_NAME = 1024  # a longer path inside the archive does not install
+MAX_TEXT = 512  # one name or value out of the file, as it is kept and printed
+MAX_VERIFY = 1 << 30  # how much of the unpacked file is compared with its checksums
 MAX_SECONDS = 600  # APP_STORE_ARTIFACT_SECONDS changes it. A slower file is reported as not read
 SIXTEEN_KB_ENFORCED = datetime.date(2027, 2, 1)  # developer.android.com/guide/practices/page-sizes, read 2027-01-01
 TARGET_FLOOR = 36  # support.google.com/googleplay/android-developer/answer/11926878, since 2026-08-31
@@ -146,6 +150,41 @@ class Report:
 
 
 # ----- the ZIP container -----
+def check_names(rep, zf):
+    """Report names and parts that a store may read in another way than this audit does."""
+    infos = zf.infolist()
+    if any(len(i.filename) > MAX_NAME for i in infos):
+        raise Unread("the archive holds a file name that is too long")
+    odd = [i.filename for i in infos if re.search(r"[\0-\x1f\x7f]", re.sub(r"(^|/)Icon\r\Z", "", i.orig_filename)) or (i.orig_filename.isascii() and i.orig_filename != i.filename) or i.filename.startswith("/") or chr(92) in i.orig_filename
+           or any(p in ("", ".", "..") for p in i.filename.rstrip("/").split("/"))]
+    if odd:
+        rep.unread.append(f"{len(odd)} file name(s) that can mean another file, such as {odd[0]}")
+    if any(i.flag_bits & 1 for i in infos):
+        rep.unread.append("an encrypted part of the file")
+    if any(i.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) for i in infos):
+        raise Unread("the archive uses a compression that the stores do not accept")
+
+
+def check_sums(rep, zf):
+    """Read every part once, so a damaged one is never a pass. zipfile compares the checksum at the end of a part."""
+    left = MAX_VERIFY
+    for info in zf.infolist():
+        if info.flag_bits & 1:
+            continue
+        try:
+            with zf.open(info) as fh:
+                while left > 0:
+                    got = len(fh.read(1 << 20))
+                    left -= got
+                    if not got:
+                        break
+        except Exception as exc:  # a damaged part fails in many ways
+            rep.unread.append(f"{info.filename} ({type(exc).__name__})")
+        if left <= 0:
+            rep.notes.append("The file is large, so only its first GB was compared with its checksums.")
+            return
+
+
 def part_head(zf, info, size):
     """The first bytes of a part, without reading the rest."""
     with zf.open(info) as fh:
@@ -175,7 +214,7 @@ def data_offset(fh, info):
 # ----- the Android manifest, binary XML in an APK and a protocol buffer in a bundle -----
 class Node:
     def __init__(self, name):
-        self.name, self.attrs, self.kids = name, {}, []
+        self.name, self.attrs, self.kids, self.ranks = name, {}, [], {}
 
     def walk(self, *names):
         for kid in self.kids:
@@ -185,6 +224,11 @@ class Node:
 
     def get(self, name):
         return self.attrs.get(name)
+
+    def put(self, name, value, rank):
+        """Android finds an attribute by its resource ID (2), then by its namespace (1). A bare name is 0. The first of the best wins."""
+        if rank > self.ranks.get(name, -1):
+            self.attrs[name], self.ranks[name] = value, rank
 
 
 def _utf8_len(data, at):
@@ -202,15 +246,15 @@ def _string_pool(data, at):
         if flags & 0x100:
             _, p = _utf8_len(data, p)
             n, p = _utf8_len(data, p)
-            out.append(data[p:p + n].decode("utf-8", "replace"))
+            out.append(data[p:p + n].decode("utf-8", "replace")[:MAX_TEXT])
         else:
             n = struct.unpack_from("<H", data, p)[0]
             p += 2
             if n & 0x8000:
                 n = ((n & 0x7FFF) << 16) | struct.unpack_from("<H", data, p)[0]
                 p += 2
-            out.append(data[p:p + 2 * n].decode("utf-16-le", "replace"))
-        room -= len(out[-1])
+            out.append(data[p:p + 2 * n].decode("utf-16-le", "replace")[:MAX_TEXT])
+        room -= n
         if room < 0:
             raise Unread("AndroidManifest.xml holds strings that overlap")
     return out
@@ -220,7 +264,9 @@ def parse_axml(data):
     if len(data) < 8 or struct.unpack_from("<H", data)[0] != 0x0003:
         raise Unread("AndroidManifest.xml is not binary Android XML")
     strings, ids, stack, root = [], [], [Node("")], None
-    at, end = struct.unpack_from("<H", data, 2)[0], min(len(data), struct.unpack_from("<I", data, 4)[0])
+    at, end = struct.unpack_from("<H", data, 2)[0], struct.unpack_from("<I", data, 4)[0]
+    if end > len(data):
+        raise Unread("AndroidManifest.xml is cut off")
 
     def text(i):
         return strings[i] if 0 <= i < len(strings) else ""
@@ -229,7 +275,9 @@ def parse_axml(data):
         kind, head, size = struct.unpack_from("<HHI", data, at)
         if size < 8 or at + size > end:
             raise Unread("AndroidManifest.xml is cut off")
-        if kind == 0x0001 and not strings:
+        if (kind == 0x0001 and strings) or (kind == 0x0180 and ids):
+            raise Unread("AndroidManifest.xml holds two lists of names")
+        if kind == 0x0001:
             strings = _string_pool(data, at)
         elif kind == 0x0180:
             ids = struct.unpack_from(f"<{(size - head) // 4}I", data, at + head)
@@ -255,8 +303,9 @@ def parse_axml(data):
                     val = text(raw)
                 key = known or text(a_name)
                 # Only the android namespace may set a name this audit reads, so foo:debuggable cannot hide the real one.
-                if known or a_ns < 0 or text(a_ns) == AND:
-                    node.attrs.setdefault(key, val)
+                rank = 2 if known else int(text(a_ns) == AND)
+                if rank or a_ns < 0:
+                    node.put(key, val, rank)
             stack[-1].kids.append(node)
             root = root or node
             stack.append(node)
@@ -265,6 +314,8 @@ def parse_axml(data):
         at += size
     if root is None:
         raise Unread("AndroidManifest.xml holds no element")
+    if len(stack) != 1:
+        raise Unread("AndroidManifest.xml is cut off")
     return root
 
 
@@ -302,23 +353,44 @@ def _fields(data):
         yield tag >> 3, val
 
 
+def _compiled(item):
+    """The value in a compiled attribute, which the store reads before its text. None for a kind this audit does not use."""
+    for num, prim in _fields(item):
+        if num == 1:
+            return "@"  # a reference to a resource
+        if num in (2, 3):
+            return _text(dict(_fields(prim)).get(1, b""))
+        if num == 7:
+            for n, v in _fields(prim):
+                if n == 8:
+                    return "true" if v else "false"
+                if n in (6, 7):
+                    return str(v)
+    return None
+
+
+def _text(raw):
+    return bytes(raw[:4 * MAX_TEXT]).decode("utf-8", "replace")[:MAX_TEXT]
+
+
 def parse_proto_xml(data, depth=0):
     if depth > 200:
         raise Unread("the bundle manifest is nested too deeply")
+    data = memoryview(data)  # a slice of it copies nothing
     for num, val in _fields(data):
         if num != 1:
             continue
         node = Node("")
         for n, v in _fields(val):
             if n == 3:
-                node.name = v.decode("utf-8", "replace")
+                node.name = _text(v)
             elif n == 4:
                 a = dict(_fields(v))
-                ns, name = a.get(1, b"").decode("utf-8", "replace"), a.get(2, b"").decode("utf-8", "replace")
+                ns, name = _text(a.get(1, b"")), _text(a.get(2, b""))
                 known = ATTR_IDS.get(a.get(5))
                 if known or ns in ("", AND):
-                    val_text = a.get(3, b"").decode("utf-8", "replace")
-                    node.attrs.setdefault(known or name, val_text or ("@" if 6 in a else ""))
+                    value = _compiled(a[6]) if 6 in a else None
+                    node.put(known or name, value or _text(a.get(3, b"")) or ("@" if 6 in a else ""), 2 if known else int(ns == AND))
             elif n == 5:
                 kid = parse_proto_xml(v, depth + 1)
                 if kid is not None:
@@ -328,7 +400,12 @@ def parse_proto_xml(data, depth=0):
 
 
 def number(text):
-    return int(text) if text and re.fullmatch(r"\d+", text) else None
+    return int(text) if text and re.fullmatch(r"[0-9]{1,18}", text) else None
+
+
+def is_true(value):
+    """Android reads a number other than 0 as true, and the texts true and TRUE."""
+    return value in ("true", "TRUE") or bool(value and re.fullmatch(r"-?0*[1-9][0-9]*", value))
 
 
 def fgs_permissions(value):
@@ -365,7 +442,7 @@ def check_manifest(rep, man):
          "Build with Gradle's release task and not with the Run button in Android Studio. A testOnly app cannot be installed from Play."),
     ):
         value = app.get(name)
-        if value == "true":
+        if is_true(value):
             rep.add("critical", ident, title, fix)
         elif value and value.startswith("@"):
             rep.unread.append(f"android:{name} (it is set through a resource, so check its value by hand)")
@@ -399,13 +476,13 @@ def check_manifest(rep, man):
 
 # ----- native libraries -----
 def elf_problem(zf, info):
-    """(LOAD is not 16 KB aligned, RELRO ends inside a shared page) for one 64-bit library."""
+    """(LOAD is not 16 KB aligned, RELRO ends inside a shared page) for one 64-bit library, None for a 32-bit file."""
     size = 4096
     head = part_head(zf, info, size)
     if len(head) < 64 or head[:4] != b"\x7fELF":
         raise Unread(f"{info.filename} is not a native library")
     if head[4] != 2:
-        raise Unread(f"{info.filename} is a 32-bit library in a 64-bit folder")
+        return None
     order = "<" if head[5] == 1 else ">"
     table, entry, count = struct.unpack_from(order + "Q", head, 32)[0], *struct.unpack_from(order + "HH", head, 54)
     need = table + entry * count
@@ -432,17 +509,22 @@ def elf_problem(zf, info):
 
 
 def check_native(rep, zf, infos, target, today, bundle, max_sdk):
-    abis, bad_load, bad_relro, bad_zip = {}, [], [], []
+    abis, bad_load, bad_relro, bad_zip, narrow_files = {}, [], [], [], []
     with open(rep.path, "rb") as raw:
         for info in infos:
-            m = re.search(r"(?:^|/)lib/([^/]+)/[^/]+\.so$", info.filename)
+            m = re.search(r"(?:^|/)lib/([^/]+)/[^/]+\.so\Z", info.filename)
             if not m:
                 continue
-            abis.setdefault(m.group(1), []).append(info.filename)
             if m.group(1) not in ("arm64-v8a", "x86_64"):
+                abis.setdefault(m.group(1), []).append(info.filename)
                 continue
             try:
-                load, relro = elf_problem(zf, info)
+                problem = elf_problem(zf, info)
+                if problem is None:
+                    narrow_files.append(info.filename)
+                    continue
+                abis.setdefault(m.group(1), []).append(info.filename)
+                load, relro = problem
                 if load:
                     bad_load.append(info.filename)
                 elif relro:
@@ -450,7 +532,11 @@ def check_native(rep, zf, infos, target, today, bundle, max_sdk):
                 if not bundle and info.compress_type == zipfile.ZIP_STORED and data_offset(raw, info) % PAGE:
                     bad_zip.append(info.filename)
             except Unread as exc:
+                abis.setdefault(m.group(1), []).append(info.filename)
                 rep.unread.append(str(exc))
+    if narrow_files:
+        # Some apps ship a 32-bit helper program under a .so name on purpose, such as the loader of proot.
+        rep.notes.append(f"32-bit file in a 64-bit library folder. A 64-bit app cannot load it as a library. {', '.join(narrow_files[:5])}" + (f" and {len(narrow_files) - 5} more" if len(narrow_files) > 5 else ""))
     for narrow, wide in (("armeabi-v7a", "arm64-v8a"), ("armeabi", "arm64-v8a"), ("x86", "x86_64")):
         if narrow in abis and wide not in abis and not (max_sdk and max_sdk <= 27):
             rep.add("critical" if bundle else "high", "ANDROID-64BIT-ABI-MISSING", f"Native libraries ship for {narrow} and not for {wide}",
@@ -476,7 +562,15 @@ def signing_bytes(fh, zf):
     out, schemes = b"", set()
     for info in zf.infolist():
         if re.fullmatch(r"META-INF/[^/]+\.(RSA|DSA|EC)", info.filename, re.I):
-            out += part(zf, info)
+            data = part(zf, info, 1 << 20)
+            if info.filename.rsplit(".", 1)[0] + ".SF" not in zf.NameToInfo:
+                continue  # left over from a library, it signs nothing
+            # A PKCS #7 signature names its own type near the start.
+            if data[:1] != b"0" or bytes.fromhex("2a864886f70d010702") not in data[:32]:
+                raise Unread(f"{info.filename} is not a signature")
+            if len(out) > MAX_SMALL:
+                raise Unread("the signature files are too large")
+            out += data
     fh.seek(0, os.SEEK_END)
     start = zf.start_dir
     if start >= 32:
@@ -484,14 +578,15 @@ def signing_bytes(fh, zf):
         tail = fh.read(24)
         if tail[8:] == b"APK Sig Block 42":
             size = struct.unpack("<Q", tail[:8])[0]
-            if 24 <= size <= min(start - 8, MAX_SMALL):
-                fh.seek(start - size)
-                block, at = fh.read(size - 24), 0
-                out += block
-                while at + 12 <= len(block):
-                    length, ident = struct.unpack_from("<QI", block, at)
-                    schemes.add(ident)
-                    at += 8 + length
+            if not 24 <= size <= min(start - 8, MAX_SMALL):
+                raise Unread("the APK signing block is damaged or too large")
+            fh.seek(start - size)
+            block, at = fh.read(size - 24), 0
+            out += block
+            while at + 12 <= len(block):
+                length, ident = struct.unpack_from("<QI", block, at)
+                schemes.add(ident)
+                at += 8 + length
     return out, schemes
 
 
@@ -501,7 +596,7 @@ def check_signing(rep, zf, bundle, target):
     if not blob:
         rep.add("high", "ANDROID-ARTIFACT-UNSIGNED", "The file is not signed",
                 "Sign it with your upload key. Play Console refuses an unsigned file. If a later step signs it, audit the signed file.")
-    elif b"Android Debug" in blob:
+    elif b"Android Debug" in blob or "Android Debug".encode("utf-16-be") in blob:
         rep.add("critical", "ANDROID-DEBUG-CERTIFICATE", "The file is signed with the Android debug certificate",
                 "Sign the release build with your upload key. Play Console refuses a file signed in debug mode.")
     if blob and not bundle and target is not None and target >= 30 and not schemes & {0x7109871A, 0xF05368C0, 0x1B93AD61}:
@@ -509,17 +604,43 @@ def check_signing(rep, zf, bundle, target):
                 "Sign it with apksigner, which adds the v2 and v3 signatures. Android 11 and later refuse to install an APK that targets API 30 or higher without one.")
 
 
-def audit_android(rep, zf, today):
+def add_modules(rep, zf, names, root):
+    """Play builds one app from every module of a bundle, so what a feature module declares counts as the app's own."""
+    app = next((k for k in root.kids if k.name == "application"), None)
+    for name in sorted(names):
+        if not re.fullmatch(r"(?!base/)[^/]+/manifest/AndroidManifest\.xml", name):
+            continue
+        try:
+            extra = parse_proto_xml(part(zf, names[name], MAX_MANIFEST))
+            if extra is None or extra.name != "manifest":
+                raise Unread("it does not start with a manifest element")
+        except Exception as exc:  # a damaged manifest fails in many ways
+            rep.unread.append(f"{name} ({exc})")
+            continue
+        root.kids += [k for k in extra.kids if k.name.startswith("uses-permission")]
+        for inner in (k for k in extra.kids if k.name == "application" and app is not None):
+            app.kids += inner.kids
+            for key in ("debuggable", "testOnly"):
+                if is_true(inner.get(key)):
+                    app.attrs[key] = "true"
+
+
+def audit_android(rep, zf, today, bundle):
     infos = zf.infolist()
     names = {i.filename: i for i in infos}
-    bundle = "BundleConfig.pb" in names
     rep.kind = "Android App Bundle" if bundle else "Android APK"
     man = names.get("base/manifest/AndroidManifest.xml" if bundle else "AndroidManifest.xml")
     if man is None:
         raise Unread("no AndroidManifest.xml was found in the file")
-    root = parse_proto_xml(part(zf, man)) if bundle else parse_axml(part(zf, man))
+    data = part(zf, man, MAX_MANIFEST)
+    root = parse_proto_xml(data) if bundle else parse_axml(data)
     if root is None or root.name != "manifest":
         raise Unread("AndroidManifest.xml does not start with a manifest element")
+    if bundle:
+        add_modules(rep, zf, names, root)
+    for name in ("uses-sdk", "application"):
+        if sum(k.name == name for k in root.kids) > 1:
+            raise Unread(f"AndroidManifest.xml holds more than one {name} element")
     target = check_manifest(rep, root)
     sdk = next((k for k in root.kids if k.name == "uses-sdk"), Node("uses-sdk"))
     check_native(rep, zf, infos, target, today, bundle, number(sdk.get("maxSdkVersion")))
@@ -528,7 +649,7 @@ def audit_android(rep, zf, today):
         opts = [v for n, v in _fields(part(zf, names["BundleConfig.pb"])) if n == 2]
         native = [v for o in opts for n, v in _fields(o) if n == 2]
         setting = dict(f for o in native for f in _fields(o))  # 1 is enabled, 2 is the alignment
-        wide = [n for n in names if re.search(r"/lib/(arm64-v8a|x86_64)/[^/]+\.so$", n)]
+        wide = [n for n in names if re.search(r"/lib/(arm64-v8a|x86_64)/[^/]+\.so\Z", n)]
         if setting.get(1) and setting.get(2, 0) in (0, 1) and wide and target is not None and target >= 35:
             rep.add("high", "ANDROID-16KB-ZIP-ALIGNMENT", "The bundle asks Play to build APKs with libraries aligned to 4 KB",
                     "Build with Android Gradle Plugin 8.5.1 or later, which asks for 16 KB.")
@@ -549,31 +670,39 @@ class MachO:
     CPUS = {0x0100000C: "arm64", 0x01000007: "x86_64", 12: "armv7", 7: "i386", 0x0200000C: "arm64_32"}
 
     def __init__(self, data, name):
-        self.slices = []
+        self.slices, self.data = [], data
         magic = data[:4]
         if magic in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
             wide = magic[3] == 0xBF
             count = struct.unpack_from(">I", data, 4)[0]
             if count > 32:
                 raise Unread(f"{name} is not an app binary")
+            spans = []
             for i in range(count):
                 if wide:
                     _, _, off, size = struct.unpack_from(">IIQQ", data, 8 + 32 * i)
                 else:
                     _, _, off, size = struct.unpack_from(">IIII", data, 8 + 20 * i)
+                if any(off < stop and start < off + size for start, stop in spans):
+                    raise Unread(f"{name} holds CPU types that overlap")
+                spans.append((off, off + size))
                 self._slice(data, off, size, name)
         else:
             self._slice(data, 0, len(data), name)
         if not self.slices:
             raise Unread(f"{name} holds no code")
+        # Xcode 27.2 leaves a library like this in place of a static framework, whose code is in the app itself.
+        self.stub = all(s["kind"] == 6 and not s["names"] for s in self.slices)
+        if not self.stub and not all(s["names"] for s in self.slices):
+            raise Unread(f"{name} has no symbol table")
 
     def _slice(self, data, base, size, name):
         magic = data[base:base + 4]
         if magic not in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe") or base + size > len(data):
             raise Unread(f"{name} is not an app binary")
-        cpu, _, _, count = struct.unpack_from("<IIII", data, base + 4)
+        cpu, _, kind, count = struct.unpack_from("<IIII", data, base + 4)
         at = base + (32 if magic[0] == 0xCF else 28)
-        out = {"cpu": self.CPUS.get(cpu, hex(cpu)), "signed": False, "platform": None, "names": b"", "entitlements": {}}
+        out = {"cpu": self.CPUS.get(cpu, hex(cpu)), "kind": kind, "signed": False, "platforms": set(), "names": [], "entitlements": {}}
         for _ in range(count):
             cmd, length = struct.unpack_from("<II", data, at)
             if length < 8 or at + length > base + size:
@@ -583,30 +712,63 @@ class MachO:
                 if off + n > size:
                     raise Unread(f"{name} is cut off")
             if cmd == 0x02:
-                out["names"] = b"\0" + data[base + off:base + off + n] + b"\0"
+                self._names(out, data, base + off, n)
+            elif cmd == 0x80000034:  # what the loader binds, which a changed symbol table cannot hide
+                off, n = struct.unpack_from("<II", data, at + 8)
+                _, _, _, text, wanted, _, packed = struct.unpack_from("<7I", data, base + off)
+                if packed or off + n > size or text > n:
+                    raise Unread(f"{name} has import names this audit cannot read")
+                if wanted:
+                    self._names(out, data, base + off + text, n - text)
+            elif cmd in (0x22, 0x80000022):  # the same in the older format, as three lists
+                for off, n in struct.iter_unpack("<II", data[at + 16:at + 40]):
+                    if off + n > size:
+                        raise Unread(f"{name} is cut off")
+                    self._names(out, data, base + off, n)
             elif cmd == 0x32:
-                out["platform"] = struct.unpack_from("<I", data, at + 8)[0]
+                out["platforms"].add(struct.unpack_from("<I", data, at + 8)[0])
             elif cmd == 0x1D:
                 out["signed"] = True
-                out["entitlements"] = self._entitlements(data[base + off:base + off + n])
+                out["entitlements"] = self._entitlements(data[base + off:base + off + n], name)
             at += length
-        if not out["names"]:
-            raise Unread(f"{name} has no symbol table")
         self.slices.append(out)
 
     @staticmethod
-    def _entitlements(blob):
-        if len(blob) < 12 or struct.unpack_from(">I", blob)[0] != 0xFADE0CC0:
-            return {}
-        for i in range(min(struct.unpack_from(">I", blob, 8)[0], 64)):
-            _, off = struct.unpack_from(">II", blob, 12 + 8 * i)
+    def _names(out, data, start, n):
+        if re.compile(rb"[^\0 ]").search(data, start, start + n):
+            out["names"].append((start, start + n))
+
+    @staticmethod
+    def _entitlements(blob, name):
+        """The entitlements in a code signature. A signature without a code directory signs nothing."""
+        out, real = {}, False
+        count = struct.unpack_from(">I", blob, 8)[0] if len(blob) >= 12 else 0
+        if not 0 < count <= 1024 or struct.unpack_from(">I", blob)[0] != 0xFADE0CC0:
+            raise Unread(f"{name} has a damaged signature")
+        for i in range(count):
+            slot, off = struct.unpack_from(">II", blob, 12 + 8 * i)
             magic, size = struct.unpack_from(">II", blob, off)
+            real = real or magic == 0xFADE0C02
             if magic == 0xFADE7171:
-                return plistlib.loads(blob[off + 8:off + size])
-        return {}
+                if slot != 5 or out:
+                    raise Unread(f"{name} has more than one set of entitlements")
+                out = plistlib.loads(blob[off + 8:off + size])
+        if not real:
+            raise Unread(f"{name} has a damaged signature")
+        return out
 
     def imports(self, symbol):
-        return any(b"\0" + symbol + b"\0" in s["names"] for s in self.slices)
+        whole = symbol + b"\0"
+        for start, stop in (part for s in self.slices for part in s["names"]):
+            at = self.data.find(whole, start, stop)
+            while at >= 0:
+                # A name starts after a zero byte, or after the 0x40 code of the older import lists.
+                if at == start or self.data[at - 1] == 0 or self.data[at - 1] >> 4 == 4:
+                    return True
+                at = self.data.find(whole, at + 1, stop)
+            if self.data.endswith(b"\0" + symbol, start, stop):
+                return True
+        return False
 
 
 def manifest_checker():
@@ -631,7 +793,32 @@ def reasons_missing(exe, declared):
 
 
 def simulator_code(exe):
-    return any(s["cpu"] in ("x86_64", "i386") or s["platform"] in SIMULATORS for s in exe.slices)
+    return any(s["cpu"] in ("x86_64", "i386") or s["platforms"] & set(SIMULATORS) for s in exe.slices)
+
+
+def holds_code(zf, info):
+    """True for a Mach-O file. A Java class starts like a fat one, with a version where the small number of CPU types sits."""
+    head = part_head(zf, info, 8) if info.file_size >= 8 else b""
+    if head[:4] in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+        at = struct.unpack(">I", part_head(zf, info, 20)[16:])[0] if head[3] == 0xBE and info.file_size >= 20 else 0
+        if at < 1 << 20 and part_head(zf, info, at + 7)[at:] == b"!<arch>":
+            return False  # a static library for several CPU types, which nothing can load
+        return struct.unpack(">I", head[4:])[0] <= 32
+    return head[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe")
+
+
+def weigh(data):
+    """Refuse a property list that refers to the same long text again and again, so it grows far past its file size."""
+    stack, room = [data], MAX_SMALL
+    while stack:
+        item = stack.pop()
+        room -= 64 + (len(item) if isinstance(item, (str, bytes)) else 0)
+        if room < 0:
+            raise Unread("a property list grows too large")
+        if isinstance(item, dict):
+            stack += list(item) + list(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack += item
 
 
 def audit_ios(rep, zf):
@@ -653,11 +840,12 @@ def audit_ios(rep, zf):
         data = plistlib.loads(part(zf, infos[name]))
         if not isinstance(data, dict):
             raise Unread(f"{name} is not a property list with keys")
+        weigh(data)
         return data
 
     # The app, and every extension, App Clip, watch app and framework in it. Each file belongs to the innermost one.
     def owner(name):
-        m = re.match(r".*\.(?:app|appex|framework)/", name)
+        m = re.match(r".*\.(?:app|appex|framework)/", name, re.S)
         return m.group(0) if m else app
 
     inside = {}
@@ -690,9 +878,31 @@ def audit_ios(rep, zf):
             if exe not in infos:
                 raise Unread("its binary is missing")
             binaries[folder] = MachO(part(zf, infos[exe], MAX_PART), exe[len(app):])
+            if binaries[folder].stub:
+                if not is_framework:
+                    raise Unread("its binary holds no code")
+                static.add(folder)
         except Exception as exc:
             rep.unread.append("the app binary" + f" ({exc})" if folder == app else f"{short(folder)} ({exc})")
     main, info = binaries.get(app), plists[app]
+    # Code that no Info.plist names, such as a loose library or a helper program
+    known = {f + (word(plists[f].get("CFBundleExecutable")) or f.split("/")[-2].rsplit(".", 1)[0]) for f in plists}
+    for n in sorted(infos):
+        if not n.startswith(app) or n in known or infos[n].flag_bits & 1:
+            continue
+        try:
+            if not holds_code(zf, infos[n]):
+                continue
+            if owner(n) in static:
+                static.discard(owner(n))
+                rep.unread.append(f"{short(owner(n))} (its Info.plist names a binary that is not there, and {n.split('/')[-1]} holds code)")
+            exe = MachO(part(zf, infos[n], MAX_PART), n[len(app):])
+            if simulator_code(exe):
+                hit("sim-code", short(n))
+            if exe.imports(b"_OBJC_CLASS_$_UIWebView"):
+                hit("webview", short(n))
+        except Exception as exc:  # as above, a damaged file fails in many ways
+            rep.unread.append(f"{short(n)} ({exc})")
 
     # Built with the right SDK, for a device
     old_sdk = "the app"
@@ -719,7 +929,7 @@ def audit_ios(rep, zf):
         rep.add("critical", "APPLE-SDK-TOO-OLD", f"The app was built with {old_sdk}, and Apple requires the version 26 SDK since 28 April 2026",
                 "Archive with Xcode 26 or later. This is the SDK, not the minimum iOS version your app supports.", hits["old-sdk"])
     low = re.match(r"(\d+)", word(info.get("MinimumOSVersion")))
-    if low and int(low.group(1)) < 13 and word(info.get("DTPlatformName")) == "iphoneos":
+    if low and int(low.group(1)) < 13 and not re.match("appletv|watch|xr|macosx", word(info.get("DTPlatformName"))):
         rep.add("critical", "APPLE-MIN-DEPLOYMENT-TARGET-IOS13", f"The app supports iOS {info['MinimumOSVersion']}, below iOS 13",
                 "Raise IPHONEOS_DEPLOYMENT_TARGET to 13.0 or later. App Store Connect requires it since 9 September 2026.")
     if "ITSAppUsesNonExemptEncryption" not in info:
@@ -748,9 +958,11 @@ def audit_ios(rep, zf):
             continue
         profile, name = {}, "" if folder == app else f" in {short(folder)}"
         if folder + "embedded.mobileprovision" in infos:
-            m = re.search(rb"<\?xml.*?</plist>", part(zf, infos[folder + "embedded.mobileprovision"]), re.S)
-            if m:
-                profile = plistlib.loads(m.group(0))
+            raw = part(zf, infos[folder + "embedded.mobileprovision"])
+            start = raw.find(b"<?xml")
+            stop = raw.find(b"</plist>", start)
+            if 0 <= start < stop and raw.find(b"</plist>", stop + 1) < 0:
+                profile = plistlib.loads(raw[start:stop + 8])
             else:
                 rep.unread.append("the provisioning profile" + name)
         elif folder == app and signed and main:
@@ -882,16 +1094,29 @@ def audit(path, today=None):
             twice = len(names) - len(set(names))
             if twice:
                 rep.unread.append(f"{twice} file name(s) that are in the archive twice, so the store may read the other copy")
+            check_names(rep, zf)
+            kinds = []
             if any(n.startswith("Payload/") for n in names):
-                audit_ios(rep, zf)
-            elif "BundleConfig.pb" in names or "AndroidManifest.xml" in names:
-                audit_android(rep, zf, today or datetime.date.today())
-            else:
+                kinds.append(lambda: audit_ios(rep, zf))
+            for mark, bundle in (("BundleConfig.pb", True), ("AndroidManifest.xml", False)):
+                if mark in names:
+                    kinds.append(lambda bundle=bundle: audit_android(rep, zf, today or datetime.date.today(), bundle))
+            if not kinds:
                 raise Unread("this is not an .ipa, .apk or .aab file")
+            if len(kinds) > 1:
+                rep.unread.append("which kind of app this is, because it holds the parts of more than one")
+            for run in kinds:
+                try:
+                    run()
+                except Unread as exc:
+                    rep.unread.append(str(exc))
+                except Exception as exc:
+                    # A damaged file fails in many ways. Each one is reported as not read and never as a pass.
+                    rep.unread.append(f"the rest of the file ({type(exc).__name__}. {exc})")
+            check_sums(rep, zf)
     except Unread as exc:
         rep.unread.append(str(exc))
     except Exception as exc:
-        # A damaged file fails in many ways. Each one is reported as not read and never as a pass.
         rep.unread.append(f"the rest of the file ({type(exc).__name__}. {exc})")
     rep.findings.sort(key=lambda f: RANK[f["severity"]])
     return rep
@@ -899,7 +1124,8 @@ def audit(path, today=None):
 
 def clean(text):
     """One printable line. A name inside the file is not ours, so no control character reaches the terminal."""
-    return "".join(c if c.isprintable() else "?" for c in str(text))
+    text = str(text)
+    return "".join(c if c.isprintable() else "?" for c in text[:4 * MAX_TEXT]) + ("..." if len(text) > 4 * MAX_TEXT else "")
 
 
 def show(rep):
@@ -917,8 +1143,10 @@ def show(rep):
         print(f"        fix. {clean(f['fix'])}")
     for n in rep.notes:
         print(f"Note. {clean(n)}")
-    for u in rep.unread:
+    for u in rep.unread[:20]:
         print(f"Not read. {clean(u)}")
+    if len(rep.unread) > 20:
+        print(f"Not read. and {len(rep.unread) - 20} more")
     print("")
     print(f"Summary. critical={rep.count('critical')} high={rep.count('high')} medium={rep.count('medium')}")
     if rep.count("critical"):
@@ -933,14 +1161,14 @@ def show(rep):
 def main(argv):
     as_json = "--json" in argv
     paths = [a for a in argv if a != "--json"]
-    if "-h" in paths or "--help" in paths:
+    if paths in (["-h"], ["--help"]):
         print(USAGE.strip())
         return 0
     unknown = [a for a in paths if a.startswith("-")]
     if unknown or not paths:
-        print(f"artifact-audit. {'unknown option ' + unknown[0] if unknown else 'name an .ipa, .apk or .aab file'}.", file=sys.stderr)
+        print(f"artifact-audit. {'unknown option ' + clean(unknown[0]) if unknown else 'name an .ipa, .apk or .aab file'}.", file=sys.stderr)
         return 1
-    limit = number(os.environ.get("APP_STORE_ARTIFACT_SECONDS")) or MAX_SECONDS
+    limit = min(number(os.environ.get("APP_STORE_ARTIFACT_SECONDS")) or MAX_SECONDS, 86400)
     reps, clock = [], threading.Timer(limit, lambda: give_up(list(reps), paths, as_json, limit))
     clock.daemon = True
     clock.start()

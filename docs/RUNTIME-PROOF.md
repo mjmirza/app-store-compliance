@@ -19,7 +19,7 @@ The account deletion flow signs in a second time on purpose. An app that only si
 | File | [RuntimeProofTests.swift](../templates/runtime-proof/RuntimeProofTests.swift) | [three YAML files](../templates/runtime-proof/maestro/) |
 | Runs on | iOS | iOS simulator and Android |
 | Needs | Xcode | [Maestro](https://docs.maestro.dev), which is free and open source, and Java |
-| How far we tested it | Run on an iOS 27.2 simulator against a small sample app. Each flow passed on a working app and failed on a broken one | Written from the Maestro documentation and checked as valid YAML. Not run yet, so expect to adjust it |
+| How far we tested it | Run on an iOS 27.2 simulator against a small sample app. Each flow passed on a working app and failed on a broken one | Run with Maestro 2.14.0 on an iOS 27.2 simulator against the same kind of sample app. Each flow passed on a working app and failed on a broken one. Not run on Android yet |
 
 ## XCUITest
 

@@ -12,8 +12,10 @@ import struct
 import subprocess
 import sys
 import tempfile
+import time
 import warnings
 import zipfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location(
@@ -175,7 +177,12 @@ def sign_v2(path, ident=0x7109871A):
         fh.write(data[:end] + struct.pack("<I", start + len(pair) + 32) + data[end + 4:])
 
 
-CERT = {"META-INF/CERT.RSA": b"CN=Example Upload Key"}
+def signature(owner):
+    """The first bytes of a real PKCS #7 signature, and the name of the certificate."""
+    return b"0" + bytes.fromhex("82010006092a864886f70d010702") + owner
+
+
+CERT = {"META-INF/CERT.SF": b"x", "META-INF/CERT.RSA": signature(b"CN=Example Upload Key")}
 
 
 def apk(
@@ -210,24 +217,37 @@ def aab(tmp, tree=None, libs=None, config=b"", cert=CERT, today=BEFORE):
     return AA.audit(path, today)
 
 
-def macho(cpu=0x0100000C, platform=2, names=(), signed=True, ents=None):
-    table = b"\0" + b"".join(n + b"\0" for n in names)
+def macho(cpu=0x0100000C, platform=2, names=(), signed=True, ents=None, code=0xFADE0C02, more=0, kind=2, binds=None):
+    """`code` is the type of the code directory, and `more` adds entries in front of the entitlements.
+    `binds` is ("new" or "old", the bytes of the loader's import names)."""
+    table = b"\0" + b"".join(n + b"\0" for n in (b"_start", *names))
     xml = plistlib.dumps(ents or {})
     sig = (
-        struct.pack(">IIIII", 0xFADE0CC0, 28 + len(xml), 1, 5, 20)
+        struct.pack(">III", 0xFADE0CC0, 36 + 8 * more + len(xml), 2 + more)
+        + struct.pack(">II", 0, 28 + 8 * more) * (1 + more)
+        + struct.pack(">II", 5, 36 + 8 * more)
+        + struct.pack(">II", code, 8)
         + struct.pack(">II", 0xFADE7171, 8 + len(xml))
         + xml
     )
-    size = 24 + 24 + (16 if signed else 0)
+    loads, plain = b"", len(table)
+    if binds:
+        new = binds[0] == "new"
+        text = struct.pack("<7I", 0, 0, 0, 28, 1, 1, 0) + binds[1] if new else binds[1]
+        at = 32 + 48 + (16 if signed else 0) + (16 if new else 48) + plain
+        loads = struct.pack("<4I", 0x80000034, 16, at, len(text)) if new else struct.pack("<12I", 0x80000022, 48, 0, 0, at, len(text), *[0] * 6)
+        table += text
+    size = 24 + 24 + (16 if signed else 0) + len(loads)
     end = 32 + size
-    cmds = struct.pack("<IIIIII", 2, 24, 0, 0, end, len(table)) + struct.pack(
+    cmds = struct.pack("<IIIIII", 2, 24, 0, 0, end, plain) + struct.pack(
         "<IIIIII", 0x32, 24, platform, 0, 0, 0
     )
     if signed:
         cmds += struct.pack("<IIII", 0x1D, 16, end + len(table), len(sig))
     return (
-        struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, 2, 3 if signed else 2, size, 0, 0)
+        struct.pack("<IIIIIIII", 0xFEEDFACF, cpu, 0, kind, (3 if signed else 2) + bool(loads), size, 0, 0)
         + cmds
+        + loads
         + table
         + (sig if signed else b"")
     )
@@ -367,7 +387,7 @@ def android(tmp):
         )
         expect(
             f"{kind}-10 the debug certificate blocks",
-            make(tmp, cert={"META-INF/A.RSA": b"..CN=Android Debug.."}),
+            make(tmp, cert={"META-INF/A.SF": b"x", "META-INF/A.RSA": signature(b"CN=Android Debug")}),
             {"ANDROID-DEBUG-CERTIFICATE": "critical"},
         )
         expect(
@@ -466,6 +486,11 @@ def sixteen_kb(tmp):
         ),
         {},
     )
+    rep = apk(tmp, libs=dict(good, **{"lib/arm64-v8a/libloader.so": (elf(0x1000, bits=1), True)}))
+    expect("kb-6 a 32-bit helper in a 64-bit folder is no gap", rep, {})
+    lonely = {n: (elf(0x1000, bits=1), True) for n in ("lib/arm64-v8a/liba.so", "lib/armeabi-v7a/liba.so")}
+    expect("kb-6 a 64-bit folder with only 32-bit files does not count", apk(tmp, libs=lonely), {"ANDROID-64BIT-ABI-MISSING": "high"})
+    check("kb-6 and a note names it", any("libloader.so" in n for n in rep.notes), rep.notes)
     expect(
         "kb-7 a 32-bit library alone is not",
         apk(tmp, libs={"lib/armeabi-v7a/liba.so": b"x"}),
@@ -881,7 +906,7 @@ def edges(tmp):
             off = AA.data_offset(fh, zf.getinfo("resources.arsc")) % 4
         one(f"edge-7 a stored table {off} bytes off", rep, "ANDROID-RESOURCES-ARSC-ALIGNMENT", "critical" if off else None)
     for end in ("DSA", "EC"):
-        expect(f"edge-7 a debug certificate in .{end}", apk(tmp, cert={"META-INF/A." + end: b"CN=Android Debug"}), {"ANDROID-DEBUG-CERTIFICATE": "critical"})
+        expect(f"edge-7 a debug certificate in .{end}", apk(tmp, cert={"META-INF/A.SF": b"x", "META-INF/A." + end: signature(b"CN=Android Debug")}), {"ANDROID-DEBUG-CERTIFICATE": "critical"})
     plain, wide = macho(names=[DEFAULTS]), fat(macho(names=[DEFAULTS]), macho(12, signed=False))
     expect("edge-8 one unsigned slice of the app", ipa(tmp, exe=wide), {"APPLE-APP-UNSIGNED": "high"})
     expect("edge-8 one unsigned slice of a framework", ipa(tmp, parts=framework("MyKit", exe=fat(macho(), macho(12, signed=False)))), {"APPLE-FRAMEWORK-UNSIGNED": "critical"})
@@ -1068,6 +1093,134 @@ def hostile():
         check("an audit that takes too long names each file and is no pass", run.returncode == 1 and len(late) == 2 and all("longer than 1 seconds" in n[0] for n in late), run)
 
 
+def rewrite(path, change):
+    """Changes the bytes of a finished archive."""
+    with open(path, "rb") as fh:
+        data = change(fh.read())
+    with open(path, "wb") as fh:
+        fh.write(data)
+
+
+def decoys(tmp):
+    """Files built so that a careless reader calls them clean. Each one holds a real problem or hides a part."""
+    debug = {"ANDROID-DEBUGGABLE-RELEASE": "critical"}
+    bad = axml(manifest(app={"debuggable": "true"}))
+    for name, extra in (("an iOS app", {"Payload/App.app/Info.plist": plistlib.dumps(INFO), "Payload/App.app/App": macho(names=[DEFAULTS])}),
+                        ("a bundle", {"BundleConfig.pb": b"", "base/manifest/AndroidManifest.xml": proto(manifest())})):
+        rep = apk(tmp, raw=bad, extra=extra)
+        check(f"decoy-1 an APK that also holds {name}", found(rep).get("ANDROID-DEBUGGABLE-RELEASE") == "critical" and rep.unread, found(rep))
+    expect("decoy-2 debuggable written as the number 1", apk(tmp, manifest(app={"debuggable": "1"})), debug)
+    expect("decoy-2 debuggable written as the text TRUE", apk(tmp, manifest(app={"debuggable": "TRUE"})), debug)
+    expect("decoy-2 debuggable written as the number 0", apk(tmp, manifest(app={"debuggable": "0"})), {})
+    plain = AA.Node("application")
+    for value, rank in (("false", 0), ("false", 1), ("true", 2), ("false", 2)):
+        plain.put("debuggable", value, rank)
+    check("decoy-3 a value without a resource ID does not hide the real one", plain.get("debuggable") == "true", plain.attrs)
+    expect("decoy-4 a manifest that is cut off", apk(tmp, raw=bad[:-24]), {}, unread=True)
+    short = bytearray(bad[:-24])
+    short[4:8] = struct.pack("<I", len(short))
+    expect("decoy-4 a manifest whose last element never ends", apk(tmp, raw=bytes(short)), {}, unread=True)
+
+    def split(text, compiled):
+        """A bundle manifest whose text and compiled value of debuggable differ."""
+        item = compiled if isinstance(compiled, bytes) else field(7, field(8, compiled))
+        el = field(4, field(1, AA.AND) + field(2, "debuggable") + field(3, text) + field(5, IDS["debuggable"]) + field(6, item))
+        return field(1, field(3, "manifest") + field(5, proto(("uses-sdk", {"targetSdkVersion": "36"}, []))) + field(5, field(1, field(3, "application") + el)))
+
+    both = ("manifest", {}, [("uses-sdk", {"targetSdkVersion": "36"}, []), ("uses-sdk", {"targetSdkVersion": "30"}, []), ("application", {}, [])])
+    expect("decoy-4 two uses-sdk elements", apk(tmp, both), {}, unread=True)
+    pool = struct.unpack_from("<I", bad, 12)[0]
+    twice = bad[:4] + struct.pack("<I", len(bad) + pool) + bad[8:8 + pool] + bad[8:]
+    expect("decoy-4 two lists of names", apk(tmp, raw=twice), {}, unread=True)
+    for text, value, want in (("false", 1, debug), ("true", 0, {})):
+        expect(f"decoy-5 a bundle that says {text} and compiles to {value}", aab(tmp, libs={"base/manifest/AndroidManifest.xml": split(text, value)}), want)
+    main = "base/manifest/AndroidManifest.xml"
+    expect("decoy-5 a bundle that says false and compiles to the text true", aab(tmp, libs={main: split("false", field(2, field(1, "true")))}), debug)
+    expect("decoy-5 a bundle that says false and refers to a resource", aab(tmp, libs={main: split("false", field(1, field(2, 9)))}), {}, unread=True)
+    more = {"extra/manifest/AndroidManifest.xml": proto(manifest(app={"debuggable": "true"}, perms=[PERM + "READ_SMS"]))}
+    expect("decoy-6 a feature module counts as the app", aab(tmp, libs=more), dict(debug, **{"GOOGLE-PERM-SMS-CALLLOG": "high"}))
+    expect("decoy-6 one that cannot be read is no pass", aab(tmp, libs={"extra/manifest/AndroidManifest.xml": b"junk"}), {}, unread=True)
+    expect("decoy-7 a signature with one byte", aab(tmp, cert={"META-INF/A.SF": b"x", "META-INF/A.RSA": b"0"}), {}, unread=True)
+    left = {"META-INF/A.RSA": signature(b"CN=Example")}
+    expect("decoy-7 a signature with no .SF file signs nothing", aab(tmp, cert=left), {"ANDROID-ARTIFACT-UNSIGNED": "high"})
+    expect("decoy-7 and one left by a library is no problem", apk(tmp, extra={"META-INF/B.DSA": b"junk"}), {})
+    expect("decoy-7 a debug certificate in wide text", aab(tmp, cert={"META-INF/A.SF": b"x", "META-INF/A.RSA": signature("Android Debug".encode("utf-16-be"))}),
+           {"ANDROID-DEBUG-CERTIFICATE": "critical"})
+    for name in ("a/../AndroidManifest.xml", "./AndroidManifest.xml", "/AndroidManifest.xml", "a//b", "x\x1b[31m.txt"):
+        expect(f"decoy-8 the file name {name!r}", apk(tmp, extra={name: b"x"}), {}, unread=True)
+    expect("decoy-8 a name with accents and spaces is fine", apk(tmp, extra={"assets/Caf\u00e9 \u65e5\u672c.txt": b"x"}), {})
+    expect("decoy-8 the icon file of a Mac folder is fine", apk(tmp, extra={"assets/Icon" + chr(13): b"x"}), {})
+    path = os.path.join(tmp, "renamed.apk")
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, other, data in (("AndroidManifest.xml", "assets/x", bad), ("assets/other", "AndroidManifest.xml", axml(manifest()))):
+            info = zipfile.ZipInfo(name)
+            extra = bytes([1]) + struct.pack("<I", zlib.crc32(name.encode())) + other.encode()
+            info.extra = struct.pack("<HH", 0x7075, len(extra)) + extra
+            zf.writestr(info, data)
+    rep = AA.audit(path, BEFORE)
+    check("decoy-8 a second name that swaps the manifest", rep.unread or "ANDROID-DEBUGGABLE-RELEASE" in found(rep), found(rep))
+    expect("decoy-8 a name that is far too long", apk(tmp, extra={"a" * 2000: b"x"}), {}, unread=True)
+
+    path = apk(tmp, extra={"classes.dex": (b"ORIGINAL", True)}).path
+    rewrite(path, lambda d: d.replace(b"ORIGINAL", b"REPLACED"))
+    expect("decoy-9 a part that does not match its checksum", AA.audit(path, BEFORE), {}, unread=True)
+    path = os.path.join(tmp, "bz.apk")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_BZIP2) as zf:
+        zf.writestr("AndroidManifest.xml", axml(manifest()))
+    expect("decoy-9 a compression the stores do not take", AA.audit(path, BEFORE), {}, unread=True)
+    path = aab(tmp).path
+    rewrite(path, lambda d: d.replace(b"PK\x01\x02\x14\x00\x14\x00\x00\x00", b"PK\x01\x02\x14\x00\x14\x00\x01\x00", 1).replace(b"PK\x01\x02\x14\x03\x14\x00\x00\x00", b"PK\x01\x02\x14\x03\x14\x00\x01\x00", 1))
+    rep = AA.audit(path, BEFORE)
+    check("decoy-9 an encrypted part", any("encrypted" in u for u in rep.unread), rep.unread)
+
+    old, sim = macho(names=[b"_OBJC_CLASS_$_UIWebView"]), macho(platform=7)
+    web, slices = {"IONIC-UIWEBVIEW-DEPRECATED": "critical"}, {"APPLE-SIMULATOR-SLICE": "critical"}
+    expect("decoy-10 old code in a helper program", ipa(tmp, parts={"tools/helper": old}), web)
+    expect("decoy-10 simulator code under a Swift library name", ipa(tmp, parts={"Frameworks/libswiftX.dylib": sim}), slices)
+    expect("decoy-10 old code in a plug-in bundle", ipa(tmp, parts={"PlugIns/A.bundle/A": old}), web)
+    expect("decoy-10 a Java class is no app binary", ipa(tmp, parts={"a.class": b"\xca\xfe\xba\xbe\0\0\0\x41" + b"x" * 40}), {})
+    hidden = framework("Kit")
+    hidden["Frameworks/Kit.framework/Info.plist"] = plistlib.dumps({"CFBundleExecutable": "Gone"})
+    expect("decoy-11 a framework that names a missing binary and holds another", ipa(tmp, parts=hidden), {}, unread=True)
+    expect("decoy-12 a signature that signs nothing", ipa(tmp, exe=macho(names=[DEFAULTS], code=0xFADE0C01)), {}, unread=True)
+    expect("decoy-12 get-task-allow behind 80 other entries", ipa(tmp, exe=macho(names=[DEFAULTS], ents={"get-task-allow": True}, more=80)),
+           {"APPLE-NOT-APP-STORE-SIGNED": "critical"})
+    gone = b"_start" + bytes(1) + DEFAULTS
+    blank = macho(names=[DEFAULTS]).replace(gone, bytes(len(gone)))
+    expect("decoy-12 a binary whose names were removed", ipa(tmp, exe=blank), {}, unread=True)
+    stub = macho(names=[DEFAULTS], kind=6).replace(gone, bytes(len(gone)))
+    expect("decoy-12 the empty library Xcode leaves for a static framework", ipa(tmp, parts=framework("Kit", exe=stub)), {})
+    undeclared = {"APPLE-PRIVACY-MANIFEST-MISSING": "critical"}
+    for name, names in (("new", bytes(1) + DEFAULTS + bytes(1)), ("old", b"@" + DEFAULTS + bytes(1) + b"Q")):
+        expect(f"decoy-12 an import that only the {name} loader list names", ipa(tmp, exe=macho(binds=(name, names)), privacy=None), undeclared)
+    spare = struct.pack(">II", 0, 36)
+    two = macho(names=[DEFAULTS], ents={"get-task-allow": True}, more=1).replace(spare * 2, spare + struct.pack(">II", 4, 44), 1)
+    expect("decoy-12 entitlements in a second place", ipa(tmp, exe=two), {}, unread=True)
+    one, two = macho(), macho(12)
+    both = struct.pack(">II", 0xCAFEBABE, 2) + struct.pack(">IIIII", 0x0100000C, 0, 48, len(one), 0) * 2 + one + two
+    expect("decoy-13 two CPU types in the same bytes", ipa(tmp, exe=both), {}, unread=True)
+
+    archive = struct.pack(">12I", 0xCAFEBABE, 2, 0x0100000C, 0, 48, 8, 0, 12, 0, 48, 8, 0) + b"!<arch>."
+    expect("decoy-13 a static library for two CPU types", ipa(tmp, parts={"libx.a": archive}), {})
+    expect("decoy-13 iOS 11 with no platform name", ipa(tmp, {"MinimumOSVersion": "11.0", "DTPlatformName": ""}), {"APPLE-MIN-DEPLOYMENT-TARGET-IOS13": "critical"})
+    for name, blob in (("many starts and no end", b"<?xml" * 200000), ("two lists", plistlib.dumps({"ProvisionedDevices": ["x"]}) + plistlib.dumps({}))):
+        start = time.monotonic()
+        rep = ipa(tmp, parts={"embedded.mobileprovision": blob})
+        check(f"decoy-14 a profile with {name}", rep.unread and time.monotonic() - start < 10, rep.unread)
+    try:
+        AA.weigh({"a": ["x" * (1 << 20)] * 100})
+        check("decoy-15 a list that grows far past its file", False)
+    except AA.Unread:
+        check("decoy-15 a list that grows far past its file", True)
+    check("decoy-16 a very long line is cut", len(AA.clean("x" * 99999)) < 3000)
+    good = apk(tmp).path
+    for value in ("9" * 400, "99999999999", "0", "abc"):
+        run = subprocess.run([sys.executable, os.path.join(HERE, "artifact-audit.py"), good], capture_output=True, text=True, env=dict(os.environ, APP_STORE_ARTIFACT_SECONDS=value))
+        check(f"decoy-17 a time limit of {value[:12]}", run.returncode == 0 and "CLEAR" in run.stdout, run.stderr[-200:])
+    run = subprocess.run([sys.executable, os.path.join(HERE, "artifact-audit.py"), good, "-h"], capture_output=True, text=True)
+    check("decoy-17 a help option among files does not pass them", run.returncode == 1, run.returncode)
+
+
 def release_audit():
     """release-audit.py --artifact. The built file adds findings and can only raise a severity."""
     path = os.path.join(HERE, "release-audit.py")
@@ -1107,7 +1260,7 @@ def main():
     hostile()
     release_audit()
     with tempfile.TemporaryDirectory() as tmp:
-        for part in (android, sixteen_kb, ios, ios_bundles, edges, unread_parts, damaged):
+        for part in (android, sixteen_kb, ios, ios_bundles, edges, unread_parts, damaged, decoys):
             part(tmp)
     bad = results.count(False)
     print(f"test-artifact-audit: {results.count(True)} passed, {bad} failed")

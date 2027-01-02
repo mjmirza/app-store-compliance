@@ -140,7 +140,7 @@ BLOCK
 settings_edit() {
   local action="$1"
   if have python3 -c pass; then
-    python3 - "$SETTINGS" "$HOOK_CMD" "$GUARD_NAME" "$action" "$GUARD" "$SHOWN/hooks/$GUARD_NAME" <<'PY'
+    python3 -I - "$SETTINGS" "$HOOK_CMD" "$GUARD_NAME" "$action" "$GUARD" "$SHOWN/hooks/$GUARD_NAME" <<'PY'
 import json, os, re, shutil, sys, tempfile, time
 
 path, cmd, name, action = sys.argv[1:5]
@@ -305,7 +305,7 @@ PY
 registered_cmd() {
   [ -f "$SETTINGS" ] || return 0
   if have python3 -c pass; then
-    python3 -c 'import json,os,re,sys
+    python3 -I -c 'import json,os,re,sys
 try: d=json.load(open(sys.argv[1]))
 except Exception: sys.exit(0)
 hc=sys.argv[2]

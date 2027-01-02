@@ -50,7 +50,7 @@ case "$target" in
     BASE="https://androidpublisher.googleapis.com/androidpublisher/v3/applications/$PACKAGE_NAME"
     mkdir -p "$DIR" || exit 1
     echo "Creating a Play edit for $PACKAGE_NAME"
-    EDIT="$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Length: 0" "$BASE/edits" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("id",""))')"
+    EDIT="$(curl -fsS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Length: 0" "$BASE/edits" | python3 -I -c 'import json,sys;print(json.load(sys.stdin).get("id",""))')"
     if [ -z "$EDIT" ]; then echo "Failed to create edit. Check token and package access."; exit 1; fi
     delete_edit() {
       curl -fsS -X DELETE -H "Authorization: Bearer $TOKEN" "$BASE/edits/$EDIT" >/dev/null || true
@@ -59,7 +59,7 @@ case "$target" in
     echo "Edit $EDIT. Fetching listings."
     LISTINGS="$(curl -fsS -H "Authorization: Bearer $TOKEN" "$BASE/edits/$EDIT/listings")" || exit $?
     # the heredoc is python's stdin, so the listings travel in the environment, not on a pipe
-    LISTINGS="$LISTINGS" python3 - "$DIR" <<'PYIN' || exit $?
+    LISTINGS="$LISTINGS" python3 -I - "$DIR" <<'PYIN' || exit $?
 import json, os, sys
 dir = sys.argv[1]
 data = json.loads(os.environ["LISTINGS"])

@@ -2,6 +2,30 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
+## 2.7.1 (2027-01-02)
+
+A security and patch release. Update if you scan projects you did not write. A folder you scan can no longer run its own code through the guard, and a file built to look clean no longer passes the built app audit.
+
+### Security
+
+- A Python file in the scanned folder could run as your user. The guard started its small Python helpers from that folder, and Python looks there first, so a file named `re.py` or `json.py` loaded in place of Python's own. Opening a hostile sample app and letting an agent work in it was enough, and without `jq` any shell command of the agent was. Every version up to 2.7.0 is affected. Python now never looks in the scanned folder. Thanks to @kasparovabi for the private report, the steps to reproduce it and the fix (GHSA-83pm-xwhh-438p).
+- `artifact-audit.py` could say `CLEAR` for a file made to fool it. Examples are an APK that also holds a fake iOS app, a second `debuggable` value that hides the real one, a bundle whose text and compiled values differ, a signature file with nothing in it, and old or simulator code in a helper program. Each one is now reported. It also compares every part with its checksum, and reads the manifest of every module in a bundle.
+- A damaged or hostile file could make that audit run without end or fill the memory. Sizes, names and time are now limited, and the file is reported as not read.
+- With `APP_STORE_GUARD_ARTIFACT=block`, a submit passed when the guard could not find or search for the named file. It now blocks.
+
+### Fixed
+
+- Risky code that 2.7.0 missed. The web code of a Capacitor app built with Angular or Nuxt was left out of the scan when its `app.config.ts` sat inside the app, and the report still said `CLEAR`. It is now read as part of the app. In Rust, a staging address was missed after a `#[cfg(debug_assertions)]` field or match arm, in an `a || cfg!(debug_assertions)` branch, and as a parameter of a `bind` call that opens no socket. If you ran 2.7.0 on such a project, run the scan again.
+- False blocks that 2.7.0 added for Tauri and Unity projects with both an iOS and an Android export. A Docker compose file, Rust code under `#[cfg(desktop)]`, a Unity script that only the Editor compiles, and debug-only Rust code in a file with Windows line ends no longer count as part of the phone app.
+- Nearly every check skipped a source file saved as UTF-16, on every system. One test file had four critical findings as UTF-8 and one as UTF-16. Both now give the same report. A file that cannot be read in full is named.
+- `artifact-audit.py` ended with `NOT CHECKED` on an app that ships a 32-bit helper program in its 64-bit library folder, so that app could never pass. It is now a note.
+- A source link in `docs/PLATFORM-MECHANICS-2026.md` pointed at a page that is gone. It now opens an archived copy.
+
+### Tested
+
+- The three Maestro flows were run for the first time, on an iOS 27.2 simulator. Each one passed on a working sample app and failed on a broken one. They were not run on Android.
+- The built app audit was run on 11 published files of ten open source apps, among them Unity, Tauri, Kotlin Multiplatform and React Native apps.
+
 ## 2.7.0 (2027-01-02)
 
 A minor release. The built app file is audited before upload, free test flows prove three things reviewers try by hand, and exported projects and the store listing are read in the normal run.
