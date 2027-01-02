@@ -29,6 +29,8 @@ USAGE = (
     "\n"
     "Nothing is unpacked to disk, nothing is sent anywhere, and no file is changed.\n"
     "\n"
+    "APP_STORE_ARTIFACT_SECONDS sets how long it may take, 600 seconds unless you change it.\n"
+    "\n"
     "Exit codes: 0 no critical finding, 1 a file could not be read in full, 2 a critical finding.\n"
 )
 
