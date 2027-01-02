@@ -13971,6 +13971,7 @@ rs_t "rg-14 a bracket in a character" 2 "lib.rs:3" "fn u() {\n  if c == '(' || c
 rs_t "rg-14 a single bar is no or" 0 "" "fn u() {\n  if f & A | B != 0 && cfg!(debug_assertions) {\n    $RS_S\n  }\n}\n"
 T0=$SECONDS; rs_t "rg-17 a hostile attribute hides nothing" 2 "lib.rs:4" "#[cfg(debug_assertions)]\n#[$(python3 -c 'print("[]" * 300000)')]\nfn a() {}\nconst U: &str = $RS_S;\n"
 rs_t "rg-17 nor do hostile conditions" 2 "lib.rs:301" "$(python3 -c 'print(("if " + "(" * 2000 + ")" * 1900 + chr(92) + "n") * 300)')const U: &str = $RS_S;\n"
+rs_t "rg-17 nor does one long line" 2 "lib.rs:2" "const A: &str = \"$(python3 -c 'print("tell me if you like it, and if so why. " * 15000 + "cfg!(debug_assertions)")')\";\nconst U: &str = $RS_S;\n"
 [ $((SECONDS - T0)) -lt 60 ] && ok "rg-17 and neither holds up the scan" || bad "rg-17 and neither holds up the scan ($((SECONDS - T0))s)"
 # 2.7.1. Files that never ship.
 D="$(mk_ios_clean)"; printf 'services:\n  a:\n    environment:\n      URL: "https://staging.acme.com"\n' > "$D/docker-compose.yml"; cp "$D/docker-compose.yml" "$D/compose.dev.yaml"
@@ -14003,7 +14004,7 @@ ex_t "rg-16 a site of an Angular workspace is not the phone app" 0 "Website. pro
 echo "export default { appId: 'a.b', webDir: 'www' }" > "$D/capacitor.config.ts"; ex_t "rg-16 when webDir names no project every one is read" 2 "projects/site/src/app/api.ts:1"
 echo "export default { appId: 'a.b', webDir: 'dist/mobile/browser' }" > "$D/capacitor.config.ts"; mv "$D/projects/site/src/app/api.ts" "$D/projects/mobile/src/app/api.ts"
 ex_t "rg-16 the project in webDir is the phone app" 2 "projects/mobile/src/app/api.ts:1";
-echo '{ "projects": { "site": { "root": "projects/site" }, "phone": { "root": "projects/mobile" } } }' > "$D/angular.json"; echo "export default { appId: 'a.b', webDir: 'dist/phone' }" > "$D/capacitor.config.ts"
+echo '{ "projects": { "site": { "root": "projects/site" }, "phone": { "root": "projects/mobile" } } }' > "$D/angular.json"; printf '%b\n' "export default { appId: 'a.b', \n// webDir: 'dist/site'\nwebDir: 'dist/phone' }" > "$D/capacitor.config.ts"
 ex_t "rg-16 a project goes by its name, not its folder" 2 "projects/mobile/src/app/api.ts:1"
 mv "$D/projects/mobile/src/app/api.ts" "$D/projects/site/src/app/api.ts"; ex_t "rg-16 and the other one stays apart" 0 "Website. projects/site"
 mkdir -p "$D/src"; mv "$D/projects/mobile/src/app" "$D/src/app"; echo '{ "projects": { "shop": { "root": "", "architect": { "build": { "options": { "outputPath": { "base": "www" } } } } }, "site": { "root": "projects/site" } } }' > "$D/angular.json"
@@ -14052,6 +14053,8 @@ while IFS='~' read -r want text cmd; do iso_t "blk-3 $cmd" "${cmd//\"/\\\"}" "$w
 2~$NO~fastlane supply --apk out/*
 2~$NO~fastlane supply --apk gone
 2~$NO~fastlane supply -b out/\$NAME
+2~$NO~fastlane supply -f \$AAB
+2~$NO~DELIVER_IPA_PATH=\$IPA fastlane deliver
 2~$NO~fastlane pilot upload -i "\$IPA"
 2~$NO~SUPPLY_APK=\$APK fastlane supply
 2~$NO~xcrun iTMSTransporter -m upload -assetFile out/\$NAME

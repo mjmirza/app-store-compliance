@@ -2712,7 +2712,8 @@ release_string_has() {
           { sub(/\r$/, ""); raw[NR] = $0 }
           !skip {
             gsub(/bind\([ \t]*[(]?[ \t]*"((tcp|udp|wss?|https?):\/\/)?(localhost|[0-9.]+|[[][0-9A-Fa-f:]*[]])?(:[^"\/]*)?(\/[^"]*)?"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, "");
-            if (length($0) > 1024) gsub(/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "")
+            # A longer line is left whole, since this search takes the square of its length. A finding in it stays.
+            if (length($0) > 1024) { if (length($0) <= 4096 && index($0, "cfg!(debug_assertions)")) gsub(/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "") }
             else if (/cfg!\(debug_assertions\)/) {
               t = masked($0)
               while (match(t, /(^|[^A-Za-z0-9_])if[ \t]+([^@{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][^{}]*[}]/)) {
@@ -10593,7 +10594,7 @@ for name, v in projects.items():
     if out and web[:len(out)] == out:
         app.add(name)
 sys.exit(0 if len(app) == 1 and own[1] and own[1] not in app else 1)' "$d" "${1#"$d"/}" \
-    "$(cat "$d"/capacitor.config.* 2>/dev/null | tr -d '\n\r' | grep -oE "webDir[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']+" | sed "s/.*[\"']//;q")" 2>/dev/null
+    "$(cat "$d"/capacitor.config.* 2>/dev/null | grep -vE '^[[:space:]]*(//|[*])' | tr -d '\n\r' | grep -oE "webDir[\"']?[[:space:]]*:[[:space:]]*[\"'][^\"']+" | sed "s/.*[\"']//;q")" 2>/dev/null
 }
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
@@ -11157,8 +11158,8 @@ import os, re, shlex
 cmd, root, seen, lost = os.environ["ASCG_C"], os.environ["ASCG_D"], [], []
 named = re.compile(r"[.](ipa|apk|aab)(?![A-Za-z0-9_])", re.I)
 uploads = re.compile(r"fastlane|supply|pilot|deliver|upload|submit|publish|altool|transporter", re.I)
-takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|upload-package|assetfile)(_paths?)?[:=]?\Z|(SUPPLY|PILOT|DELIVER)_(IPA|APK|AAB)(_PATHS)?\Z", re.I)
-short = {"altool": ("-f",), "fastlane": ("-b", "-i"), "supply": ("-b",), "pilot": ("-i",), "deliver": ("-i",)}
+takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|upload-package|assetfile)(_paths?)?[:=]?\Z|(SUPPLY|PILOT|DELIVER)_(IPA|APK|AAB)(_PATHS?)?\Z", re.I)
+short = {"altool": ("-f",), "fastlane": ("-b", "-f", "-i"), "supply": ("-b", "-f"), "pilot": ("-i",), "deliver": ("-i",)}
 quiet = {"rm", "cp", "mv", "ls", "cd", "cat", "echo", "printf", "mkdir", "touch", "chmod", "test", "[", "[["}
 only = re.compile(r"(--?)?(ipa|apk|aab)(_paths?)?[:=]?\Z", re.I)  # takes a built file and nothing else
 raw = [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]
