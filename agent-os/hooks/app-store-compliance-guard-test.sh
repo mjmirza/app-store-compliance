@@ -6555,9 +6555,12 @@ OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 printf 'l\0e\0t\0 \0u\0 \0=\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0' > "$D/App/F33.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'App/F33.swift:1' <<<"$OUT" && ok "rb-7 a test address in a UTF-16 file blocks" || bad "rb-7 a test address in a UTF-16 file blocks (rc=$RC)"
-printf '\377\376/\0/\0 \0s\0e\0e\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0l\0e\0t\0 \0a\0 \0=\0 \01\0\n\0' > "$D/App/F33.swift"
+printf '\377\376/\0/\0 \0s\0e\0e\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0l\0e\0t\0 \0a\0 \0=\0 \0\061\0\n\0' > "$D/App/F33.swift"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 grep -q 'App/F33.swift' <<<"$OUT" && bad "rb-8 a test address in a comment of a UTF-16 file is ignored (rc=$RC)" || ok "rb-8 a test address in a comment of a UTF-16 file is ignored"
+printf '\377\376/\0/\0 \0s\0e\0e\0 \0"\0h\0t\0t\0p\0:\0/\0/\0l\0o\0c\0a\0l\0h\0o\0s\0t\0"\0\n\0l\0e\0t\0 \0a\0 \0=\0 \01\0\n\0' > "$D/App/F33.swift"
+OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
+grep -q 'could not be read in full: App/F33.swift' <<<"$OUT" && ! grep -q 'file[.] App/F33.swift' <<<"$OUT" && ok "rb-8 a UTF-16 file cut off inside a character is named, and its comment is no finding" || bad "rb-8 a UTF-16 file cut off inside a character is named, and its comment is no finding (rc=$RC)"
 rm -f "$D/App/F33.swift"; printf 'const n = s.replace(\n/\0*$/, "").length\n* f("http://localhost:3000");\n' > "$D/App/F34.js"
 OUT="$(bash "$GUARD" "$D" 2>&1)"; RC=$?
 [ "$RC" -eq 2 ] && grep -q 'App/F34.js:3' <<<"$OUT" && ok "rb-9 a NUL in a regex never starts a comment" || bad "rb-9 a NUL in a regex never starts a comment (rc=$RC)"
