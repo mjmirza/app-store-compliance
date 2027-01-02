@@ -2,9 +2,7 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
-## 2.6.3 (2027-01-01)
-
-Happy New Year! A patch release. The guard finds more submits, most of all on Windows, and uses Python under any of its names there.
+## Unreleased
 
 ### Added
 
@@ -29,6 +27,8 @@ Happy New Year! A patch release. The guard finds more submits, most of all on Wi
 - The directory build of the plugin no longer bundles `data/detection-recipes.json` and `data/ruling-register.json`, to stay under the directory's text limit. Each recipe is in `references/`, and the register is fetched when a step needs it.
 
 ## 2.6.3 (2027-01-01)
+
+Happy New Year! A patch release. The guard finds more submits, most of all on Windows, and uses Python under any of its names there.
 
 ### Fixed
 
