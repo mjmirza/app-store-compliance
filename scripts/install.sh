@@ -26,9 +26,9 @@ export ASC_MATCHER="$MATCHER"
 # runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
 case "${OSTYPE:-}" in msys*|cygwin*)
   export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
-  if ! python3 -c pass </dev/null >/dev/null 2>&1; then
+  if ! python3 -I -c pass </dev/null >/dev/null 2>&1; then
     while IFS= read -r p; do
-      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+      "$p" -I -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
     done < <(type -aP python3 python py)
     [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
   fi ;;
@@ -139,7 +139,7 @@ BLOCK
 # Edits settings.json. $1 is add or remove. Exit 0 changed, 3 nothing to change, 4 not safe to edit, 5 no JSON tool.
 settings_edit() {
   local action="$1"
-  if have python3 -c pass; then
+  if have python3 -I -c pass; then
     python3 -I - "$SETTINGS" "$HOOK_CMD" "$GUARD_NAME" "$action" "$GUARD" "$SHOWN/hooks/$GUARD_NAME" <<'PY'
 import json, os, re, shutil, sys, tempfile, time
 
@@ -304,7 +304,7 @@ PY
 # Prints the registered command Claude Code would run for a Bash call, empty when there is none.
 registered_cmd() {
   [ -f "$SETTINGS" ] || return 0
-  if have python3 -c pass; then
+  if have python3 -I -c pass; then
     python3 -I -c 'import json,os,re,sys
 try: d=json.load(open(sys.argv[1]))
 except Exception: sys.exit(0)
@@ -378,7 +378,7 @@ verify() {
     fi
     rm -rf "$fx"
   fi
-  have python3 -c pass || warn "python3 not found. The guard still runs, but some checks do not run or read less of the code, and the deadline list is skipped."
+  have python3 -I -c pass || warn "python3 not found. The guard still runs, but some checks do not run or read less of the code, and the deadline list is skipped."
   say ""
   if [ "$PROBLEMS" -eq 0 ]; then
     say "Install verified."

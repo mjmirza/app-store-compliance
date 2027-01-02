@@ -13952,6 +13952,21 @@ rs_t "rg-9 the code after such a function is read" 2 "lib.rs:8" "#[cfg(debug_ass
 rs_t "rg-10 a condition over two lines that needs a debug build" 0 "" "fn u() {\n  if beta()\n    && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
 rs_t "rg-10 the same with an or in front is in the release build" 2 "lib.rs:4" "fn u() {\n  if beta() || gamma()\n    && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
 rs_t "rg-10 a local message socket is no backend" 0 "" "fn u(s: Socket) { s.bind(\"tcp://127.0.0.1:5555\"); }\n"
+rs_t "rg-10 the same for a web socket and a path" 0 "" "fn u(s: Socket) { s.bind(\"ws://127.0.0.1:5555\"); s.bind(\"http://127.0.0.1:5555\"); s.bind(\"127.0.0.1:0/x\"); }\n"
+for c in '(beta() || gamma())' 'a.iter().any(|x| x.on)' 'matches!(e, E::A | E::B)' '(f(")") || (b || c))'; do
+  rs_t "rg-14 a debug build is needed after $c" 0 "" "fn u() {\n  if $c && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+  rs_t "rg-14 and on one line after $c" 0 "" "fn u() { if $c && cfg!(debug_assertions) { $RS_S } else { $RS_L } }\n"
+  rs_t "rg-14 but not when an or follows $c" 2 "lib.rs:3" "fn u() {\n  if $c || cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+  rs_t "rg-14 and an or before an and is in the release build after $c" 2 "lib.rs:3" "fn u() {\n  if $c || b && cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+done
+rs_t "rg-14 the else branch of such a condition is read" 2 "lib.rs:5" "fn u() {\n  if (a || b) && cfg!(debug_assertions) {\n    $RS_L\n  } else {\n    $RS_S\n  }\n}\n"
+rs_t "rg-14 a condition that breaks after the and" 0 "" "fn u() {\n  if beta() &&\n    cfg!(debug_assertions) {\n    $RS_S\n  } else { $RS_L }\n}\n"
+rs_t "rg-14 a bracket over two lines" 0 "" "fn u() {\n  if (a ||\n    b)\n    && cfg!(debug_assertions) {\n    $RS_S\n  }\n}\n"
+rs_t "rg-15 an attribute over several lines belongs to the debug function" 0 "" "#[cfg(debug_assertions)]\n#[tauri::command(\n  rename_all = \"snake_case\",\n  async\n)]\nfn dev() -> &'static str {\n  $RS_S\n}\n"
+rs_t "rg-15 the code after it is read" 2 "lib.rs:6" "#[cfg(debug_assertions)]\n#[tauri::command(\n  async,\n)]\nfn dev() { a(); }\nconst U: &str = $RS_S;\n"
+rs_t "rg-15 an attribute and its item on one line end there" 2 "lib.rs:2" "#[cfg(desktop)] #[allow(dead_code)] const A: &str = \"x\";\nconst U: &str = $RS_S;\n"
+rs_t "rg-15 an attribute that never closes hides nothing" 2 "lib.rs:3" "#[cfg(desktop)]\n#[allow(dead_code\nconst U: &str = $RS_S;\n"
+rs_t "rg-15 a debug variable over two lines" 0 "" "fn u() {\n  #[cfg(debug_assertions)]\n  let m: HashMap<String,\n    String> = mk($RS_S);\n}\n"
 # 2.7.1. Files that never ship.
 D="$(mk_ios_clean)"; printf 'services:\n  a:\n    environment:\n      URL: "https://staging.acme.com"\n' > "$D/docker-compose.yml"; cp "$D/docker-compose.yml" "$D/compose.dev.yaml"
 ex_t "rg-7 a compose file is not in the app" 0 "" "APPLE-2.1-STAGING-BACKEND"; mv "$D/compose.dev.yaml" "$D/composer.yaml"; ex_t "rg-7 another file still counts" 2 "file. composer.yaml:4"; rm -rf "$D"
@@ -13963,7 +13978,9 @@ echo '{ "name": "Kit.Editor", "includePlatforms": [ "Editor" ] }' > "$D/Assets/K
 to16() { python3 -c 'import pathlib,sys; p = pathlib.Path(sys.argv[1]); p.write_bytes(p.read_text(encoding="utf-8").encode("utf-16"))' "$1"; }
 D="$(mktemp -d)"; mkdir -p "$D/ProjectSettings" "$D/Assets/Kit/Editor"; echo 'm_EditorVersion: 6000.0.1f1' > "$D/ProjectSettings/ProjectVersion.txt"; ex_ios "$D/Exports/iOS" "$EX_LIVE"
 echo '{ "name": "Kit", "includePlatforms": [] }' > "$D/Assets/Kit/Kit.asmdef"; echo 'class T { string u = "https://staging.acme.com"; }' > "$D/Assets/Kit/Editor/Tool.cs"; to16 "$D/Assets/Kit/Editor/Tool.cs"
-ex_t "rg-11 a UTF-16 script in a player assembly is read" 2 "file. Assets/Kit/Editor/Tool.cs:1"; rm -rf "$D"
+ex_t "rg-11 a UTF-16 script in a player assembly is read" 2 "file. Assets/Kit/Editor/Tool.cs:1";
+mkdir -p "$D/Assets/Player"; mv "$D/Assets/Kit/Kit.asmdef" "$D/Assets/Player/"; ex_t "rg-11 without an assembly an Editor folder is not in the player" 0 "" "APPLE-2.1-STAGING-BACKEND"
+echo '{ "reference": "Kit" }' > "$D/Assets/Kit/Kit.asmref"; ex_t "rg-11 an Editor folder that joins another assembly is read" 2 "file. Assets/Kit/Editor/Tool.cs:1"; rm -rf "$D"
 D="$(mk_ios_clean)"; for n in A B; do echo 'let u = "https://staging.acme.com"' > "$D/App/$n.swift"; to16 "$D/App/$n.swift"; done
 ex_t "rg-12 a UTF-16 file is named by its own path" 2 "file. App/"
 for n in A B; do echo "APPLE-2.1-STAGING-BACKEND | App/$n.swift | $(python3 -c 'import datetime; print(datetime.date.today() + datetime.timedelta(days=30))') | reviewed false positive"; done > "$D/compliance-waivers.txt"
@@ -13973,6 +13990,14 @@ for n in site mobile; do echo '{"name":"x"}' > "$D/apps/$n/project.json"; echo "
 echo 'export const api = "https://staging.acme.com";' > "$D/apps/site/src/app/api.ts"; echo 'export default { appId: "a.b" }' > "$D/apps/mobile/capacitor.config.ts"; ex_ios "$D/apps/mobile/ios/App" "$EX_LIVE"
 ex_t "rg-13 a site of an Nx workspace is not the phone app" 0 "Website. apps/site"; mv "$D/apps/site/src/app/api.ts" "$D/apps/mobile/src/app/api.ts"
 ex_t "rg-13 the web code of its phone app is" 2 "api.ts:1"; rm -rf "$D"
+D="$(mktemp -d)"; mkdir -p "$D/projects/site/src/app" "$D/projects/mobile/src/app"; echo '{"name":"ws","dependencies":{"@capacitor/core":"7.0.0","@angular/core":"20.0.0"}}' > "$D/package.json"
+echo '{ "projects": { "site": { "root": "projects/site" }, "mobile": { "root": "projects/mobile" } } }' > "$D/angular.json"; echo "export default { appId: 'a.b', webDir: 'dist/mobile/browser' }" > "$D/capacitor.config.ts"; ex_ios "$D/ios/App" "$EX_LIVE"
+for n in site mobile; do echo "import { ApplicationConfig } from '@angular/core'; export const appConfig: ApplicationConfig = {};" > "$D/projects/$n/src/app/app.config.ts"; done
+echo 'export const api = "https://staging.acme.com";' > "$D/projects/site/src/app/api.ts"
+ex_t "rg-16 a site of an Angular workspace is not the phone app" 0 "Website. projects/site"
+echo "export default { appId: 'a.b', webDir: 'www' }" > "$D/capacitor.config.ts"; ex_t "rg-16 when webDir names no project every one is read" 2 "projects/site/src/app/api.ts:1"
+echo "export default { appId: 'a.b', webDir: 'dist/mobile/browser' }" > "$D/capacitor.config.ts"; mv "$D/projects/site/src/app/api.ts" "$D/projects/mobile/src/app/api.ts"
+ex_t "rg-16 the project in webDir is the phone app" 2 "projects/mobile/src/app/api.ts:1"; rm -rf "$D"
 # 2.7.1. Nothing in the scanned project runs as code, and block mode never passes a file it did not read.
 D="$(mk_ios_bad)"; python3 - "$D" "$(dirname "$GUARD")/../../scripts" <<'PY'
 import importlib.util, pathlib, sys
@@ -14010,6 +14035,15 @@ while IFS='~' read -r want text cmd; do iso_t "blk-3 $cmd" "${cmd//\"/\\\"}" "$w
 2~$NO~fastlane supply --apk \$APK_DIR/a.apk
 2~$NO~fastlane supply --apk "\$APK"
 2~$NO~fastlane supply --apk=\$APK
+2~$NO~fastlane supply --apk out/\$NAME
+2~$NO~fastlane supply --apk "out/\${NAME}"
+2~$NO~fastlane supply --apk=out/\$NAME
+2~$NO~fastlane supply --apk out/*
+2~$NO~fastlane supply --apk gone
+2~$NO~fastlane run upload_to_play_store apk:out/\$N
+2~$NO~xcrun altool --upload-app -t ios --file ./out/\$NAME
+0~CLEAR.~fastlane supply --skip_upload_apk true
+0~critical=0~fastlane supply --apk g0.apk --json_key "\$KEY" --track "\$TRACK"
 2~$NO~fastlane supply --apk "\$(ls out/*.apk | head -1)"
 2~$NO~fastlane supply --apk \`ls out/*.apk\`
 2~$NO~gradlew build && fastlane supply --apk new.apk
@@ -14039,12 +14073,17 @@ NOPY="$(mktemp -d)"; for t in bash sh cat grep egrep sed awk tr head tail sort u
 if [ -z "$ON_WIN" ]; then
   OUT="$(printf '{"tool_name":"Bash","tool_input":{"command":"fastlane supply --apk g0.apk"}}' | PATH="$NOPY" CLAUDE_PROJECT_DIR="$D" APP_STORE_GUARD_ARTIFACT=block bash "$GUARD" 2>&1)"; RC=$?
   [ "$RC" -eq 2 ] && [[ "$OUT" == *"was not found, so the built file was not read"* ]] && ok "blk-7 without Python a named file is no pass" || bad "blk-7 without Python a named file is no pass (rc=$RC)"
+  OUT="$(printf '{"tool_name":"Bash","tool_input":{"command":"fastlane supply --apk $APK"}}' | PATH="$NOPY" CLAUDE_PROJECT_DIR="$D" APP_STORE_GUARD_ARTIFACT=block bash "$GUARD" 2>&1)"; RC=$?
+  [ "$RC" -eq 2 ] && [[ "$OUT" == *"was not found, so the built file was not read"* ]] && ok "blk-7 nor is a variable" || bad "blk-7 nor is a variable (rc=$RC)"
 else
   iso_t "blk-7 a path with single backslashes" "fastlane supply --apk out2\\\\\\\\g0.apk" 2 "could not be checked here"; mkdir "$D/out2"; cp "$D/g0.apk" "$D/out2/"
   iso_t "blk-7 and it is read when the file is there" "fastlane supply --apk out2\\\\\\\\g0.apk" 0 "critical=0"
 fi
 for m in json plistlib datetime zipfile struct; do printf 'open("ran.txt", "a").write("%s ")\n' "$m" > "$D/$m.py"; done; echo '{}' > "$D/.app-review-readiness.json"
-PYTHONPATH=. iso_t "iso-5 a search path that names the current folder" "fastlane supply --apk bad.apk" 2 "ANDROID-TEST-ONLY-BUILD"; rm -rf "$NOPY"
+PYTHONPATH=. iso_t "iso-5 a search path that names the current folder" "fastlane supply --apk bad.apk" 2 "ANDROID-TEST-ONLY-BUILD";
+mkdir -p "$D/lib"; for m in json re datetime sitecustomize; do printf 'open("%s/ran.txt", "a").write("%s ")\n' "$D" "$m" > "$D/lib/$m.py"; done
+for pp in lib "$D/lib" "$D"; do PYTHONPATH="$pp" iso_t "iso-6 a search path inside the project, ${pp/"$D"/DIR}" "fastlane supply --apk bad.apk" 2 "ANDROID-TEST-ONLY-BUILD"; done
+rm -rf "$NOPY"
 rm -rf "$D"
 echo ""
 echo "app-store-compliance-guard-test: $PASS passed, $FAIL failed"

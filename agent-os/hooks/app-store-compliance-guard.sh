@@ -70,9 +70,9 @@ cursor_reply() {  # $1 exit code about to be returned. Prints the permission or 
 # runs nothing. The first Python 3 that starts answers to python3. Looking for one never installs one.
 case "${OSTYPE:-}" in msys*|cygwin*)
   export PYTHON_MANAGER_AUTOMATIC_INSTALL=false; unset PYLAUNCHER_ALLOW_INSTALL PYLAUNCHER_ALWAYS_INSTALL; ASCG_PY=""
-  if ! python3 -c pass </dev/null >/dev/null 2>&1; then
+  if ! python3 -I -c pass </dev/null >/dev/null 2>&1; then
     while IFS= read -r p; do
-      "$p" -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
+      "$p" -I -c 'import sys; sys.exit(sys.version_info[0] != 3)' </dev/null >/dev/null 2>&1 && { ASCG_PY="$p"; break; }
     done < <(type -aP python3 python py)
     [ -z "$ASCG_PY" ] || python3() { "$ASCG_PY" "$@"; }
   fi ;;
@@ -86,7 +86,7 @@ payload_command() {
   if tool_ok jq -n true; then
     out="$(printf '%s' "$STDIN_JSON" | jq -rs 'if length != 1 then empty else .[0] | if type != "object" then empty else (.tool_name? // .toolName? // (if (.tool_info.command_line? | type) == "string" then "shell" else "Bash" end)) as $t | if (($t | type) != "string") or ((["Bash","PowerShell","bash","powershell","run_shell_command","shell","Execute","launch-process","execute_bash","execute_cmd","runInTerminal","run_in_terminal","run_terminal_command","run_terminal_cmd","monitor","execute_pwsh"] | any(. == $t)) | not) then empty else ((.tool_input.command? | strings) // (.toolInput.command? | strings) // (.toolArgs? | if type == "string" then (try fromjson catch null) else . end | if type == "object" then (.command? | strings) else empty end) // (.tool_info.command_line? | strings) // (.command? | strings) // empty) end end end' 2>/dev/null)" && { printf '%s' "$out"; return 0; }
   fi
-  if tool_ok python3 -c pass; then
+  if tool_ok python3 -I -c pass; then
     out="$(printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
@@ -161,7 +161,7 @@ payload_cwd() {
     printf '%s' "$STDIN_JSON" | jq -rs 'if length == 1 and (.[0] | type) == "object" then .[0] | ((.cwd? | strings) // (.tool_info.cwd? | strings) // (.working_dir? | strings) // (.tool_input.cwd? | strings) // (.workspace_roots[0]? | strings) // empty) else empty end' 2>/dev/null | LC_ALL=C tr -d '\r'   # jq on Windows ends lines with CRLF
     return 0
   fi
-  if tool_ok python3 -c pass; then
+  if tool_ok python3 -I -c pass; then
     printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
@@ -197,7 +197,7 @@ antigravity_read() {
           + (if (.toolCall.name // "run_command") == "run_command" then .toolCall.args.CommandLine else "" end) + "."
         else "-" end else "-" end' 2>/dev/null | LC_ALL=C tr -d '\r')" || out=""
   fi
-  if [ -z "$out" ] && tool_ok python3 -c pass; then
+  if [ -z "$out" ] && tool_ok python3 -I -c pass; then
     out="$(printf '%s' "$STDIN_JSON" | python3 -I -c '
 import json, sys
 try:
@@ -2601,6 +2601,7 @@ unity_editor_only() {  # $1 a C# file. 0 when Unity leaves it out of the player.
       [ -f "$a" ] || continue
       tr -d '[:space:]' < "$a" 2>/dev/null | grep -E '"includePlatforms":\["Editor"\]' >/dev/null; return
     done
+    for a in "$d"/*.asmref; do [ ! -f "$a" ] || return 1; done  # part of an assembly elsewhere, so it is read
     case "$d" in */Assets|"${DIR%/}"|"") break ;; */*) d="${d%/*}" ;; *) break ;; esac
   done
   case "$1" in */Assets/Editor/*|*/Assets/*/Editor/*) return 0 ;; esac
@@ -2685,24 +2686,52 @@ release_string_has() {
             p += gsub(/[(]/, "", s) + gsub(/[[]/, "", s) - gsub(/[)]/, "", s) - gsub(/[]]/, "", s)
             o = gsub(/[{]/, "", s); c = gsub(/[}]/, "", s); seen += o; return o - c
           }
+          function pad(n,  x) { if (n < 1) return ""; x = sprintf("%" n "s", ""); gsub(/ /, "_", x); return x }
+          function strs(s) {  # strings out, same length
+            gsub(/\047"\047/, "___", s)
+            while (match(s, /"([^"\\]|\\.)*"/)) s = substr(s, 1, RSTART - 1) pad(RLENGTH) substr(s, RSTART + RLENGTH)
+            return s
+          }
+          function masked(s) {  # strings and everything in round brackets out, same length, so only an outer "or" is left
+            if (length(s) > 4096) return s
+            s = strs(s); gsub(/cfg!\(debug_assertions\)/, "cfg!<debug_assertions>", s)
+            while (match(s, /\([^()]*\)/)) s = substr(s, 1, RSTART - 1) " " pad(RLENGTH - 2) " " substr(s, RSTART + RLENGTH)
+            return s
+          }
+          function past(s,  m) {  # what follows the attributes in front of an item. open counts brackets left open by earlier lines
+            m = length(s) > 4096 ? s : strs(s)
+            while (1) {
+              if (!open) { if (!match(m, /^[ \t]*#!?[[]/)) return s; open = 1; s = substr(s, RLENGTH + 1); m = substr(m, RLENGTH + 1) }
+              while (open && match(m, /[][]/)) { open += (substr(m, RSTART, 1) == "[") ? 1 : -1; s = substr(s, RSTART + 1); m = substr(m, RSTART + 1) }
+              if (open) return ""
+            }
+          }
           { sub(/\r$/, ""); raw[NR] = $0 }
           !skip {
-            gsub(/bind\([ \t]*[(]?[ \t]*"((tcp|udp):\/\/)?(localhost|[0-9.]+|[[][0-9A-Fa-f:]*[]])?(:[^"\/]*)?"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, ""); gsub(/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][^{}]*[}]/, "")
-            if (/^[ \t]*#\[cfg\((test|debug_assertions|desktop|not\(mobile\))\)\]/) { skip = NR; d = seen = p = cond = 0; item = -1; sub(/^[ \t]*#\[cfg\([a-z_()]+\)\]/, "") }
-            else if (/(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][ \t]*$/ ||
-                (cond == 1 && /^[ \t]*&&[ \t]*([^|{]*&&[ \t]*)?cfg!\(debug_assertions\)[ \t]*[{][ \t]*$/)) { skip = NR; d = seen = item = 1; p = cond = 0; out[NR] = ""; next }
+            gsub(/bind\([ \t]*[(]?[ \t]*"((tcp|udp|wss?|https?):\/\/)?(localhost|[0-9.]+|[[][0-9A-Fa-f:]*[]])?(:[^"\/]*)?(\/[^"]*)?"|connect\([ \t]*[(][ \t]*"127[.]0[.]0[.]1"/, "");
+            if (/cfg!\(debug_assertions\)/) {
+              t = masked($0)
+              while (match(t, /(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][^{}]*[}]/)) {
+                $0 = substr($0, 1, RSTART - 1) substr($0, RSTART + RLENGTH); t = substr(t, 1, RSTART - 1) substr(t, RSTART + RLENGTH)
+              }
+            }
+            if (/^[ \t]*#\[cfg\((test|debug_assertions|desktop|not\(mobile\))\)\]/) { skip = NR; d = seen = p = open = 0; cond = ""; item = -1; sub(/^[ \t]*#\[cfg\([a-z_()]+\)\]/, "") }
             else {
-              # A condition over several lines. 1 while it holds no "or", 2 once it does.
-              if (/(^|[^A-Za-z0-9_])if[ \t][^{;]*$/) cond = 1; else if (/[{;]/) cond = 0
-              if (cond && /[|][|]/) cond = 2
+              # A condition can run over several lines. It is judged once its block opens.
+              if (cond != "" || /(^|[^A-Za-z0-9_])if([^A-Za-z0-9_]|$)/) {
+                cond = cond " " $0; t = masked(cond)
+                if (t ~ /(^|[^A-Za-z0-9_])if[ \t]+([^|{]*&&[ \t]*)?cfg!<debug_assertions>[ \t]*[{][ \t]*$/) { skip = NR; d = seen = item = 1; p = 0; cond = out[NR] = ""; next }
+                if (length(cond) > 4096 || t !~ /(^|[^A-Za-z0-9_])if([ \t][^{;]*)?$/) cond = ""
+              }
               out[NR] = $0; next
             }
           }
           {
             out[NR] = ""
-            if (/^[ \t]*(#\[.*)?$/) next
+            if (item < 0) $0 = past($0)
+            if (/^[ \t]*$/) next
             # A function, type or block ends at its own brace or semicolon, never at a comma.
-            if (item < 0) item = /^[ \t]*(pub([ \t]*\([^)]*\))?[ \t]+)?((const|async|unsafe|default)[ \t]+)*(extern[ \t]+("[^"]*"[ \t]+)?)?(fn|impl|struct|enum|trait|mod|type|union|static|const|use)([^A-Za-z0-9_:]|$)/
+            if (item < 0) item = /^[ \t]*(pub([ \t]*\([^)]*\))?[ \t]+)?((const|async|unsafe|default)[ \t]+)*(extern[ \t]+("[^"]*"[ \t]+)?)?(fn|impl|struct|enum|trait|mod|type|union|static|const|use|let)([^A-Za-z0-9_:]|$)/
             if (/^[ \t]*[}]/ && d == 1) { d = 0; if (/[}][ \t]*else/) out[NR] = $0 } else d += braces($0)
             # A field, a match arm or an argument ends at a comma outside every bracket, or at the bracket that closes its list.
             if (d < 0 || p < 0) { out[NR] = $0; skip = 0 }
@@ -3120,7 +3149,7 @@ WINSH
   chmod 700 "$d"/python3 "$d"/node 2>/dev/null
   PATH="$d:$PATH"; hash -r; unset -f python3
   # A starter that does not run would leave its checks silent, so the scan says it could not run.
-  [ -z "$py" ] || [ "$(python3 -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
+  [ -z "$py" ] || [ "$(python3 -I -c 'print("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Python could not be started from $d"
   [ -z "$nd" ] || [ "$(node -e 'process.stdout.write("asc")' </dev/null 2>/dev/null)" = asc ] || SCAN_ERROR="Node could not be started from $d"
 }
 case "${OSTYPE:-}" in msys*|cygwin*)
@@ -10538,7 +10567,24 @@ web_part_of_app() {  # $1 a folder below $DIR. 0 when it has no package.json and
     [ ! -f "$d/project.json" ] || { dir_has_app_marker "$d"; return; }  # an Nx project, which has no package.json of its own
     case "$d" in "${DIR%/}"/*) d="${d%/*}" ;; *) return 1 ;; esac
   done
-  [ "$d" != "${1%/}" ] && dir_has_app_marker "$d"
+  [ "$d" != "${1%/}" ] && dir_has_app_marker "$d" || return 1
+  [ -f "$d/angular.json" ] || return 0
+  # An Angular workspace lists its projects, and webDir names the one that goes into the app. Unsure means it is part of the app.
+  local roots web own="" e="${1%/}" r
+  roots="$(tr -d '[:space:]' < "$d/angular.json" 2>/dev/null | grep -oE '"root":"[^"]+"' | cut -d'"' -f4)"
+  web="/$(cat "$d"/capacitor.config.* 2>/dev/null | tr -d '[:space:]' | grep -oE "webDir[\"']?:[\"'][^\"']+" | sed "s/.*[\"']//;q")/"
+  while [ "$e" != "$d" ]; do
+    while IFS= read -r r; do [ "${r%/}" != "${e#"$d"/}" ] || own="${e##*/}"; done <<<"$roots"
+    [ -z "$own" ] || break
+    e="${e%/*}"
+  done
+  [ -n "$own" ] || return 0
+  case "$web" in */"$own"/*) return 0 ;; esac
+  while IFS= read -r r; do
+    r="${r%/}"; [ -n "$r" ] || continue
+    case "$web" in */"${r##*/}"/*) return 1 ;; esac
+  done <<<"$roots"
+  return 0
 }
 has_framework_marker() {  # $1 dir. Expo or React Native CLI app.json, app.config.*, Flutter pubspec, Capacitor config, RN package.json
   local f
@@ -10813,15 +10859,27 @@ readiness_check() {  # $1 app root, $2 workspace root
     finding critical "MANUAL-READINESS-UNREADABLE" ".app-review-readiness.json for $label${from} exists but is not a readable file, so a fail inside it cannot be seen" "Replace it with a regular file shaped like templates/app-review-readiness.json, or remove it."
     flush_findings; return 0
   fi
-  if ! tool_ok python3 -c pass; then
+  if ! tool_ok python3 -I -c pass; then
     finding critical "MANUAL-READINESS-UNREAD" ".app-review-readiness.json exists for $label, but python3 is not available to read it" "Install python3, then run the guard again."
     flush_findings; return 0
   fi
-  out="$(python3 - "$f" "$req" "$from" <<'PYR'
-# No -I here, so the tests can still load a sitecustomize from PYTHONPATH. Drop the current folder instead,
-# so a json.py or re.py in the scanned project never loads in place of the standard library.
+  # Isolated, unless PYTHONPATH is set and every folder in it lies apart from the project. The tests load a sitecustomize that way.
+  local iso=-I
+  if [ -n "${PYTHONPATH:-}" ] && python3 -I -c '
 import os, sys
-sys.path[:] = [p for p in sys.path if p and os.path.realpath(p) != os.path.realpath(os.getcwd())]
+here = [os.path.realpath(p) for p in [os.getcwd()] + sys.argv[1:]]
+for p in os.environ["PYTHONPATH"].split(os.pathsep):
+    q = os.path.realpath(p)
+    for h in here:
+        try:
+            near = os.path.commonpath([q, h]) in (q, h)
+        except ValueError:  # two Windows drives
+            near = False
+        if near or not p:
+            sys.exit(1)' "${f%/*}" "${DIR:-.}" "${PROJECT_ROOT:-.}" 2>/dev/null; then iso=""; fi
+  out="$(python3 ${iso:+"$iso"} - "$f" "$req" "$from" <<'PYR'
+import sys
+sys.path[:] = [p for p in sys.path if p]
 import datetime, json, os, re, signal, stat, sys, threading
 
 CHECKS = [
@@ -11056,7 +11114,7 @@ helper_script() {  # $1 a script name. prints where this install keeps it
 listing_check() {
   local py d out n
   [ "${APP_STORE_GUARD_LISTING:-1}" != 0 ] || return 0
-  extra_pass && tool_ok python3 -c pass && py="$(helper_script metadata-audit.py)" || return 0
+  extra_pass && tool_ok python3 -I -c pass && py="$(helper_script metadata-audit.py)" || return 0
   { find "$PROJECT_ROOT" -mindepth 1 -maxdepth 5 \( -type d \( -name node_modules -o -name Pods -o -name .git -o -name build -o -name dist -o -name vendor -o -name DerivedData \) -prune \) \
       -o -type d -path '*/fastlane/metadata' -print -prune 2>/dev/null | sort
     for d in "$PROJECT_ROOT"/metadata; do
@@ -11078,8 +11136,8 @@ listing_check() {
 artifact_check() {
   local py f s out n mode="${APP_STORE_GUARD_ARTIFACT:-1}" g
   [ "$mode" != 0 ] || return 0
-  if ! tool_ok python3 -c pass || ! py="$(helper_script artifact-audit.py)"; then
-    if [ "$mode" = block ] && grep -iE '[.](ipa|apk|aab)' <<<"$CMD" >/dev/null; then
+  if ! tool_ok python3 -I -c pass || ! py="$(helper_script artifact-audit.py)"; then
+    if [ "$mode" = block ] && grep -iE '[.](ipa|apk|aab)|(ipa|apk|aab|file|path)(_paths?)?["'\'']?[=:[:space:]]|upload-package|[[:space:]]-f[[:space:]]' <<<"$CMD" >/dev/null; then
       echo ""; echo "Built file. Python 3 or scripts/artifact-audit.py was not found, so the built file was not read and this blocks."; CRIT=$((CRIT+1))
     fi
     return 0
@@ -11090,7 +11148,8 @@ import os, re, shlex
 cmd, root, seen, lost = os.environ["ASCG_C"], os.environ["ASCG_D"], [], []
 named = re.compile(r"[.](ipa|apk|aab)(?![A-Za-z0-9_])", re.I)
 uploads = re.compile(r"fastlane|supply|pilot|deliver|upload|submit|publish|altool|transporter", re.I)
-takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|f)(_paths?)?\Z", re.I)
+takes = re.compile(r"(--?)?(ipa|apk|aab|path|file|f|upload-package)(_paths?)?[:=]?\Z", re.I)
+only = re.compile(r"(--?)?(ipa|apk|aab)(_paths?)?[:=]?\Z", re.I)  # takes a built file and nothing else
 raw = [x.strip("\"\x27") for x in re.split(r"\s+", cmd)]
 def look(w):  # a path, or one after = or : or @, or a list with commas
     if "," in w and all([look(x) for x in w.split(",") if x]):
@@ -11122,8 +11181,9 @@ def walk(text, deep):
         for n, w in enumerate(part):
             before = part[n - 1] if n else ""
             key, _, value = re.sub("[:=]", "=", w, count=1).partition("=")
-            if sends and ((takes.match(before) and w[:1] in "$`") or (takes.match(key) and value[:1] in ("$", "`"))):
-                lost.append(w)
+            for k, v in ((before if before[:1] == "-" or before[-1:] in (":", "=") else "", w), (key, value)):
+                if sends and v and v[0] != "-" and "://" not in v and takes.match(k) and (re.search("[$`*?]", v) or only.match(k) and not named.search(v)):
+                    lost.append(v)  # a variable, a wildcard, or a name without the extension of a built file
             if not named.search(w) or look(w) or w in plain:
                 continue
             if deep < 3 and re.search(r"\s", w) and "$(" not in w and "`" not in w and uploads.search(w):
@@ -11192,7 +11252,7 @@ print_deadlines() {
   done
   [ -n "$py" ] || return 0
   echo ""
-  if ! tool_ok python3 -c pass; then echo "Regulatory deadline list skipped. python3 not found."; return 0; fi
+  if ! tool_ok python3 -I -c pass; then echo "Regulatory deadline list skipped. python3 not found."; return 0; fi
   [ "$ANY_IOS" -eq 1 ] && plats="ios"
   [ "$ANY_AND" -eq 1 ] && plats="${plats:+$plats,}android"
   if [ -n "$plats" ]; then python3 -I "$py" --brief --platforms "$plats"; else python3 -I "$py" --brief; fi
@@ -11360,7 +11420,7 @@ COV_WHY=""
 [ -n "$UNCHECKED" ] && COV_WHY="${COV_WHY:+$COV_WHY; }no native project in $UNCHECKED"
 { [ "$ANY_NATIVE" -eq 0 ] && { [ "$ANY_WEB" -eq 0 ] || [ "$ANY_NEEDS_NATIVE" -eq 1 ]; }; } && COV_WHY="${COV_WHY:+$COV_WHY; }no iOS or Android project found"
 echo "Coverage. $([ -n "$COV_WHY" ] && echo incomplete || echo complete) ios=$ANY_IOS android=$ANY_AND web=$ANY_WEB${COV_WHY:+ reason=$COV_WHY}"
-tool_ok python3 -c pass || echo "Note. Python 3 was not found, so some checks did not run and others read less of the code. Install Python 3 and run the guard again for the full scan."
+tool_ok python3 -I -c pass || echo "Note. Python 3 was not found, so some checks did not run and others read less of the code. Install Python 3 and run the guard again for the full scan."
 # Issue #658. A run killed by the hook timeout looks like a silent pass, so say how long this one took.
 SLOW_SECS="${APP_STORE_GUARD_SLOW_SECS:-45}"
 case "$SLOW_SECS" in ''|*[!0-9]*) SLOW_SECS=45 ;; esac
