@@ -22,7 +22,9 @@ On Windows, Python may be named `python` or `py`. Use that name if `python3` doe
 
 2c. Run the metadata layer. If the user pulled the listing into a metadata directory, run `python3 ~/.claude/skills/app-store-compliance/scripts/metadata-audit.py <metadata-dir>` to audit the real store listing, and `--propose` to write suggested fixes. The pull step is `scripts/pull-metadata.sh apple`. A large share of rejections live in the listing text.
 
-2d. Run the Apple Developer requirements monitor. Run `python3 ~/.claude/skills/app-store-compliance/scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
+2d. Check the built file. If the project holds the `.ipa`, `.apk` or `.aab` that will be uploaded, run `python3 ~/.claude/skills/app-store-compliance/scripts/artifact-audit.py <file>`. It reads the merged manifest, 16 KB page size support, signing, and the privacy manifests inside the app. Exit 2 is a critical finding, exit 1 means a file could not be read in full, which is not a pass. Exit 0 can still come with high findings, such as an unsigned file or missing 16 KB support. Report each one and do not call the file ready.
+
+2e. Run the Apple Developer requirements monitor. Run `python3 ~/.claude/skills/app-store-compliance/scripts/monitor.py --project <project-path>` to monitor updates to 25 critical tracks against Apple Developer announcements, identify affected files, generate migration tasks, estimate release impact, and draft pull requests.
 
 3. Run the human checks the scanner cannot see, from `~/.claude/skills/app-store-compliance/docs/PRE-SUBMISSION-CHECKLIST.md`.
    - The production backend is live and stays up during review.

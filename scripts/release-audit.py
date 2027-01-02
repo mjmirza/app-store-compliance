@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Release readiness audit. Usage. release-audit.py <app-dir> [--metadata <pulled-listing-dir>]
+"""Release readiness audit. Usage. release-audit.py <app-dir> [--metadata <pulled-listing-dir>] [--artifact <app.ipa|app.aab|app.apk>]
 Exit 0 clear, 2 blocked on a critical or high finding, 3 incomplete scan, 1 bad input."""
 
 import atexit
@@ -245,7 +245,7 @@ def get_areas_for_pattern(pid, patterns_dict):
         return MAP_PATTERNS_TO_AREAS[pid]
 
     pdata = patterns_dict.get(pid, {})
-    platform = pdata.get("platform", "").lower()
+    platform = pdata.get("platform", "").lower() or ("apple" if pid.startswith("APPLE-") else "")
 
     areas = []
     if platform == "apple":
@@ -279,7 +279,7 @@ def get_areas_for_pattern(pid, patterns_dict):
     if "accessibility" in title_lower:
         areas.append("Accessibility")
     if (
-        "ai" in title_lower
+        re.search(r"\b(gen)?ai\b", title_lower)
         or "openai" in title_lower
         or "gemini" in title_lower
         or "claude" in title_lower
@@ -434,12 +434,24 @@ def main():
             print(f"release-audit. --metadata '{meta_dir}' is not a directory.", file=sys.stderr)
             return 1
         meta_dir = os.path.abspath(meta_dir)
+    artifacts = []
+    while "--artifact" in args:
+        i = args.index("--artifact")
+        built = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if not os.path.isfile(built):
+            print(f"release-audit. --artifact '{built}' is not a file.", file=sys.stderr)
+            return 1
+        artifacts.append(os.path.abspath(built))
     target_dir = ROOT
     if args:
         if not os.path.isdir(args[0]):
             print(f"release-audit. '{args[0]}' is not a directory.", file=sys.stderr)
             return 1
         target_dir = os.path.abspath(args[0])
+        if len(args) > 1:
+            print(f"release-audit. '{args[1]}' is not understood. Write --artifact <file> as two words.", file=sys.stderr)
+            return 1
 
     guard_path, guard_missing = resolve_guard()
     if not guard_path:
@@ -451,6 +463,7 @@ def main():
     print(f"Target Directory: {target_dir}")
     print(f"Guard. {guard_path}")
     print(f"Store listing. {meta_dir or target_dir + ' (pass --metadata to audit a pulled listing)'}")
+    print(f"Built file. {', '.join(artifacts) or 'none (pass --artifact <app.ipa or app.aab> to audit what you upload)'}")
     print("")
 
     # --- Step 1. Run Internal Validation and Test Engines ---
@@ -508,6 +521,10 @@ def main():
         problems.append(LISTING_HINT)
     else:
         problems += scan_problems("metadata audit", meta_code, meta_out, meta_err)
+    if artifacts:
+        built_findings, built_problems = audit_built(artifacts)
+        findings = merge_findings(findings, built_findings)
+        problems += built_problems
     if guard_code == 2 and not any(f["severity"] == "critical" for f in parse_findings(guard_out)):
         problems.append("compliance guard exited 2 but reported no critical finding")
     if problems:
@@ -527,6 +544,30 @@ def main():
     # Programmatically scan for affected files
     affected_files_map = find_affected_files(target_dir, patterns_dict)
     return compile_report(target_dir, findings, problems, patterns_dict, affected_files_map)
+
+
+def audit_built(paths):
+    """Findings of the built files and the parts that could not be read. An audit that fails is a problem, never a pass."""
+    code, out, err = run_command(python_cmd("scripts/artifact-audit.py", "--json", *paths))
+    try:
+        reports = json.loads(out)
+    except ValueError:
+        return [], [f"built app audit gave no result (exit {code}). {' '.join(tail(err))}".strip()]
+    findings = [
+        {"id": f["id"], "severity": f["severity"], "title": f["title"] + (" (" + ", ".join(f["where"][:3]) + ")" if f["where"] else ""), "fix": f["fix"]}
+        for r in reports for f in r["findings"]
+    ]
+    return findings, [f"built app audit. {os.path.basename(r['file'])}, {part}" for r in reports for part in r["not_read"]]
+
+
+def merge_findings(first, more):
+    """One finding per ID. The more severe one stays, so the built file can raise what the source scan called minor."""
+    rank = {"critical": 3, "high": 2, "medium": 1}
+    out = {f["id"]: f for f in first}
+    for f in more:
+        if f["id"] not in out or rank.get(f["severity"], 0) > rank.get(out[f["id"]]["severity"], 0):
+            out[f["id"]] = f
+    return list(out.values())
 
 
 def parse_findings(all_scanner_stdout):

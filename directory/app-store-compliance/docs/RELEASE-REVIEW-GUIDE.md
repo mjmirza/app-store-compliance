@@ -118,7 +118,7 @@ Before certifying a release as clear to submit/ship, verify every item below. Ma
 
 For any software release, in this order:
 1. **Run the Automated Guard.** Execute `bash agent-os/hooks/app-store-compliance-guard.sh /path/to/project`.
-2. **Run Metadata Audit.** Run `python3 scripts/metadata-audit.py <metadata-dir>` if metadata is pulled.
+2. **Run Metadata Audit.** Run `python3 scripts/metadata-audit.py <metadata-dir>` if metadata is pulled. If the built `.ipa`, `.apk` or `.aab` exists, also run `python3 scripts/artifact-audit.py <file>`.
 3. **Run Manual Verifications.** Walk through `docs/PRE-SUBMISSION-CHECKLIST.md` line-by-line for any item the automated scanners cannot detect.
 4. **Compile findings.** Report every issue found under a clear, severity-ranked findings table. No release is approved while a `critical` or `high` issue stands.
 

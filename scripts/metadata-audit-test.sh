@@ -350,5 +350,8 @@ grep -q 'keywords repeat words already in name or subtitle (阅读器)' <<<"$OUT
 OUT="$($AUDIT --name "PDF阅读器" --keywords "reader,scanner" --privacy_url https://journal.test/privacy --support_url https://journal.test/help 2>&1)"
 grep -q 'APPLE-2.3-KEYWORD-FORMAT' <<<"$OUT" && bad "mixed-script name with distinct keywords passes" || ok "mixed-script name with distinct keywords passes"
 
+# The built file audit reports its own count. It runs here so every system that runs this suite runs it.
+python3 "$HERE/test-artifact-audit.py" | grep -v "^PASS"; [ "${PIPESTATUS[0]}" -eq 0 ] && ok "artifact audit tests" || bad "artifact audit tests"
+
 echo "metadata-audit-test: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

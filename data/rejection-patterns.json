@@ -2354,6 +2354,331 @@
       "fix": "Route the purchase through Google Play's billing system, or through an alternative billing system inside the app (section 8) or an outside-the-app flow (section 9) that the app is enrolled in. Do not complete a digital purchase on a web checkout the user was not led to under those programs. Physical goods and services stay outside Play Billing under section 3. The same FAQ says a purchase of digital goods or services that can only be consumed outside of a Play-distributed app, such as web-only content never consumed in the app, does not require Google Play's billing system.",
       "added": "2026-11-26",
       "last_changed": "2026-11-26"
+    },
+    {
+      "id": "ANDROID-16KB-PAGE-SIZE",
+      "platform": "google",
+      "guideline": "Google Play 16 KB page size requirement",
+      "title": "64-bit native library not built for 16 KB memory pages",
+      "severity": "high",
+      "detection": "An app that targets Android 15 (API 35) or higher must support 16 KB memory pages. New apps have had to since 1 November 2025. Google's page (https://developer.android.com/guide/practices/page-sizes), read 1 January 2027, says that from 1 February 2027 an app update without that support can no longer be released. Each LOAD segment of a 64-bit .so file must be aligned to 16384 bytes. The built file audit reports this as high and, from that day, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "lib/arm64-v8a/*.so",
+        "LOAD align 0x1000"
+      ],
+      "counterSignals": [],
+      "fix": "Update the library, or build it with NDK r28 or later, then test on a 16 KB emulator.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-16KB-ZIP-ALIGNMENT",
+      "platform": "google",
+      "guideline": "Google Play 16 KB page size requirement",
+      "title": "Uncompressed native library not aligned to 16 KB inside the APK",
+      "severity": "high",
+      "detection": "The same requirement covers the position of each uncompressed .so file inside the APK (https://developer.android.com/guide/practices/page-sizes). In an app bundle the build setting decides it, and a bundle that asks for 4 KB is reported as high. For an APK the built file audit reports this as high and, from 1 February 2027, as critical. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "zipalign -c -P 16"
+      ],
+      "counterSignals": [],
+      "fix": "Build with Android Gradle Plugin 8.5.1 or later, or run zipalign -P 16 4 before you sign.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-16KB-RELRO",
+      "platform": "google",
+      "guideline": "Google Play 16 KB page size requirement",
+      "title": "Native library can crash on a 16 KB device",
+      "severity": "medium",
+      "detection": "The protected read-only part of a library (RELRO) ends inside a 16 KB page that also holds writable data, so a 16 KB device can crash when it loads the library (https://developer.android.com/guide/practices/page-sizes). Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "GNU_RELRO"
+      ],
+      "counterSignals": [],
+      "fix": "Update the library, or build it with NDK r28 or later, then test on a 16 KB emulator.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-ARTIFACT-UNSIGNED",
+      "platform": "google",
+      "guideline": "Play Console upload validation",
+      "title": "Unsigned APK or app bundle",
+      "severity": "high",
+      "detection": "Play Console takes only a signed file. The built file holds no signature. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "META-INF/*.RSA",
+        "APK Sig Block 42"
+      ],
+      "counterSignals": [],
+      "fix": "Sign the release build with your upload key.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-SIGNATURE-V1-ONLY",
+      "platform": "google",
+      "guideline": "Android 11 behavior change",
+      "title": "APK signed only with the old v1 scheme",
+      "severity": "critical",
+      "detection": "Android 11 and later refuse to install an APK that targets API 30 or higher and carries only a v1 (JAR) signature (https://developer.android.com/about/versions/11/behavior-changes-11). An app bundle is not affected. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "META-INF/*.RSA",
+        "no v2 or v3 block in the APK Signing Block"
+      ],
+      "counterSignals": [],
+      "fix": "Sign the APK with apksigner, which adds the v2 and v3 signatures.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-DEBUG-CERTIFICATE",
+      "platform": "google",
+      "guideline": "Play Console upload validation",
+      "title": "File signed with the Android debug certificate",
+      "severity": "critical",
+      "detection": "Play Console refuses a file signed in debug mode. This happens when the release build type uses the debug signing config, which the Flutter and React Native templates do until you change it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "CN=Android Debug",
+        "signingConfig signingConfigs.debug"
+      ],
+      "counterSignals": [],
+      "fix": "Set a release signingConfig with your upload key and build again.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-TEST-ONLY-BUILD",
+      "platform": "google",
+      "guideline": "Play Console upload validation",
+      "title": "Build marked testOnly",
+      "severity": "critical",
+      "detection": "The Run button in Android Studio marks the app android:testOnly. Such a file cannot be installed from Play. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "android:testOnly=\"true\""
+      ],
+      "counterSignals": [],
+      "fix": "Build the release variant with Gradle and upload that file.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-EXPORTED-MISSING",
+      "platform": "google",
+      "guideline": "Android 12 behavior change",
+      "title": "Component with an intent filter and no android:exported in the merged manifest",
+      "severity": "critical",
+      "detection": "An app that targets Android 12 (API 31) or higher must set android:exported on every activity, service and receiver with an intent filter, or Android refuses to install it. A library can add such a component, so the merged manifest decides. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "<intent-filter>",
+        "android:exported"
+      ],
+      "counterSignals": [],
+      "fix": "Set android:exported on each component, and override it for a library's component in your own manifest.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-FGS-PERMISSION-MISSING",
+      "platform": "google",
+      "guideline": "Android foreground service requirement",
+      "title": "Foreground service without its permission",
+      "severity": "high",
+      "detection": "The merged manifest declares a service with a foregroundServiceType, and the app does not hold android.permission.FOREGROUND_SERVICE or, from target API 34, the permission for that type. Starting the service then throws a SecurityException. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "android:foregroundServiceType"
+      ],
+      "counterSignals": [],
+      "fix": "Declare FOREGROUND_SERVICE and the permission for the service type, or remove the service.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "ANDROID-RESOURCES-ARSC-ALIGNMENT",
+      "platform": "google",
+      "guideline": "Android 11 behavior change",
+      "title": "resources.arsc compressed or not aligned",
+      "severity": "critical",
+      "detection": "An APK that targets Android 11 (API 30) or higher cannot be installed when resources.arsc is compressed or not aligned to 4 bytes. Tools that repack an APK cause this. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "resources.arsc"
+      ],
+      "counterSignals": [],
+      "fix": "Store resources.arsc uncompressed, run zipalign -P 16 4 on the APK, then sign it.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-SDK-PRIVACY-MANIFEST-MISSING",
+      "platform": "apple",
+      "guideline": "Third-party SDK requirements (ITMS-91061)",
+      "title": "Listed SDK without its own privacy manifest",
+      "severity": "high",
+      "detection": "Apple names the SDKs that must carry their own privacy manifest (https://developer.apple.com/support/third-party-SDK-requirements/). It applies to a new app, and to an update that adds the SDK. The framework in the built app holds no PrivacyInfo.xcprivacy. Adding the entries to the app's own manifest does not fix it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "Frameworks/*.framework",
+        "PrivacyInfo.xcprivacy"
+      ],
+      "counterSignals": [],
+      "fix": "Update the SDK to a version whose maker ships the manifest.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-SDK-PRIVACY-MANIFEST-INVALID",
+      "platform": "apple",
+      "guideline": "Privacy Manifest",
+      "title": "Library privacy manifest that does not follow Apple's format",
+      "severity": "medium",
+      "detection": "A library in the built app ships a PrivacyInfo.xcprivacy with a missing or wrong entry. Well known libraries ship such manifests and their apps are in the store, so this is a warning. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "PrivacyInfo.xcprivacy"
+      ],
+      "counterSignals": [],
+      "fix": "Update the library. If Apple names it in an email after the upload, its maker has to correct it.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-MANIFEST-UNREADABLE",
+      "platform": "apple",
+      "guideline": "Privacy Manifest",
+      "title": "Privacy manifest in the built app cannot be read",
+      "severity": "critical",
+      "detection": "A PrivacyInfo.xcprivacy in the built app is not a valid property list. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "PrivacyInfo.xcprivacy"
+      ],
+      "counterSignals": [],
+      "fix": "Check the file with plutil -lint, correct it, or update the SDK that ships it.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-REQUIRED-REASON-UNDECLARED",
+      "platform": "apple",
+      "guideline": "Required reason API (ITMS-91053)",
+      "title": "Required reason API that no privacy manifest declares",
+      "severity": "critical",
+      "detection": "A binary in the built app imports a required reason API, and the privacy manifest of its own bundle does not declare the category. Apple does not accept such an app (https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api). The built file audit reports the app binary as critical, an app extension as high and an embedded framework as medium. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "NSPrivacyAccessedAPITypes"
+      ],
+      "counterSignals": [],
+      "fix": "Declare the category with an approved reason in the app's PrivacyInfo.xcprivacy.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-SDK-TOO-OLD",
+      "platform": "apple",
+      "guideline": "App Store Connect upload requirement (Upcoming Requirements)",
+      "title": "App built with an SDK older than Apple accepts",
+      "severity": "critical",
+      "detection": "Since 28 April 2026 an app uploaded to App Store Connect must be built with Xcode 26 and a version 26 SDK. DTSDKName in the built Info.plist names the SDK that was used. This is not the lowest iOS version the app supports. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "DTSDKName"
+      ],
+      "counterSignals": [],
+      "fix": "Archive with Xcode 26 or later.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-SIMULATOR-BUILD",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "App built for the simulator",
+      "severity": "critical",
+      "detection": "DTPlatformName in the built Info.plist is iphonesimulator. App Store Connect takes only a device build. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "iphonesimulator"
+      ],
+      "counterSignals": [],
+      "fix": "Archive for Any iOS Device and export again.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-SIMULATOR-SLICE",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation (ITMS-90087)",
+      "title": "Simulator code inside the app or a framework",
+      "severity": "critical",
+      "detection": "The app binary or an embedded framework holds an x86_64 or i386 part, or a part built for the simulator. App Store Connect refuses it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "x86_64",
+        "i386"
+      ],
+      "counterSignals": [],
+      "fix": "Use an xcframework, or the device part of the framework only.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-NOT-APP-STORE-SIGNED",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "App signed for development, ad hoc or enterprise use",
+      "severity": "critical",
+      "detection": "The signature or the provisioning profile allows a debugger (get-task-allow), lists test devices, or is for enterprise distribution. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "get-task-allow",
+        "ProvisionedDevices",
+        "ProvisionsAllDevices"
+      ],
+      "counterSignals": [],
+      "fix": "Export the archive again with the App Store Connect method.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-APP-UNSIGNED",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "iOS app without a code signature",
+      "severity": "high",
+      "detection": "The app binary in the .ipa carries no code signature. App Store Connect takes only an app that is signed and provisioned for the App Store (https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles). Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "LC_CODE_SIGNATURE",
+        "_CodeSignature/CodeResources"
+      ],
+      "counterSignals": [],
+      "fix": "Archive the app and export it with the App Store Connect method. If a later step signs it, audit the signed file.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-NESTED-FRAMEWORK",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "Framework or library in a place the App Store does not accept",
+      "severity": "critical",
+      "detection": "A framework sits inside another framework or an app extension, or the app ships a loose .dylib (https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle). The loose library is reported as high. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "*.framework/Frameworks/*.framework"
+      ],
+      "counterSignals": [],
+      "fix": "Embed each framework in the app target only, and set Embed to Do Not Embed in the inner target.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
+    },
+    {
+      "id": "APPLE-FRAMEWORK-UNSIGNED",
+      "platform": "apple",
+      "guideline": "App Store Connect upload validation",
+      "title": "Embedded framework without a code signature",
+      "severity": "critical",
+      "detection": "A framework in the built app has no code signature. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.",
+      "signals": [
+        "_CodeSignature/CodeResources"
+      ],
+      "counterSignals": [],
+      "fix": "Set the framework to Embed & Sign and export again.",
+      "added": "2027-01-01",
+      "last_changed": "2027-01-01"
     }
   ]
 }

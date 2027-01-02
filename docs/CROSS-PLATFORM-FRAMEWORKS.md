@@ -1,6 +1,6 @@
 # Cross-Platform Framework Coverage
 
-The guard scans the app's built artifact surface (Info.plist, AndroidManifest.xml,
+The guard scans the app's native project files (Info.plist, AndroidManifest.xml,
 entitlements, gradle, PrivacyInfo.xcprivacy) which store review inspects regardless of
 what generated it. This page documents the checks specific to the framework that
 generated the app, on top of the native checks.
@@ -110,10 +110,14 @@ Added for issue 837. Each one is detected, named on the `Frameworks.` line, and 
 | Tauri mobile | `tauri.conf.json`, `tauri.conf.json5` or `Tauri.toml` | `.rs`, `.toml` | `tauri ios build`, `tauri android build`, with or without `cargo` or `npx` |
 | Kotlin Multiplatform | the multiplatform plugin in a Gradle file | `commonMain` Kotlin, as before | the Gradle and `xcodebuild archive` commands already covered |
 
-Four behaviours to know.
+Eight behaviours to know.
 
 - A Unity project is scanned for both stores when it is run by hand. As a hook the `-buildTarget` value picks the store.
-- A Unity project holds no Xcode or Gradle project until it is exported, so the export compliance check and the R8 check stay silent and the report says so. Scan the exported project too.
+- A Unity project holds no Xcode or Gradle project until it is exported, so the export compliance check and the R8 check stay silent and the report says so. An Xcode or Gradle project that Unity exported into the project folder is read too. One in `build` or `dist` is scanned on its own, one in another folder such as `Builds` together with the project, and the findings count. Export again or delete it when it is older than the build you submit. A command with `-buildTarget iOS` or `Android` writes the export again, so an older one in `build` or `dist` is then not read.
+- An exported Unity project always holds `Classes/Unity/CameraCapture.h`. It asks for a camera purpose string only when the export sets `UNITY_USES_WEBCAM` to 1 or other native code uses the camera. `WebCamTexture` in your C# code is not looked for, so export again after you add it.
+- A Tauri app with both `gen/apple` and `gen/android` is scanned as two projects, and its Rust and web code once more with both. In that code a staging or ngrok address blocks, and so does a localhost address in a Tauri settings file. Everything else there is printed as `shared.` lines, which are advice. This needs the folder name `src-tauri`, or a scan that starts in the folder with the Tauri settings. Settings that only the dev server uses (`devUrl`, `beforeDevCommand`, `csp`), desktop and dev settings files, `build.rs`, `capabilities`, Rust code under `cfg(test)` or `cfg(debug_assertions)`, and Tauri's own `http://ipc.localhost` addresses are not read as a backend.
+- A debuggable manifest or a privacy manifest that a .NET debug build left in `obj/Debug` or `bin/Debug` does not count, because that build is not the one you submit. Everything else in those folders is read.
+- A Nuxt or Angular site beside a mobile app is scanned on its own and named on a `Website.` line. Its missing `ios` and `android` folders no longer end the scan as `NOT CHECKED`.
 - A Kotlin Multiplatform project is scanned as one app, so shared code in `commonMain` counts for both the iOS and the Android checks.
 - A bare Xcode or Android project under a root Expo, React Native, Flutter, or Capacitor app is scanned as its own app when it has its own `Info.plist` or `AndroidManifest.xml` and no root build file names its path (`settings.gradle`, a `Podfile`, or an `.xcworkspace`). It counts as an app only with an `.xcodeproj` that builds an application (or names no product type) or an Android application module, so a library, a framework or a local native module stays with the app that uses it. A native host that embeds the root framework (React Native, Expo, Flutter, Capacitor or Cordova code in its sources, such as an `RCTAppDelegate`, or its Podfile or Gradle files) is a brownfield host and stays in the root scan, so the root's framework checks still cover it. A native app that does split off, and the root it left, both keep every framework check the pooled tree showed, so every check that ran when they were scanned as one still runs, a framework marker found only inside the split app included. The root and its split native apps are also scanned together as in 1.0.0, and any finding the separate scans missed is added once, so evidence spread across a shared file and the split app still counts. A project in a folder named exactly `demo`, `example`, `sample`, or `playground` (or the plural) is treated as a repo demo and stays part of the root scan. A nested project splits off only when the root has its own project for that platform, so a managed Expo root with no native project keeps scanning the nested project and keeps its iOS checks. A native root app never splits off a nested project (issue #656).
 
@@ -124,7 +128,7 @@ These are limits, not bugs waiting for a fix. Plan around them.
 - **Anything that runs on a CI server.** `gh workflow run`, a release started from a CI dashboard, and a fastlane lane run by a runner are never seen by a hook on your machine.
 - **Uploads from an app window.** Xcode Organizer, the Transporter app, the Unity Editor build window and Android Studio's Generate Signed Bundle do not run a shell command.
 - **A Unity build whose target is chosen in code.** `-executeMethod` with no `-buildTarget iOS` or `Android` on the command line is not treated as a submit.
-- **Unity and .NET MAUI build settings.** Info.plist keys and Gradle settings that the tool generates at build time are not read. For .NET MAUI the linker and target API settings in the `.csproj` are not checked, and `dotnet build -t:Publish` is not matched. A Mac Catalyst publish is not treated as a submit.
+- **Unity and .NET MAUI build settings.** Info.plist keys and Gradle settings that the tool generates at build time are not read from the source. Run `python3 scripts/artifact-audit.py` on the built file, which holds them. For .NET MAUI the linker and target API settings in the `.csproj` are not checked, and `dotnet build -t:Publish` is not matched. A Mac Catalyst publish is not treated as a submit.
 - **Tauri before init.** With no `src-tauri/gen/apple` or `src-tauri/gen/android` folder there is nothing native to scan. The report names the command to run.
 - **A Tauri app beside a native app.** In a monorepo a Tauri folder with no `gen/apple` or `gen/android` is treated as a desktop app, so it does not stop a `CLEAR` for the native app next to it.
 - **Rust naming.** The sign-in and account-deletion patterns look for camelCase names such as `signIn`. A Rust function named `sign_in` does not trigger them.

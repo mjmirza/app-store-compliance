@@ -25,3 +25,6 @@ docs/RULING-REGISTER.md
 docs/SECURITY-POLICY-MIGRATION.md
 docs/questions.md
 data/regulatory-deadlines.json
+data/detection-recipes.json
+data/ruling-register.json
+docs/RUNTIME-PROOF.md

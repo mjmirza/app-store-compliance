@@ -1,0 +1,54 @@
+# Apple 5.1.1(v) and Google Play account deletion. Signs in, deletes the account inside the app, then proves the
+# same login no longer works. Use a throwaway account. Edit the lines marked EDIT, see docs/RUNTIME-PROOF.md.
+#
+# Run it on a simulator or a test device. clearKeychain empties the whole iOS keychain of that device.
+#
+#   maestro test -e APP_ID=com.example.app -e EMAIL=... -e PASSWORD=... account-deletion.yaml
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- tapOn:
+    id: "email"                     # EDIT the email field
+- inputText: ${EMAIL}
+- tapOn:
+    id: "password"                  # EDIT the password field
+- inputText: ${PASSWORD}
+- tapOn: "Log in"                   # EDIT the login button
+# iOS asks to save the password, on top of the app.
+- waitForAnimationToEnd
+- runFlow:
+    when:
+      visible: "Not Now"
+    commands:
+      - tapOn: "Not Now"
+- extendedWaitUntil:
+    visible: "Home"                 # EDIT a text only a signed in user sees
+    timeout: 20000
+- tapOn: "Settings"                 # EDIT the way to the deletion
+- scrollUntilVisible:
+    element: "Delete account"       # EDIT
+    direction: DOWN
+- tapOn: "Delete account"           # EDIT
+- tapOn: "Delete"                   # EDIT the confirmation
+- extendedWaitUntil:
+    visible: "Welcome"              # EDIT a text only the signed out screen shows
+    timeout: 20000
+- takeScreenshot: account-deletion-1-signed-out
+
+# A sign out looks the same up to here. A refused login shows the account no longer works.
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- tapOn:
+    id: "email"                     # EDIT
+- inputText: ${EMAIL}
+- tapOn:
+    id: "password"                  # EDIT
+- inputText: ${PASSWORD}
+- tapOn: "Log in"                   # EDIT
+- extendedWaitUntil:
+    visible: "Account not found"    # EDIT the message for a login that does not exist
+    timeout: 20000
+- takeScreenshot: account-deletion-2-login-refused

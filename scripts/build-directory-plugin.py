@@ -26,11 +26,9 @@ TREE = REPO_URL + "/tree/main/"
 RAW = "https://raw.githubusercontent.com/mjmirza/app-store-compliance/main/"
 # The directory refuses over 500 KiB of text from orgs that are not Verified. Stay under it with margin.
 TEXT_LIMIT = 480 * 1024
-# Files bundled in full. Everything else from docs/ and data/ is fetched from main on demand.
+# Files bundled in full. The rest of docs/ and data/ is fetched from main on demand, and references/ holds each recipe.
 CORE = {
     "data/rejection-patterns.json",
-    "data/detection-recipes.json",
-    "data/ruling-register.json",
     "docs/APPLE.md",
     "docs/GOOGLE-PLAY.md",
     "docs/PRE-SUBMISSION-CHECKLIST.md",

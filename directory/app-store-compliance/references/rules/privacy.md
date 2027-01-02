@@ -1,6 +1,6 @@
 # Rules. Privacy and data
 
-19 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
+22 rules in this category. Generated from data/rejection-patterns.json. Each rule names the guideline, the severity, what triggers it, and the fix.
 
 ## APPLE-5.1.1-MISSING-PRIVACY-POLICY
 
@@ -139,6 +139,23 @@ How to detect.
 
 ```bash
 grep -rn 'document.cookie\|setCookie\|cookieStore\|js-cookie\|cookieConsent' --include='*.js' --include='*.ts' --include='*.html' . && ! grep -rn 'cookieBanner\|cookieConsentBanner\|acceptCookies\|cookiePreferences' .
+```
+
+## APPLE-MANIFEST-UNREADABLE
+
+- Title. Privacy manifest in the built app cannot be read
+- Platform. apple
+- Guideline or policy. Privacy Manifest
+- Severity. critical
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. A PrivacyInfo.xcprivacy in the built app is not a valid property list. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Check the file with plutil -lint, correct it, or update the SDK that ships it.
+- Detection signals. PrivacyInfo.xcprivacy
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
 ```
 
 ## ANDROID-ACCOUNT-DELETION-URL
@@ -316,6 +333,23 @@ How to detect.
 grep -rqn 'DeclaredAgeRange\|AgeRangeService' . && ! grep -rqn 'RESCIND_CONSENT\|rescindConsent' .
 ```
 
+## APPLE-SDK-PRIVACY-MANIFEST-MISSING
+
+- Title. Listed SDK without its own privacy manifest
+- Platform. apple
+- Guideline or policy. Third-party SDK requirements (ITMS-91061)
+- Severity. high
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. Apple names the SDKs that must carry their own privacy manifest (https://developer.apple.com/support/third-party-SDK-requirements/). It applies to a new app, and to an update that adds the SDK. The framework in the built app holds no PrivacyInfo.xcprivacy. Adding the entries to the app's own manifest does not fix it. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Update the SDK to a version whose maker ships the manifest.
+- Detection signals. Frameworks/*.framework, PrivacyInfo.xcprivacy
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```
+
 ## APPLE-5.1.1-PRE-PROMPT-ALLOW-BUTTON
 
 - Title. Possible pre-permission screen with a button titled Allow
@@ -325,3 +359,20 @@ grep -rqn 'DeclaredAgeRange\|AgeRangeService' . && ! grep -rqn 'RESCIND_CONSENT\
 - Dates. Added 2026-11-22, last changed 2026-11-22
 - What triggers it. Automated. The guard flags a button titled Allow or Allow plus a noun (SwiftUI Button with a string title, UIKit or Objective-C setTitle, or a React Native Button title) in an Apple source file that also requests a permission. It ignores comments in the common forms and Android-only files. A comment marker inside a Swift multiline raw string or a JavaScript regex literal can hide a button, and a comment inside a template literal interpolation can still be read. A button and a request in one file is evidence, not proof, so the finding is reported as possible. A permission requested from another file, and a SwiftUI button whose label is a separate Text view, are not seen. Manual. A Close or Cancel action on the pre-alert screen, an incentive, or an image of the system alert. Apple's Human Interface Guidelines say a custom screen that takes advantage of quick taps to influence the choice leads to rejection.
 - How to fix it. Give the pre-alert screen one button titled Continue or Next that opens the system alert, with no incentive and no image of the alert. Do not offer Close or Cancel there, unless the screen also collects legally required consent, which Apple allows. Where possible, offer a way to use the app without the permission (5.1.1(iv)). A Settings toggle or a plain label that says Allow is fine. Sources. https://developer.apple.com/design/human-interface-guidelines/privacy, https://developer.apple.com/app-store/review/guidelines/#5.1.1
+
+## APPLE-SDK-PRIVACY-MANIFEST-INVALID
+
+- Title. Library privacy manifest that does not follow Apple's format
+- Platform. apple
+- Guideline or policy. Privacy Manifest
+- Severity. medium
+- Dates. Added 2027-01-01, last changed 2027-01-01
+- What triggers it. A library in the built app ships a PrivacyInfo.xcprivacy with a missing or wrong entry. Well known libraries ship such manifests and their apps are in the store, so this is a warning. Read from the built file by `python3 scripts/artifact-audit.py <file>`, because source code does not show it.
+- How to fix it. Update the library. If Apple names it in an email after the upload, its maker has to correct it.
+- Detection signals. PrivacyInfo.xcprivacy
+
+How to detect.
+
+```bash
+python3 scripts/artifact-audit.py App.ipa   # the built file, not the source
+```

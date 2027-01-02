@@ -1,0 +1,16 @@
+# Apple 4.8. Proves the button is on the login screen and takes a picture after the tap. It does not check what the tap opened.
+# A dead button passes this flow, so look at the second picture, or use RuntimeProofTests.swift, which checks Apple's sheet.
+#
+# Run it on a simulator or a test device. clearKeychain empties the whole iOS keychain of that device.
+#
+#   maestro test -e APP_ID=com.example.app sign-in-with-apple.yaml
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- assertVisible: "Sign in with Apple"   # EDIT when your button says Continue with Apple or Sign up with Apple
+- takeScreenshot: sign-in-with-apple-1-button
+- tapOn: "Sign in with Apple"           # EDIT the same text
+- waitForAnimationToEnd
+- takeScreenshot: sign-in-with-apple-2-sheet

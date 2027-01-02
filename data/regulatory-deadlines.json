@@ -1683,7 +1683,8 @@
       "affected_repository_sections": "docs/APPLE.md, data/rejection-patterns.json APPLE-ODR-DEPRECATED-27",
       "priority": "high",
       "source_url": "https://developer.apple.com/help/app-store-connect/release-notes/",
-      "verified_on": "2026-11-15",
+      "verified_on": "2027-01-02",
+      "source_note": "Read again on 2 January 2027. The release notes of 12 November 2026 still say early 2027 and name no day.",
       "day_announced": false
     },
     {
@@ -1819,8 +1820,8 @@
       "affected_repository_sections": "docs/PLATFORM-MECHANICS-2026.md section 2.1, docs/GOOGLE-PLAY.md 2026 policy rounds, docs/PRE-SUBMISSION-CHECKLIST.md",
       "priority": "critical",
       "source_url": "https://developer.android.com/blog/posts/android-developer-verification-2027",
-      "verified_on": "2026-11-30",
-      "source_note": "Read on 25 November 2026. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/",
+      "verified_on": "2027-01-02",
+      "source_note": "Read again on 2 January 2027. Google still names January 2027 with no day. The post is dated 19 November 2026 and names January 2027 with no day. The same day's https://developer.android.com/developer-verification page says protections continue rolling out globally in 2027 and does not name January. Its 2027 timeline row says verification capability will be expanded globally for all apps on certified Android devices in 2027. A resource card on that page still says limited distribution accounts share apps with up to 20 devices. The blog states the sharing limit was expanded from 20 to 50 authorized devices. Ars Technica on 19 November 2026 reports the same January start and is not the source of this entry. https://arstechnica.com/gadgets/2026/11/google-will-launch-android-app-verification-requirement-globally-in-january-2027/",
       "day_announced": false
     },
     {

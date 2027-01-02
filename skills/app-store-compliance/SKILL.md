@@ -32,6 +32,7 @@ The key files in this checkout are.
 - `docs/GLOBAL-REGULATORY-2026.md` the USA and other-global legal hard rules with dated sources. COPPA, the US state App Store Accountability Acts, the external-link rules, the UK, Australia, Brazil, Canada, South Korea, India, and more, plus Apple's cross-region age-assurance spine. Load it for any app reaching those users.
 - `docs/PLATFORM-MECHANICS-2026.md` the platform-mechanics and newer-policy hard rules with dated sources. macOS notarization, Guideline 4.2 and 4.3 with the June 2026 saturation tightening, reader apps, France ANSSI encryption, visionOS and watchOS and tvOS specifics, Android developer verification, Foreground Service types, Play Integrity, Play Billing v8, target API, Health Connect, and the cross-cutting CSAM, UGC, accessibility, sanctions, and PCI items. Load it for any app whose type touches these.
 - `references/` the structured, AI loadable tree. Load `references/guidelines/by-app-type/<type>.md` for the app at hand and the relevant `references/rules/<category>.md` files for full context before judging.
+- `docs/RUNTIME-PROOF.md` and `templates/runtime-proof/` free XCUITest and Maestro flows that prove account deletion, Restore Purchases and Sign in with Apple on a running app.
 - `templates/REVIEW-NOTES-TEMPLATE.md` the review notes template to hand the user for a new submission.
 - `agent-os/hooks/app-store-compliance-guard.sh` the automated scanner.
 - `AGENTS.md` the release review checklist for agents working in this repo or an app that uses this playbook.
@@ -44,9 +45,14 @@ python3 "$ROOT"/scripts/metadata-audit.py ./metadata        # audits name, subti
 python3 "$ROOT"/scripts/metadata-audit.py ./metadata --propose   # writes suggested fixes, source copy untouched
 python3 "$ROOT"/scripts/metadata-audit.py ./metadata/android --platform google   # Google Play limits and rules
 python3 "$ROOT"/scripts/release-audit.py /path/to/app --metadata ./metadata     # full gate, exit 0 clear, 2 blocked, 3 incomplete
+python3 "$ROOT"/scripts/artifact-audit.py App.ipa   # the built .ipa, .apk or .aab. merged manifest, 16 KB pages, signing, SDK privacy manifests
 ```
 
 The metadata audit checks character limits, other platform mentions, future functionality, negative Apple sentiment, profanity, ranking and price claims, keyword formatting, missing privacy policy and subscription terms, China storefront AI references, and malformed URLs (pass `--check-urls` to also test that each URL loads). It audits every locale folder on its own, filled from a fastlane `default/` folder and parent folders like fastlane does, and names the locale in each finding. It flags a URL that is not a real http or https address, an Apple listing with no support URL, a Google listing with no contact email, and a subscription with no real Terms or EULA link. Run it, then re run it after applying fixes. That is the detect, propose, re validate loop.
+
+The guard already audits a fastlane metadata folder beside the app and prints `Listing.` lines. They are advice and do not change the verdict, so report them to the user. When a submit command names a built file it prints `Built file.` lines the same way.
+
+When the user has a built `.ipa`, `.apk` or `.aab`, run `artifact-audit.py` on it. It exits 2 on a critical finding and 1 when a file could not be read in full, which is not a pass. Exit 0 can still come with high findings, such as an unsigned file or missing 16 KB support. Report each one and do not call the file ready. For account deletion, Restore Purchases and Sign in with Apple, offer the free flows in `docs/RUNTIME-PROOF.md` and never claim they passed without a run.
 
 The release audit blocks on any critical or high finding with exit 2. It exits 3 when a scan failed or the listing was not audited, so pass `--metadata` with your pulled listing.
 

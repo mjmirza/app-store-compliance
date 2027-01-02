@@ -11,6 +11,7 @@ A clean scan and a ready submission are different things. The guard reads your p
 | Half | What it covers | How you prove it |
 |---|---|---|
 | Checked by the scan | Selected patterns in source code, missing purpose-string keys in Info.plist, the privacy manifest, AndroidManifest permissions, Gradle and Xcode build settings, SDK names in your dependencies, placeholder text, signs of non-store payment code. Whether a purpose string fits its feature is a manual check | `bash agent-os/hooks/app-store-compliance-guard.sh "/path/to/app"` |
+| Checked in the built file | What libraries and the build added. The merged Android manifest, 16 KB support of every 64-bit library, signing, the iOS SDK, the signature of every embedded framework, and the privacy manifests inside the app. It reports a missing manifest for an SDK on Apple's list and for code that uses a required reason API. An SDK built into the app binary itself is not seen | `python3 scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) |
 | Only a person can prove | A demo account that signs in, a backend that is live and holds test data, review notes that say where each feature is, screenshots of this build for each device family you support, account deletion working on a real device, privacy labels that match real traffic, an in-app purchase the reviewer can reach | `.app-review-readiness.json`, read by the same guard |
 
 Since version 2.5.0 the guard prints both halves on every run. With no readiness file it says plainly which checks it could not see. Copy [the template](../templates/app-review-readiness.json) into your app folder, test each item on the release build, write `pass`, `fail`, `n/a`, or `todo`, and set `checked_on` to that day.
@@ -21,6 +22,14 @@ Since version 2.5.0 the guard prints both halves on every run. With no readiness
 - `n/a` counts only with a reason under `notes` for that check. The privacy labels check never accepts `n/a`, because every app has one.
 - A `checked_on` date older than 30 days, missing, or in the future is flagged, because a pass on last month's build says nothing about this one.
 - In a monorepo each app is read on its own. The guard uses the nearest file above each app, up to the workspace root, and names the file it used. In a single app tree it reads only the file in the folder you scan. If another readiness file sits up to eight folders below it, outside node_modules, Pods, .pub-cache, and .git, the report names one as not read, so scan that app folder to use it. A repeated key in the file is reported, and a recorded fail among its values still counts.
+
+Free flows do part of this work on your running app. They test account deletion, Restore Purchases and the Sign in with Apple button. A person still checks that the data is gone and finishes one Apple sign in. See [Runtime proof](RUNTIME-PROOF.md).
+
+### The listing and the built file in the same run
+
+- When a fastlane `metadata` folder sits beside the app, the guard audits it too and prints `Listing.` lines. They are advice. The verdict is about the code. `APP_STORE_GUARD_LISTING=0` turns them off. `scripts/release-audit.py` does block on a listing finding.
+- When a submit command names an `.ipa`, `.apk` or `.aab`, the guard reads that file and prints `Built file.` lines. They are advice as well, so a submit that passed before still passes. Set `APP_STORE_GUARD_ARTIFACT=block` to make a critical one block, and a file that could not be read in full, or `0` to turn the check off. The guard gives each file 20 seconds and says when that was too short. `APP_STORE_ARTIFACT_SECONDS` raises it. A scan by hand names a built file in the usual output folders and gives the command that reads it.
+- `scripts/release-audit.py --artifact <file>` adds the built file to the release report, and a critical or high finding there blocks.
 
 The full manual walk is [the pre-submission checklist](PRE-SUBMISSION-CHECKLIST.md). For the review notes themselves, use [the review notes template](../templates/REVIEW-NOTES-TEMPLATE.md).
 
@@ -82,8 +91,8 @@ Taken from rejection reasons developers described in public replies in November 
 | UI not "1:1 and consistent across screens" | Not covered. The reason as reported is too vague to map to one guideline | None |
 | iPad layout and iPad screenshots | `screenshots_match_build` in the readiness file. Layout on iPad is not scanned | Person |
 | Trial or intro offer text shown to an Apple ID that already used it | Not scanned. Check `Product.SubscriptionInfo.isEligibleForIntroOffer` (StoreKit 2) before you show trial wording, and state what is charged after the trial (3.1.2(a)) | Guidance only |
-| Account deletion that let the account sign back in | Guard. APPLE-5.1.1-NO-ACCOUNT-DELETION and APPLE-ACCOUNT-DELETION-WEAK, plus `account_deletion_device_test` in the readiness file | Scan finds the flow, a person proves it works |
-| Permissions pulled in by a third-party SDK | Guard. APPLE-5.1.2-MISSING-ATT for tracking SDKs, APPLE-PRIVACY-MANIFEST-MISSING for required reason SDKs, GOOGLE-DATASAFETY-MISMATCH for analytics and ad SDKs | Partial |
+| Account deletion that let the account sign back in | Guard. APPLE-5.1.1-NO-ACCOUNT-DELETION and APPLE-ACCOUNT-DELETION-WEAK, plus `account_deletion_device_test` in the readiness file and [a flow that deletes the account and tries the login again](RUNTIME-PROOF.md) | Scan finds the flow, the runtime flow shows the old login is refused, a person checks the data is gone |
+| Permissions pulled in by a third-party SDK | Guard. APPLE-5.1.2-MISSING-ATT for tracking SDKs, APPLE-PRIVACY-MANIFEST-MISSING for required reason SDKs, GOOGLE-DATASAFETY-MISMATCH for analytics and ad SDKs. `scripts/artifact-audit.py` reads the merged manifest, so it also sees a permission a library added | Partial |
 
 Rows marked None or Guidance only are the honest gaps. If you were rejected for one of them, [open an issue](https://github.com/mjmirza/app-store-compliance/issues) with the guideline number from the letter and it becomes a check or a documented pattern.
 
@@ -160,7 +169,7 @@ Read the scripts before you trust them, whatever the star count. Here is what to
 
 - The guard is one Bash file, [agent-os/hooks/app-store-compliance-guard.sh](../agent-os/hooks/app-store-compliance-guard.sh). It reads your project and writes only its own temporary files, which it deletes on exit. It never edits, moves, or deletes a file in your app.
 - Source in a folder that a symbolic link brings in from outside the project is not read. The report names such folders on a `Linked source.` line, so you can check them by hand, or scan them inside a copy of the project.
-- The guard makes no network call. It runs Python 3 only on local files, for the deadline list, the readiness file, the manifest validator and the checks that need to parse code. On Windows it uses `python3`, `python` or `py`, whichever starts first. Without Python 3 those checks do not run or read less of the code, and the report says so. When `node` is installed it also runs `npm root -g` to find `@babel/parser`, and loads that parser, or the one `BABEL_PARSER_DIR` names, to read JS and TS strings. It never loads a parser from inside the scanned project, or from a linked app folder outside it, unless `APP_STORE_GUARD_TRUST_PROJECT_BABEL=1` is set.
+- The guard makes no network call. It runs Python 3 only on local files, for the deadline list, the readiness file, the manifest validator, the store listing, the built file named in a submit command and the checks that need to parse code. On Windows it uses `python3`, `python` or `py`, whichever starts first. Without Python 3 those checks do not run or read less of the code, and the report says so. When `node` is installed it also runs `npm root -g` to find `@babel/parser`, and loads that parser, or the one `BABEL_PARSER_DIR` names, to read JS and TS strings. It never loads a parser from inside the scanned project, or from a linked app folder outside it, unless `APP_STORE_GUARD_TRUST_PROJECT_BABEL=1` is set.
 - The monitors in `scripts/monitor*.py` do fetch Apple and Google pages, and only when you run them.
 - `scripts/install.sh` writes to your AI tool's config folder and backs up any settings file it changes. Run `bash scripts/install.sh --dry-run` first to see every write.
 - To be stricter, run the guard in a container or a throwaway VM with your project mounted read only.

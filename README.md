@@ -52,6 +52,13 @@ Replace only `/path/to/your/app`, with the folder that holds your Xcode project 
 | `Rule pack STALE.` (near the top) | The rules this scan used are more than 60 days old | Update the playbook with `git pull`, then run the scan again |
 | `NOT CHECKED.` | No iOS or Android project was found in that folder, or the guard could not write its scan files. Run by hand this exits 1. As a hook it lets the command through | Point it at the right folder, and check the temp folder is writable. A managed Expo app with no native folders still gets its `app.json` or `app.config` read for purpose strings, the privacy manifest and Android permissions. Run `npx expo prebuild` to cover the native code too |
 
+Two more steps cover what a source scan cannot see.
+
+- **The built file.** `python3 ~/repositories/app-store-compliance/scripts/artifact-audit.py App.ipa` (or an `.apk` or `.aab`) reads what the store receives, libraries included. New apps have needed 16 KB page support since 1 November 2025. From 1 February 2027 Google Play refuses an update that targets Android 15 or later and lacks 16 KB page support, and this names the library at fault.
+- **The running app.** [Free test flows](docs/RUNTIME-PROOF.md) delete a test account and try its login again, restore a purchase, and open the Sign in with Apple sheet.
+
+When a fastlane `metadata` folder sits beside the app, the guard audits the listing in the same run and prints it as `Listing.` lines. They are advice and do not change the verdict.
+
 ## What you get
 
 A rejection costs a week. You submit, you wait days in review, you get a one line rejection, you guess at the fix, you resubmit, you wait again. This playbook turns that loop into a check you run before you ever submit.
@@ -329,7 +336,7 @@ python3 scripts/monitor.py --project /path/to/your/app --simulate "In-App Purcha
 
 ### Other continuous monitors
 
-Eight more commands watch other tracks the same way. Run them from the playbook folder. Start with the one that matches your platform.
+Nine more commands cover other tracks. Run them from the playbook folder. Start with the one that matches your platform.
 
 ```
 cd ~/repositories/app-store-compliance
@@ -337,13 +344,14 @@ python3 scripts/monitor-regulatory.py --project /path/to/your/app   # EU/UK/US/C
 python3 scripts/monitor-android.py --dir /path/to/your/app          # Android and Google Play requirements
 python3 scripts/monitor-ai-policy.py --dir /path/to/your/app        # generative AI policy (Apple and Google)
 python3 scripts/release-audit.py /path/to/your/app --metadata ./metadata   # release readiness compliance audit
+python3 scripts/artifact-audit.py /path/to/App.ipa                  # the built .ipa, .apk or .aab before upload
 python3 scripts/accessibility-audit.py /path/to/your/app            # accessibility compliance audit
 python3 scripts/monitor-privacy.py --dir /path/to/your/app          # mobile and web privacy requirements
 python3 scripts/monitor-security.py --dir /path/to/your/app         # 17 mobile security requirements
 python3 scripts/generate-timeline.py                                # chronological regulatory timeline
 ```
 
-What to expect, measured on 24 December 2026.
+What to expect, measured on 24 December 2026. The `artifact-audit.py` row was added on 1 January 2027.
 
 | Command | Output and time | Writes a file |
 |---|---|---|
@@ -351,7 +359,8 @@ What to expect, measured on 24 December 2026.
 | `monitor-regulatory.py` | About 95 lines | No |
 | `monitor-android.py`, `monitor-ai-policy.py` | About 205 and 95 lines | Only with `--output-docs <path>` or `--pr-output <path>` |
 | `monitor-privacy.py`, `monitor-security.py` | About 27 lines each | Only with `--output-docs <path>` or `--pr-output <path>` |
-| `release-audit.py` | 30 minutes or more from a checkout, because it runs the guard's own test suite before it checks your app. Pass `--metadata <dir>` with your pulled listing. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed or the listing was not audited | `RELEASE-READINESS-REPORT.md` in your app folder |
+| `release-audit.py` | 30 minutes or more from a checkout, because it runs the guard's own test suite before it checks your app. Pass `--metadata <dir>` with your pulled listing, and `--artifact <file>` with the built app. Exit 0 is clear, 2 is blocked on a critical or high finding, 3 is incomplete because a scan failed, the listing was not audited, or the built file could not be read in full | `RELEASE-READINESS-REPORT.md` in your app folder |
+| `artifact-audit.py` | One block per file, in seconds for most apps. Exit 0 is no critical finding, so read any high line too, 1 is a file that could not be read in full, 2 is a critical finding | No |
 | `generate-timeline.py` | The open deadlines, then one completion line | Rewrites `docs/REGULATORY-TIMELINE.md` in the playbook folder |
 | `deadline-checker.py` | Several lines for each deadline in the window, about 360 in late December 2026. Add `--brief` for one line per open deadline | No |
 
@@ -419,7 +428,7 @@ python3 scripts/deadline-checker.py
 | `docs/EU-REGULATORY-2026.md` | The EU legal hard rules with dated sources. the EU AI Act (Article 50 transparency by 2 August 2026, Article 4 literacy, Article 5 prohibitions, penalties), the Digital Markets Act and the Core Technology Fee, DSA trader status, the European Accessibility Act and EN 301 549, and the Apple 2025 and 2026 platform changes |
 | `docs/GLOBAL-REGULATORY-2026.md` | The USA and other-global legal hard rules with dated sources. US COPPA and the state app-store age laws, the external-link rules, plus the UK, Australia, Brazil, and other jurisdictions, and what Apple tells developers to do per region |
 | `docs/PLATFORM-MECHANICS-2026.md` | The platform-mechanics and newer-policy hard rules with dated sources. macOS notarization, Guideline 4.2 and 4.3 with the June 2026 saturation tightening, reader-app entitlement, France ANSSI encryption, visionOS and watchOS and tvOS specifics, plus Android developer verification, Foreground Service types, Play Integrity, Play Billing v8, target API, Health Connect, and the cross-cutting CSAM, UGC, accessibility, sanctions, and PCI items |
-| `docs/CROSS-PLATFORM-FRAMEWORKS.md` | What the guard covers for Flutter, React Native, Expo, Capacitor, Ionic, Cordova, Unity, .NET MAUI, Tauri mobile, and Kotlin Multiplatform apps, and why it scans the built artifact surface rather than framework source |
+| `docs/CROSS-PLATFORM-FRAMEWORKS.md` | What the guard covers for Flutter, React Native, Expo, Capacitor, Ionic, Cordova, Unity, .NET MAUI, Tauri mobile, and Kotlin Multiplatform apps, and why it scans the native project files rather than framework source |
 | `docs/BY-APP-TYPE.md` | The rejection map routed by app type. Universal, subscriptions, social, kids, health, games, macOS, AI, crypto and finance, VPN |
 | `docs/ACCESSIBILITY.md` | What the law asks of an app on accessibility, what the stores ask, and how to test it |
 | `docs/COMPETITIVE-GAP-ANALYSIS.md` | A survey of the other open source compliance repositories, what each publishes and why, the gaps they surfaced, and what was folded in here |
@@ -437,6 +446,7 @@ python3 scripts/deadline-checker.py
 | `docs/PRIVACY-POLICY-MIGRATION.md` | Simulated privacy-policy migration output, generated by `scripts/monitor-privacy.py --simulate`, not live announcements |
 | `docs/SECURITY-POLICY-MIGRATION.md` | Simulated security-policy migration output, generated by `scripts/monitor-security.py --simulate`, not live announcements |
 | `docs/REGULATORY-TIMELINE.md` | Chronological global regulatory timeline, generated by `scripts/generate-timeline.py` from the deadline database |
+| `docs/RUNTIME-PROOF.md` | How to prove account deletion, Restore Purchases and Sign in with Apple on a running app with free test flows, and what they do not prove |
 | `docs/PATTERN-CHANGES.md` | When each rejection rule was added and when its entry last changed, newest first, generated by `scripts/pattern-dates.py` |
 | `docs/GAP-ANALYSIS-2026-09.md` | September 2026 gap analysis. what changed on Apple, Google Play, and in law since the previous sweep, what developers report in public, and what the playbook added or corrected |
 | `docs/GAP-ANALYSIS-2026-11.md` | November 2026 gap analysis, same method, covering 5 September to 14 November 2026 |
@@ -444,7 +454,7 @@ python3 scripts/deadline-checker.py
 | `docs/MOBILE-SECURITY-2026.md` | Mobile security requirements playbook (secure storage, backup exposure, deep link hijacking, and the checks each maps to) |
 | `AGENTS.md` | Release review guidelines for AI agents, plus the source trust hierarchy and verification rules every monitor script follows before citing a claim as fact. A monitor's corroboration is keyword based, so read the cited official source before acting |
 | `data/rejection-patterns.json` | Machine readable taxonomy of rejection patterns with detection signals and fixes. Drives the guard |
-| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (117 of 128), generated into `references/`. The other eleven are store listing and account checks done by hand |
+| `data/detection-recipes.json` | The detection command for each rejection pattern a code scan can see (138 of 149), generated into `references/`. The other eleven are store listing and account checks done by hand |
 | `data/regulatory-deadlines.json` | Global regulatory deadline database (jurisdiction, law, effective/grace/mandatory/enforcement dates), read by `scripts/deadline-checker.py` |
 | `data/ruling-register.json` | The release requirements behind `docs/RULING-REGISTER.md` |
 | `agent-os/skill/SKILL.md` | An agent skill that runs a full pre submission compliance audit (classic installer copy) |
@@ -464,6 +474,7 @@ python3 scripts/deadline-checker.py
 | `scripts/monitor-ai-policy.py` | Platform-specific generative AI policy monitor (Apple and Google) |
 | `scripts/deadline-checker.py` | Prints every regulatory deadline inside a rolling 90-day window, timezone-aware. Runs automatically as part of the guard |
 | `scripts/release-audit.py` | Release readiness compliance audit engine, writes `RELEASE-READINESS-REPORT.md` into the audited project. Runs the guard and the listing audit, and `--metadata <dir>` points the listing audit at a pulled metadata folder. Exit 0 is clear. Exit 2 is blocked on a critical or high finding. Exit 3 is incomplete, a scan failed or did not check the app |
+| `scripts/artifact-audit.py` | Audits the built `.ipa`, `.apk` or `.aab` before upload. Merged Android manifest, 16 KB page size and ZIP alignment, signing, iOS SDK version, the signature of every embedded framework, and the privacy manifests inside the app. It reports a missing manifest for an SDK on Apple's list and for code that uses a required reason API. Reads the file in place and sends nothing. Exit 0 is no critical finding, so read any high line too, 1 is a file that could not be read in full, 2 is a critical finding |
 | `scripts/fleet-sweep.py` | Runs the guard across every app you ship and returns one release verdict |
 | `scripts/ruling-register.py` | Validates, queries and exports the Ruling Register |
 | `scripts/accessibility-audit.py` | Continuous accessibility compliance audit (VoiceOver, Dynamic Type, Reduce Motion, contrast, TalkBack, touch targets). Runnable standalone, deliberately not wired into the guard hook |
@@ -479,6 +490,7 @@ python3 scripts/deadline-checker.py
 | `references/` | A structured, AI loadable reference tree. Rules by category (metadata, privacy, payments, design, performance, entitlements, safety, Android) and guidelines by app type, each with a detection command, generated from the taxonomy. Load the slices that match the task |
 | `templates/REVIEW-NOTES-TEMPLATE.md` | A fill in the blanks App Store review notes template, the six sections that clear most 2.1 rejections |
 | `templates/app-review-readiness.json` | A blank `.app-review-readiness.json`, the record of the checks only a person can do |
+| `templates/runtime-proof/` | Free XCUITest and Maestro flows that prove account deletion, Restore Purchases and Sign in with Apple on a running app, explained in `docs/RUNTIME-PROOF.md` |
 | `templates/compliance-waivers.example.txt` | An example waiver file for one reviewed false positive |
 | `templates/fleet.example.json`, `templates/waivers.example.json` | Example input files for Fleet Sweep |
 | `docs/CREDITS.md` | Attribution for every open source repository and tool this playbook learned from |

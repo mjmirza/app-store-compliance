@@ -117,6 +117,27 @@
     "APPLE-5.1.3-HEALTH-DATA-ICLOUD": "grep -rqE 'HKHealthStore' --include='*.swift' --include='*.m' . && grep -rnE 'CKContainer|CKDatabase|NSUbiquitousKeyValueStore|NSPersistentCloudKitContainer' --include='*.swift' --include='*.m' .",
     "ANDROID-DEBUGGABLE-RELEASE": "grep -rnE \"android:debuggable *= *[\\\"']true\" --include='AndroidManifest.xml' . | grep -vE '/src/(debug|test|androidTest)'",
     "ANDROID-FGS-SPECIAL-USE-UNDECLARED": "grep -rn 'specialUse' --include='AndroidManifest.xml' . && ! grep -rq 'PROPERTY_SPECIAL_USE_FGS_SUBTYPE' --include='AndroidManifest.xml' .",
-    "ANDROID-64BIT-ABI-MISSING": "grep -rn 'abiFilters' --include='*.gradle' --include='*.kts' . | grep armeabi-v7a | grep -v arm64-v8a"
+    "ANDROID-64BIT-ABI-MISSING": "grep -rn 'abiFilters' --include='*.gradle' --include='*.kts' . | grep armeabi-v7a | grep -v arm64-v8a",
+    "ANDROID-16KB-PAGE-SIZE": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-16KB-ZIP-ALIGNMENT": "python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source",
+    "ANDROID-16KB-RELRO": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-ARTIFACT-UNSIGNED": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-DEBUG-CERTIFICATE": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-TEST-ONLY-BUILD": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-EXPORTED-MISSING": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-FGS-PERMISSION-MISSING": "python3 scripts/artifact-audit.py app-release.aab   # the built file, not the source",
+    "ANDROID-RESOURCES-ARSC-ALIGNMENT": "python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source",
+    "APPLE-SDK-PRIVACY-MANIFEST-MISSING": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-SDK-PRIVACY-MANIFEST-INVALID": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-MANIFEST-UNREADABLE": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-REQUIRED-REASON-UNDECLARED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-SDK-TOO-OLD": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-SIMULATOR-BUILD": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-SIMULATOR-SLICE": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-NOT-APP-STORE-SIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-NESTED-FRAMEWORK": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "APPLE-FRAMEWORK-UNSIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source",
+    "ANDROID-SIGNATURE-V1-ONLY": "python3 scripts/artifact-audit.py app-release.apk   # the built file, not the source",
+    "APPLE-APP-UNSIGNED": "python3 scripts/artifact-audit.py App.ipa   # the built file, not the source"
   }
 }

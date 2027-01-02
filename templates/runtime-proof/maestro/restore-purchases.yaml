@@ -1,0 +1,22 @@
+# Apple 3.1.1. Taps Restore Purchases on a fresh install and waits for the result the app shows.
+# The device needs a sandbox account that already owns the product. Edit the lines marked EDIT, see docs/RUNTIME-PROOF.md.
+#
+# Run it on a simulator or a test device. clearKeychain empties the whole iOS keychain of that device.
+#
+#   maestro test -e APP_ID=com.example.app restore-purchases.yaml
+appId: ${APP_ID}
+---
+- launchApp:
+    clearState: true
+    clearKeychain: true
+- scrollUntilVisible:
+    element: "Restore Purchases"      # EDIT
+    direction: DOWN
+- waitForAnimationToEnd
+# The result has to come from the tap. On screen before it, it proves nothing.
+- assertNotVisible: "Premium active"  # EDIT the text that shows the purchase is back
+- tapOn: "Restore Purchases"          # EDIT
+- extendedWaitUntil:
+    visible: "Premium active"         # EDIT the same text as above
+    timeout: 30000
+- takeScreenshot: restore-purchases
