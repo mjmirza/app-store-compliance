@@ -24,6 +24,7 @@ All notable changes to this playbook are recorded here. The format follows Keep 
 
 ### Changed
 
+- Two deadlines stored as 1 January 2027, the On-Demand Resources upload block and the global start of Android developer verification, were read again on 2 January. Apple and Google still name no day, so both stay open.
 - The directory build of the plugin no longer bundles `data/detection-recipes.json` and `data/ruling-register.json`, to stay under the directory's text limit. Each recipe is in `references/`, and the register is fetched when a step needs it.
 
 ## 2.6.3 (2027-01-01)
