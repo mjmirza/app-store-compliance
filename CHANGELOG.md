@@ -2,7 +2,9 @@
 
 All notable changes to this playbook are recorded here. The format follows Keep a Changelog, adapted to plain punctuation.
 
-## Unreleased
+## 2.7.0 (2027-01-02)
+
+A minor release. The built app file is audited before upload, free test flows prove three things reviewers try by hand, and exported projects and the store listing are read in the normal run.
 
 ### Added
 
